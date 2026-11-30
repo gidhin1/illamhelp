@@ -17,6 +17,12 @@ make api-build
 make api-start
 ```
 
+## HTTP authentication
+
+Send access tokens in the `Authorization: Bearer` header on protected API routes. The member web server owns its browser session cookie and forwards the access token to the API. Native clients send their access token directly.
+
+The four public POST endpoints under `/api/auth` for registration, login, refresh and logout accept `application/json`. They read credentials from the request body. Cross-origin browser calls must pass the configured CORS allowlist. Spring Security enforces CSRF protection on other unsafe requests that lack a bearer token.
+
 ## Persistence Notes
 
 - Spring Boot runs Flyway migrations embedded from `../infra/db/migrations` at application startup.
