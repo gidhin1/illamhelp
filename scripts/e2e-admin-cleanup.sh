@@ -43,6 +43,7 @@ remove_env_key() {
 cleanup_local_artifacts() {
   rm -f "${STATE_FILE}" || true
   remove_env_key "E2E_ADMIN_USERNAME" "${APP_ENV_FILE}" || true
+  remove_env_key "E2E_ADMIN_OTP_SECRET" "${APP_ENV_FILE}" || true
   remove_env_key "E2E_ADMIN_PASSWORD" "${APP_ENV_FILE}" || true
 }
 

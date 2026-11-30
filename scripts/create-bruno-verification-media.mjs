@@ -11,7 +11,7 @@ if (!accessToken) {
 }
 
 const rootDir = resolve(new URL("..", import.meta.url).pathname);
-const protoPath = resolve(rootDir, "api-java/src/main/protobuf/media/v1/media.proto");
+const protoPath = resolve(rootDir, "api-java/src/main/protobuf/media/media.proto");
 const packageDefinition = protoLoader.loadSync(protoPath, {
   keepCase: true,
   longs: String,
@@ -20,7 +20,7 @@ const packageDefinition = protoLoader.loadSync(protoPath, {
   oneofs: true
 });
 const proto = grpc.loadPackageDefinition(packageDefinition);
-const MediaService = proto.media.v1.MediaService;
+const MediaService = proto.media.MediaService;
 const client = new MediaService("localhost:9090", grpc.credentials.createInsecure());
 
 function metadata() {

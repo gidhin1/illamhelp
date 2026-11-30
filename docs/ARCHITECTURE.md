@@ -1,139 +1,30 @@
-# Architecture
+# IllamHelp architecture
 
-## Architecture Style
+Member web, Android and iPhone use the same marketplace API. Staff use a separate Next.js application for verification, media review and audit. Spring Boot owns the business transactions. The Helm application chart deploys the API, scanner and cleanup workloads separately so a backlog of video scans or account erasures has its own resource budget.
 
-Use a `modular monolith first` with strict domain boundaries, then extract services when load, team size, or reliability goals require it.
+## Request and data paths
 
-Why:
+| Operation | Path and source of truth |
+| --- | --- |
+| Sign in | Keycloak issues credentials. Hosted web sessions use a secure HttpOnly cookie with server-side session state in Redis. Staff use a dedicated client, an enrolled authenticator and a current staff role. The API checks onboarding and account deletion before granting member access. |
+| Browse jobs | Discover reads bounded candidate sets from indexed PostgreSQL postings, then checks current eligibility. Newest uses creation time and job ID. Recommended can be enabled separately and uses a bounded ranked window. Posted jobs, applications and assigned jobs have their own paged endpoints. The separate keyword-search endpoint supports a configurable PostgreSQL provider and optional OpenSearch. |
+| Find people | Exact member lookup, worker discovery, connections and incoming invitations have separate query paths. Public directory fields supply matches. A cursor is scoped to its viewer and query. Subsequent pages recheck access. |
+| Apply or assign | PostgreSQL checks the actor and current state in the write transaction. A caller-scoped command key lets a client retry after a lost response. Assignment selects one applicant. Audit records for committed changes participate in the transaction. |
+| Share contact details | An accepted connection can request selected fields. The owner chooses which to grant. The API checks the current relationship and grant, then uses OPA for contact disclosure. Verification documents stay outside peer sharing. |
+| Upload or play media | Web and native clients use the media RPCs through Envoy gRPC-Web. The API issues a signed upload ticket and checks the stored object on completion. Bytes flow directly between the client and private S3-compatible storage (Silo). Authorized playback uses a short-lived signed GET and supports range reads. |
+| Deliver committed changes | PostgreSQL stores an outbox record with the business change. A lease-based relay publishes to NATS JetStream. Consumers tolerate redelivery. The job-search consumer reconciles its projection against current PostgreSQL state. |
+| Delete an account | The API requires recent sign-in and confirmation and checks for active bookings. The database records a deletion marker to deny old sessions. A durable worker resumes removal of the identity, search data and stored object versions after interruptions. |
 
-- Faster MVP delivery than early microservices.
-- Lower operational complexity.
-- Clear path to scale without rewriting domain logic.
+[Event delivery and recovery](PROTOBUF_INTERNAL_EVENTS.md) · [Consent policy](PII_CONSENT_POLICY.md) · [Media policy](MEDIA_MODERATION_POLICY.md) · [API retry contract](../api-java/README.md#retrying-member-commands)
 
-## High-Level System
+## Who can see a result
 
-```mermaid
-flowchart LR
-    A["Mobile App (iOS/Android)"] --> B["API Gateway (Kong OSS)"]
-    W["Admin Web App"] --> B
-    B --> C["Core API (Spring Boot + Spring Data JPA)"]
-    C --> D["PostgreSQL"]
-    C --> E["Redis"]
-    C --> F["OpenSearch"]
-    C --> G["MinIO (Object Storage)"]
-    C --> H["NATS JetStream"]
-    H --> I["Async Workers"]
-    I --> M["Media Processor (FFmpeg + ClamAV + ExifTool)"]
-    M --> N["AI Moderation Service"]
-    N --> O["Human Review Console"]
-    C --> P["Consent and Relationship Engine"]
-    P --> Q["PII Access Policy Evaluator"]
-    C --> J["Keycloak (OIDC/Auth)"]
-    C --> K["Notification Connectors (Email/SMS/Push)"]
-    C --> L["Audit Log Store"]
-```
+Blocking hides each member’s public jobs from the other and prevents new applications. Participants retain access to work already assigned to them. Withdrawal and rejection are final for that job. Discover cards and exact job links both check eligibility. Profile contact fields require a current grant, even if the profile itself is visible.
 
-## Domain Modules
+Media approval and audience are separate decisions. Approval makes an item eligible for its existing audience. A block or revocation stops new playback links on the next authorized read. A link already issued can serve bytes until its 60-second expiry. Staff review and private verification use separate authorized paths. [Revocation checks](PRODUCTION_SCALE_PLAN.md#p12-identity-and-revocation-verification)
 
-- Identity and Access: login, tokens, RBAC, session management
-- Profiles and Verification: provider profiles, KYC documents, trust score
-- Service Catalog: categories, skills, pricing models
-- Jobs and Matching: posting, search, shortlist, apply/accept
-- Booking and Workflow: scheduling and status transitions
-- Messaging and Notifications: chat and alerts
-- Payments and Payouts: ledger interfaces and reconciliation hooks
-- Ratings and Disputes: reviews, flags, and adjudication
-- Content and Ads: CMS-like publishing for platform content
-- Moderation and Safety: abuse detection, blocking, policy enforcement
-- Media Management: upload, processing, secure download, and retention
-- Media Review Workflow: AI scoring, human review, and publish gating
-- Relationship Management: connection requests and mutual approval state
-- PII Consent Management: owner-controlled grants, type-based sharing, revocation
+## Running and measuring the system
 
-## Data Ownership
+Compose supports source development. The existing kind and Helm workflow builds the same application images for local deployment rehearsals. The API receives scoped Keycloak and storage credentials. HTTP and gRPC share admission limits, with separate capacity for booking, Apply, consent and recovery. Startup and liveness check the process. Readiness includes a bounded PostgreSQL check. [Deployment, probes and pool sizing](../infra/kubernetes.md#interactive-overload)
 
-- PostgreSQL: source of truth for transactions and relational data
-- Redis: cache, rate-limits, short-lived sessions, queue support
-- OpenSearch: full-text and geo queries for discovery
-- MinIO: media and verification documents with separate `quarantine` and `approved` buckets
-- Audit Log Store: immutable security and compliance events
-- PII fields in PostgreSQL with encryption-at-rest and access-event logging
-- Internal Event Outbox: protobuf payload storage for async publication to JetStream
-
-## Security Architecture
-
-- OIDC/OAuth2 via Keycloak
-- MFA required for admin and support roles
-- Optional MFA for providers and seekers
-- Passkey/WebAuthn support for stronger authentication
-- End-to-end TLS (`TLS 1.3`) for all edge and service traffic
-- Secret encryption using `SOPS + age` in GitOps workflows
-- Row-level authorization checks at service layer
-- Signed URL access for private files in object storage
-- Tamper-evident audit trail for auth, payout, and moderation events
-- Mandatory malware scanning for all uploaded files before any review step
-- EXIF/metadata stripping before public delivery
-- Public media serving allowed only from `approved` bucket objects
-- PII response filtering via consent policy evaluator on every read endpoint
-- Revocation event fanout to cache invalidation and active session policy refresh
-- Internal async contracts use protobuf payloads; public client APIs remain JSON
-
-## PII and Contact Sharing Flow
-
-1. Users interact via job/application/booking context with masked identity defaults.
-2. Either side sends `acquaintance request`; the other side must accept.
-3. Only after mutual approval can either side request PII/contact access.
-4. Data owner reviews request and approves specific data types:
-   - Phone
-   - Alternate phone
-   - Email
-   - Full address
-   - Government ID snapshot (disabled by default for peer sharing)
-5. Policy evaluator grants scoped visibility for approved fields only.
-6. Owner may revoke at any time; revocation invalidates existing access immediately.
-7. All grant/revoke/read events are immutably logged for audit.
-
-## Media Moderation Flow
-
-1. Client uploads image/video using signed URL into `quarantine` bucket.
-2. Async worker validates file type, size, checksum, duration, and codec.
-3. File passes antivirus and media sanitization pipeline.
-4. AI moderation service scores policy dimensions:
-   - Professional relevance to household services
-   - Adult/sexual content
-   - Violence or unsafe material
-   - Spam/contact leakage in overlays (OCR)
-5. Human moderator must review every item regardless of AI score.
-6. Approved assets are copied to `approved` bucket and indexed for display.
-7. Rejected assets remain private, with reason codes and appeal path.
-8. Download URLs are issued only for approved assets, short TTL, signed.
-
-## Scaling Plan
-
-### Phase 1 (MVP)
-
-- Single deployable core API
-- Background workers for async jobs
-- Horizontal API scaling behind load balancer
-
-### Phase 2 (Growth)
-
-- Split high-throughput modules first:
-  - Search and recommendation
-  - Notifications
-  - Chat
-- Move eventing to dedicated streams with consumer groups
-
-### Phase 3 (Enterprise Scale)
-
-- Separate payment/payout and trust/safety as isolated services
-- Independent read replicas and search clusters per region
-- Multi-region active-passive failover
-
-## Observability and Operations
-
-- OpenTelemetry for traces, metrics, logs correlation
-- Prometheus + Grafana for metrics and SLO dashboards
-- Loki + Tempo for logs and traces
-- Alertmanager for paging and incident routing
-- Uptime, error budget, and release health dashboards
+On 30 November 2026 the local Helm fixture completed all 1,280 scheduled member journeys against 4,000 market jobs. With one API replica available it sustained four journeys per second for one minute, with p95 of 33 ms and p99 of 95 ms. This was a backend measurement on a shared development host. Production capacity, device rendering under load and recovery objectives remain open. [Workload, measurements and raw samples](PRODUCTION_SCALE_PLAN.md#p16-mixed-member-workload) · [Task register](PRODUCTION_SCALE_TASKS.md)

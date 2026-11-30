@@ -43,18 +43,40 @@ class AuthTests {
     when(users.getAnalyticsUserIdByUserId("u1")).thenReturn(Optional.of("analytics-u1"));
     AuthController controller = new AuthController(auth, profiles, policy, users, properties());
     var register = registerRequest("member", "password", "First", "Last", "m@test.io", "12345678");
-    when(auth.login("u", "p")).thenReturn(authSession("u", "member", "both", List.of("both"), "token"));
+    when(auth.login("u", "p", null)).thenReturn(authSession("u", "member", "both", List.of("both"), "token"));
     when(auth.register(register)).thenReturn(authSession("u1", "member", "both", List.of("both"), "token"));
 
-    assertThat(controller.login(new AuthController.LoginRequest("u", "p")).accessToken()).isEqualTo("token");
+    assertThat(controller.login(new AuthController.LoginRequest("u", "p", null)).accessToken()).isEqualTo("token");
     assertThat(controller.register(register).userId()).isEqualTo("u1");
-    assertThat(controller.logout(new AuthController.RefreshRequest("refresh")).success()).isTrue();
+    assertThat(controller.logout(new AuthController.RefreshRequest("refresh", false)).success()).isTrue();
     assertThat(controller.me(jwt("u1")).analyticsUserId()).isEqualTo("analytics-u1");
-    verify(auth).login("u", "p");
+    verify(auth).login("u", "p", null);
     verify(policy).validateRegistrationAcceptance(register);
     verify(policy).recordRegistrationAcceptance("u1", register);
     verify(profiles).upsertFromRegistration("u1", "First", "Last", "m@test.io", "12345678");
-    verify(auth).logout("refresh");
+    verify(auth).logout("refresh", false);
+  }
+
+  @Test
+  void memberRefreshAndLogoutAcceptOnlyARefreshTokenInTheRequestBody() {
+    var auth = mock(KeycloakAuthService.class);
+    var controller = new AuthController(auth, null, null, null, properties());
+    var request = new tools.jackson.databind.json.JsonMapper().readValue(
+        "{\"refreshToken\":\"rotated\"}", AuthController.RefreshRequest.class);
+    controller.refresh(request);
+    controller.logout(request);
+    verify(auth).refresh("rotated", false);
+    verify(auth).logout("rotated", false);
+  }
+
+  @Test
+  void renewalCannotRestoreARevokedStaffRole() {
+    var repository = mock(UserRepository.class);
+    var subject = UUID.randomUUID();
+    var service = new AuthUserService(repository);
+    assertThatThrownBy(() -> service.requireActiveSession(subject.toString(), List.of("support")))
+        .isInstanceOf(ApiException.class);
+    verify(repository).activeStaff(subject, "support");
   }
 
   @Test
@@ -93,22 +115,23 @@ class AuthTests {
   }
 
   @Test
-  void keycloakLoginMapsTransportFailureToUnauthorizedApiError() {
+  void keycloakLoginReportsIdentityServiceOutage() {
     RestClient.Builder builder = mock(RestClient.Builder.class);
     RestClient client = mock(RestClient.class);
     when(builder.build()).thenReturn(client);
     KeycloakAuthService service = new KeycloakAuthService(properties(), mock(AuthUserService.class), builder, new ObjectMapper());
 
-    assertThatThrownBy(() -> service.login("bad", "bad"))
+    assertThatThrownBy(() -> service.login("bad", "bad", null))
         .isInstanceOf(ApiException.class)
-        .hasMessage("Invalid credentials");
+        .hasMessage("Sign-in service unavailable");
   }
 
   @Test
-  void keycloakLoginSynchronizesOnlyApplicationClientRolesFromReturnedToken() {
+  void keycloakEmailLoginPreservesPublicUsernameAndUsesOnlyApplicationClientRoles() {
     RestClient.Builder builder = RestClient.builder();
     MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
     AuthUserService users = mock(AuthUserService.class);
+    when(users.getUsernameByUserId("user-1")).thenReturn(Optional.of("provider.name"));
     when(users.getAnalyticsUserIdByUserId("user-1")).thenReturn(Optional.of("analytics-user-1"));
     KeycloakAuthService service = new KeycloakAuthService(properties(), users, builder, new ObjectMapper());
     String payload = Base64.getUrlEncoder().withoutPadding().encodeToString("""
@@ -121,10 +144,11 @@ class AuthTests {
             {"access_token":"%s","refresh_token":"refresh","expires_in":300,"refresh_expires_in":600}
             """.formatted(token), MediaType.APPLICATION_JSON));
 
-    KeycloakAuthService.AuthSession session = service.login("provider.name", "secret");
+    KeycloakAuthService.AuthSession session = service.login("provider@example.test", "secret", null);
 
     assertThat(session.userId()).isEqualTo("user-1");
     assertThat(session.analyticsUserId()).isEqualTo("analytics-user-1");
+    assertThat(session.publicUserId()).isEqualTo("provider.name");
     assertThat(session.userType()).isEqualTo("provider");
     assertThat(session.roles()).isEqualTo(List.of("provider"));
     verify(users).syncUserFromToken("user-1", List.of("provider"), "provider.name");
@@ -146,22 +170,13 @@ class AuthTests {
         " New.Member ", "StrongPass#2026", " Anita ", "", " Anita@Example.com ", null, "both",
         LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY, "2026-06-14T12:00:00Z", "web");
 
-    server.expect(requestTo("http://localhost:8080/realms/master/protocol/openid-connect/token"))
+    server.expect(requestTo("http://localhost:8080/realms/illamhelp/protocol/openid-connect/token"))
         .andExpect(method(HttpMethod.POST))
         .andRespond(withSuccess("{\"access_token\":\"admin-token\"}", MediaType.APPLICATION_JSON));
     server.expect(requestTo("http://localhost:8080/admin/realms/illamhelp/users"))
         .andExpect(method(HttpMethod.POST))
         .andRespond(withCreatedEntity(java.net.URI.create(
             "http://localhost:8080/admin/realms/illamhelp/users/created-user")));
-    server.expect(requestTo("http://localhost:8080/admin/realms/illamhelp/clients?clientId=illamhelp-api"))
-        .andRespond(withSuccess("[{\"id\":\"client-internal\"}]", MediaType.APPLICATION_JSON));
-    server.expect(requestTo("http://localhost:8080/admin/realms/illamhelp/clients/client-internal/roles/both"))
-        .andRespond(withSuccess("{\"id\":\"role-id\",\"name\":\"both\"}", MediaType.APPLICATION_JSON));
-    server.expect(requestTo("http://localhost:8080/admin/realms/illamhelp/clients/client-internal/roles/both"))
-        .andRespond(withSuccess("{\"id\":\"role-id\",\"name\":\"both\"}", MediaType.APPLICATION_JSON));
-    server.expect(requestTo("http://localhost:8080/admin/realms/illamhelp/users/created-user/role-mappings/clients/client-internal"))
-        .andExpect(method(HttpMethod.POST))
-        .andRespond(withSuccess());
     server.expect(requestTo("http://localhost:8080/realms/illamhelp/protocol/openid-connect/token"))
         .andRespond(withSuccess("""
             {"access_token":"%s","refresh_token":"refresh","expires_in":300,"token_type":"Bearer"}
@@ -188,7 +203,7 @@ class AuthTests {
         "member", "StrongPass#2026", "First", "Last", "member@example.com", null, "both",
         LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY, "2026-06-14T12:00:00Z", "web");
 
-    server.expect(requestTo("http://localhost:8080/realms/master/protocol/openid-connect/token"))
+    server.expect(requestTo("http://localhost:8080/realms/illamhelp/protocol/openid-connect/token"))
         .andExpect(method(HttpMethod.POST))
         .andRespond(withSuccess("{\"access_token\":\"admin-token\"}", MediaType.APPLICATION_JSON));
     server.expect(requestTo("http://localhost:8080/admin/realms/illamhelp/users"))
@@ -221,22 +236,22 @@ class AuthTests {
         .andExpect(method(HttpMethod.POST))
         .andRespond(withSuccess());
 
-    KeycloakAuthService.AuthSession refreshed = service.refresh("refresh-token");
+    KeycloakAuthService.AuthSession refreshed = service.refresh("refresh-token", false);
     assertThat(refreshed.username()).isEqualTo("public_name");
     assertThat(refreshed.analyticsUserId()).isEqualTo("analytics-refreshed");
     assertThat(refreshed.userType()).isEqualTo("seeker");
-    service.logout("refresh-token");
+    service.logout("refresh-token", false);
 
-    verify(users).syncUserFromToken("refreshed-user", List.of("seeker"), "public_name");
+    verify(users).requireActiveSession("refreshed-user", List.of("seeker"));
     server.verify();
   }
 
   @Test
   void registrationFailsClearlyWhenAdminCredentialsAreUnavailable() {
     AppProperties missingAdminCredentials = new AppProperties(
-        "/api/v1", "http://localhost:3000", true, "", false, "secret", 60000, 1, 60000, 2, 30,
+        "/api", "http://localhost:3000", true, "", false, "secret", 60000, 1, 60000, 2, 30,
         60000, 2, 60000, 2, 60000, 2, 60000, 2, "http://localhost:8181", "http://localhost:8080",
-        "illamhelp", "illamhelp-api", "", "master", "admin-cli", "", "", "http://localhost:9000",
+        "illamhelp", "illamhelp-api", "", "", "http://localhost:9000",
         "access", "secret", "us-east-1", "quarantine", "approved", 1, 1, "image/jpeg", "video/mp4",
         true, "http://localhost:9200", "search", "password", "jobs", 750);
     RestClient.Builder builder = mock(RestClient.Builder.class);
@@ -248,7 +263,7 @@ class AuthTests {
         "member", "password", "First", null, "m@test.io", null, "both",
         LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY, "2026-06-14T12:00:00Z", "web")))
         .isInstanceOf(ApiException.class)
-        .hasMessage("Keycloak admin credentials are not configured");
+        .hasMessage("Identity service credentials are not configured");
   }
 
   @Test

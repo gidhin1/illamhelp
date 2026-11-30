@@ -17,7 +17,6 @@ export default function TermsPage(): JSX.Element {
       />
       <LegalDocument
         page="terms"
-        version={CURRENT_LEGAL_VERSIONS.terms}
         sections={TERMS_SECTIONS}
       />
     </PageShell>

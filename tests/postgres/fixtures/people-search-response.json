@@ -1,0 +1,13 @@
+[
+  {
+    "userId": "local_worker",
+    "action": "connect",
+    "invitationId": null,
+    "displayName": "Asha",
+    "locationLabel": "Pune",
+    "serviceCategories": [
+      "plumbing",
+      "Heating, ventilation"
+    ]
+  }
+]

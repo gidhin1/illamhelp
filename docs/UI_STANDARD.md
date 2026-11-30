@@ -1,6 +1,6 @@
 # UI Standard
 
-Single implementation standard for IllamHelp customer web and mobile clients.
+Member web and admin use MUI through the shared web package. Android and iPhone use React Native Paper. All four surfaces share IllamHelp design tokens. The member-facing interaction and language rules below apply to desktop and mobile. [Shared web components](../packages/ui-web/README.md) · [Design tokens](../packages/ui-tokens/README.md)
 
 This standard uses `PRODUCT.md` for product intent and `DESIGN.md` for the existing visual identity. When older design guidance conflicts with this document, this document is stricter for customer-facing web and mobile UI. The goal is a calm service-desk product interface: trusted, clear, practical, readable, and free of generic AI-generated UI patterns.
 

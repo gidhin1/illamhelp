@@ -60,10 +60,10 @@ export function pickServerTarget(
   healthUrl: string;
   reuseExistingServer: boolean;
 } {
-  const healthUrlFor = (baseUrl: string): string => `${baseUrl.replace(/\/$/, "")}/api/v1/health`;
+  const healthUrlFor = (baseUrl: string): string => `${baseUrl.replace(/\/$/, "")}/api/health`;
 
   if (envValue && envValue.trim().length > 0) {
-    const baseUrl = envValue.trim().replace(/\/api\/v1\/health$/, "").replace(/\/api\/v1$/, "");
+    const baseUrl = envValue.trim().replace(/\/api\/health$/, "").replace(/\/api$/, "");
     return {
       baseUrl,
       healthUrl: healthUrlFor(baseUrl),

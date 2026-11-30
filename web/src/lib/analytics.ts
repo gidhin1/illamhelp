@@ -6,7 +6,7 @@ import type {
   AnalyticsParamsByEvent
 } from "@illamhelp/shared-types";
 
-export const ANALYTICS_CONSENT_STORAGE_KEY = "illamhelp.analyticsConsent.v1";
+export const ANALYTICS_CONSENT_STORAGE_KEY = "illamhelp.analyticsConsent";
 const consentEvent = "illamhelp:analytics-consent";
 
 export function subscribeAnalyticsConsent(listener: () => void): () => void {
@@ -21,7 +21,7 @@ export function subscribeAnalyticsConsent(listener: () => void): () => void {
   };
 }
 
-const UTM_STORAGE_KEY = "illamhelp.firstTouchUtm.v1";
+const UTM_STORAGE_KEY = "illamhelp.firstTouchUtm";
 
 type DataLayerEvent = Record<string, unknown>;
 
@@ -200,7 +200,7 @@ export function utmParams(): Record<string, string> {
 
 export function trackEvent<TName extends AnalyticsEventName>(
   event: TName,
-  params: Omit<AnalyticsParamsByEvent[TName], "schema_version"> & { schema_version?: "v1" }
+  params: AnalyticsParamsByEvent[TName]
 ): void {
   if (typeof window === "undefined" || !analyticsConfigured()) {
     return;
@@ -210,7 +210,7 @@ export function trackEvent<TName extends AnalyticsEventName>(
   }
   const eventPayload = {
     event,
-    schema_version: "v1",
+
     analytics_user_id: window.illamhelpAnalyticsUserId,
     ...utmParams(),
     ...params
@@ -232,7 +232,7 @@ export function trackEvent<TName extends AnalyticsEventName>(
     gtag("event", event, ga4Params);
   }
   window.dataLayer = window.dataLayer ?? [];
-  window.dataLayer.push(eventPayload);
+  window.dataLayer.push(Object.fromEntries(Object.entries(eventPayload)));
 }
 
 export function trackPageView(route: string): void {

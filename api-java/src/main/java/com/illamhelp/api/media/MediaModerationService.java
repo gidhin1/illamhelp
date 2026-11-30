@@ -25,6 +25,8 @@ public class MediaModerationService {
   private final StorageService storageService;
   private final ObjectMapper objectMapper;
   private final MediaAutomatedModerationWorker automatedWorker;
+  @org.springframework.beans.factory.annotation.Value("${illamhelp.manual-scanning-enabled:true}")
+  private boolean manualScanningEnabled = true;
 
   public MediaModerationService(MediaAssetRepository mediaAssetRepository, NotificationService notificationService,
       AuditService auditService, StorageService storageService, ObjectMapper objectMapper,
@@ -37,20 +39,22 @@ public class MediaModerationService {
     this.automatedWorker = automatedWorker;
   }
 
-  public List<ModerationQueueItem> listModerationQueue(String stage, String status, int limit, String query, boolean newestFirst) {
+  public List<ModerationQueueItem> listModerationQueue(String actorUserId, String stage, String status, int limit, String query, boolean newestFirst) {
     validateFilter(stage, STAGES, "moderation stage");
     validateFilter(status, STATUSES, "moderation status");
     String term = query.strip().toLowerCase(Locale.ROOT);
     if (term.length() > 160) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Search must be 160 characters or fewer");
     }
-    return mediaAssetRepository.listModerationQueue(stage, status, Math.max(1, Math.min(limit, 100)), term, newestFirst)
+    var items = mediaAssetRepository.listModerationQueue(stage, status, Math.max(1, Math.min(limit, 100)), term, newestFirst)
         .stream()
         .map(MediaModerationService::moderationQueueItem)
         .toList();
+    auditService.logEvent(actorUserId, null, "media_review_queue_viewed", null, Map.of("count", items.size()));
+    return items;
   }
 
-  public ModerationDetails getModerationDetails(String mediaId) {
+  public ModerationDetails getModerationDetails(String actorUserId, String mediaId) {
     Map<String, Object> found = mediaAssetRepository.findModerationMedia(mediaId);
     if (found == null || found.isEmpty()) {
       throw new ApiException(HttpStatus.NOT_FOUND, "Media asset not found");
@@ -76,13 +80,17 @@ public class MediaModerationService {
         MediaService.string(found, "updatedAt"),
         signed.downloadUrl(),
         signed.downloadUrlExpiresAt());
-    return new ModerationDetails(media, mediaAssetRepository.listModerationJobs(mediaId).stream()
+    var details = new ModerationDetails(media, mediaAssetRepository.listModerationJobs(mediaId).stream()
         .map(MediaModerationService::moderationJob)
         .toList());
+    auditService.logEvent(actorUserId, media.ownerUserId(), "media_review_preview_issued", null, Map.of("mediaId", mediaId));
+    return details;
   }
 
   public ProcessModerationResult processPendingJobs(String actorUserId, ProcessModerationInput input) {
+    if (!manualScanningEnabled) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "The scanner is unavailable. Try again shortly.");
     int limit = processLimit(input);
+    auditService.logEvent(actorUserId, null, "media_moderation_batch_requested", null, Map.of("limit", limit));
     int selected = 0;
     int processed = 0;
     int technicalApproved = 0;
@@ -124,13 +132,12 @@ public class MediaModerationService {
         : body.reasonCode() == null ? "human_rejected" : body.reasonCode();
     String notes = body.notes();
     String moderationJobId = mediaAssetRepository.findPendingHumanReviewJobId(mediaId);
-    if (moderationJobId == null) {
-      throw new ApiException(HttpStatus.NOT_FOUND, "No pending human review found for media asset");
-    }
-    int reviewed = mediaAssetRepository.completeHumanReviewJob(moderationJobId, decision, moderatorUserId, reasonCode,
-        json(Map.of("decision", decision, "reviewedBy", moderatorUserId, "notes", notes == null ? "" : notes)));
-    if (reviewed == 0) {
-      throw new ApiException(HttpStatus.CONFLICT, "Media review was already completed");
+    if (moderationJobId == null || mediaAssetRepository.completeHumanReviewJob(moderationJobId, decision, moderatorUserId, reasonCode,
+        json(Map.of("decision", decision, "reviewedBy", moderatorUserId, "notes", notes == null ? "" : notes))) == 0) {
+      if (mediaAssetRepository.matchesCompletedReview(mediaId, decision, moderatorUserId, reasonCode, notes == null ? "" : notes)) {
+        return MediaService.mediaAssetRecord(mediaAssetRepository.findModerationMedia(mediaId));
+      }
+      throw new ApiException(HttpStatus.CONFLICT, "No matching review is pending. Refresh the review queue.");
     }
     Map<String, Object> asset = mediaAssetRepository.updateHumanReviewState(mediaId, decision, reasonCode);
     if (asset == null || asset.isEmpty()) {

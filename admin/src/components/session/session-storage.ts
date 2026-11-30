@@ -1,40 +1,39 @@
-const ACCESS_TOKEN_KEY = "illamhelp_admin_access_token";
-const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 8;
+import { logoutStaff, refreshStaff, type AuthSessionResponse } from "../../lib/api";
 
-function parseCookieValue(cookieName: string): string | null {
-  const cookiePairs = document.cookie.split(";").map((item) => item.trim());
-  for (const item of cookiePairs) {
-    if (!item.startsWith(`${cookieName}=`)) {
-      continue;
-    }
-    const rawValue = item.slice(cookieName.length + 1);
-    if (!rawValue) {
-      return null;
-    }
-    return decodeURIComponent(rawValue);
-  }
-  return null;
+const storeKey = "illamhelp.staff.session";
+interface StoredSession { accessToken: string; refreshToken?: string; expires: number }
+let pending: { token: string; promise: Promise<StoredSession | null> } | undefined;
+
+export function readSession(): StoredSession | null {
+  if (typeof window === "undefined") return null;
+  const raw = sessionStorage.getItem(storeKey);
+  return raw ? JSON.parse(raw) as StoredSession : null;
 }
 
-export function readAccessToken(): string | null {
-  if (typeof window === "undefined") {
+export function saveSession(session: AuthSessionResponse): StoredSession {
+  const stored = { accessToken: session.accessToken, refreshToken: session.refreshToken,
+    expires: Date.now() + session.expiresIn * 1000 };
+  sessionStorage.setItem(storeKey, JSON.stringify(stored));
+  return stored;
+}
+
+export function endSession() {
+  const token = readSession()?.refreshToken;
+  sessionStorage.removeItem(storeKey);
+  if (token) void logoutStaff(token).catch(() => undefined);
+}
+
+export async function currentSession(force = false): Promise<StoredSession | null> {
+  const session = readSession();
+  if (!session || (!force && session.expires > Date.now() + 30_000)) return session;
+  const token = session.refreshToken;
+  if (!token) return session.expires > Date.now() ? session : null;
+  if (pending?.token === token) return pending.promise;
+  const promise = refreshStaff(token).then(async updated => {
+    if (readSession()?.refreshToken === token) return saveSession(updated);
+    if (updated.refreshToken) await logoutStaff(updated.refreshToken).catch(() => undefined);
     return null;
-  }
-  return parseCookieValue(ACCESS_TOKEN_KEY);
-}
-
-export function writeAccessToken(token: string): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-  const secure = window.location.protocol === "https:" ? "; Secure" : "";
-  document.cookie = `${ACCESS_TOKEN_KEY}=${encodeURIComponent(token)}; Path=/; Max-Age=${COOKIE_MAX_AGE_SECONDS}; SameSite=Lax${secure}`;
-}
-
-export function clearAccessToken(): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-  const secure = window.location.protocol === "https:" ? "; Secure" : "";
-  document.cookie = `${ACCESS_TOKEN_KEY}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
+  }).finally(() => { if (pending?.token === token) pending = undefined; });
+  pending = { token, promise };
+  return promise;
 }

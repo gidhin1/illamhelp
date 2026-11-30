@@ -1,74 +1,20 @@
-# Project Scope
+# Project scope
 
-## Product Name
+IllamHelp is a pre-production household-services marketplace for India. A member can hire for a job, find work, or do both. Members use desktop and mobile web, Android and iPhone. Admin and support staff use the web console to review verification documents, moderate media and inspect audit events.
 
-`IllamHelp`
+## Member journeys
 
-## Vision
+| Journey | Current scope |
+| --- | --- |
+| Join | Register and sign in with username or email and password. Hosted member sign-in supports optional Google and Facebook on configured web and Android deployments. iPhone currently uses password sign-in. Provider verification on hosted staging and store submission checks remain open. [Identity plan](SOCIAL_LOGIN_PLAN.md) |
+| Hire | Post a job, choose its visibility, review applicants, assign one worker and track the booking through completion, payment acknowledgements and closing. The parties record payment status. A payment processor and payouts are outside the current flow. |
+| Find work | Browse eligible open jobs in Discover. Open a job, apply and follow it in personal lists. Newest is available. Recommended depends on deployment configuration and still needs independent relevance grading. |
+| Find a person | Look up a member by public identifier, discover workers by service and area, or respond to incoming invitations. A connection and a field-specific grant are required to see another member’s private contact details. |
+| Build trust | Manage a profile, submit private documents for verification, review work, and upload service-related photos and videos. Staff approval preserves the audience of the job or profile. |
+| Manage an account | Read alerts, manage privacy and settings, stop sharing contact details, and request deletion after resolving active bookings. |
 
-Build a trusted, secure, mobile-first marketplace for household services where:
+## Targets and boundaries
 
-- Homeowners can quickly find verified help.
-- Service providers can discover jobs and grow income.
-- Both sides can transact safely with transparent pricing and ratings.
-- Households and service providers can use the marketplace anywhere in India.
+Initial product targets include 99.9% API availability, p95 core API latency below 300 ms, p95 search latency below 500 ms, mobile cold start below three seconds on a mid-range device, and p95 standard moderation time below 30 minutes. Availability, device timing and moderation turnaround require operational evidence. The scale register tracks latency budgets, capacity, recovery and release qualification. The broader product vision includes quote negotiation, chat, dispute resolution, editorial content and optional payment processing. Dynamic pricing, voice assistance, insurance and multi-country support remain outside the current India release.
 
-## User Roles
-
-- Service Seeker (homeowner/tenant)
-- Service Provider (maid, electrician, plumber, carpenter, cleaner, babysitter, cook, etc.)
-- Admin/Moderator
-- Support Agent
-
-## Core Use Cases
-
-1. User registration and secure login
-2. Service provider profile creation and verification
-3. Service seeker posts a job/ad with location, schedule, and budget
-4. Matching and discovery (search + recommendation + manual browse)
-5. Quote negotiation, booking, and job status tracking
-6. In-app messaging and notifications
-7. Payments (optional for MVP, but architecture-ready)
-8. Ratings, reviews, and dispute resolution
-9. Content publishing (tips, safety guides, promotional content)
-10. Upload and download service-related images/videos with strict approval checks
-11. Mutual-acquaintance workflow before any direct PII/contact exchange
-12. Owner-controlled PII/contact sharing with revocation support
-
-## MVP Boundaries
-
-### In Scope
-
-- Email/phone authentication with strong access controls
-- Role-based profiles (provider and seeker)
-- Job posting and application flow
-- Service category taxonomy
-- Search and filtering (category, distance, rating, availability)
-- Booking lifecycle (`posted -> accepted -> in_progress -> completed -> reviewed`)
-- Ratings and reviews
-- Basic moderation and abuse reporting
-- Admin dashboard for content and user operations
-- Provider and seeker media upload for profiles, job evidence, and portfolio
-- Mandatory dual moderation (AI + human) before any media is publicly visible
-- Download enabled only for approved media with secure access controls
-- Mutual approval handshake between two users before consent requests are allowed
-- PII/contact visibility controlled by data owner consent (per data type)
-- Data owner can revoke previously shared PII/contact at any time
-
-### Out of Scope (Phase 2+)
-
-- Dynamic surge pricing
-- AI voice assistant
-- Multi-country tax/localization engine
-- Insurance product bundling
-
-## Non-Functional Targets (Initial)
-
-- API availability: `99.9%`
-- P95 API latency: `< 300 ms` for core endpoints
-- P95 search latency: `< 500 ms`
-- Mobile cold-start: `< 3 sec` on mid-range devices
-- Zero critical vulnerabilities in production images
-- `0` unreviewed images/videos publicly visible
-- P95 moderation decision SLA: `< 30 minutes` for standard queue
-- PII revocation propagation to all read APIs: `< 60 seconds`
+[Architecture](ARCHITECTURE.md) · [Scale targets and acceptance gates](PRODUCTION_SCALE_PLAN.md) · [Open tasks](PRODUCTION_SCALE_TASKS.md)

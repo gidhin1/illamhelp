@@ -1,12 +1,11 @@
 package com.illamhelp.api.media;
 
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.audit.AuditService;
 import com.illamhelp.api.common.AuthenticatedUser;
 import com.illamhelp.api.common.CursorPages;
 import com.illamhelp.api.config.AppProperties;
 import com.illamhelp.api.storage.StorageService;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,16 +22,16 @@ public class MediaService {
   private final StorageService storageService;
   private final MediaMutationService mediaMutationService;
   private final MediaAccessPolicy mediaAccessPolicy;
-  private final ObjectMapper objectMapper;
+  private final AuditService audit;
 
   public MediaService(MediaAssetRepository mediaAssetRepository, AppProperties properties, StorageService storageService,
-      MediaMutationService mediaMutationService, MediaAccessPolicy mediaAccessPolicy, ObjectMapper objectMapper) {
+      MediaMutationService mediaMutationService, MediaAccessPolicy mediaAccessPolicy, AuditService audit) {
+    this.audit = audit;
     this.mediaAssetRepository = mediaAssetRepository;
     this.properties = properties;
     this.storageService = storageService;
     this.mediaMutationService = mediaMutationService;
     this.mediaAccessPolicy = mediaAccessPolicy;
-    this.objectMapper = objectMapper;
   }
 
   public MediaAssetRecord requestReview(String userId, String mediaId) {
@@ -46,13 +45,6 @@ public class MediaService {
     return mediaPage(items, pageSize, MediaService::mediaAssetRecord);
   }
 
-  public MediaPage<PublicMediaRecord> listApprovedForOwner(String ownerUserId, Integer limit, String cursorValue) {
-    String internalOwnerUserId = resolveInternalUserId(ownerUserId);
-    AuthenticatedUser publicViewer = new AuthenticatedUser(internalOwnerUserId, ownerUserId, null, List.of(), "public",
-        internalOwnerUserId);
-    return listProfileMedia(publicViewer, internalOwnerUserId, limit, cursorValue);
-  }
-
   public MediaPage<PublicMediaRecord> listProfileMedia(AuthenticatedUser viewer, String profileUserId, Integer limit,
       String cursorValue) {
     int pageSize = pageSize(limit);
@@ -61,7 +53,11 @@ public class MediaService {
     mediaAccessPolicy.requireCanViewProfileMedia(viewer, internalProfileUserId);
     List<Map<String, Object>> rows = mediaAssetRepository.listApprovedForProfile(internalProfileUserId,
         cursor.createdAt(), cursor.id(), pageSize + 1);
-    return downloadableMediaPage(rows, pageSize);
+    var page = downloadableMediaPage(rows, pageSize);
+    if (mediaAccessPolicy.isStaff(viewer)) {
+      audit.logEvent(viewer.userId(), internalProfileUserId, "staff_profile_media_viewed", null, Map.of("count", page.items().size()));
+    }
+    return page;
   }
 
   public MediaPage<PublicMediaRecord> listJobMedia(AuthenticatedUser viewer, String jobId, Integer limit,
@@ -71,7 +67,11 @@ public class MediaService {
     mediaAccessPolicy.requireCanViewJobMedia(viewer, jobId);
     List<Map<String, Object>> rows = mediaAssetRepository.listApprovedForJob(jobId,
         cursor.createdAt(), cursor.id(), pageSize + 1);
-    return downloadableMediaPage(rows, pageSize);
+    var page = downloadableMediaPage(rows, pageSize);
+    if (mediaAccessPolicy.isStaff(viewer)) {
+      audit.logEvent(viewer.userId(), null, "staff_job_media_viewed", null, Map.of("jobId", jobId, "count", page.items().size()));
+    }
+    return page;
   }
 
   public MediaPage<MediaAssetRecord> listVerificationDocuments(String userId, Integer limit, String cursorValue) {
@@ -126,14 +126,26 @@ public class MediaService {
     }
     Long fileSizeBytes = body.fileSizeBytes();
     String checksumSha256 = body.checksumSha256();
+    long maximum = "image".equals(kind) ? properties.mediaMaxImageBytes() : properties.mediaMaxVideoBytes();
+    if (fileSizeBytes == null || fileSizeBytes < 1 || fileSizeBytes > maximum) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "This file is outside the allowed size range. Choose a smaller file and try again.");
+    }
+    String allowed = switch (kind == null ? "" : kind) {
+      case "image" -> properties.mediaAllowedImageTypes();
+      case "video" -> properties.mediaAllowedVideoTypes();
+      default -> "";
+    };
+    if (contentType == null || contentType.isBlank() || java.util.Arrays.stream(allowed.split(","))
+        .map(String::trim).noneMatch(contentType::equals)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Choose a supported photo or video format.");
+    }
+    if (checksumSha256 == null || !checksumSha256.matches("[0-9a-fA-F]{64}")) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Could not verify this file. Select it again.");
+    }
     StorageService.PresignedPutTicket signed = storageService.presignedPut(properties.minioQuarantineBucket(), objectKey, contentType,
-        checksumSha256 == null ? "" : checksumSha256);
+        fileSizeBytes, checksumSha256);
     mediaMutationService.recordUploadTicket(userId, mediaId, profileUserId, jobId, purpose, kind, properties.minioQuarantineBucket(),
-        objectKey, contentType, fileSizeBytes, checksumSha256, json(Map.of(
-            "source", "upload_ticket",
-            "purpose", purpose,
-            "expectedContentType", contentType,
-            "expectedSize", body.fileSizeBytes())));
+        objectKey, contentType, fileSizeBytes, checksumSha256);
     return new UploadTicketResponse(
         signed.uploadUrl(),
         signed.expiresAt(),
@@ -149,8 +161,10 @@ public class MediaService {
       throw new ApiException(HttpStatus.NOT_FOUND, "Media asset not found");
     }
     if (!"uploaded".equals(String.valueOf(existing.get("state")))) {
-      throw new ApiException(HttpStatus.BAD_REQUEST,
-          "Media asset cannot be completed from state '" + existing.get("state") + "'");
+      return mediaMutationService.completedUpload(userId, mediaId, normalizeEtag(etag));
+    }
+    if (Boolean.TRUE.equals(existing.get("expired"))) {
+      throw new ApiException(HttpStatus.CONFLICT, "This upload expired. Choose the file again.");
     }
     StorageService.UploadedObject uploaded;
     try {
@@ -159,7 +173,13 @@ public class MediaService {
       throw new ApiException(HttpStatus.BAD_GATEWAY, "Failed to verify uploaded object in storage");
     }
     verifyUpload(existing, uploaded, etag);
-    String normalizedEtag = normalizeEtag(etag);
+    String normalizedEtag = normalizeEtag(uploaded.etag());
+    if (normalizedEtag == null) throw new ApiException(HttpStatus.BAD_GATEWAY, "Could not verify the uploaded file. Try again.");
+    try {
+      storageService.confirmObject(String.valueOf(existing.get("bucketName")), String.valueOf(existing.get("objectKey")));
+    } catch (RuntimeException failure) {
+      throw new ApiException(HttpStatus.BAD_GATEWAY, "Could not confirm the uploaded file. Try again.");
+    }
     return mediaMutationService.recordVerifiedCompletion(userId, mediaId, normalizedEtag);
   }
 
@@ -243,14 +263,6 @@ public class MediaService {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Media purpose is required");
     }
     return purpose.trim().toLowerCase();
-  }
-
-  private String json(Map<String, Object> value) {
-    try {
-      return objectMapper.writeValueAsString(value);
-    } catch (JsonProcessingException exception) {
-      return "{}";
-    }
   }
 
   static String string(Map<String, Object> row, String key) {

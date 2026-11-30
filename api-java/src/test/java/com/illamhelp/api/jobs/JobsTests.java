@@ -4,7 +4,6 @@ import static com.illamhelp.api.TestFixtures.jwt;
 import static com.illamhelp.api.TestFixtures.properties;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -14,7 +13,6 @@ import static org.mockito.Mockito.when;
 
 import com.illamhelp.api.audit.AuditService;
 import com.illamhelp.api.common.ApiException;
-import com.illamhelp.api.common.CursorPages;
 import com.illamhelp.api.notifications.NotificationService;
 import java.util.List;
 import java.util.Map;
@@ -24,14 +22,12 @@ class JobsTests {
   @Test
   void controllerDelegatesActorAcrossJobActions() {
     JobsService service = mock(JobsService.class);
-    JobsController controller = new JobsController(service);
-    controller.list(jwt("u"), 2, "cursor");
-    controller.accept(jwt("u"), "a");
-    controller.start(jwt("u"), "j");
-    controller.reject(jwt("u"), "a-reject", new JobsService.ReasonRequest("budget"));
-    controller.revokeAssignment(jwt("u"), "j-revoke", new JobsService.ReasonRequest("availability"));
-    controller.cancel(jwt("u"), "j", new JobsService.ReasonRequest("reschedule"));
-    verify(service).list("u", 2, "cursor");
+    JobsController controller = new JobsController(service, com.illamhelp.api.TestFixtures.directCommands());
+    controller.accept(jwt("u"), "a", "key");
+    controller.start(jwt("u"), "j", "key");
+    controller.reject(jwt("u"), "a-reject", new JobsService.ReasonRequest("budget"), "key");
+    controller.revokeAssignment(jwt("u"), "j-revoke", new JobsService.ReasonRequest("availability"), "key");
+    controller.cancel(jwt("u"), "j", new JobsService.ReasonRequest("reschedule"), "key");
     verify(service).acceptApplication("a", "u");
     verify(service).startBooking("j", "u");
     verify(service).rejectApplication("a-reject", "u", "budget");
@@ -45,13 +41,13 @@ class JobsTests {
     AuditService audit = mock(AuditService.class);
     JobsSearchService search = mock(JobsSearchService.class);
     JobsService service = new JobsService(repository, audit, mock(NotificationService.class), search, properties());
-    var request = new JobsService.CreateJobRequest("care", "Help needed", "Detailed job work", "Doha", "public", 25.28, 51.53);
-    when(repository.createJob("owner", "care", "Help needed", "Detailed job work", "Doha", "public", 25.28, 51.53))
+    var request = new JobsService.CreateJobRequest("care", "Help needed", "Detailed job work", "Doha", "Doha", "public", 25.28, 51.53);
+    when(repository.createJob("owner", "care", "Help needed", "Detailed job work", "Doha", "Doha", "public", 25.28, 51.53))
         .thenReturn(Map.of("id", "j", "seekerUserId", "owner"));
     when(repository.findPublicUserId("owner")).thenReturn("member_owner");
 
     assertThat(service.create("owner", request).seekerUserId()).isEqualTo("member_owner");
-    verify(search).indexJob(Map.of("id", "j", "seekerUserId", "owner"));
+    verifyNoInteractions(search);
     verify(audit).logEvent("owner", null, "job_created", null, Map.of("jobId", "j"));
   }
 
@@ -61,8 +57,8 @@ class JobsTests {
     JobsSearchService search = mock(JobsSearchService.class);
     when(search.searchJobIds(any())).thenReturn(new JobsSearchService.SearchResult(true, List.of("job-one", "job-two")));
     JobsService service = new JobsService(repository, mock(AuditService.class), mock(NotificationService.class), search, properties());
-    when(repository.searchVisible(aryEq(new String[]{"job-one", "job-two"}), org.mockito.ArgumentMatchers.eq("actor"),
-        org.mockito.ArgumentMatchers.eq("%plumber%"), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq("%care%"),
+    when(repository.searchVisible(org.mockito.AdditionalMatchers.aryEq(new String[]{"job-one","job-two"}), org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.eq("actor"),
+        org.mockito.ArgumentMatchers.eq("%plumber%"), org.mockito.ArgumentMatchers.eq("plumber"), org.mockito.ArgumentMatchers.eq("%care%"),
         org.mockito.ArgumentMatchers.eq("%doha%"), org.mockito.ArgumentMatchers.eq(4.2),
         org.mockito.ArgumentMatchers.eq("posted,accepted"), org.mockito.ArgumentMatchers.eq("public"),
         org.mockito.ArgumentMatchers.eq(25.28), org.mockito.ArgumentMatchers.eq(51.53),
@@ -71,8 +67,8 @@ class JobsTests {
     assertThat(service.search("actor", new JobsService.SearchJobsRequest(
         "Plumber", "CARE", "Doha", 4.2, "posted,accepted", "public", 25.28, 51.53, 10.0, 50))).isEmpty();
 
-    verify(repository).searchVisible(aryEq(new String[]{"job-one", "job-two"}), org.mockito.ArgumentMatchers.eq("actor"),
-        org.mockito.ArgumentMatchers.eq("%plumber%"), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq("%care%"),
+    verify(repository).searchVisible(org.mockito.AdditionalMatchers.aryEq(new String[]{"job-one","job-two"}), org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.eq("actor"),
+        org.mockito.ArgumentMatchers.eq("%plumber%"), org.mockito.ArgumentMatchers.eq("plumber"), org.mockito.ArgumentMatchers.eq("%care%"),
         org.mockito.ArgumentMatchers.eq("%doha%"), org.mockito.ArgumentMatchers.eq(4.2),
         org.mockito.ArgumentMatchers.eq("posted,accepted"), org.mockito.ArgumentMatchers.eq("public"),
         org.mockito.ArgumentMatchers.eq(25.28), org.mockito.ArgumentMatchers.eq(51.53),
@@ -85,12 +81,12 @@ class JobsTests {
     JobsSearchService search = mock(JobsSearchService.class);
     when(search.searchJobIds(any())).thenReturn(new JobsSearchService.SearchResult(false, List.of()));
     JobsService service = new JobsService(repository, mock(AuditService.class), mock(NotificationService.class), search, properties());
-    when(repository.searchVisible(null, "actor", null, null, null, null, null, "posted", null, null, null, null, 20))
+    when(repository.searchVisible(null, false, "actor", null, null, null, null, null, "posted", null, null, null, null, 20))
         .thenReturn(List.of());
 
     assertThat(service.search("actor", new JobsService.SearchJobsRequest(
         null, null, null, null, null, null, null, null, null, null))).isEmpty();
-    verify(repository).searchVisible(null, "actor", null, null, null, null, null, "posted", null, null, null, null, 20);
+    verify(repository).searchVisible(null, false, "actor", null, null, null, null, null, "posted", null, null, null, null, 20);
     assertThatThrownBy(() -> service.search("actor", new JobsService.SearchJobsRequest(
         null, null, null, null, null, null, 25.28, null, null, null)))
         .isInstanceOf(ApiException.class)
@@ -105,7 +101,7 @@ class JobsTests {
     JobsService service = new JobsService(repository, mock(AuditService.class), mock(NotificationService.class), search, properties());
 
     assertThat(service.search("actor", new JobsService.SearchJobsRequest(
-        "nothing nearby", null, null, null, null, null, null, null, null, null))).isEmpty();
+        null, null, null, null, null, "public", null, null, null, null))).isEmpty();
     verifyNoInteractions(repository);
   }
 
@@ -113,12 +109,12 @@ class JobsTests {
   void rejectsJobCoordinatesUnlessLatitudeAndLongitudeArePaired() {
     JobRepository repository = mock(JobRepository.class);
     JobsService service = new JobsService(repository, mock(AuditService.class), mock(NotificationService.class), mock(JobsSearchService.class), properties());
-    var request = new JobsService.CreateJobRequest("care", "Help needed", "Detailed job work", "Doha", "public", 25.28, null);
+    var request = new JobsService.CreateJobRequest("care", "Help needed", "Detailed job work", "Doha", "Doha", "public", 25.28, null);
 
     assertThatThrownBy(() -> service.create("owner", request))
         .isInstanceOf(ApiException.class)
         .hasMessage("locationLatitude and locationLongitude must be provided together");
-    verify(repository, never()).createJob(any(), any(), any(), any(), any(), any(), any(), any());
+    verify(repository, never()).createJob(any(), any(), any(), any(), any(), any(), any(), any(), any());
   }
 
   @Test
@@ -209,40 +205,6 @@ class JobsTests {
         .hasMessage("Job is no longer open for acceptance");
     verifyNoInteractions(audit, notifications);
     verify(repository, never()).rejectOtherApplications(any(), any());
-  }
-
-  @Test
-  void listUsesProjectedPublicIdentifiersWithoutLookupQueries() {
-    JobRepository repository = mock(JobRepository.class);
-    when(repository.listVisible("actor", null, null, 11)).thenReturn(List.of(Map.of(
-        "id", "j", "createdAt", "2026-05-26T10:00:00Z", "seekerUserId", "internal",
-        "seekerPublicUserId", "member", "assignedProviderPublicUserId", "provider")));
-    JobsService service = new JobsService(repository, mock(AuditService.class), mock(NotificationService.class),
-        mock(JobsSearchService.class), properties());
-
-    JobsService.JobRecord item = service.list("actor", 10, null).items().getFirst();
-
-    assertThat(item.seekerUserId()).isEqualTo("member");
-    assertThat(item.assignedProviderUserId()).isEqualTo("provider");
-    verify(repository, never()).findPublicUserId(any());
-  }
-
-  @Test
-  void listUsesDecodedCursorForStableSecondPageQueries() {
-    JobRepository repository = mock(JobRepository.class);
-    String cursor = String.valueOf(CursorPages.response(List.of(
-        Map.of("id", "anchor", "createdAt", "2026-05-26T10:00:00Z"),
-        Map.of("id", "older", "createdAt", "2026-05-26T09:00:00Z")), 1, "createdAt").get("nextCursor"));
-    when(repository.listVisible("actor", "2026-05-26T10:00:00Z", "anchor", 2)).thenReturn(List.of());
-    JobsService service = new JobsService(repository, mock(AuditService.class), mock(NotificationService.class),
-        mock(JobsSearchService.class), properties());
-
-    JobsService.JobPage page = service.list("actor", 1, cursor);
-
-    assertThat(page.limit()).isEqualTo(1);
-    assertThat(page.nextCursor()).isNull();
-    assertThat(page.items()).isEmpty();
-    verify(repository).listVisible("actor", "2026-05-26T10:00:00Z", "anchor", 2);
   }
 
   @Test

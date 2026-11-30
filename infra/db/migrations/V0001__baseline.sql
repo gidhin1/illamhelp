@@ -1,6 +1,4 @@
--- Baseline schema while IllamHelp has no persistent production data.
--- Once this baseline is deployed to a data-bearing environment, do not edit it.
--- Add new Flyway versioned migrations for subsequent schema changes.
+-- Current pre-production schema. Edit directly and verify on a fresh database.
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
@@ -97,6 +95,23 @@ CREATE TABLE profiles (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE command_receipts (
+  actor_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  operation TEXT NOT NULL,
+  command_key TEXT NOT NULL,
+  payload_hash TEXT NOT NULL,
+  resource_id UUID,
+  expires_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (actor_id, operation, command_key)
+);
+CREATE INDEX command_receipts_expiry_idx ON command_receipts(expires_at);
+
+CREATE TABLE invitation_pressure (
+  recipient_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  window_start TIMESTAMPTZ NOT NULL,
+  received INTEGER NOT NULL
+);
+
 CREATE TABLE jobs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   seeker_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -104,6 +119,13 @@ CREATE TABLE jobs (
   title TEXT NOT NULL,
   description TEXT NOT NULL,
   location_text TEXT NOT NULL,
+  search_vector tsvector GENERATED ALWAYS AS (
+  setweight(to_tsvector('simple', title), 'A') ||
+  setweight(to_tsvector('simple', category), 'A') ||
+  setweight(to_tsvector('simple', location_text), 'B') ||
+  setweight(to_tsvector('simple', description), 'C')
+) STORED,
+  location_label VARCHAR(160),
   location_latitude DOUBLE PRECISION,
   location_longitude DOUBLE PRECISION,
   budget_min NUMERIC(10, 2),
@@ -137,25 +159,16 @@ ALTER TABLE jobs
   ADD CONSTRAINT jobs_accepted_application_id_fk
   FOREIGN KEY (accepted_application_id) REFERENCES job_applications(id) ON DELETE SET NULL;
 
-ALTER TABLE jobs
-  ADD CONSTRAINT jobs_booking_state_consistency_chk
-  CHECK (
-    (
-      status IN ('accepted', 'in_progress', 'completed', 'payment_done', 'payment_received', 'closed')
-      AND assigned_provider_user_id IS NOT NULL
-      AND accepted_application_id IS NOT NULL
-    )
-    OR
-    (
-      status = 'posted'
-      AND assigned_provider_user_id IS NULL
-      AND accepted_application_id IS NULL
-    )
-    OR status = 'cancelled'
-  );
+ALTER TABLE jobs ADD CONSTRAINT jobs_booking_state_consistency_chk CHECK (
+  (status IN ('accepted', 'in_progress', 'completed', 'payment_done', 'payment_received')
+    AND assigned_provider_user_id IS NOT NULL AND accepted_application_id IS NOT NULL)
+  OR (status = 'posted' AND assigned_provider_user_id IS NULL AND accepted_application_id IS NULL)
+  OR status IN ('closed', 'cancelled')
+);
 
 CREATE TABLE connections (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  invitation_id UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
   user_a_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   user_b_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   requested_by_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -231,6 +244,9 @@ CREATE TABLE media_assets (
   file_size_bytes BIGINT NOT NULL,
   checksum_sha256 TEXT NOT NULL,
   state media_state NOT NULL DEFAULT 'uploaded',
+  completion_etag TEXT,
+  upload_cleanup_after TIMESTAMPTZ NOT NULL DEFAULT now() + interval '24 hours',
+  upload_cleanup_token UUID,
   ai_scores JSONB,
   moderation_reason_codes TEXT[] NOT NULL DEFAULT '{}',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -242,11 +258,20 @@ CREATE TABLE media_assets (
   )
 );
 
+CREATE INDEX media_outstanding_by_owner ON media_assets (owner_user_id) WHERE state = 'uploaded';
+CREATE INDEX media_review_backlog_by_owner ON media_assets (owner_user_id, (purpose = 'verification_document'))
+  WHERE state IN ('uploaded','scanning','ai_reviewed','human_review_pending','appeal_pending');
+CREATE INDEX media_abandoned_due ON media_assets (upload_cleanup_after, id) WHERE state = 'uploaded';
+
 CREATE TABLE moderation_jobs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   media_asset_id UUID NOT NULL REFERENCES media_assets(id) ON DELETE CASCADE,
   stage moderation_stage NOT NULL,
   status moderation_status NOT NULL DEFAULT 'pending',
+  screening_lease_token UUID,
+  screening_lease_until TIMESTAMPTZ,
+  screening_attempts INTEGER NOT NULL DEFAULT 0,
+  screening_available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   assigned_moderator_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   reason_code TEXT,
   details JSONB,
@@ -267,7 +292,6 @@ CREATE TABLE audit_events (
 CREATE TABLE internal_event_outbox (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   event_name TEXT NOT NULL,
-  event_version TEXT NOT NULL DEFAULT 'v1',
   actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   payload_protobuf BYTEA NOT NULL,
   payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -275,9 +299,53 @@ CREATE TABLE internal_event_outbox (
   status TEXT NOT NULL DEFAULT 'pending',
   attempt_count INTEGER NOT NULL DEFAULT 0,
   last_error TEXT,
+  delivery_order BIGINT GENERATED ALWAYS AS IDENTITY,
+  available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  lease_token UUID,
+  aggregate_key TEXT GENERATED ALWAYS AS (coalesce(payload_json->>'jobId',payload_json->>'mediaId')) STORED,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   published_at TIMESTAMPTZ,
   CONSTRAINT internal_event_outbox_status_chk CHECK (status IN ('pending', 'published', 'failed'))
+);
+
+-- Serialize revisions on the authoritative job row. The head survives erasure and
+-- contains only a random resource ID and a counter. Replays carry no job content.
+CREATE TABLE job_search_heads (
+  job_id UUID PRIMARY KEY,
+  revision BIGINT NOT NULL CHECK (revision > 0)
+);
+
+-- The relay and the cutover verifier use the same reviewed list of public fields.
+CREATE VIEW job_search_projection AS
+SELECT h.job_id,h.revision,CASE WHEN j.id IS NULL THEN '{"active":false}'::jsonb
+  ELSE jsonb_build_object('active',true,'status','posted','title',j.title,
+    'location_label',coalesce(j.location_label,''),'category_normalized',lower(btrim(j.category)),
+    'created_at',to_char(j.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')) END AS document
+FROM job_search_heads h LEFT JOIN jobs j ON j.id=h.job_id AND j.status='posted' AND j.visibility='public';
+
+CREATE FUNCTION enqueue_job_search(job UUID) RETURNS void LANGUAGE sql AS $$
+  INSERT INTO internal_event_outbox(event_name, payload_json, payload_protobuf)
+  VALUES ('internal.jobs.changed', jsonb_build_object('jobId',job),
+          decode('0a24','hex') || convert_to(job::text,'UTF8')); -- protobuf StringValue, 36-byte UUID
+$$;
+
+CREATE FUNCTION job_search_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE job UUID := coalesce(NEW.id, OLD.id);
+BEGIN
+  INSERT INTO job_search_heads VALUES (job,1)
+  ON CONFLICT (job_id) DO UPDATE SET revision=job_search_heads.revision+1;
+  PERFORM enqueue_job_search(job);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER job_search_change AFTER INSERT OR DELETE OR UPDATE OF
+  title,category,location_label,visibility,status,created_at ON jobs
+  FOR EACH ROW EXECUTE FUNCTION job_search_changed();
+
+CREATE TABLE job_search_delivery_failures (
+  stream_sequence BIGINT PRIMARY KEY,
+  job_id UUID,
+  reason TEXT NOT NULL,
+  failed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE verification_requests (
@@ -310,54 +378,31 @@ CREATE TABLE connection_search_documents (
   user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   display_name TEXT,
   location_label TEXT,
+  places TEXT[] NOT NULL,
   service_categories TEXT[] NOT NULL DEFAULT '{}',
-  recent_job_categories TEXT[] NOT NULL DEFAULT '{}',
-  recent_locations TEXT[] NOT NULL DEFAULT '{}',
-  job_count BIGINT NOT NULL DEFAULT 0,
-  searchable_text TEXT NOT NULL DEFAULT '',
-  search_vector TSVECTOR NOT NULL DEFAULT ''::tsvector,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE OR REPLACE FUNCTION refresh_connection_search_document(target_user_id UUID) RETURNS VOID AS $$
 BEGIN
+  -- Serialize a username edit with a concurrent edit of the same member's profile.
+  PERFORM id FROM users WHERE id = target_user_id FOR NO KEY UPDATE;
+
   INSERT INTO connection_search_documents (
-    user_id, display_name, location_label, service_categories, recent_job_categories,
-    recent_locations, job_count, searchable_text, search_vector, updated_at
+    user_id, display_name, location_label, places, service_categories
   )
-  SELECT u.id,
-         coalesce(nullif(trim(concat(p.first_name, ' ', coalesce(p.last_name, ''))), ''), u.username),
-         nullif(trim(concat(coalesce(p.area, ''), ' ', coalesce(p.city, ''))), ''),
-         coalesce(p.service_categories, '{}'::text[]),
-         coalesce(j.job_categories, '{}'::text[]),
-         coalesce(j.job_locations, '{}'::text[]),
-         coalesce(j.job_count, 0),
-         lower(concat_ws(' ', u.username, p.first_name, p.last_name, p.city, p.area,
-           array_to_string(coalesce(p.service_categories, '{}'::text[]), ' '),
-           array_to_string(coalesce(j.job_categories, '{}'::text[]), ' '),
-           array_to_string(coalesce(j.job_locations, '{}'::text[]), ' '))),
-         to_tsvector('simple', lower(concat_ws(' ', u.username, p.first_name, p.last_name, p.city, p.area,
-           array_to_string(coalesce(p.service_categories, '{}'::text[]), ' '),
-           array_to_string(coalesce(j.job_categories, '{}'::text[]), ' '),
-           array_to_string(coalesce(j.job_locations, '{}'::text[]), ' ')))),
-         now()
-  FROM users u LEFT JOIN profiles p ON p.user_id = u.id
-  LEFT JOIN LATERAL (
-    SELECT array_remove(array_agg(DISTINCT category), NULL) AS job_categories,
-           array_remove(array_agg(DISTINCT location_text), NULL) AS job_locations,
-           count(*) AS job_count
-    FROM jobs WHERE seeker_user_id = u.id
-  ) j ON TRUE
+  SELECT u.id, coalesce(nullif(trim(p.first_name), ''), u.username),
+         nullif(trim(concat_ws(' ', p.area, p.city)), ''),
+         array_remove(ARRAY[people_place(p.area), people_place(p.city)], NULL),
+         coalesce(p.service_categories, '{}'::text[])
+  FROM users u
+  LEFT JOIN profiles p ON p.user_id = u.id
   WHERE u.id = target_user_id
   ON CONFLICT (user_id) DO UPDATE SET
     display_name = EXCLUDED.display_name,
     location_label = EXCLUDED.location_label,
+    places = EXCLUDED.places,
     service_categories = EXCLUDED.service_categories,
-    recent_job_categories = EXCLUDED.recent_job_categories,
-    recent_locations = EXCLUDED.recent_locations,
-    job_count = EXCLUDED.job_count,
-    searchable_text = EXCLUDED.searchable_text,
-    search_vector = EXCLUDED.search_vector,
     updated_at = now();
 END;
 $$ LANGUAGE plpgsql;
@@ -376,31 +421,149 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE OR REPLACE FUNCTION refresh_connection_search_for_job_change() RETURNS TRIGGER AS $$
-BEGIN
-  IF TG_OP = 'UPDATE' AND OLD.seeker_user_id <> NEW.seeker_user_id THEN
-    PERFORM refresh_connection_search_document(OLD.seeker_user_id);
-  END IF;
-  PERFORM refresh_connection_search_document(COALESCE(NEW.seeker_user_id, OLD.seeker_user_id));
-  RETURN COALESCE(NEW, OLD);
-END;
-$$ LANGUAGE plpgsql;
-
 CREATE TRIGGER trg_connection_search_users
   AFTER INSERT OR UPDATE OF username ON users
   FOR EACH ROW EXECUTE FUNCTION refresh_connection_search_for_user_change();
 CREATE TRIGGER trg_connection_search_profiles
   AFTER INSERT OR UPDATE OR DELETE ON profiles
   FOR EACH ROW EXECUTE FUNCTION refresh_connection_search_for_profile_change();
-CREATE TRIGGER trg_connection_search_jobs
-  AFTER INSERT OR UPDATE OR DELETE ON jobs
-  FOR EACH ROW EXECUTE FUNCTION refresh_connection_search_for_job_change();
 
 CREATE UNIQUE INDEX users_username_unique_idx ON users (LOWER(username));
 CREATE INDEX idx_users_verified ON users (verified) WHERE verified = TRUE;
 CREATE UNIQUE INDEX idx_users_analytics_user_id ON users (analytics_user_id);
 CREATE INDEX idx_policy_acceptances_user_accepted_at_desc ON policy_acceptances (user_id, accepted_at DESC);
-CREATE INDEX idx_jobs_seeker_user_id ON jobs (seeker_user_id);
+CREATE INDEX idx_jobs_search_vector ON jobs USING GIN (search_vector);
+-- The same catalog resolves member input and public job labels. Qualified entries
+-- may share an alias. An ambiguous bare place never acquires a state's identity.
+CREATE TABLE discover_aliases (
+  kind text NOT NULL CHECK (kind IN ('area','trade')),
+  alias text NOT NULL,
+  canonical text NOT NULL,
+  PRIMARY KEY (kind, alias, canonical)
+);
+INSERT INTO discover_aliases(kind,alias,canonical)
+SELECT kind, unnest(aliases), canonical FROM (VALUES
+  ('area','pune',ARRAY['pune','poona','पुणे','പുണെ']),
+  ('area','kochi',ARRAY['kochi','cochin','കൊച്ചി']),
+  ('area','bengaluru',ARRAY['bengaluru','bangalore','ಬೆಂಗಳೂರು']),
+  ('area','mumbai',ARRAY['mumbai','bombay','मुंबई']),
+  ('area','chennai',ARRAY['chennai','madras','சென்னை']),
+  ('area','kolkata',ARRAY['kolkata','calcutta','কলকাতা']),
+  ('area','aurangabad, bihar',ARRAY['aurangabad','aurangabad, bihar']),
+  ('area','chhatrapati sambhajinagar',ARRAY['aurangabad','aurangabad, maharashtra','chhatrapati sambhajinagar']),
+  ('trade','plumbing',ARRAY['plumbing','plumber','plambar','प्लंबर','പ്ലംബർ']),
+  ('trade','electrical',ARRAY['electrical','electrician','इलेक्ट्रीशियन','ഇലക്ട്രീഷ്യൻ']),
+  ('trade','carpentry',ARRAY['carpentry','carpenter','बढ़ई','തച്ചൻ']),
+  ('trade','cleaning',ARRAY['cleaning','cleaner','सफाई','ശുചീകരണം'])
+) catalog(kind,canonical,aliases);
+
+CREATE FUNCTION discover_normalize(value text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT lower(btrim(regexp_replace(normalize(value, NFKC), '[[:space:]]+', ' ', 'g')))
+$$;
+
+-- Only expand a typo when the best alias is sufficiently similar and has a
+-- clear lead over other canonical targets. Never fuzzy-match short prefixes.
+CREATE FUNCTION discover_matches(wanted_kind text, input text, fuzzy boolean)
+RETURNS text[] LANGUAGE sql STABLE STRICT AS $$
+  WITH scores AS (
+    SELECT canonical, max(CASE WHEN a.alias = input THEN 1.0
+                               ELSE similarity(a.alias, input) END) AS score
+    FROM discover_aliases a WHERE (wanted_kind = 'any' OR a.kind = wanted_kind)
+      AND (a.alias = input OR (fuzzy AND length(input) >= 5 AND similarity(a.alias, input) >= 0.5))
+    GROUP BY canonical
+  )
+  SELECT array_agg(canonical ORDER BY canonical) FROM scores
+  WHERE score >= (SELECT CASE WHEN max(score) = 1 THEN 1 ELSE max(score) - 0.08 END FROM scores)
+$$;
+
+CREATE FUNCTION discover_query_term(wanted_kind text, input text, fuzzy boolean DEFAULT true) RETURNS text
+LANGUAGE plpgsql STABLE STRICT AS $$
+DECLARE
+  term text := discover_normalize(input);
+  matches text[] := discover_matches(wanted_kind, term, fuzzy);
+BEGIN
+  IF cardinality(matches) > 1 THEN
+    RAISE EXCEPTION 'Ambiguous search term' USING ERRCODE = 'IH001', DETAIL = array_to_string(matches, ' / ');
+  END IF;
+  RETURN coalesce(matches[1], term);
+END $$;
+
+CREATE FUNCTION discover_keywords(input text, fuzzy boolean DEFAULT true) RETURNS text[] LANGUAGE sql STABLE STRICT AS $$
+  WITH phrase AS (SELECT discover_normalize(input) supplied, discover_query_term('any',input,fuzzy) resolved)
+  SELECT tsvector_to_array(to_tsvector('simple', CASE
+    WHEN resolved <> supplied OR EXISTS (SELECT 1 FROM discover_aliases WHERE alias=supplied)
+      THEN resolved
+    ELSE (SELECT string_agg(discover_query_term('any',word,fuzzy),' ')
+          FROM regexp_split_to_table(supplied,'[[:space:]]+') word)
+    END)) FROM phrase
+$$;
+
+ALTER TABLE jobs ADD COLUMN discover_trade text, ADD COLUMN discover_area text,
+  ADD COLUMN discover_words text[] NOT NULL DEFAULT '{}';
+CREATE FUNCTION set_discover_fields() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  trade text[] := discover_matches('trade', discover_normalize(NEW.category), false);
+  area text[] := discover_matches('area', discover_normalize(NEW.location_label), false);
+BEGIN
+  NEW.discover_trade := CASE WHEN cardinality(trade)=1 THEN trade[1] ELSE discover_normalize(NEW.category) END;
+  NEW.discover_area := CASE WHEN cardinality(area)=1 THEN area[1] ELSE discover_normalize(NEW.location_label) END;
+  -- A title can name a trade even when its category is different. Keep the literal
+  -- public words alongside their unambiguous catalog forms for cross-script lookup.
+  WITH document AS (
+    SELECT discover_normalize(concat_ws(' ', NEW.title, NEW.category, NEW.location_label,
+                                        NEW.discover_trade, NEW.discover_area)) AS body
+  ), words AS (
+    SELECT DISTINCT word FROM document, regexp_split_to_table(body,'[[:space:]]+') word
+    UNION SELECT unnest(tsvector_to_array(to_tsvector('simple',body))) FROM document
+  ), variants AS (
+    SELECT a.alias,min(a.canonical) AS canonical FROM words JOIN discover_aliases a ON a.alias=words.word
+    GROUP BY a.alias HAVING count(DISTINCT a.canonical)=1
+  )
+  SELECT tsvector_to_array(to_tsvector('simple',concat_ws(' ',body,(SELECT string_agg(canonical,' ') FROM variants))))
+    INTO NEW.discover_words FROM document;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER jobs_discover_fields BEFORE INSERT OR UPDATE OF title, category, location_label ON jobs
+FOR EACH ROW EXECUTE FUNCTION set_discover_fields();
+
+-- A national term head can seek directly to a page without sorting every hit
+-- for a common word. Only open jobs have postings. No private address/description.
+CREATE TABLE job_discover_postings (
+  kind text NOT NULL CHECK (kind IN ('word','poster')), term text NOT NULL, created_at timestamptz NOT NULL,
+  job_id uuid NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  PRIMARY KEY (kind, term, created_at, job_id)
+);
+CREATE INDEX idx_discover_postings_job ON job_discover_postings(job_id);
+CREATE FUNCTION refresh_discover_terms() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP='UPDATE' THEN
+    IF (OLD.status,OLD.discover_words,OLD.created_at,OLD.seeker_user_id) IS NOT DISTINCT FROM
+       (NEW.status,NEW.discover_words,NEW.created_at,NEW.seeker_user_id) THEN RETURN NULL; END IF;
+    DELETE FROM job_discover_postings WHERE job_id=NEW.id;
+  END IF;
+  IF NEW.status='posted' THEN
+    INSERT INTO job_discover_postings SELECT 'word', word, NEW.created_at, NEW.id FROM unnest(NEW.discover_words) word;
+    INSERT INTO job_discover_postings VALUES ('poster', NEW.seeker_user_id::text, NEW.created_at, NEW.id);
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER jobs_discover_postings AFTER INSERT OR UPDATE OF title, category, location_label, status, created_at, seeker_user_id ON jobs
+FOR EACH ROW EXECUTE FUNCTION refresh_discover_terms();
+
+CREATE INDEX idx_jobs_open_newest ON jobs (created_at DESC, id DESC) WHERE status = 'posted';
+CREATE INDEX idx_jobs_open_area_newest ON jobs (discover_area, created_at DESC, id DESC)
+  WHERE status = 'posted' AND discover_area IS NOT NULL;
+CREATE INDEX idx_jobs_open_trade_newest ON jobs (discover_trade, created_at DESC, id DESC)
+  WHERE status = 'posted';
+CREATE INDEX idx_jobs_open_area_trade_newest ON jobs
+  (discover_area, discover_trade, created_at DESC, id DESC)
+  WHERE status = 'posted' AND discover_area IS NOT NULL;
+CREATE INDEX idx_discover_neighbors_a ON connections(user_a_id, decided_at DESC, user_b_id) WHERE status='accepted';
+CREATE INDEX idx_discover_neighbors_b ON connections(user_b_id, decided_at DESC, user_a_id) WHERE status='accepted';
+CREATE INDEX idx_jobs_poster_newest ON jobs (seeker_user_id, created_at DESC, id DESC);
+CREATE INDEX idx_applications_provider_newest ON job_applications (provider_user_id, created_at DESC, id DESC);
+
 CREATE INDEX idx_jobs_assigned_provider_created_at_desc ON jobs (assigned_provider_user_id, created_at DESC, id DESC)
   WHERE assigned_provider_user_id IS NOT NULL;
 CREATE INDEX idx_jobs_status_updated_at_desc ON jobs (status, updated_at DESC);
@@ -412,7 +575,6 @@ CREATE INDEX idx_jobs_description_trgm ON jobs USING GIN (lower(description) gin
 CREATE INDEX idx_jobs_category_trgm ON jobs USING GIN (lower(category) gin_trgm_ops);
 CREATE INDEX idx_jobs_location_text_trgm ON jobs USING GIN (lower(location_text) gin_trgm_ops);
 CREATE INDEX idx_job_applications_job_id ON job_applications (job_id);
-CREATE INDEX idx_job_applications_provider_created_at_desc ON job_applications (provider_user_id, created_at DESC);
 CREATE INDEX idx_job_applications_job_status_created_at_desc ON job_applications (job_id, status, created_at DESC);
 CREATE INDEX idx_connections_users ON connections (user_a_id, user_b_id);
 CREATE INDEX idx_connections_user_a_requested_at_desc ON connections (user_a_id, requested_at DESC, id DESC);
@@ -446,7 +608,10 @@ CREATE INDEX idx_moderation_jobs_pending_queue
 CREATE INDEX idx_audit_events_actor_created_at ON audit_events (actor_user_id, created_at DESC);
 CREATE INDEX idx_audit_events_target_created_at ON audit_events (target_user_id, created_at DESC);
 CREATE INDEX idx_audit_events_event_type_created_at ON audit_events (event_type, created_at DESC);
-CREATE INDEX idx_internal_event_outbox_status_created_at ON internal_event_outbox (status, created_at ASC);
+CREATE INDEX idx_outbox_due ON internal_event_outbox (available_at, delivery_order) WHERE status='pending';
+CREATE INDEX idx_outbox_aggregate ON internal_event_outbox (aggregate_key,delivery_order) WHERE status <> 'published';
+CREATE INDEX idx_outbox_age ON internal_event_outbox (created_at) WHERE status='pending';
+CREATE INDEX idx_outbox_retention ON internal_event_outbox (published_at) WHERE status='published';
 CREATE INDEX idx_internal_event_outbox_event_name_created_at ON internal_event_outbox (event_name, created_at DESC);
 CREATE INDEX idx_verification_requests_user_id ON verification_requests (user_id);
 CREATE INDEX idx_verification_requests_status ON verification_requests (status);
@@ -459,9 +624,187 @@ CREATE INDEX idx_notifications_user_id_created ON notifications (user_id, create
 CREATE INDEX idx_notifications_user_unread ON notifications (user_id) WHERE read = FALSE;
 CREATE INDEX idx_notifications_user_unread_created_at_desc
   ON notifications (user_id, created_at DESC, id DESC) WHERE read = FALSE;
-CREATE INDEX idx_connection_search_documents_vector
-  ON connection_search_documents USING GIN (search_vector);
-CREATE INDEX idx_connection_search_documents_text_trgm
-  ON connection_search_documents USING GIN (searchable_text gin_trgm_ops);
-CREATE INDEX idx_connection_search_documents_job_count
-  ON connection_search_documents (job_count DESC, updated_at DESC);
+CREATE TABLE account_deletions (
+  subject_hash TEXT PRIMARY KEY,
+  user_id UUID,
+  requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  identity_erased BOOLEAN NOT NULL DEFAULT FALSE,
+  cursor_bucket TEXT,
+  cursor_key TEXT,
+  first_pass_finished BOOLEAN NOT NULL DEFAULT FALSE,
+  lease_token UUID,
+  lease_until TIMESTAMPTZ,
+  completed_at TIMESTAMPTZ
+);
+
+CREATE INDEX account_deletions_queue_idx ON account_deletions (available_at)
+  WHERE completed_at IS NULL;
+
+CREATE TABLE account_deletion_targets (
+  subject_hash TEXT NOT NULL REFERENCES account_deletions(subject_hash) ON DELETE CASCADE,
+  bucket TEXT NOT NULL,
+  object_key TEXT NOT NULL,
+  PRIMARY KEY (subject_hash, bucket, object_key)
+);
+
+-- The poster and assigned provider are handled by the calling query.
+CREATE FUNCTION job_audience_allows(poster uuid, viewer uuid, audience job_visibility)
+RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT NOT EXISTS (
+    SELECT 1 FROM connections c WHERE c.status = 'blocked'
+      AND ((c.user_a_id = poster AND c.user_b_id = viewer)
+        OR (c.user_a_id = viewer AND c.user_b_id = poster))
+  ) AND (audience = 'public' OR EXISTS (
+    SELECT 1 FROM connections c WHERE c.status = 'accepted'
+      AND ((c.user_a_id = poster AND c.user_b_id = viewer)
+        OR (c.user_a_id = viewer AND c.user_b_id = poster))
+  ))
+$$;
+
+-- Directory sources contain only the member's public profile fields.
+CREATE FUNCTION people_place(input text) RETURNS text LANGUAGE sql STABLE STRICT AS $$
+  SELECT CASE WHEN cardinality(keys) = 1 THEN keys[1] ELSE nullif(discover_normalize(input),'') END
+  FROM (SELECT discover_matches('area', discover_normalize(input), false) keys) m
+$$;
+
+CREATE TABLE people_name_postings (
+  source text NOT NULL, place text NOT NULL, term text COLLATE "C" NOT NULL,
+  user_id uuid NOT NULL REFERENCES connection_search_documents(user_id) ON DELETE CASCADE,
+  PRIMARY KEY (source, place, term, user_id)
+);
+CREATE INDEX people_name_member ON people_name_postings(user_id);
+
+CREATE TABLE people_worker_postings (
+  source text NOT NULL, term text NOT NULL, place text NOT NULL,
+  user_id uuid NOT NULL REFERENCES connection_search_documents(user_id) ON DELETE CASCADE,
+  PRIMARY KEY (source, term, place, user_id)
+);
+CREATE INDEX people_postings_member ON people_worker_postings(user_id);
+CREATE FUNCTION refresh_people_postings() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  DELETE FROM people_name_postings WHERE user_id=NEW.user_id;
+  INSERT INTO people_name_postings
+  SELECT DISTINCT entry.source,place,entry.term,NEW.user_id
+  FROM (SELECT discover_normalize(NEW.display_name) name) normalized
+  CROSS JOIN LATERAL (
+    SELECT 'full' source,name term UNION ALL
+    SELECT 'token',word FROM unnest(string_to_array(name,' ')) word WHERE word<>name UNION ALL
+    SELECT 'gram',gram FROM unnest(show_trgm(name)) gram
+  ) entry CROSS JOIN unnest(NEW.places || ARRAY['']) place
+  WHERE entry.term<>'';
+  DELETE FROM people_worker_postings WHERE user_id = NEW.user_id;
+  INSERT INTO people_worker_postings
+  SELECT DISTINCT entry.source, entry.term, place, NEW.user_id
+  FROM unnest(NEW.service_categories) service
+  CROSS JOIN LATERAL (SELECT discover_normalize(service) raw) s
+  CROSS JOIN LATERAL (
+    SELECT 'exact' source, s.raw term UNION ALL
+    SELECT 'related',a.alias FROM discover_aliases a
+      WHERE a.kind='trade' AND a.canonical=ANY(discover_matches('trade',s.raw,false))
+        AND NOT EXISTS (SELECT FROM unnest(NEW.service_categories) offered WHERE discover_normalize(offered)=a.alias)
+    UNION ALL
+    SELECT 'area',''
+  ) entry
+  CROSS JOIN unnest(NEW.places || ARRAY['']) place
+  WHERE s.raw <> '';
+  RETURN NULL;
+END $$;
+CREATE TRIGGER people_service_postings AFTER INSERT OR UPDATE OF display_name, places, service_categories
+  ON connection_search_documents FOR EACH ROW EXECUTE FUNCTION refresh_people_postings();
+
+CREATE VIEW people_public_members AS
+  SELECT d.*, u.username FROM connection_search_documents d JOIN users u ON u.id=d.user_id
+  WHERE u.role IN ('both','seeker','provider') AND NOT EXISTS
+    (SELECT FROM account_deletions a WHERE a.subject_hash=encode(digest(u.id::text,'sha256'),'hex'));
+
+CREATE FUNCTION people_visible(actor uuid) RETURNS TABLE (
+  user_id uuid, username text, display_name text, location_label text, places text[], service_categories text[],
+  action text, invitation uuid, last_decline timestamptz
+) LANGUAGE sql STABLE AS $$
+  SELECT d.user_id,d.username,d.display_name,d.location_label,d.places,d.service_categories,
+    CASE WHEN c.status='accepted' THEN 'connected' WHEN c.status='pending' AND c.requested_by_user_id=actor
+      THEN 'requested' WHEN c.status='pending' THEN 'respond' ELSE 'connect' END,
+    CASE WHEN c.status='pending' AND c.requested_by_user_id<>actor THEN c.invitation_id END,
+    CASE WHEN c.status='declined' THEN coalesce(c.decided_at,c.requested_at) END
+  FROM people_public_members d LEFT JOIN connections c
+    ON c.user_a_id=least(actor,d.user_id) AND c.user_b_id=greatest(actor,d.user_id)
+  WHERE d.user_id<>actor AND c.status IS DISTINCT FROM 'blocked'::connection_status
+$$;
+
+CREATE FUNCTION people_lookup(actor uuid, term text, place text)
+RETURNS TABLE (candidate uuid, priority int, tie uuid) LANGUAGE sql STABLE AS $$
+  WITH prefix_hits AS MATERIALIZED (
+    SELECT hit.user_id FROM (VALUES ('full'),('token')) kinds(kind)
+    CROSS JOIN LATERAL (
+      SELECT p.user_id FROM people_name_postings p WHERE (p.source,p.place)=(kind,$3)
+        AND p.term>=$2 AND p.term<$2||chr(1114111)
+      ORDER BY p.term,p.user_id LIMIT 240
+    ) hit
+  ), spelling_hits AS MATERIALIZED (
+    SELECT hit.user_id FROM (
+      SELECT gram FROM unnest(show_trgm(term)) gram WHERE length(term)>=4 ORDER BY gram LIMIT 6
+    ) grams CROSS JOIN LATERAL (
+      SELECT p.user_id FROM people_name_postings p WHERE (p.source,p.place,p.term)=('gram',$3,gram)
+      ORDER BY p.user_id LIMIT 60
+    ) hit
+  ), candidates AS MATERIALIZED (
+    SELECT id, min(tier) tier FROM (
+      SELECT u.id,0 tier FROM users u WHERE lower(u.username)=term UNION ALL
+      SELECT h.user_id,2 FROM prefix_hits h UNION ALL SELECT h.user_id,3 FROM spelling_hits h
+    ) pool GROUP BY id
+  ), graded AS MATERIALIZED (
+    SELECT c.id, CASE WHEN c.tier=2 AND discover_normalize(v.display_name)=term THEN 1 ELSE c.tier END tier,
+      CASE WHEN c.tier=3 THEN similarity(discover_normalize(v.display_name),term) ELSE 1 END fit
+    FROM candidates c CROSS JOIN LATERAL (SELECT display_name FROM people_visible(actor) v WHERE v.user_id=c.id LIMIT 1) v
+    WHERE term<>''
+  ), bounded AS (
+    SELECT id,tier FROM graded WHERE tier=0 UNION ALL
+    (SELECT id,tier FROM graded WHERE tier IN (1,2) ORDER BY tier,id LIMIT 120) UNION ALL
+    (SELECT id,tier FROM graded WHERE tier=3 AND fit>=0.5 ORDER BY fit DESC,id LIMIT 60)
+  )
+  SELECT id,tier,md5(id::text)::uuid FROM bounded
+$$;
+
+-- Probe a bounded range on either side of a daily pivot, then recheck the viewer's relationship.
+CREATE FUNCTION people_worker_source(actor uuid, kind text, keyword text, locality text, pivot uuid, cap int)
+RETURNS SETOF uuid LANGUAGE sql STABLE AS $$
+  WITH ring AS MATERIALIZED (
+    (SELECT user_id,0 part FROM people_worker_postings WHERE (source,term,place)=(kind,keyword,locality)
+      AND user_id>=pivot ORDER BY user_id LIMIT cap*4)
+    UNION ALL
+    (SELECT user_id,1 part FROM people_worker_postings WHERE (source,term,place)=(kind,keyword,locality)
+      AND user_id<pivot ORDER BY user_id LIMIT cap*4)
+  )
+  SELECT ring.user_id FROM ring CROSS JOIN LATERAL (
+    SELECT action,last_decline FROM people_visible(actor) v WHERE v.user_id=ring.user_id LIMIT 1
+  ) v WHERE v.action='connect' AND (v.last_decline IS NULL OR v.last_decline<=now()-interval '30 days')
+  ORDER BY part,ring.user_id LIMIT cap
+$$;
+
+CREATE FUNCTION people_workers(actor uuid, raw text, place text, wider text, day_key text)
+RETURNS TABLE (candidate uuid, priority int, tie uuid) LANGUAGE sql STABLE AS $$
+  WITH places AS (SELECT place loc, 2 fit UNION ALL SELECT wider,1 WHERE wider<>'' AND wider<>place),
+  sources AS (
+    SELECT 'exact' kind,raw term,2 fit,120 cap WHERE raw<>'' UNION ALL
+    SELECT 'related',raw,1,60 WHERE raw<>'' UNION ALL
+    SELECT 'area','',0,120 WHERE raw='' AND place<>''
+  ), hits AS (
+    SELECT s.kind,s.cap,p.fit locality,id,
+      -(65*s.fit + CASE WHEN place='' THEN 0 ELSE 35*p.fit END) score,
+      md5(actor::text||day_key||id::text)::uuid t
+    FROM sources s CROSS JOIN places p
+    CROSS JOIN LATERAL people_worker_source(actor,s.kind,s.term,p.loc,md5(actor::text||day_key)::uuid,s.cap) id
+  ), capped AS (
+    SELECT *,row_number() OVER(PARTITION BY kind ORDER BY score,t) n FROM
+      (SELECT DISTINCT ON(kind,id) * FROM hits ORDER BY kind,id,score) unique_hits
+  )
+  SELECT id,min(score),t FROM capped WHERE n<=cap GROUP BY id,t
+$$;
+
+CREATE INDEX people_relationship_a_page ON connections(user_a_id,status,requested_at DESC,id DESC);
+CREATE INDEX people_relationship_b_page ON connections(user_b_id,status,requested_at DESC,id DESC);
+CREATE INDEX people_sent_page ON connections(requested_by_user_id,requested_at DESC,id DESC) WHERE status='pending';
+CREATE INDEX people_incoming_page ON connections(
+  (CASE WHEN requested_by_user_id=user_a_id THEN user_b_id ELSE user_a_id END),requested_at DESC,id DESC
+) WHERE status='pending';

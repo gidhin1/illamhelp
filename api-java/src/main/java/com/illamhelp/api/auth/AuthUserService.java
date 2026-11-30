@@ -1,8 +1,10 @@
 package com.illamhelp.api.auth;
 
+import com.illamhelp.api.common.ApiException;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,9 +18,21 @@ public class AuthUserService {
 
   @Transactional
   public void syncUserFromToken(String userId, List<String> roles, String publicUserId) {
+    UUID subject = UUID.fromString(userId);
+    userRepository.lockIdentity(subject);
+    if (userRepository.isDeleted(subject)) throw new ApiException(HttpStatus.UNAUTHORIZED, "This account was deleted.");
     String role = roles.contains("admin") ? "admin" : roles.contains("support") ? "support" : "both";
     String username = normalizePublicUserId(publicUserId, userId);
     userRepository.upsertFromToken(userId, role, username);
+  }
+
+  public void requireActiveSession(String userId, List<String> roles) {
+    UUID subject = UUID.fromString(userId);
+    String staffRole = roles.contains("admin") ? "admin" : roles.contains("support") ? "support" : null;
+    boolean active = staffRole == null
+        ? userRepository.activeMember(subject, LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY)
+        : userRepository.activeStaff(subject, staffRole);
+    if (!active) throw new ApiException(HttpStatus.FORBIDDEN, "This account cannot renew its session.");
   }
 
   public Optional<String> getUsernameByUserId(String userId) {

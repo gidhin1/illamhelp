@@ -1,6 +1,6 @@
 import type { JSX } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppState, Image, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import {
   AuthenticatedUser,
@@ -104,18 +104,25 @@ export function PublicProfileScreen({
   const profilePicture = profileMedia.find((asset) => asset.kind === "image") ?? null;
   const isOwnProfile = user.publicUserId === targetUserId;
 
+  const profileRead = useRef(0);
   const loadProfile = useCallback(async (): Promise<void> => {
+    const read = ++profileRead.current;
     setLoading(true);
+    setProfile(null);
+    setMediaAssets([]);
+    setMediaCursor(null);
     setError(null);
     try {
       const [profileRecord, mediaPage] = await Promise.all([
         getProfileByUserId(targetUserId, accessToken),
         listPublicApprovedMediaPage(targetUserId, accessToken).catch(() => ({ items: [], nextCursor: null }))
       ]);
+      if (read !== profileRead.current) return;
       setProfile(profileRecord);
       setMediaAssets(mediaPage.items);
       setMediaCursor(mediaPage.nextCursor);
     } catch (requestError) {
+      if (read !== profileRead.current) return;
       const message = asError(requestError, "Couldn’t load this profile. Go back and try opening it again.");
       setError(message);
       setProfile(null);
@@ -125,17 +132,21 @@ export function PublicProfileScreen({
         onSessionInvalid();
       }
     } finally {
-      setLoading(false);
+      if (read === profileRead.current) setLoading(false);
     }
   }, [accessToken, onSessionInvalid, targetUserId]);
 
   useEffect(() => {
     void loadProfile();
+    const subscription = AppState.addEventListener("change", state => { if (state === "active") void loadProfile(); });
+    return () => { profileRead.current++; subscription.remove(); };
   }, [loadProfile]);
 
   const loadMoreMedia = async (): Promise<void> => {
     if (!mediaCursor) return;
+    const read = profileRead.current;
     const page = await listPublicApprovedMediaPage(targetUserId, accessToken, mediaCursor);
+    if (read !== profileRead.current) return;
     setMediaAssets((previous) => [...previous, ...page.items]);
     setMediaCursor(page.nextCursor);
   };

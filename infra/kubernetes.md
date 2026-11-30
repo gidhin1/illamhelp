@@ -1,6 +1,6 @@
 # Local Kubernetes Workflow
 
-IllamHelp keeps the Docker Compose workflow during the Kubernetes migration. The Kubernetes path is local-first and uses kind, Helm, and locally loaded images.
+Use Compose for source development and kind with the existing Helm charts for local deployment verification. For a fresh fixture that must keep its Keycloak realm across pod replacement, set `K8S_KEYCLOAK_PERSISTENCE=true` on `make k8s-up`. [Repeat the capacity rehearsal](../docs/PRODUCTION_SCALE_PLAN.md#p16-mixed-member-workload)
 
 ## Prerequisites
 
@@ -15,7 +15,9 @@ The local workflow reads credentials from the ignored `.env` file. Create and po
 make init-env
 ```
 
-`make k8s-up` generates `illamhelp/illamhelp-secrets` from that file. Helm values contain no default passwords or credential-bearing connection URLs.
+`make k8s-up` creates separate infrastructure and API Secrets, `illamhelp-secrets` and `illamhelp-api-runtime`, in the deployment namespace. The API receives the media account and identity-service secret. The two infrastructure bootstrap Jobs read the individual runtime keys they provision. Use independent generated secrets for `MEDIA_SECRET_KEY` and `KEYCLOAK_SERVICE_SECRET`. Keep `MEDIA_ACCESS_KEY` stable when rotating its password. For custom buckets, match the infrastructure chart’s `minio.buckets` values to the app chart’s three bucket settings.
+
+After changing the two secrets in the protected environment file, use `make k8s-up`. The existing Helm hooks apply the credentials before the API rolls to the new Secret resource version. A pod using the previous credentials can receive an authentication error during the transition. Previously issued media tickets may need to be requested again. For rollback, restore the previous secret values and repeat provisioning and rollout.
 
 ## Commands
 
@@ -32,7 +34,7 @@ make k8s-down
 
 `make k8s-up` installs two Helm releases into the `illamhelp` namespace:
 
-- `illamhelp`: local-only infrastructure, including Postgres, Redis, MinIO, NATS, Keycloak, OPA, and ClamAV. OpenSearch is disabled by default in chart values because it is memory-heavy.
+- `illamhelp`: local-only infrastructure, including PostgreSQL, Redis, Silo (S3-compatible storage), NATS, Keycloak, OPA, and ClamAV. OpenSearch is disabled by default in chart values because it is memory-heavy.
 - `illamhelp-app`: API, web, admin, Envoy gRPC-Web, services, and ingress.
 
 Default ingress hosts are:
@@ -48,7 +50,7 @@ The default kind cluster does not install an ingress controller. `make k8s-port-
 
 - Web: `http://localhost:3000`
 - Admin: `http://localhost:3003`
-- API health: `http://localhost:4000/api/v1/health`
+- API health: `http://localhost:4000/api/health`
 - gRPC-Web: `http://localhost:9091`
 
 The web and admin `NEXT_PUBLIC_*` URLs are compiled into their Next.js images. Local images use the localhost ports above. A hosted environment must pass its public API and gRPC-Web URLs as Docker build arguments rather than expecting pod environment variables to rewrite browser bundles at runtime.
@@ -108,6 +110,31 @@ make k8s-smoke
 ```
 
 For hosted Helm deployments, use `charts/illamhelp-app/values-visual.yaml` with `images.api.repository=ghcr.io/gidhin1/illamhelp/api-visual`, the CI build SHA as `images.api.tag`, and the reachable ClamAV service as `config.clamavHost`. The visual overlay requests 1 CPU and 1 GiB of memory and sets limits of 2 CPU and 2 GiB for initial evaluation. Use the existing Helm rollback command or select the speech image to disable the visual model.
+
+## Interactive overload
+
+The API deployment exposes three probes. Startup completes after Spring is ready, liveness measures process health and readiness requires a recent successful database check. A database outage should take the API out of the Service endpoints while its processes stay live. If every replica loses readiness for two consecutive checks, inspect PostgreSQL availability, Hikari waiters and database locks before restarting application pods.
+
+Set `api.databaseBudget.serverConnections` from the actual database limit. Set `reservedConnections` to cover recovery, operations and independently deployed database clients. The chart requires
+
+```text
+(replicas + 1 surge + max(replicas, drainingPods)) × poolPerPod
+  + 24 worker connections + reservedConnections ≤ serverConnections
+```
+
+Count additional releases or overlapping rollouts in the same database budget. The chart checks its own deployment. Keep the reserve available at the database and avoid starting a second rollout while the first is draining. The default API pool is 18. Each API admits seven general calls, three applications, three booking or applicant decisions, one contact decision, one refresh/logout and one moderation RPC concurrently. The remaining two connections provide headroom. The worker allowance covers one active and one terminating pod for each of the two six-connection worker roles. Jobs running in the process share the database pool. The API waits up to 750 ms for a connection. PostgreSQL defaults to a one-second lock timeout and a five-second statement timeout for API connections. HTTP/gRPC shutdown phases each have 15 seconds within the pod’s 45-second termination allowance.
+
+Inspect `/actuator/metrics/illamhelp.admission.rejected`, `/actuator/metrics/illamhelp.admission.available` and Hikari metrics with an authorized staff session. Alert on sustained rejection increases over five minutes or loss of all ready replicas. Break admission counts down by traffic class and transport. If general traffic saturates, preserve booking and recovery capacity, inspect the slow dependency and compare actual database connections with the rollout budget before increasing replicas. Reuse the original command key for a retry after an uncertain write. The API logs the first rejection in each one-minute interval. Delivery to an external receiver requires a configured monitoring destination.
+
+At the web origin, allow immutable caching of content-hashed assets under `/_next/static/`. Bypass shared caches for member API responses and sign-in callbacks. Verify with two distinct accounts through the configured edge after changing its rules.
+
+## Media workers and quarantine
+
+The API, scanner and cleanup Deployments use the same API image. Only the scanner schedules screening and handles the staff processing RPC. Envoy sends that exact RPC to the scanner Service. Other media calls reach the API. One scanner admits one automated scan at a time, including staff-triggered work. The visual image resource override applies to the scanner. Its scratch volume is limited to 1 GiB. Cleanup has its own CPU, memory and six database connections. A single-process developer API runs both schedulers by default.
+
+A signed PUT fixes the byte count, SHA-256 checksum and create-only condition for 15 minutes. The 10 MiB image and 100 MiB video ceilings apply before issuing a ticket. Each member can hold 16 unconfirmed tickets. Successfully completing an upload clears its temporary storage tag and schedules one technical check. Clients may retry completion after a lost response. A signed read URL expires after 60 seconds.
+
+Admission reserves space for a submitted file from the time its ticket is issued. Admission pauses at 64 outstanding job/profile uploads per member, with a separate 64-item allowance for private verification documents. A staff decision frees a review slot. Incomplete tickets become eligible for cleanup after 24 hours. Cleanup also erases object versions. The quarantine lifecycle rule expires objects still tagged `illamhelp-upload=unconfirmed` after two days, including uploads that finish after database cleanup. Lifecycle expiry runs on the storage server’s schedule. A missing or disabled rule should be investigated before accepting uploads. Account erasure processes at most 16 targets per claim and 32 versions per object request. The second pass starts after previously issued tickets expire. Watch pending deletion age, recurring storage errors and remaining moderation work when investigating delays.
 
 ## Production Notes
 

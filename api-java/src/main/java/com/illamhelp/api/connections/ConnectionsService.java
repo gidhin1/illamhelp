@@ -2,12 +2,12 @@ package com.illamhelp.api.connections;
 
 import com.illamhelp.api.common.ApiException;
 import com.illamhelp.api.common.CursorPages;
+import com.illamhelp.api.common.CommandReceipts;
 import com.illamhelp.api.audit.AuditService;
 import com.illamhelp.api.consent.ConsentService;
 import com.illamhelp.api.notifications.NotificationService;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -41,14 +41,6 @@ public class ConnectionsService {
     return new ConnectionListResponse(items, safeLimit, nextCursor);
   }
 
-  public List<ConnectionSearchCandidate> search(String userId, String q, Integer limit) {
-    int safeLimit = limit == null ? 20 : Math.max(1, Math.min(limit, 20));
-    String normalizedQuery = q == null ? "" : q.trim().toLowerCase();
-    String needle = "%" + normalizedQuery + "%";
-    return connectionRepository.searchCandidates(userId, normalizedQuery, needle, safeLimit).stream()
-        .map(this::toSearchCandidate).toList();
-  }
-
   @Transactional
   public ConnectionRecord request(String requesterUserId, ConnectionRequestInput input) {
     String target = input.targetUserId();
@@ -64,6 +56,7 @@ public class ConnectionsService {
     }
     ConnectionRepository.ConnectionRow existing = connectionRepository.findBetween(requesterUserId, targetUserId);
     if (existing != null && !"declined".equals(existing.getStatus())) {
+      if ("blocked".equals(existing.getStatus())) throw unavailable();
       return toConnectionRecord(existing);
     }
     ConnectionRepository.ConnectionRow connection = connectionRepository.requestConnection(requesterUserId, targetUserId);
@@ -71,7 +64,11 @@ public class ConnectionsService {
     if (!changed) {
       connection = connectionRepository.findBetween(requesterUserId, targetUserId);
     }
-    if (existing == null && changed) {
+    if (connection == null || "blocked".equals(connection.getStatus())) throw unavailable();
+    if (changed) {
+      if (!connectionRepository.reserveInvitation(targetUserId)) {
+        throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "This member has received too many invitations. Try again later.");
+      }
       auditService.logEvent(requesterUserId, targetUserId, "connection_requested", null,
           Map.of("connectionId", connection.getId()));
       notificationService.create(targetUserId, "connection_request_received", "Connection request",
@@ -82,7 +79,7 @@ public class ConnectionsService {
 
   @Transactional
   public ConnectionRecord decide(String id, String actorUserId, String status) {
-    ConnectionRepository.ConnectionRow current = connectionRepository.findConnection(id);
+    ConnectionRepository.ConnectionRow current = "blocked".equals(status) ? connectionRepository.findConnection(id) : connectionRepository.lockInvitation(id);
     if (current == null) {
       throw new ApiException(HttpStatus.NOT_FOUND, "Connection not found");
     }
@@ -93,7 +90,7 @@ public class ConnectionsService {
     }
     String currentStatus = current.getStatus();
     String requester = current.getRequestedByUserId();
-    if ("blocked".equals(status) && "blocked".equals(currentStatus)) {
+    if (status.equals(currentStatus) && (!"accepted".equals(status) || !actorUserId.equals(requester))) {
       return toConnectionRecord(current);
     }
     if (List.of("accepted", "declined").contains(status) && !"pending".equals(currentStatus)) {
@@ -102,15 +99,19 @@ public class ConnectionsService {
     if ("accepted".equals(status) && actorUserId.equals(requester)) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Cannot accept your own connection request");
     }
-    ConnectionRepository.ConnectionRow connection = connectionRepository.decideConnection(id, actorUserId, status);
+    ConnectionRepository.ConnectionRow connection = connectionRepository.decideConnection(current.getId(), actorUserId, status);
     if (connection == null) {
       throw new ApiException(HttpStatus.CONFLICT, "Connection state changed before this operation completed");
     }
-    auditService.logEvent(actorUserId, requester, "connection_" + status, null, Map.of("connectionId", id));
+    id = current.getId();
+    boolean withdrawn = "declined".equals(status) && actorUserId.equals(requester);
+    String peer = actorUserId.equals(current.getUserAId()) ? current.getUserBId() : current.getUserAId();
+    String event = withdrawn ? "connection_withdrawn" : "connection_" + status;
+    auditService.logEvent(actorUserId, peer, event, null, Map.of("connectionId", id));
     if ("accepted".equals(status)) {
       notificationService.create(requester, "connection_request_accepted", "Connection accepted",
           "Your connection request was accepted.", Map.of("connectionId", id));
-    } else if ("declined".equals(status)) {
+    } else if ("declined".equals(status) && !withdrawn) {
       notificationService.create(requester, "connection_request_declined", "Connection declined",
           "Your connection request was declined.", Map.of("connectionId", id));
     }
@@ -118,6 +119,13 @@ public class ConnectionsService {
       consentService.revokeAllForConnection(id, "Connection blocked by participant");
     }
     return toConnectionRecord(connection);
+  }
+
+  public ConnectionRecord replay(String id, String actor, String operation) {
+    var row = connectionRepository.lockInvitation(id);
+    if (row == null || !(actor.equals(row.getUserAId()) || actor.equals(row.getUserBId()))
+        || ("blocked".equals(row.getStatus()) && !"block".equals(operation))) throw unavailable();
+    return toConnectionRecord(row);
   }
 
   private ConnectionRecord toConnectionRecord(ConnectionRepository.ConnectionRow connection) {
@@ -128,7 +136,7 @@ public class ConnectionsService {
     String requestedByUserId = connection.getRequestedByPublicId() != null
         ? connection.getRequestedByPublicId() : publicUserId(connection.getRequestedByUserId());
     return new ConnectionRecord(
-        connection.getId(),
+        connection.getId(), connection.getInvitationId(),
         userAId,
         userBId,
         requestedByUserId,
@@ -137,31 +145,16 @@ public class ConnectionsService {
         connection.getDecidedAt());
   }
 
-  private ConnectionSearchCandidate toSearchCandidate(ConnectionRepository.SearchCandidateRow row) {
-    return new ConnectionSearchCandidate(
-        row.getUserId(),
-        row.getDisplayName(),
-        row.getLocationLabel(),
-        csvToList(row.getServiceCategories()),
-        csvToList(row.getRecentJobCategories()),
-        csvToList(row.getRecentLocations()));
-  }
-
-  private List<String> csvToList(String value) {
-    if (value == null || value.isBlank()) {
-      return List.of();
-    }
-    return Arrays.stream(value.replace("{", "").replace("}", "").split(","))
-        .map(String::trim)
-        .filter(v -> !v.isBlank())
-        .toList();
-  }
-
   private String resolveInternalUserId(String identifier) {
-    if (identifier.matches("(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")) {
-      return identifier;
-    }
-    return connectionRepository.findInternalUserIdByUsername(identifier.trim());
+    String key = identifier.trim();
+    String internal = key.matches("(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}") ? key : null;
+    String id = connectionRepository.findMember(key, internal);
+    if (id == null) throw unavailable();
+    return id;
+  }
+
+  private static ApiException unavailable() {
+    return new ApiException(HttpStatus.NOT_FOUND, "Member unavailable");
   }
 
   private String publicUserId(Object userId) {
@@ -179,14 +172,12 @@ public class ConnectionsService {
   public record ConnectionRequestInput(String targetUserId, String targetQuery) {
   }
 
-  public record ConnectionRecord(String id, String userAId, String userBId, String requestedByUserId,
-      String status, String requestedAt, String decidedAt) {
+  public record ConnectionRecord(String id, String invitationId, String userAId, String userBId, String requestedByUserId,
+      String status, String requestedAt, String decidedAt) implements CommandReceipts.Resource {
+    @Override public String receiptId() { return invitationId; }
   }
 
   public record ConnectionListResponse(List<ConnectionRecord> items, int limit, String nextCursor) {
   }
 
-  public record ConnectionSearchCandidate(String userId, String displayName, String locationLabel,
-      List<String> serviceCategories, List<String> recentJobCategories, List<String> recentLocations) {
-  }
 }

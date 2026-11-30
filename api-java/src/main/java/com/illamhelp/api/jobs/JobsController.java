@@ -1,8 +1,11 @@
 package com.illamhelp.api.jobs;
 
+import com.illamhelp.api.common.ApiException;
 import com.illamhelp.api.common.CurrentUser;
+import com.illamhelp.api.common.CommandReceipts;
 import jakarta.validation.Valid;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -10,7 +13,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -18,14 +21,25 @@ import org.springframework.web.bind.annotation.RestController;
 public class JobsController {
   private final JobsService jobsService;
 
-  public JobsController(JobsService jobsService) {
+  private final CommandReceipts commands;
+
+  public JobsController(JobsService jobsService, CommandReceipts commands) {
+    this.commands = commands;
     this.jobsService = jobsService;
   }
 
-  @GetMapping("/jobs")
-  public JobsService.JobPage list(@AuthenticationPrincipal Jwt jwt, @RequestParam(required = false) Integer limit,
-      @RequestParam(required = false) String cursor) {
-    return jobsService.list(CurrentUser.fromJwt(jwt).userId(), limit, cursor);
+  @GetMapping("/jobs/{id}")
+  public JobsService.JobRecord get(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
+    UUID jobId;
+    try {
+      jobId = UUID.fromString(id);
+    } catch (IllegalArgumentException invalidId) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Job unavailable");
+    }
+    if (!jobId.toString().equalsIgnoreCase(id)) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Job unavailable");
+    }
+    return jobsService.getVisibleJob(CurrentUser.fromJwt(jwt).userId(), jobId);
   }
 
   @GetMapping("/jobs/search")
@@ -36,15 +50,21 @@ public class JobsController {
 
   @PostMapping("/jobs")
   @ResponseStatus(HttpStatus.CREATED)
-  public JobsService.JobRecord create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody JobsService.CreateJobRequest request) {
-    return jobsService.create(CurrentUser.fromJwt(jwt).userId(), request);
+  public JobsService.JobRecord create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody JobsService.CreateJobRequest request,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "jobs.post", key, null, request,
+        () -> jobsService.create(actor, request), result -> jobsService.getVisibleJob(actor, UUID.fromString(result)));
   }
 
   @PostMapping("/jobs/{id}/apply")
   @ResponseStatus(HttpStatus.CREATED)
   public JobsService.ApplicationRecord apply(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
-      @Valid @RequestBody(required = false) JobsService.ApplyJobRequest request) {
-    return jobsService.apply(CurrentUser.fromJwt(jwt).userId(), id, request);
+      @Valid @RequestBody(required = false) JobsService.ApplyJobRequest request,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "jobs.apply", key, id, request == null ? null : request.message(),
+        () -> jobsService.apply(actor, id, request), result -> jobsService.replayApplication(result, actor, "apply"));
   }
 
   @GetMapping("/jobs/{id}/applications")
@@ -52,72 +72,97 @@ public class JobsController {
     return jobsService.listApplications(id, CurrentUser.fromJwt(jwt).userId());
   }
 
-  @GetMapping("/jobs/applications/mine")
-  public List<JobsService.ApplicationRecord> listMyApplications(@AuthenticationPrincipal Jwt jwt) {
-    return jobsService.listMyApplications(CurrentUser.fromJwt(jwt).userId());
-  }
-
   @PostMapping("/jobs/applications/{applicationId}/accept")
   @ResponseStatus(HttpStatus.CREATED)
-  public JobsService.ApplicationRecord accept(@AuthenticationPrincipal Jwt jwt, @PathVariable String applicationId) {
-    return jobsService.acceptApplication(applicationId, CurrentUser.fromJwt(jwt).userId());
+  public JobsService.ApplicationRecord accept(@AuthenticationPrincipal Jwt jwt, @PathVariable String applicationId,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "jobs.assign", key, applicationId, null,
+        () -> jobsService.acceptApplication(applicationId, actor), result -> jobsService.replayApplication(result, actor, "assign"));
   }
 
   @PostMapping("/jobs/applications/{applicationId}/reject")
   @ResponseStatus(HttpStatus.CREATED)
   public JobsService.ApplicationRecord reject(@AuthenticationPrincipal Jwt jwt, @PathVariable String applicationId,
-      @Valid @RequestBody(required = false) JobsService.ReasonRequest request) {
-    return jobsService.rejectApplication(applicationId, CurrentUser.fromJwt(jwt).userId(), reason(request));
+      @Valid @RequestBody(required = false) JobsService.ReasonRequest request,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "jobs.reject", key, applicationId, reason(request),
+        () -> jobsService.rejectApplication(applicationId, actor, reason(request)), result -> jobsService.replayApplication(result, actor, "reject"));
   }
 
   @PostMapping("/jobs/applications/{applicationId}/withdraw")
   @ResponseStatus(HttpStatus.CREATED)
-  public JobsService.ApplicationRecord withdraw(@AuthenticationPrincipal Jwt jwt, @PathVariable String applicationId) {
-    return jobsService.withdrawApplication(applicationId, CurrentUser.fromJwt(jwt).userId());
+  public JobsService.ApplicationRecord withdraw(@AuthenticationPrincipal Jwt jwt, @PathVariable String applicationId,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "jobs.withdraw", key, applicationId, null,
+        () -> jobsService.withdrawApplication(applicationId, actor), result -> jobsService.replayApplication(result, actor, "withdraw"));
   }
 
   @PostMapping("/jobs/{id}/booking/start")
   @ResponseStatus(HttpStatus.CREATED)
-  public JobsService.JobRecord start(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
-    return jobsService.startBooking(id, CurrentUser.fromJwt(jwt).userId());
+  public JobsService.JobRecord start(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "jobs.start", key, id, null,
+        () -> jobsService.startBooking(id, actor), result -> jobsService.getVisibleJob(actor, UUID.fromString(result)));
   }
 
   @PostMapping("/jobs/{id}/booking/complete")
   @ResponseStatus(HttpStatus.CREATED)
-  public JobsService.JobRecord complete(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
-    return jobsService.completeBooking(id, CurrentUser.fromJwt(jwt).userId());
+  public JobsService.JobRecord complete(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "jobs.complete", key, id, null,
+        () -> jobsService.completeBooking(id, actor), result -> jobsService.getVisibleJob(actor, UUID.fromString(result)));
   }
 
   @PostMapping("/jobs/{id}/booking/payment-done")
   @ResponseStatus(HttpStatus.CREATED)
-  public JobsService.JobRecord paymentDone(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
-    return jobsService.markPaymentDone(id, CurrentUser.fromJwt(jwt).userId());
+  public JobsService.JobRecord paymentDone(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "jobs.payment-done", key, id, null,
+        () -> jobsService.markPaymentDone(id, actor), result -> jobsService.getVisibleJob(actor, UUID.fromString(result)));
   }
 
   @PostMapping("/jobs/{id}/booking/payment-received")
   @ResponseStatus(HttpStatus.CREATED)
-  public JobsService.JobRecord paymentReceived(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
-    return jobsService.markPaymentReceived(id, CurrentUser.fromJwt(jwt).userId());
+  public JobsService.JobRecord paymentReceived(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "jobs.payment-received", key, id, null,
+        () -> jobsService.markPaymentReceived(id, actor), result -> jobsService.getVisibleJob(actor, UUID.fromString(result)));
   }
 
   @PostMapping("/jobs/{id}/booking/close")
   @ResponseStatus(HttpStatus.CREATED)
-  public JobsService.JobRecord close(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
-    return jobsService.closeBooking(id, CurrentUser.fromJwt(jwt).userId());
+  public JobsService.JobRecord close(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "jobs.close", key, id, null,
+        () -> jobsService.closeBooking(id, actor), result -> jobsService.getVisibleJob(actor, UUID.fromString(result)));
   }
 
   @PostMapping("/jobs/{id}/booking/revoke-assignment")
   @ResponseStatus(HttpStatus.CREATED)
   public JobsService.JobRecord revokeAssignment(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
-      @Valid @RequestBody(required = false) JobsService.ReasonRequest request) {
-    return jobsService.revokeAssignment(id, CurrentUser.fromJwt(jwt).userId(), reason(request));
+      @Valid @RequestBody(required = false) JobsService.ReasonRequest request,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "jobs.revoke", key, id, reason(request),
+        () -> jobsService.revokeAssignment(id, actor, reason(request)), result -> jobsService.getVisibleJob(actor, UUID.fromString(result)));
   }
 
   @PostMapping("/jobs/{id}/booking/cancel")
   @ResponseStatus(HttpStatus.CREATED)
   public JobsService.JobRecord cancel(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
-      @Valid @RequestBody(required = false) JobsService.ReasonRequest request) {
-    return jobsService.cancelBooking(id, CurrentUser.fromJwt(jwt).userId(), reason(request));
+      @Valid @RequestBody(required = false) JobsService.ReasonRequest request,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "jobs.cancel", key, id, reason(request),
+        () -> jobsService.cancelBooking(id, actor, reason(request)), result -> jobsService.getVisibleJob(actor, UUID.fromString(result)));
   }
 
   private String reason(JobsService.ReasonRequest request) {

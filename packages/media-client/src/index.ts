@@ -127,8 +127,8 @@ export interface MediaClientOptions {
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-const MEDIA_SERVICE = "media.v1.MediaService";
-const ADMIN_SERVICE = "media.v1.AdminMediaService";
+const MEDIA_SERVICE = "media.MediaService";
+const ADMIN_SERVICE = "media.AdminMediaService";
 
 export function createMediaClient(options: MediaClientOptions = {}) {
   const baseUrl = (options.baseUrl ?? defaultGrpcWebBaseUrl()).replace(/\/$/, "");
@@ -728,7 +728,11 @@ function grpcStatusToHttp(status: number): number {
   if (status === 0) return 200;
   if (status === 3) return 400;
   if (status === 5) return 404;
+  if (status === 6) return 409;
   if (status === 7) return 403;
+  if (status === 8) return 429;
+  if (status === 9) return 412;
+  if (status === 14) return 503;
   if (status === 16) return 401;
   return 500;
 }

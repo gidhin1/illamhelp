@@ -31,7 +31,7 @@ spec:
       command: ["sh", "-ec"]
       args:
         - >-
-          curl -fsS http://{{ include "illamhelp-app.fullname" . }}-api:{{ .Values.api.httpPort }}/api/v1/health &&
+          curl -fsS http://{{ include "illamhelp-app.fullname" . }}-api:{{ .Values.api.httpPort }}/api/health &&
           curl -fsS -o /dev/null http://{{ include "illamhelp-app.fullname" . }}-web:{{ .Values.web.port }}/ &&
           curl -fsS -o /dev/null http://{{ include "illamhelp-app.fullname" . }}-admin:{{ .Values.admin.port }}/
       resources:

@@ -4,16 +4,31 @@
 |---|---|---|
 | 1 | PostgreSQL job search and comparison with OpenSearch | Implemented behind opt-in. Staging benchmark pending. |
 | 2 | Quarantined photo scanning and moderation decisions | Malware, JPEG/PNG/WebP validation, OCR, and opt-in explicit-imagery evidence verified locally. The visual image uses the existing CI and Helm deployment process. Owner appeals implemented for confirmed format mismatches. Local staging passed and qualification started with three photo fixtures. Hosted staging and the held-out rollout gate remain open. |
-| 3 | Video frame and audio screening | Whole-file malware checks, sampled OCR, speech, and explicit-imagery evidence verified with staff review. Speech and visual images use the existing CI and Helm deployment process. Live Chromium review and playback, native profile-video upload and playback, and pending and rejected download checks passed locally. Local staging passed and qualification started with three video fixtures. Hosted staging, native job-video verification on this branch, and the held-out rollout gate remain open. |
+| 3 | Video frame and audio screening | Whole-file malware checks, sampled OCR, speech, and explicit-imagery evidence verified with staff review. Speech and visual images use the existing CI and Helm deployment process. Live Chromium review and playback, native profile-video upload and playback, and pending and rejected download checks passed locally. Local staging passed and qualification started with three video fixtures. Native job-video upload and approved playback passed on the Pixel and iPhone simulators. Hosted staging and held-out qualification remain open. |
 
 ## 1. PostgreSQL job search
 
 - Preserve the endpoint and filters for keyword, category, location, rating, status, visibility, radius, and limit. Compare public, connection-only, owner, and assigned-member access.
-- Add a Flyway migration with a weighted `simple` text vector, a GIN index, and trigram indexes for title and location. Reuse the existing `pg_trgm` extension.
+- Define the fresh Flyway baseline with a weighted `simple` text vector, a GIN index, and trigram indexes for title and location. Reuse the existing `pg_trgm` extension.
 - Filter eligible rows before limiting. Rank exact title or category matches, full-text matches, and then trigram matches. Use creation time and ID for stable ordering. Preserve chronological filter-only results.
 - Add a provider setting that defaults to the current deployment behavior. Keep indexing OpenSearch during the observation release so that rollback requires only configuration.
 - Add PostgreSQL integration tests and a repeatable comparison for 100 or more judged queries across English, Malayalam, transliteration, typos, nearby jobs, and misses. Compare top-five relevance by language, zero-result rate, p95 latency, CPU, and migration write impact.
 - Move staging to PostgreSQL after all contract tests pass, no visibility leaks occur, top-five relevance is within 5% by language, and p95 latency is within 10% at comparable load.
+
+### Two-engine local search pilot on 26 November 2026
+
+The benchmark now requires search statistics from a dedicated single-primary OpenSearch index. P13 limits the shared index to public, posted cards. The benchmark checks one index search for each query that can include those cards and zero for private-only, history-only and PostgreSQL-provider requests. Populate the disposable deployment and allow the relay to drain before measuring. The table below records the earlier pilot. The runner warms both providers before measuring. Reproduce the synthetic input with `tests/postgres/seed_search_pilot.py` using separate `BENCH_OWNER` and `BENCH_VIEWER` test accounts and a disposable database/index. Use `--opensearch-stats-url` with the exact index's `_stats/search` URL and, if required, the `SEARCH_BENCHMARK_OPENSEARCH_USERNAME` and `SEARCH_BENCHMARK_OPENSEARCH_PASSWORD` environment variables.
+
+| Measurement | Legacy OpenSearch path | PostgreSQL ranking |
+| --- | --- | --- |
+| Top-five relevance, English | 66.7% | 100% |
+| Top-five relevance, Malayalam | 100% | 100% |
+| Top-five relevance, transliterated | 66.7% | 100% |
+| Zero-result rate | 33.3% | 11.1% |
+| Warm p95 | 19.9 ms | 8.3 ms |
+| OpenSearch queries during measurement | 108 | 0 |
+
+The disposable pilot used 48 synthetic jobs, 36 authored judgments per language group, an owner and an unrelated viewer, and eight concurrent requests. No forbidden job was returned. A negative control substituting PostgreSQL for the legacy endpoint was rejected. The repeat run from the checked-in fixture generator produced the same relevance and zero-result rates, with p95 of 19.1 ms for legacy and 9.4 ms for PostgreSQL. The first unwarmed run had a PostgreSQL p95 of 156.6 ms against 90.5 ms for legacy. The pilot does not represent production-size data or independently judged relevance. Representative concurrent load, database CPU and migration write impact still need measurement before changing the default.
 
 ## 2. Photo moderation
 
@@ -50,9 +65,9 @@
 
 - Saved the implementation plan before branch setup.
 - Created `codex/postgres-search-media-moderation` from `main` at `ce7cac9`. Deleted `updates` and `impeccable_ui_updates` locally and on GitHub after confirmation.
-- Added opt-in PostgreSQL ranking with `JOB_SEARCH_PROVIDER=postgresql`. The migration reuses the baseline trigram indexes and adds the weighted search vector and its GIN index. The Java search tests and initial PostgreSQL fixtures passed. The judged workload comparison and staging switch are pending.
+- Added opt-in PostgreSQL ranking with `JOB_SEARCH_PROVIDER=postgresql`. The fresh schema includes the trigram indexes and the weighted search vector and its GIN index. The Java search tests and initial PostgreSQL fixtures passed. The judged workload comparison and staging switch are pending.
 - Removed the placeholder moderation scores. The existing queue routes uploads requiring a reviewer and records the screening status. The admin history distinguishes historical simulated results.
-- Added a repeatable comparison harness in `tests/postgres/compare_job_search.py`. Pass the two API roots ending in `/api/v1` and a JSON array of cases. Each case contains `query`, `language` (`en`, `ml`, or `transliterated`), `token_env`, `relevant_ids`, and `forbidden_ids`. Set the named token variables in the benchmark environment. Run against identical datasets and collect database CPU separately using the staging monitoring system. A representative judgment set and two matching staging deployments are still needed.
+- Added a repeatable comparison harness in `tests/postgres/compare_job_search.py`. Pass the two API roots ending in `/api` and a JSON array of cases. Each case contains `query`, `language` (`en`, `ml`, or `transliterated`), `token_env`, `relevant_ids`, and `forbidden_ids`. Set the named token variables in the benchmark environment. Run against identical datasets and collect database CPU separately using the staging monitoring system. A representative judgment set and two matching staging deployments are still needed.
 - Added PostgreSQL leases and a loopback-tested ClamAV stream client. The worker scans outside its claim transaction, verifies the uploaded bytes against their SHA-256, handles retry delays, and rejects a verified infection with an owner notification. Configure `CLAMAV_HOST` and optionally `CLAMAV_PORT` to enable the check. Existing installations keep the check disabled until configured. No automated content approvals are enabled.
 - Added owner-only REST and gRPC-Web rejection fields and surfaced their display messages on web, Android, and iPhone. Native job and profile uploads now calculate SHA-256 in chunks. Older uploads whose clients sent random checksum placeholders are marked unverified for review.
 - Verified 12 PostgreSQL search fixtures and expired-lease recovery on a disposable PostgreSQL 18 instance. Maven verify passed 132 Java tests and the coverage gate. Frontend lint, typecheck, and 79 TypeScript tests passed.
@@ -172,3 +187,11 @@ The full follow-up workflow passed on attempt 2 for `c048e71`. Native AMD64 infe
 - The hosted quality and source scanning gates passed. While the hosted Envoy job was delayed, an independent Trivy scan of its pinned AMD64 image with the existing exceptions and cached database passed the critical-severity gate.
 - Both updated Docker images built and passed local HIGH and CRITICAL Trivy scans with the cached vulnerability database. The hosted Envoy scan failed with an HTTP/2 stream error while reading an image layer. Retried the failed job on the same commit.
 - The hosted Envoy scan passed on retry, and all 21 GitHub Actions jobs passed on `c08e276`. [Completed workflow](https://github.com/gidhin1/illamhelp/actions/runs/45180766300)
+
+## Account deletion and native job-video verification
+
+- Account deletion removes the member’s media records in the same transaction as account data. A durable queue erases the corresponding stored object versions and repeats the sweep after outstanding upload URLs expire.
+- Native job-video verification uses the existing short MP4 test fixture on the Android and iPhone simulators. Upload, approval, and playback evidence will be recorded separately per platform.
+- The Pixel 10 debug build and iPhone 17 Pro simulator preview both selected an MP4 with the native Files picker and completed upload to MinIO. A separate member received no signed download URL while each video awaited review. The disposable reviewer approved both via the existing staff API, then the member listing returned signed playback URLs.
+- Playback passed in the full-size job-video viewer on both simulators. Between successive captures, 70.6% of pixels in the central video region changed on Android and 17.6% changed on iPhone. This run used the local Compose API gateway and MinIO plus the staff review path. It does not qualify an automated moderation decision.
+- Deleting both disposable video owners removed their media and jobs. Authenticated MinIO requests returned HTTP 404 for every tracked object after cleanup. The iPhone cleanup recovered after the QA API stopped while holding a lease. The test advanced the expired lease and second-sweep timestamp for those fixtures. Both deletion queues completed and discarded their temporary object targets.

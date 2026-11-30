@@ -1,31 +1,5 @@
 import { expect, Page, test } from "@playwright/test";
-
-function uniqueUserId(): string {
-  return `mobile_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-}
-
-async function openRegister(page: Page): Promise<void> {
-  await page.goto("/");
-  await expect(page.getByRole("heading", { name: /Find help at home\.\s*Find work nearby\./ })).toBeVisible();
-  await page.getByRole("button", { name: "Decline analytics" }).click();
-  await page.getByRole("tab", { name: "Create account" }).click();
-  await expect(page.getByRole("button", { name: "Create account" })).toBeVisible();
-}
-
-async function fillRegister(page: Page, userId: string): Promise<void> {
-  await page.getByLabel("First name").fill("Mobile");
-  await page.getByLabel("Email").fill(`${userId}@example.com`);
-  await page.getByLabel("Member ID").fill(userId);
-  await page.getByLabel("Password").fill("StrongPass#2026");
-}
-
-async function registerAccount(page: Page): Promise<void> {
-  await openRegister(page);
-  await fillRegister(page, uniqueUserId());
-  await page.getByTestId("auth-register-legal-acceptance").click();
-  await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page.getByText("Your jobs and updates")).toBeVisible();
-}
+import { fillRegister, openRegister, registerAccount } from "../utils/mobile-registration";
 
 async function openPostedJobs(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open navigation menu" }).click();
@@ -36,7 +10,8 @@ async function openPostedJobs(page: Page): Promise<void> {
 
 test("mobile registration validates a short user id in the UI", async ({ page }) => {
   await openRegister(page);
-  await fillRegister(page, "ab");
+  await fillRegister(page);
+  await page.getByLabel("Member ID").fill("ab");
   await page.getByRole("button", { name: "Create account" }).click();
 
   await expect(page.getByRole("alert")).toContainText("Enter a member ID with at least 3 characters.");

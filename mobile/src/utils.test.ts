@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { ProfileRecord } from "./api";
 import {
@@ -6,7 +6,6 @@ import {
   buildProfileForm,
   formatBytes,
   parseServiceCategories,
-  randomHex,
   shouldForceSignOut,
   validateJobPayload
 } from "./utils";
@@ -77,9 +76,4 @@ describe("mobile screen utilities", () => {
     expect(asError("unexpected", "fallback")).toBe("fallback");
   });
 
-  it("generates requested-length hexadecimal identifiers", () => {
-    vi.spyOn(Math, "random").mockReturnValue(0.999);
-
-    expect(randomHex(4)).toBe("ffff");
-  });
 });

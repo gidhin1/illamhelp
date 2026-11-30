@@ -1,3 +1,13 @@
+## Pre-production project rules
+
+IllamHelp has not launched. Maintain one current product and data contract across the API, member web, admin, Android and iPhone. Apply each change to every affected surface, test, fixture and document in the same change. Replace superseded implementations directly. Do not introduce parallel app versions, legacy endpoints, compatibility fallbacks, version selectors or old-client rollout paths.
+
+Define database changes in the fresh-install schema. Development data is disposable for schema design. Do not write upgrade migrations, historical backfills or dual-read/dual-write paths to preserve old development data. Use the existing provisioning and deployment process to test a fresh database. This rule does not authorize deleting an existing database.
+
+Use unnumbered first-party HTTP and RPC paths, event contracts and UI labels. Toolchain identifiers required to build or deploy, dependency pins, object identities and legal consent receipts serve distinct operational purposes.
+
+Only the project owner’s explicit announcement that IllamHelp has launched permits removal of this rule.
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.

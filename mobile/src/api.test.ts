@@ -1,23 +1,28 @@
+import directoryCards from "../../tests/postgres/fixtures/people-search-response.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 
 import {
   canViewConsent,
   completeMediaUpload,
   createMediaUploadTicket,
+  createJob,
   formatDate,
+  getJob,
   getProfileByUserId,
   listConnections,
   listConnectionsPage,
   listConsentRequests,
-  listJobsPage,
+  listJobInventory,
   listNotifications,
   listPublicApprovedMediaPage,
+  logoutSession,
   refreshSession,
   register,
   requestConsentAccess,
-  searchConnections,
+  searchPeople,
   updateMyProfile
 } from "./api";
 
@@ -33,6 +38,32 @@ describe("mobile API client", () => {
     vi.unstubAllGlobals();
   });
 
+  it("reuses the posting key after a lost reply with the current member token", async () => {
+    const fetchMock = vi.fn().mockRejectedValueOnce(new Error("lost response"))
+      .mockResolvedValueOnce(jsonResponse({ id: "created" }, 201));
+    vi.stubGlobal("fetch", fetchMock);
+    const draft = { category: "Plumbing", title: "Fix a tap", description: "Repair the leak",
+      locationText: "Pune", visibility: "public" as const };
+    await expect(createJob(draft, "first-token")).rejects.toThrow();
+    await expect(createJob(draft, "renewed-token")).resolves.toMatchObject({ id: "created" });
+    const headers = fetchMock.mock.calls.map(([, options]) => new Headers(options.headers));
+    const key = headers[0].get("Idempotency-Key");
+    expect(key).toMatch(/^\d{10}\.[a-f0-9-]{36}$/);
+    expect(headers[1].get("Idempotency-Key")).toBe(key);
+    expect(headers[1].get("Authorization")).toBe("Bearer renewed-token");
+  });
+
+  it("reads a job by ID in one authenticated request", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ id: "job-id" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(getJob("job-id", "member-token")).resolves.toMatchObject({ id: "job-id" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://localhost:4000/api/jobs/job-id");
+    expect(new Headers(options.headers).get("Authorization")).toBe("Bearer member-token");
+  });
+
   it("refreshes with a refresh token and preserves the rejection status", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ accessToken: "new-access", refreshToken: "rotated" }))
@@ -40,26 +71,54 @@ describe("mobile API client", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(refreshSession("old-refresh")).resolves.toMatchObject({ refreshToken: "rotated" });
-    expect(fetchMock).toHaveBeenCalledWith("http://localhost:4000/api/v1/auth/refresh", expect.objectContaining({
+    expect(fetchMock).toHaveBeenCalledWith("http://localhost:4000/api/auth/refresh", expect.objectContaining({
       method: "POST",
       body: JSON.stringify({ refreshToken: "old-refresh" })
     }));
     await expect(refreshSession("rejected")).rejects.toMatchObject({ status: 401 });
   });
 
+  it("ends the native password session with its current refresh token", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ success: true }, 201));
+    vi.stubGlobal("fetch", fetchMock);
+    await logoutSession("rotated");
+    expect(fetchMock).toHaveBeenCalledWith("http://localhost:4000/api/auth/logout", expect.objectContaining({
+      method: "POST", body: JSON.stringify({ refreshToken: "rotated" })
+    }));
+  });
+
   it("uses the iOS local API and encodes cursor requests", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ items: [], limit: 50, nextCursor: null }))
+      .mockResolvedValueOnce(jsonResponse({ items: [], partial: true, limit: 50, nextCursor: null }))
       .mockResolvedValueOnce(jsonResponse({ items: [], limit: 50, nextCursor: null }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await listJobsPage("token", "timestamp/id");
+    const result = await listJobInventory("discover", "token", { q: " tap ", sort: "newest" }, "timestamp/id");
+    expect(result.partial).toBe(true);
     await listPublicApprovedMediaPage("member/name", "token", "next cursor");
 
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/v1/jobs?cursor=timestamp%2Fid");
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/jobs/discover?sort=newest&q=tap&cursor=timestamp%2Fid");
     expect(new Headers((fetchMock.mock.calls[0][1] as RequestInit).headers).get("Authorization"))
       .toBe("Bearer token");
-    expect(fetchMock.mock.calls[1][0]).toBe("http://localhost:9091/media.v1.MediaService/ListProfileMedia");
+    expect(fetchMock.mock.calls[1][0]).toBe("http://localhost:9091/media.MediaService/ListProfileMedia");
+  });
+
+  it("requests a recommended radius search and preserves the public reason", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
+      items: [{ id: "near", reason: "Matches your trade · Within 10 km" }],
+      sort: "recommended", recommendedAvailable: true, limit: 20, nextCursor: null
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await listJobInventory("discover", "token", {
+      sort: "recommended", category: "plumbing", area: "Pune",
+      radius: { latitude: 18.52, longitude: 73.86, radiusKm: 10 }
+    });
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      sort: "recommended", category: "plumbing", area: "Pune", latitude: "18.52", longitude: "73.86", radiusKm: "10"
+    });
+    expect(result.items[0].job?.reason).toBe("Matches your trade · Within 10 km");
+    expect(result.sort).toBe("recommended");
   });
 
   it("normalizes cursor-page consent data for list screens", async () => {
@@ -81,9 +140,9 @@ describe("mobile API client", () => {
     await expect(listNotifications({ unreadOnly: true, limit: 50, cursor: "more" }, "token"))
       .resolves.toMatchObject({ unreadCount: 2, nextCursor: "more" });
     expect(fetchMock.mock.calls[0][0]).toBe(
-      "http://localhost:4000/api/v1/notifications?unreadOnly=true&limit=50&cursor=more"
+      "http://localhost:4000/api/notifications?unreadOnly=true&limit=50&cursor=more"
     );
-    await expect(listJobsPage("expired")).rejects.toThrow("Authentication required");
+    await expect(listJobInventory("discover", "expired")).rejects.toThrow("Authentication required");
   });
 
   it("serializes mobile policy acceptance during registration", async () => {
@@ -101,7 +160,7 @@ describe("mobile API client", () => {
       acceptanceSource: "mobile"
     });
 
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/v1/auth/register");
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/auth/register");
     expect(fetchMock.mock.calls[0][1]).toMatchObject({
       method: "POST",
       body: JSON.stringify({
@@ -119,33 +178,34 @@ describe("mobile API client", () => {
 
   it("normalizes connection lists and encodes page cursors", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse([{ id: "connection-1" }]))
+      .mockResolvedValueOnce(jsonResponse({ items: [{ id: "connection-1" }], nextCursor: null, limit: 50 }))
       .mockResolvedValueOnce(jsonResponse({ items: [], limit: 50, nextCursor: null }));
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(listConnections("token")).resolves.toEqual([{ id: "connection-1" }]);
     await listConnectionsPage("token", "cursor/with space");
 
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/v1/connections");
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/connections");
     expect(fetchMock.mock.calls[1][0]).toBe(
-      "http://localhost:4000/api/v1/connections?cursor=cursor%2Fwith%20space"
+      "http://localhost:4000/api/connections?cursor=cursor%2Fwith%20space"
     );
   });
 
   it("builds profile and connection search requests from customer input", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ userId: "member/name" }))
-      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ items: directoryCards, limit: 20, nextCursor: null }))
       .mockResolvedValueOnce(jsonResponse({ userId: "me" }));
     vi.stubGlobal("fetch", fetchMock);
 
     await getProfileByUserId("member/name", "token");
-    await searchConnections({ q: "  plumber near me  ", limit: 10 }, "token");
+    const matches = await searchPeople("workers", { q: "  plumbing  ", area: "Pune" }, "token");
+    expect(matches.items).toEqual(directoryCards);
     await updateMyProfile({ city: "Kochi", serviceCategories: ["plumber"] }, "token");
 
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/v1/profiles/member%2Fname");
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/profiles/member%2Fname");
     expect(fetchMock.mock.calls[1][0]).toBe(
-      "http://localhost:4000/api/v1/connections/search?q=plumber+near+me&limit=10"
+      "http://localhost:4000/api/people/workers?q=plumbing&area=Pune"
     );
     expect(fetchMock.mock.calls[2][1]).toMatchObject({
       method: "PATCH",
@@ -182,9 +242,9 @@ describe("mobile API client", () => {
       method: "POST",
       body: JSON.stringify({ ownerUserId: "owner", field: "phone" })
     });
-    expect(fetchMock.mock.calls[1][0]).toBe("http://localhost:4000/api/v1/consent/request-access");
+    expect(fetchMock.mock.calls[1][0]).toBe("http://localhost:4000/api/consent/request-access");
     expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: "POST" });
-    expect(fetchMock.mock.calls[3][0]).toBe("http://localhost:9091/media.v1.MediaService/CompleteUpload");
+    expect(fetchMock.mock.calls[3][0]).toBe("http://localhost:9091/media.MediaService/CompleteUpload");
     expect(new Headers((fetchMock.mock.calls[3][1] as RequestInit).headers).get("Authorization"))
       .toBe("Bearer token");
   });
@@ -192,7 +252,7 @@ describe("mobile API client", () => {
   it("adds request context to network failures and formats dates defensively", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Network down")));
 
-    await expect(listJobsPage("token")).rejects.toThrow("Network down (/jobs)");
+    await expect(listJobInventory("discover", "token")).rejects.toThrow("Network down (/jobs/discover)");
     expect(formatDate(null)).toBe("-");
     expect(formatDate("not-a-date")).toBe("not-a-date");
     expect(formatDate("2026-11-19 12:05:32.855548+03")).toBe(

@@ -11,7 +11,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.HashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -29,8 +29,9 @@ public class RequestGuardFilter extends OncePerRequestFilter {
   private final RedisRateLimitStore redisRateLimitStore;
   private final List<String> allowedOrigins;
   private final List<CidrBlock> trustedProxyCidrs;
-  private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
-  private final AtomicLong nextBucketCleanupAt = new AtomicLong();
+  private final Map<String, Bucket> buckets = new HashMap<>();
+  private long nextBucketCleanupAt;
+  private final AtomicLong nextRedisWarning = new AtomicLong();
   private final List<Rule> rules;
 
   @Autowired
@@ -55,28 +56,28 @@ public class RequestGuardFilter extends OncePerRequestFilter {
         .map(CidrBlock::parse)
         .toList();
     this.rules = List.of(
-        new Rule("auth-login", "POST", Pattern.compile("^/api/v1/auth/login$"),
+        new Rule("auth-login", "POST", Pattern.compile("^/api/auth/login$"),
             properties.authRateLimitWindowMs(), properties.authRateLimitMax(),
             "Too many authentication attempts. Try again shortly."),
-        new Rule("auth-register", "POST", Pattern.compile("^/api/v1/auth/register$"),
+        new Rule("auth-register", "POST", Pattern.compile("^/api/auth/register$"),
             properties.authRateLimitWindowMs(), properties.authRateLimitMax(),
             "Too many authentication attempts. Try again shortly."),
-        new Rule("jobs-write", "POST", Pattern.compile("^/api/v1/jobs(?:$|/[^/]+/apply$|/[^/]+/booking/(?:start|complete|payment-done|payment-received|close|cancel)$|/applications/[^/]+/(?:accept|reject|withdraw)$)"),
+        new Rule("jobs-write", "POST", Pattern.compile("^/api/jobs(?:$|/[^/]+/apply$|/[^/]+/booking/(?:start|complete|payment-done|payment-received|close|revoke-assignment|cancel)$|/applications/[^/]+/(?:accept|reject|withdraw)$)"),
             properties.jobsWriteRateLimitWindowMs(), properties.jobsWriteRateLimitMax(),
             "Too many job write operations. Please slow down and try again."),
-        new Rule("connections-write", "POST", Pattern.compile("^/api/v1/connections/(?:request|[^/]+/(?:accept|decline|block))$"),
+        new Rule("connections-write", "POST", Pattern.compile("^/api/connections/(?:request|[^/]+/(?:accept|decline|block))$"),
             properties.connectionsWriteRateLimitWindowMs(), properties.connectionsWriteRateLimitMax(),
             "Too many connection actions. Please try again shortly."),
-        new Rule("consent-write", "POST", Pattern.compile("^/api/v1/consent/(?:request-access|[^/]+/(?:grant|revoke))$"),
+        new Rule("consent-write", "POST", Pattern.compile("^/api/consent/(?:request-access|[^/]+/(?:grant|revoke))$"),
             properties.consentWriteRateLimitWindowMs(), properties.consentWriteRateLimitMax(),
             "Too many consent actions. Please try again shortly."),
-        new Rule("media-write", "POST", Pattern.compile("^/api/v1/media/(?:upload-ticket|[^/]+/complete)$"),
+        new Rule("media-write", "POST", Pattern.compile("^/api/media/(?:upload-ticket|[^/]+/complete)$"),
             properties.mediaWriteRateLimitWindowMs(), properties.mediaWriteRateLimitMax(),
             "Too many media upload actions. Please try again shortly."),
-        new Rule("search-read", "GET", Pattern.compile("^/api/v1/(?:jobs/search|connections/search)$"),
+        new Rule("search-read", "GET", Pattern.compile("^/api/(?:jobs/search|jobs/discover|people/members|people/workers)$"),
             properties.searchRateLimitWindowMs(), properties.searchRateLimitMax(),
             "Too many search requests. Please try again shortly."),
-        new Rule("media-public-read", "GET", Pattern.compile("^/api/v1/media/public/[^/]+$"),
+        new Rule("media-public-read", "GET", Pattern.compile("^/api/media/public/[^/]+$"),
             properties.searchRateLimitWindowMs(), properties.searchRateLimitMax(),
             "Too many media requests. Please try again shortly."));
   }
@@ -90,6 +91,7 @@ public class RequestGuardFilter extends OncePerRequestFilter {
     }
     Rule rule = matchingRule(request);
     if (rule != null && !consume(rule, clientKey(request, rule))) {
+      response.setHeader("Retry-After", Long.toString(Math.max(1,(rule.windowMs()+999)/1000)));
       writeError(response, 429, rule.message());
       return;
     }
@@ -121,6 +123,11 @@ public class RequestGuardFilter extends OncePerRequestFilter {
   }
 
   private String clientKey(HttpServletRequest request, Rule rule) {
+    // Spring Security authenticates the bearer before this servlet filter.
+    if (!rule.id().startsWith("auth-") && request.getUserPrincipal() instanceof
+        org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken principal) {
+      return rule.id() + ":member:" + principal.getToken().getSubject();
+    }
     return rule.id() + ":" + clientIp(request);
   }
 
@@ -138,26 +145,31 @@ public class RequestGuardFilter extends OncePerRequestFilter {
       try {
         return redisRateLimitStore.consume(key, rule.windowMs(), rule.max());
       } catch (RuntimeException exception) {
-        LOGGER.warn("Redis rate limiter unavailable; using local bounded fallback: {}", exception.getMessage());
+        long now = System.currentTimeMillis();
+        long next = nextRedisWarning.get();
+        if (now >= next && nextRedisWarning.compareAndSet(next, now + 60_000)) {
+          LOGGER.warn("Rate limits are local while Redis is unavailable ({})", exception.getClass().getSimpleName());
+        }
       }
     }
-    long now = Instant.now().toEpochMilli();
-    cleanupExpiredBuckets(now, Math.max(60_000L, rule.windowMs()));
-    Bucket bucket = buckets.compute(key, (ignored, existing) -> {
-      if (existing == null || now >= existing.resetAt()) {
-        return new Bucket(now + rule.windowMs(), 1);
-      }
-      return new Bucket(existing.resetAt(), existing.count() + 1);
-    });
-    return bucket.count() <= rule.max();
+    return consumeLocal(rule, key);
   }
 
-  private void cleanupExpiredBuckets(long now, long cleanupIntervalMs) {
-    long scheduled = nextBucketCleanupAt.get();
-    if (now < scheduled || !nextBucketCleanupAt.compareAndSet(scheduled, now + cleanupIntervalMs)) {
-      return;
+  private synchronized boolean consumeLocal(Rule rule, String key) {
+    long now = Instant.now().toEpochMilli();
+    if (now >= nextBucketCleanupAt) {
+      buckets.entrySet().removeIf(entry -> now >= entry.getValue().resetAt());
+      nextBucketCleanupAt = now + 1000;
     }
-    buckets.entrySet().removeIf(entry -> now >= entry.getValue().resetAt());
+    Bucket existing = buckets.get(key);
+    if (existing == null || now >= existing.resetAt()) {
+      if (existing == null && buckets.size() >= 10_000) return false;
+      buckets.put(key, new Bucket(now + rule.windowMs(), 1));
+      return true;
+    }
+    if (existing.count() >= rule.max()) return false;
+    buckets.put(key, new Bucket(existing.resetAt(), existing.count() + 1));
+    return true;
   }
 
   private void writeError(HttpServletResponse response, int status, String message) throws IOException {

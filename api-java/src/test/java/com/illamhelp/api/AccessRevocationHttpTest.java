@@ -1,0 +1,120 @@
+package com.illamhelp.api;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+
+import com.illamhelp.api.auth.AccountDeletionRepository;
+import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.AuthenticatedUser;
+import com.illamhelp.api.consent.OpaService;
+import com.illamhelp.api.media.MediaService;
+import com.illamhelp.api.profiles.ProfilesService;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+@EnabledIfEnvironmentVariable(named="PEOPLE_TEST_DB_PORT", matches="[0-9]+")
+class AccessRevocationHttpTest extends MemberHttpContract {
+  private static final String WEB = "illamhelp-member-web", ANDROID = "illamhelp-member-android", IOS = "illamhelp-member-ios";
+  private final UUID owner = UUID.randomUUID(), viewer = UUID.randomUUID(), edge = UUID.randomUUID();
+  private final String ownerName = "p12_" + owner.toString().substring(0,8);
+  @Autowired ProfilesService profiles;
+  @Autowired MediaService media;
+  @Autowired AccountDeletionRepository deletions;
+  @MockitoBean OpaService policy;
+
+  @DynamicPropertySource static void objectStorage(DynamicPropertyRegistry settings) {
+    if (System.getenv("P12_S3") != null) {
+      settings.add("illamhelp.minio-endpoint", () -> System.getenv("P12_S3"));
+      settings.add("illamhelp.minio-access-key", () -> System.getenv("MEDIA_ACCESS_KEY"));
+      settings.add("illamhelp.minio-secret-key", () -> System.getenv("MEDIA_SECRET_KEY"));
+    }
+  }
+
+  @BeforeEach void members() {
+    member(owner, ownerName, "Owner");
+    member(viewer, "p12_" + viewer.toString().substring(0,8), "Viewer");
+    identity(owner, WEB);
+    identity(viewer, ANDROID);
+    identity(viewer, IOS);
+    database.update("""
+        INSERT INTO connections(id,user_a_id,user_b_id,requested_by_user_id,status,decided_at)
+        VALUES (?,least(?,?),greatest(?,?),?,'accepted',now())
+        """, edge, owner, viewer, owner, viewer, owner);
+  }
+
+  @AfterEach void cleanup() {
+    database.update("DELETE FROM notifications WHERE user_id IN (?,?)", owner, viewer);
+    database.update("DELETE FROM users WHERE id IN (?,?)", owner, viewer);
+    database.update("DELETE FROM account_deletions WHERE subject_hash=encode(digest(cast(? AS text),'sha256'),'hex')",owner);
+  }
+
+  @Test void laterProfileReadsAndNotificationLinksRecheckTheGrantAndBlock() throws Exception {
+    profiles.upsertFromRegistration(owner.toString(), "Owner", "Member", "private@example.test", null);
+    String request = send(ANDROID,"/consent/request-access", """
+        {"ownerUserId":"%s","connectionId":"%s","requestedFields":["email"],"purpose":"Arrange the booking"}
+        """.formatted(ownerName,edge)).body();
+    var grant = send(WEB,"/consent/"+json.readTree(request).get("id").asText()+"/grant",
+        "{\"grantedFields\":[\"email\"],\"purpose\":\"Arrange the booking\"}");
+    assertThat(grant.statusCode()).isEqualTo(201);
+    String path="/profiles/"+ownerName;
+    when(policy.canViewPii(any())).thenReturn(true);
+    assertThat(json.readTree(get(IOS,path).body()).at("/contact/email").asText()).isEqualTo("private@example.test");
+    when(policy.canViewPii(any())).thenReturn(false);
+    assertThat(json.readTree(get(ANDROID,path).body()).at("/contact/email").isNull()).isTrue();
+    when(policy.canViewPii(any())).thenReturn(true);
+    var revoke=send(WEB,"/consent/"+json.readTree(grant.body()).get("id").asText()+"/revoke","{\"reason\":\"Job finished\"}");
+    assertThat(revoke.statusCode()).isEqualTo(201);
+    assertThat(get(IOS,"/notifications").body()).contains("consent_grant_received").doesNotContain("private@example.test");
+    assertThat(json.readTree(get(IOS,path).body()).at("/contact/email").isNull()).isTrue();
+    assertThat(post(WEB,"/connections/"+edge+"/block").statusCode()).isEqualTo(201);
+    assertThat(get(ANDROID,path).statusCode()).isEqualTo(404);
+    assertThat(get(IOS,"/profiles/"+owner).statusCode()).isEqualTo(404);
+  }
+
+  @Test void policyOrAccountChangesApplyToTheNextRequest() throws Exception {
+    assertThat(get(ANDROID,"/profiles/me").statusCode()).isEqualTo(200);
+    database.update("DELETE FROM policy_acceptances WHERE user_id=? AND document_type='terms'", viewer);
+    assertThat(get(IOS,"/profiles/me").statusCode()).isEqualTo(403);
+    assertThat(get(WEB,"/profiles/me").statusCode()).isEqualTo(200);
+    deletions.enqueue(owner);
+    deletions.deleteMemberData(owner);
+    assertThat(get(WEB,"/profiles/me").statusCode()).isEqualTo(403);
+  }
+
+  // The private bucket and the three-byte fixture are provisioned only in the disposable storage instance.
+  @Test @EnabledIfEnvironmentVariable(named="P12_S3", matches="http://127[.]0[.]0[.]1:[0-9]+")
+  void issuedLinkWorksForOneMinuteButBlockPreventsIssuingAnother() throws Exception {
+    database.update("""
+        INSERT INTO media_assets(owner_user_id,profile_user_id,purpose,kind,bucket_name,object_key,content_type,
+          file_size_bytes,checksum_sha256,state) VALUES (?,?,'profile','image','illamhelp-quarantine','revocation/sample','image/png',3,'fixture','approved')
+        """,owner,owner);
+    var member = new AuthenticatedUser(viewer.toString(),"p12_viewer",null,List.of("both"),"both",viewer.toString());
+    var item = media.listProfileMedia(member,owner.toString(),1,null).items().getFirst();
+    assertThat(URI.create(item.downloadUrl()).getQuery()).contains("X-Amz-Expires=60");
+    var request = HttpRequest.newBuilder(URI.create(item.downloadUrl())).header("Range","bytes=0-1").GET().build();
+    var client = HttpClient.newHttpClient();
+    assertThat(post(WEB,"/connections/"+edge+"/block").statusCode()).isEqualTo(201);
+    assertThatThrownBy(() -> media.listProfileMedia(member, owner.toString(),1,null)).isInstanceOf(ApiException.class);
+    var within = client.send(request,HttpResponse.BodyHandlers.discarding());
+    assertThat(within.statusCode()).isEqualTo(206);
+    assertThat(within.headers().firstValue("Cache-Control")).contains("private, no-store");
+    Thread.sleep(Duration.between(Instant.now(), Instant.parse(item.downloadUrlExpiresAt()).plusSeconds(2)));
+    assertThat(client.send(request,HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
+  }
+}

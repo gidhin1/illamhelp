@@ -4,7 +4,7 @@
   "private": true,
   "packageManager": "pnpm@10.26.1",
   "scripts": {
-    "dev:api": "mvn -f api-java/pom.xml spring-boot:run",
+    "dev:api": "python3 scripts/run-api.py mvn -f api-java/pom.xml spring-boot:run",
     "dev:web": "corepack pnpm --filter @illamhelp/web dev",
     "dev:admin": "corepack pnpm --filter @illamhelp/admin dev",
     "dev:mobile": "corepack pnpm --filter @illamhelp/mobile start",

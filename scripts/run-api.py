@@ -1,0 +1,23 @@
+"""Launch the local API with its declared settings from the project's dotenv file."""
+import os
+import re
+import sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+settings = (root / "api-java/src/main/resources/application.yml").read_text()
+keys = set(re.findall(r"\$\{([A-Z][A-Z0-9_]*)", settings))
+env = os.environ.copy()
+for name in ("KEYCLOAK_ADMIN", "KEYCLOAK_ADMIN_PASSWORD", "KC_BOOTSTRAP_ADMIN_USERNAME",
+             "KC_BOOTSTRAP_ADMIN_PASSWORD", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"):
+    env.pop(name, None)
+dotenv = root / ".env"
+if dotenv.is_file():
+    for line in dotenv.read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() in keys:
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                value = value[1:-1]
+            env.setdefault(key.strip(), value)
+os.execvpe(sys.argv[1], sys.argv[1:], env)

@@ -23,13 +23,11 @@ class ConnectionsTests {
   @Test
   void controllerPassesJwtActorToService() {
     ConnectionsService service = mock(ConnectionsService.class);
-    ConnectionsController controller = new ConnectionsController(service);
-    controller.request(jwt("actor"), new ConnectionsController.ConnectionRequest("target", null));
-    controller.accept(jwt("actor"), "c1");
-    controller.search(jwt("actor"), new ConnectionsController.ConnectionSearchRequest("Care", 4));
+    ConnectionsController controller = new ConnectionsController(service, com.illamhelp.api.TestFixtures.directCommands());
+    controller.request(jwt("actor"), new ConnectionsController.ConnectionRequest("target", null), "key");
+    controller.accept(jwt("actor"), "c1", "key");
     verify(service).request("actor", new ConnectionsService.ConnectionRequestInput("target", null));
     verify(service).decide("c1", "actor", "accepted");
-    verify(service).search("actor", "Care", 4);
   }
 
   @Test
@@ -38,7 +36,8 @@ class ConnectionsTests {
     AuditService audit = mock(AuditService.class);
     NotificationService notifications = mock(NotificationService.class);
     ConnectionsService service = new ConnectionsService(repository, mock(ConsentService.class), audit, notifications);
-    when(repository.findInternalUserIdByUsername("provider")).thenReturn("target");
+    when(repository.findMember("provider", null)).thenReturn("target");
+    when(repository.reserveInvitation("target")).thenReturn(true);
     when(repository.requestConnection("actor", "target")).thenReturn(connection(
         "c1", "actor", "target", "actor", "pending", "2026-05-26T10:00:00Z", null, null, null, null));
     when(repository.findPublicUserId("actor")).thenReturn("member_a");
@@ -55,14 +54,12 @@ class ConnectionsTests {
   }
 
   @Test
-  void rejectsSelfConnectionAndClampsSearchLimit() {
+  void rejectsSelfConnection() {
     ConnectionRepository repository = mock(ConnectionRepository.class);
     ConnectionsService service = new ConnectionsService(repository, mock(ConsentService.class),
         mock(AuditService.class), mock(NotificationService.class));
-    when(repository.searchCandidates("actor", "help", "%help%", 20)).thenReturn(List.of());
-    service.search("actor", " HELP ", 99);
-    verify(repository).searchCandidates("actor", "help", "%help%", 20);
     String actorId = UUID.randomUUID().toString();
+    when(repository.findMember(actorId, actorId)).thenReturn(actorId);
     assertThatThrownBy(() -> service.request(actorId, new ConnectionsService.ConnectionRequestInput(actorId, null)))
         .isInstanceOf(ApiException.class);
   }
@@ -95,7 +92,7 @@ class ConnectionsTests {
     ConsentService consent = mock(ConsentService.class);
     AuditService audit = mock(AuditService.class);
     ConnectionsService service = new ConnectionsService(repository, consent, audit, mock(NotificationService.class));
-    when(repository.findConnection("c")).thenReturn(connection(
+    when(repository.lockInvitation("c")).thenReturn(connection(
         "c", "a", "b", "a", "pending", "2026-05-26T10:00:00Z", null, null, null, null));
     when(repository.decideConnection("c", "b", "accepted")).thenReturn(null);
 
@@ -111,15 +108,15 @@ class ConnectionsTests {
     AuditService audit = mock(AuditService.class);
     NotificationService notifications = mock(NotificationService.class);
     ConnectionsService service = new ConnectionsService(repository, mock(ConsentService.class), audit, notifications);
-    when(repository.findInternalUserIdByUsername("provider")).thenReturn("target");
+    when(repository.findMember("provider", null)).thenReturn("target");
     when(repository.requestConnection("actor", "target")).thenReturn(null);
     when(repository.findBetween("actor", "target")).thenReturn(null, connection(
         "c1", "actor", "target", "actor", "blocked", "2026-05-26T10:00:00Z", null, null, null, null));
     when(repository.findPublicUserId("actor")).thenReturn("member_a");
     when(repository.findPublicUserId("target")).thenReturn("member_b");
 
-    assertThat(service.request("actor", new ConnectionsService.ConnectionRequestInput(null, "provider")).status())
-        .isEqualTo("blocked");
+    assertThatThrownBy(() -> service.request("actor", new ConnectionsService.ConnectionRequestInput(null, "provider")))
+        .isInstanceOf(ApiException.class).hasMessage("Member unavailable");
     verifyNoInteractions(audit, notifications);
   }
 
@@ -159,6 +156,7 @@ class ConnectionsTests {
       String requestedAt, String decidedAt, String userAPublicId, String userBPublicId, String requestedByPublicId) {
     return new ConnectionRepository.ConnectionRow() {
       @Override public String getId() { return id; }
+      @Override public String getInvitationId() { return id; }
       @Override public String getUserAId() { return userAId; }
       @Override public String getUserBId() { return userBId; }
       @Override public String getRequestedByUserId() { return requestedByUserId; }

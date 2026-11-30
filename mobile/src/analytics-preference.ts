@@ -3,7 +3,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { readAnalyticsConsent, restoreAnalyticsConsent, setAnalyticsConsent } from "./analytics";
 import { readDevicePreference, writeDevicePreference } from "./device-preferences";
 
-const key = "illamhelp.analyticsConsent.v1";
+const key = "illamhelp.analyticsConsent";
 const defaultSnapshot = {
   choice: { analytics: "denied", ads: "denied", updatedAt: "" } as AnalyticsConsentChoice,
   ready: false,

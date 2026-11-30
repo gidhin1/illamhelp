@@ -6,6 +6,7 @@ import com.illamhelp.api.config.AppProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -35,31 +36,31 @@ public class KeycloakAuthService {
   }
 
   @Transactional
-  public AuthSession login(String username, String password) {
-    Map<String, Object> token = token(Map.of(
-        "grant_type", "password",
-        "username", username,
-        "password", password));
-    String subject = decodePayload(token.get("access_token")).path("sub").asText();
-    List<String> roles = normalizeAppRoles(extractAppRoles(decodePayload(token.get("access_token"))));
-    authUserService.syncUserFromToken(subject, roles, username);
-    return session(token, subject, username, roles);
+  public AuthSession login(String username, String password, String otp) {
+    boolean staff = otp != null;
+    Map<String, String> fields = new java.util.HashMap<>(Map.of("grant_type", "password", "username", username, "password", password));
+    if (staff) fields.put("otp", otp);
+    Map<String, Object> token = token(fields, staff);
+    JsonNode payload = decodePayload(token.get("access_token"));
+    String subject = payload.path("sub").asText();
+    List<String> roles = normalizeAppRoles(extractAppRoles(payload));
+    requireSessionRole(staff, roles);
+    String publicUsername = authUserService.getUsernameByUserId(subject)
+        .orElseGet(() -> payload.path("preferred_username").asText(username));
+    authUserService.syncUserFromToken(subject, roles, publicUsername);
+    return session(token, subject, publicUsername, roles);
   }
 
   @Transactional
   public AuthSession register(RegisterRequest request) {
     String username = request.username().trim().toLowerCase();
     String provisionalUserId = UUID.randomUUID().toString();
-    String adminToken = adminAccessToken();
-    String keycloakUserId = createUser(adminToken, provisionalUserId, username, request);
-    String clientId = clientInternalId(adminToken);
-    ensureClientRole(adminToken, clientId, "both");
-    assignClientRoles(adminToken, clientId, keycloakUserId, List.of(clientRole(adminToken, clientId, "both")));
-
+    String serviceToken = identityServiceToken();
+    String keycloakUserId = createUser(serviceToken, provisionalUserId, username, request);
     Map<String, Object> token = token(Map.of(
         "grant_type", "password",
         "username", username,
-        "password", request.password()));
+        "password", request.password()), false);
     JsonNode payload = decodePayload(token.get("access_token"));
     String userId = payload.path("sub").asText(keycloakUserId);
     List<String> roles = normalizeAppRoles(extractAppRoles(payload));
@@ -67,18 +68,26 @@ public class KeycloakAuthService {
     return session(token, userId, username, roles);
   }
 
-  public AuthSession refresh(String refreshToken) {
-    Map<String, Object> token = token(Map.of("grant_type", "refresh_token", "refresh_token", refreshToken));
+  public AuthSession refresh(String refreshToken, boolean staff) {
+    Map<String, Object> token = token(Map.of("grant_type", "refresh_token", "refresh_token", refreshToken), staff);
     JsonNode payload = decodePayload(token.get("access_token"));
     String userId = payload.path("sub").asText();
     List<String> roles = normalizeAppRoles(extractAppRoles(payload));
+    requireSessionRole(staff, roles);
+    authUserService.requireActiveSession(userId, roles);
     String username = authUserService.getUsernameByUserId(userId).orElse(userId);
-    authUserService.syncUserFromToken(userId, roles, username);
     return session(token, userId, username, roles);
   }
 
-  public void logout(String refreshToken) {
-    LinkedMultiValueMap<String, String> form = clientCredentials();
+  private void requireSessionRole(boolean staffClient, List<String> roles) {
+    boolean staffRole = roles.contains("admin") || roles.contains("support");
+    if (staffClient != staffRole) {
+      throw new ApiException(HttpStatus.FORBIDDEN, "Use your account’s sign-in page.");
+    }
+  }
+
+  public void logout(String refreshToken, boolean staff) {
+    LinkedMultiValueMap<String, String> form = clientCredentials(staff);
     form.add("refresh_token", refreshToken);
     restClient.post()
         .uri(tokenBase() + "/logout")
@@ -88,8 +97,8 @@ public class KeycloakAuthService {
         .toBodilessEntity();
   }
 
-  private Map<String, Object> token(Map<String, String> values) {
-    LinkedMultiValueMap<String, String> form = clientCredentials();
+  private Map<String, Object> token(Map<String, String> values, boolean staff) {
+    LinkedMultiValueMap<String, String> form = clientCredentials(staff);
     values.forEach(form::add);
     try {
       return restClient.post()
@@ -98,39 +107,79 @@ public class KeycloakAuthService {
           .body(form)
           .retrieve()
           .body(Map.class);
+    } catch (HttpClientErrorException exception) {
+      if (exception.getStatusCode().value() == 400 || exception.getStatusCode().value() == 401) {
+        throw new ApiException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
+      }
+      throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Sign-in service unavailable");
     } catch (RuntimeException exception) {
-      throw new ApiException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
+      throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Sign-in service unavailable");
     }
   }
 
-  private String adminAccessToken() {
-    if (properties.keycloakAdminUsername() == null || properties.keycloakAdminUsername().isBlank()
-        || properties.keycloakAdminPassword() == null || properties.keycloakAdminPassword().isBlank()) {
-      throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Keycloak admin credentials are not configured");
+  public Instant sessionStartedAt(UUID userId, String sessionId) {
+    if (sessionId == null || sessionId.isBlank()) return null;
+    try {
+      List<?> sessions = restClient.get()
+          .uri(properties.keycloakUrl() + "/admin/realms/" + properties.keycloakRealm() + "/users/{id}/sessions", userId)
+          .header("Authorization", "Bearer " + identityServiceToken())
+          .retrieve()
+          .body(List.class);
+      if (sessions != null) {
+        for (Object entry : sessions) {
+          if (entry instanceof Map<?, ?> session && sessionId.equals(session.get("id"))
+              && session.get("start") instanceof Number start) {
+            return Instant.ofEpochMilli(start.longValue());
+          }
+        }
+      }
+      return null;
+    } catch (HttpClientErrorException.NotFound expiredIdentity) {
+      return null;
+    } catch (RuntimeException unavailable) {
+      throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Couldn’t verify your sign-in. Try again in a moment.");
+    }
+  }
+
+  public void deleteIdentity(UUID userId) {
+    String serviceToken = identityServiceToken();
+    try {
+      restClient.delete()
+          .uri(properties.keycloakUrl() + "/admin/realms/" + properties.keycloakRealm() + "/users/{id}", userId)
+          .header("Authorization", "Bearer " + serviceToken)
+          .retrieve()
+          .toBodilessEntity();
+    } catch (org.springframework.web.client.HttpClientErrorException.NotFound alreadyDeleted) {
+      // The queue can retry after Keycloak deletes the identity and revokes its sessions.
+    }
+  }
+
+  private String identityServiceToken() {
+    if (properties.keycloakServiceSecret() == null || properties.keycloakServiceSecret().isBlank()) {
+      throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Identity service credentials are not configured");
     }
     LinkedMultiValueMap<String, String> form = new LinkedMultiValueMap<>();
-    form.add("grant_type", "password");
-    form.add("client_id", properties.keycloakAdminClientId());
-    form.add("username", properties.keycloakAdminUsername());
-    form.add("password", properties.keycloakAdminPassword());
+    form.add("grant_type", "client_credentials");
+    form.add("client_id", "illamhelp-identity-service");
+    form.add("client_secret", properties.keycloakServiceSecret());
     try {
       Map<String, Object> response = restClient.post()
-          .uri(properties.keycloakUrl() + "/realms/" + properties.keycloakAdminRealm() + "/protocol/openid-connect/token")
+          .uri(properties.keycloakUrl() + "/realms/" + properties.keycloakRealm() + "/protocol/openid-connect/token")
           .contentType(MediaType.APPLICATION_FORM_URLENCODED)
           .body(form)
           .retrieve()
           .body(Map.class);
       Object accessToken = response == null ? null : response.get("access_token");
       if (accessToken == null) {
-        throw new ApiException(HttpStatus.UNAUTHORIZED, "Unable to get Keycloak admin access token");
+        throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Identity service is unavailable");
       }
       return String.valueOf(accessToken);
     } catch (RuntimeException exception) {
-      throw new ApiException(HttpStatus.UNAUTHORIZED, "Unable to get Keycloak admin access token");
+      throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Identity service is unavailable");
     }
   }
 
-  private String createUser(String adminToken, String userId, String username, RegisterRequest request) {
+  private String createUser(String serviceToken, String userId, String username, RegisterRequest request) {
     Map<String, Object> passwordCredential = Map.of(
         "type", "password",
         "value", request.password(),
@@ -150,7 +199,7 @@ public class KeycloakAuthService {
     try {
       URI location = restClient.post()
           .uri(properties.keycloakUrl() + "/admin/realms/" + properties.keycloakRealm() + "/users")
-          .header("Authorization", "Bearer " + adminToken)
+          .header("Authorization", "Bearer " + serviceToken)
           .contentType(MediaType.APPLICATION_JSON)
           .body(payload)
           .retrieve()
@@ -171,61 +220,10 @@ public class KeycloakAuthService {
     }
   }
 
-  private String clientInternalId(String adminToken) {
-    List<?> clients = restClient.get()
-        .uri(properties.keycloakUrl() + "/admin/realms/" + properties.keycloakRealm()
-            + "/clients?clientId=" + properties.keycloakClientId())
-        .header("Authorization", "Bearer " + adminToken)
-        .retrieve()
-        .body(List.class);
-    if (clients == null || clients.isEmpty() || !(clients.getFirst() instanceof Map<?, ?> client)
-        || client.get("id") == null) {
-      throw new ApiException(HttpStatus.BAD_GATEWAY, "Failed to resolve application client");
-    }
-    return String.valueOf(client.get("id"));
-  }
-
-  private void ensureClientRole(String adminToken, String clientId, String roleName) {
-    try {
-      clientRole(adminToken, clientId, roleName);
-    } catch (ApiException missing) {
-      restClient.post()
-          .uri(properties.keycloakUrl() + "/admin/realms/" + properties.keycloakRealm() + "/clients/" + clientId + "/roles")
-          .header("Authorization", "Bearer " + adminToken)
-          .contentType(MediaType.APPLICATION_JSON)
-          .body(Map.of("name", roleName))
-          .retrieve()
-          .toBodilessEntity();
-    }
-  }
-
-  private Map<String, Object> clientRole(String adminToken, String clientId, String roleName) {
-    try {
-      return restClient.get()
-          .uri(properties.keycloakUrl() + "/admin/realms/" + properties.keycloakRealm() + "/clients/" + clientId + "/roles/" + roleName)
-          .header("Authorization", "Bearer " + adminToken)
-          .retrieve()
-          .body(Map.class);
-    } catch (RuntimeException exception) {
-      throw new ApiException(HttpStatus.BAD_GATEWAY, "Failed to fetch application client role '" + roleName + "'");
-    }
-  }
-
-  private void assignClientRoles(String adminToken, String clientId, String userId, List<Map<String, Object>> roles) {
-    restClient.post()
-        .uri(properties.keycloakUrl() + "/admin/realms/" + properties.keycloakRealm() + "/users/" + userId
-            + "/role-mappings/clients/" + clientId)
-        .header("Authorization", "Bearer " + adminToken)
-        .contentType(MediaType.APPLICATION_JSON)
-        .body(roles)
-        .retrieve()
-        .toBodilessEntity();
-  }
-
-  private LinkedMultiValueMap<String, String> clientCredentials() {
+  private LinkedMultiValueMap<String, String> clientCredentials(boolean staff) {
     LinkedMultiValueMap<String, String> form = new LinkedMultiValueMap<>();
-    form.add("client_id", properties.keycloakClientId());
-    if (properties.keycloakClientSecret() != null && !properties.keycloakClientSecret().isBlank()) {
+    form.add("client_id", staff ? MemberOnboarding.STAFF_CLIENT : properties.keycloakClientId());
+    if (!staff && properties.keycloakClientSecret() != null && !properties.keycloakClientSecret().isBlank()) {
       form.add("client_secret", properties.keycloakClientSecret());
     }
     return form;

@@ -44,7 +44,7 @@ export default function RootLayout({ children }: { children: ReactNode }): JSX.E
                 window.gtag = gtag;
                 var illamhelpAnalyticsStorage = 'denied';
                 try {
-                  var storedConsent = window.localStorage.getItem('illamhelp.analyticsConsent.v1');
+                  var storedConsent = window.localStorage.getItem('illamhelp.analyticsConsent');
                   var parsedConsent = storedConsent ? JSON.parse(storedConsent) : null;
                   if (parsedConsent && parsedConsent.analytics === 'granted') {
                     illamhelpAnalyticsStorage = 'granted';

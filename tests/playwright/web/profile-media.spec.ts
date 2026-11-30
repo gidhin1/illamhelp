@@ -112,7 +112,7 @@ async function registerByUi(page: Page): Promise<void> {
 
     try {
       await assertAuthResponse(responsePromise);
-      await expect(page).toHaveURL(/\/jobs$/);
+      await expect(page).toHaveURL(/\/jobs\/discover$/);
       return;
     } catch (error) {
       if (attempt < 8 && isAuthRateLimitedError(error)) {

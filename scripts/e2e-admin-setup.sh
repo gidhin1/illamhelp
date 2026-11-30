@@ -95,23 +95,15 @@ password="Adm!$(printf '%s' "${RANDOM}$(date +%s%N)" | tr -dc '0-9' | tail -c 8)
 
 email="${username}@illamhelp-e2e.local"
 
-user_json="$(kc get users -r "${KEYCLOAK_REALM}" -q "username=${username}" -q exact=true --fields "id,username" 2>/dev/null || true)"
-user_id="$(
-  printf "%s" "${user_json}" |
-    sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' |
-    head -n1
-)"
-
-if [[ -z "${user_id}" ]]; then
-  kc create users \
-    -r "${KEYCLOAK_REALM}" \
-    -s "username=${username}" \
-    -s "enabled=true" \
-    -s "email=${email}" \
-    -s "emailVerified=true" \
-    -s "firstName=E2E" \
-    -s "lastName=Admin" >/dev/null
-fi
+export E2E_ADMIN_OTP_SECRET
+E2E_ADMIN_OTP_SECRET="$(openssl rand -hex 24)"
+node -e '
+  const [username,email] = process.argv.slice(1);
+  process.stdout.write(JSON.stringify({username,email,emailVerified:true,enabled:true,firstName:"E2E",lastName:"Admin",
+    credentials:[{type:"otp",userLabel:"E2E authenticator",
+      secretData: JSON.stringify({value:process.env.E2E_ADMIN_OTP_SECRET}),
+      credentialData: JSON.stringify({subType:"totp",digits:6,period:30,algorithm:"HmacSHA1",counter:0})}]}));
+' "${username}" "${email}" | docker exec -i "${CONTAINER_NAME}" /opt/keycloak/bin/kcadm.sh create users -r "${KEYCLOAK_REALM}" -f - >/dev/null
 
 kc set-password \
   -r "${KEYCLOAK_REALM}" \
@@ -120,6 +112,7 @@ kc set-password \
 
 kc add-roles -r "${KEYCLOAK_REALM}" --uusername "${username}" --cclientid "${KEYCLOAK_CLIENT_ID}" --rolename "admin" >/dev/null
 
+upsert_env_value "E2E_ADMIN_OTP_SECRET" "${E2E_ADMIN_OTP_SECRET}" "${ENV_FILE}"
 upsert_env_value "E2E_ADMIN_USERNAME" "${username}" "${ENV_FILE}"
 upsert_env_value "E2E_ADMIN_PASSWORD" "${password}" "${ENV_FILE}"
 

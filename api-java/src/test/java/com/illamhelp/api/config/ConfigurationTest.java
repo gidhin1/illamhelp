@@ -32,7 +32,7 @@ class ConfigurationTest {
 
     assertThat(config.objectMapper()).isNotNull();
     assertThat(config.restClientBuilder()).isNotNull();
-    assertThat(properties().apiPrefix()).isEqualTo("/api/v1");
+    assertThat(properties().apiPrefix()).isEqualTo("/api");
   }
 
   @Test
@@ -58,7 +58,7 @@ class ConfigurationTest {
     PathMatchConfigurer pathMatch = mock(PathMatchConfigurer.class);
     ArgumentCaptor<Predicate<Class<?>>> predicate = ArgumentCaptor.forClass(Predicate.class);
     config.configurePathMatch(pathMatch);
-    verify(pathMatch).addPathPrefix(org.mockito.ArgumentMatchers.eq("/api/v1"), predicate.capture());
+    verify(pathMatch).addPathPrefix(org.mockito.ArgumentMatchers.eq("/api"), predicate.capture());
     assertThat(predicate.getValue().test(com.illamhelp.api.health.HealthController.class)).isTrue();
     assertThat(predicate.getValue().test(WebConfig.class)).isFalse();
 
@@ -77,15 +77,15 @@ class ConfigurationTest {
   void guardRejectsUnknownWriteOriginAndRateLimitsKnownClient() throws Exception {
     RequestGuardFilter filter = new RequestGuardFilter(properties());
     HttpServletResponse rejected = responseWithWriter();
-    HttpServletRequest foreign = request("POST", "/api/v1/auth/login", "https://bad.site");
+    HttpServletRequest foreign = request("POST", "/api/auth/login", "https://bad.site");
     FilterChain chain = mock(FilterChain.class);
 
     filter.doFilterInternal(foreign, rejected, chain);
 
     verify(rejected).setStatus(403);
 
-    HttpServletRequest first = request("POST", "/api/v1/auth/login", "http://localhost:3000");
-    HttpServletRequest second = request("POST", "/api/v1/auth/login", "http://localhost:3000");
+    HttpServletRequest first = request("POST", "/api/auth/login", "http://localhost:3000");
+    HttpServletRequest second = request("POST", "/api/auth/login", "http://localhost:3000");
     HttpServletResponse accepted = responseWithWriter();
     HttpServletResponse limited = responseWithWriter();
     filter.doFilterInternal(first, accepted, chain);
@@ -96,12 +96,12 @@ class ConfigurationTest {
 
   @Test
   void guardIgnoresForwardedAddressUnlessDirectPeerIsTrustedProxy() {
-    HttpServletRequest untrusted = request("POST", "/api/v1/auth/login", "http://localhost:3000");
+    HttpServletRequest untrusted = request("POST", "/api/auth/login", "http://localhost:3000");
     when(untrusted.getRemoteAddr()).thenReturn("198.51.100.10");
     when(untrusted.getHeader("X-Forwarded-For")).thenReturn("203.0.113.22");
     assertThat(new RequestGuardFilter(properties()).clientIp(untrusted)).isEqualTo("198.51.100.10");
 
-    HttpServletRequest trusted = request("POST", "/api/v1/auth/login", "http://localhost:3000");
+    HttpServletRequest trusted = request("POST", "/api/auth/login", "http://localhost:3000");
     when(trusted.getRemoteAddr()).thenReturn("10.5.4.3");
     when(trusted.getHeader("X-Forwarded-For")).thenReturn("203.0.113.22, 10.5.4.3");
     assertThat(new RequestGuardFilter(properties("10.0.0.0/8")).clientIp(trusted)).isEqualTo("203.0.113.22");
@@ -118,8 +118,7 @@ class ConfigurationTest {
         properties().consentWriteRateLimitMax(), properties().mediaWriteRateLimitWindowMs(),
         properties().mediaWriteRateLimitMax(), properties().searchRateLimitWindowMs(), properties().searchRateLimitMax(),
         properties().opaUrl(), properties().keycloakUrl(), properties().keycloakRealm(), properties().keycloakClientId(),
-        properties().keycloakClientSecret(), properties().keycloakAdminRealm(), properties().keycloakAdminClientId(),
-        properties().keycloakAdminUsername(), properties().keycloakAdminPassword(), properties().minioEndpoint(),
+        properties().keycloakClientSecret(), properties().keycloakServiceSecret(), properties().minioEndpoint(),
         properties().minioAccessKey(), properties().minioSecretKey(), properties().minioRegion(),
         properties().minioQuarantineBucket(), properties().minioApprovedBucket(), properties().mediaMaxImageBytes(),
         properties().mediaMaxVideoBytes(), properties().mediaAllowedImageTypes(), properties().mediaAllowedVideoTypes(),
@@ -131,7 +130,7 @@ class ConfigurationTest {
     HttpServletResponse response = responseWithWriter();
     FilterChain chain = mock(FilterChain.class);
 
-    filter.doFilterInternal(request("POST", "/api/v1/auth/login", "http://localhost:3000"), response, chain);
+    filter.doFilterInternal(request("POST", "/api/auth/login", "http://localhost:3000"), response, chain);
 
     verify(store).consume("auth-login:127.0.0.1", 60000, 1);
     verify(response).setStatus(429);

@@ -183,7 +183,7 @@ class MediaModerationServiceTest {
     when(storage.presignedGet("quarantine", "file")).thenReturn(
         new StorageService.PresignedGetTicket("signed", "expires"));
 
-    MediaModerationService.ModerationMedia media = service.getModerationDetails("media").media();
+    MediaModerationService.ModerationMedia media = service.getModerationDetails("staff", "media").media();
 
     assertThat(media.previewUrl()).isEqualTo("signed");
     assertThat(media.previewUrlExpiresAt()).isEqualTo("expires");
@@ -196,13 +196,13 @@ class MediaModerationServiceTest {
         mock(AuditService.class), mock(StorageService.class));
     when(repository.listModerationQueue("human_review", "pending", 100, "sample case", true)).thenReturn(List.of());
 
-    assertThat(service.listModerationQueue("human_review", "pending", 999, " Sample Case ", true)).isEmpty();
+    assertThat(service.listModerationQueue("staff", "human_review", "pending", 999, " Sample Case ", true)).isEmpty();
     verify(repository).listModerationQueue("human_review", "pending", 100, "sample case", true);
-    assertThatThrownBy(() -> service.listModerationQueue("manual", "pending", 10, "", false))
+    assertThatThrownBy(() -> service.listModerationQueue("staff", "manual", "pending", 10, "", false))
         .isInstanceOf(ApiException.class).hasMessage("Unsupported moderation stage: manual");
-    assertThatThrownBy(() -> service.listModerationQueue("human_review", "done", 10, "", false))
+    assertThatThrownBy(() -> service.listModerationQueue("staff", "human_review", "done", 10, "", false))
         .isInstanceOf(ApiException.class).hasMessage("Unsupported moderation status: done");
-    assertThatThrownBy(() -> service.listModerationQueue(null, "pending", 10, "a".repeat(161), false))
+    assertThatThrownBy(() -> service.listModerationQueue("staff", null, "pending", 10, "a".repeat(161), false))
         .isInstanceOf(ApiException.class).hasMessage("Search must be 160 characters or fewer");
   }
 
@@ -236,7 +236,7 @@ class MediaModerationServiceTest {
 
     assertThatThrownBy(() -> service.reviewMedia("admin", "media",
         new MediaModerationService.ReviewMediaInput("approved", null, null)))
-        .isInstanceOf(ApiException.class).hasMessage("Media review was already completed");
+        .isInstanceOf(ApiException.class).hasMessage("No matching review is pending. Refresh the review queue.");
     verifyNoInteractions(notifications);
   }
 

@@ -1,6 +1,6 @@
 # IllamHelp
 
-Enterprise-grade mobile marketplace connecting households with verified domestic workers across India. Built with security-first architecture and free/open-source tooling.
+IllamHelp is a pre-production household-services marketplace for India. Members can post jobs, apply for work, find local workers and control who sees their contact details. Staff handle verification and media review in a separate web console.
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/gidhin1/illamhelp)
 
@@ -9,9 +9,9 @@ Enterprise-grade mobile marketplace connecting households with verified domestic
 | Package | Tech | Port |
 |---------|------|------|
 | `api-java/` | Spring Boot + Maven + Spring Data JPA | 4000 |
-| `web/` | Next.js | 3001 |
-| `admin/` | Next.js | 3003 |
-| `mobile/` | React Native + Expo | — |
+| `web/` | Next.js + MUI | 3001 |
+| `admin/` | Next.js + MUI | 3003 |
+| `mobile/` | React Native + Expo + React Native Paper | — |
 | `packages/ui-tokens/` | Design tokens (CSS + JSON) | — |
 | `infra/` | Docker Compose, Kubernetes, Helm, and container definitions | — |
 | `charts/` | Helm charts for the application and local infrastructure | — |
@@ -61,7 +61,7 @@ Default development endpoints:
 
 | Surface | URL |
 |---------|-----|
-| API health | `http://localhost:4000/api/v1/health` |
+| API health | `http://localhost:4000/api/health` |
 | API documentation | `http://localhost:4000/api/docs` |
 | Web | `http://localhost:3001` |
 | Admin | `http://localhost:3003` |
@@ -89,7 +89,7 @@ Port-forwarded Kubernetes endpoints:
 |---------|-----|
 | Web | `http://localhost:3000` |
 | Admin | `http://localhost:3003` |
-| API health | `http://localhost:4000/api/v1/health` |
+| API health | `http://localhost:4000/api/health` |
 | gRPC-Web proxy | `http://localhost:9091` |
 
 Run `make k8s-port-forward` in a separate terminal before opening these URLs. See [`infra/kubernetes.md`](infra/kubernetes.md) for architecture, secrets, ingress, rollback, and production notes.
@@ -151,18 +151,19 @@ The following commands remove local data:
 
 ## Documentation
 
-- `docs/ARCHITECTURE.md` — System architecture and domain modules
-- `docs/PROJECT_SCOPE.md` — Business goals, user types, MVP scope
-- `docs/PROJECT_RULES.md` — Engineering, security, and operations rules
-- `docs/UI_STANDARD.md` — Shared UI standards, design tokens, and release checks
-- `docs/MAC_SETUP.md` — macOS setup and diagnostics
-
-Each subfolder contains its own `README.md` with deeper setup, environment overrides, and testing instructions.
+| If you need to… | Read |
+| --- | --- |
+| Understand the member journeys and service boundaries | [Product scope](docs/PROJECT_SCOPE.md) · [Architecture](docs/ARCHITECTURE.md) |
+| Set up the project or change its schema | [macOS setup](docs/MAC_SETUP.md) · [Infrastructure](infra/README.md) · [Project rules](docs/PROJECT_RULES.md) |
+| Build or test a client | [Member web](web/README.md) · [Admin](admin/README.md) · [Android and iPhone](mobile/README.md) · [UI standard](docs/UI_STANDARD.md) |
+| Change data access, moderation or events | [Contact sharing](docs/PII_CONSENT_POLICY.md) · [Media policy](docs/MEDIA_MODERATION_POLICY.md) · [Event contracts](docs/PROTOBUF_INTERNAL_EVENTS.md) |
+| Reproduce the latest local capacity run or find open work | [Measured workload](docs/PRODUCTION_SCALE_PLAN.md#p16-mixed-member-workload) · [Scale task register](docs/PRODUCTION_SCALE_TASKS.md) |
+| Check outstanding provider and detector qualifications | [Social login](docs/SOCIAL_LOGIN_PLAN.md) · [Job search and moderation](BACKEND_SEARCH_MODERATION_PLAN.md) |
 
 ## API Security
 
-- `/api/v1/health`, `/api/v1/auth/register`, `/api/v1/auth/login` are public
-- All other routes require Keycloak bearer token
+- Public probes are `/api/health` (readiness), `/api/health/live` and `/api/health/startup`. Operational metrics require an active staff session.
+- Register, login, refresh and logout accept their respective credentials. Protected business routes require a Keycloak bearer token.
 - Actor identity from JWT `sub` — request bodies never carry actor IDs
 - Swagger UI at `http://localhost:4000/api/docs` (enabled in dev)
-- Spring Data JPA owns application persistence; Flyway applies the single initial baseline and future versioned schema upgrades at API startup.
+- PostgreSQL is authoritative. Repositories use Spring Data JPA and JDBC. Flyway provisions the fresh-install schema.

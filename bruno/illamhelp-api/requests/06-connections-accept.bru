@@ -8,12 +8,13 @@ meta {
 }
 
 post {
-  url: {{baseUrl}}/connections/{{connectionId}}/accept
+  url: {{baseUrl}}/connections/{{invitationId}}/accept
   body: none
   auth: none
 }
 
 headers {
+  Idempotency-Key: {{$timestamp}}.{{$guid}}
   Authorization: Bearer {{providerAccessToken}}
 }
 

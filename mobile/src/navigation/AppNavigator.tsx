@@ -1,6 +1,6 @@
 import type { JSX } from "react";
 import React, { useEffect, useMemo, useState } from "react";
-import { View } from "react-native";
+import { BackHandler, View } from "react-native";
 
 import type { ThemePreference } from "@illamhelp/shared-types";
 
@@ -22,12 +22,15 @@ import { identifyAnalyticsUser, trackPageView } from "../analytics";
 export function AppNavigator({
   accessToken,
   user,
+  focusedJobId, setFocusedJobId,
   unreadAlertsCount,
   signOut,
   setUnreadAlertsCount,
   themePreference,
   setThemePreference
 }: {
+  focusedJobId: string | null;
+  setFocusedJobId: (id: string | null) => void;
   accessToken: string;
   user: AuthenticatedUser;
   unreadAlertsCount: number;
@@ -53,7 +56,18 @@ export function AppNavigator({
     trackPageView(currentRoute);
   }, [currentRoute]);
 
+  useEffect(() => {
+    if (!focusedJobId && !selectedProfileUserId) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (focusedJobId) setFocusedJobId(null);
+      else setSelectedProfileUserId(null);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [focusedJobId, setFocusedJobId, selectedProfileUserId]);
+
   const navigateTo = (key: MobileRouteKey): void => {
+    setFocusedJobId(null);
     setSelectedProfileUserId(null);
     setCurrentRoute(key);
   };
@@ -122,45 +136,25 @@ export function AppNavigator({
       case "verify":
         return <VerificationScreen accessToken={accessToken} onSessionInvalid={signOut} />;
       case "jobs-discover":
-        return (
-          <JobsScreen
-            accessToken={accessToken}
-            user={user}
-            onSessionInvalid={signOut}
-            section="discover"
-          />
-        );
       case "jobs-posted":
-        return (
-          <JobsScreen
-            accessToken={accessToken}
-            user={user}
-            onSessionInvalid={signOut}
-            section="posted"
-          />
-        );
+      case "jobs-applications":
       case "jobs-assigned":
-        return (
-          <JobsScreen
-            accessToken={accessToken}
-            user={user}
-            onSessionInvalid={signOut}
-            section="assigned"
-          />
-        );
+        return <JobsScreen key={currentRoute} active={!focusedJobId} accessToken={accessToken} user={user} onSessionInvalid={signOut}
+          section={currentRoute === "jobs-posted" ? "posted" : currentRoute === "jobs-assigned" ? "assigned" : currentRoute === "jobs-applications" ? "applications" : "discover"}
+          onOpenJob={setFocusedJobId} onBack={() => setFocusedJobId(null)} />;
       case "alerts":
         return (
           <NotificationsScreen
             accessToken={accessToken}
             onSessionInvalid={signOut}
             onUnreadCountChange={setUnreadAlertsCount}
-            onOpen={navigateTo}
+            onOpen={(route, jobId) => jobId ? setFocusedJobId(jobId) : navigateTo(route)}
           />
         );
       case "privacy":
         return <ConsentScreen accessToken={accessToken} user={user} onSessionInvalid={signOut} />;
       case "settings":
-        return <SettingsScreen onOpen={navigateTo} />;
+        return <SettingsScreen onOpen={navigateTo} accessToken={accessToken} onSignOut={signOut} />;
       case "help":
         return <LegalHelpScreen onOpen={navigateTo} />;
       default:
@@ -170,7 +164,11 @@ export function AppNavigator({
 
   return (
     <MobileShell {...shellProps} currentRoute={currentRoute}>
-      {renderRoute()}
+      <View style={focusedJobId ? { display: "none" } : { flex: 1 }}>
+        {(!focusedJobId || currentRoute.startsWith("jobs-")) && renderRoute()}
+      </View>
+      {focusedJobId ? <JobsScreen key={focusedJobId} accessToken={accessToken} user={user} onSessionInvalid={signOut}
+        focusedJobId={focusedJobId} onOpenJob={setFocusedJobId} onBack={() => setFocusedJobId(null)} /> : null}
     </MobileShell>
   );
 }

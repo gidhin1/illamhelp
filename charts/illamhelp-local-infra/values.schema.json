@@ -4,6 +4,7 @@
   "required": ["images", "storageClassName", "secrets", "postgres", "redis", "minio", "nats", "keycloak", "opa", "clamav", "opensearch"],
   "properties": {
     "images": { "type": "object" },
+    "runtimeSecretName": { "type": "string", "minLength": 1 },
     "storageClassName": { "type": "string" },
     "secrets": {
       "type": "object",

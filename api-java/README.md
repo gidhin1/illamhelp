@@ -7,10 +7,9 @@ Spring Boot + Maven backend for IllamHelp.
 ```bash
 mvn test
 mvn package
-mvn spring-boot:run
 ```
 
-From the repo root, the Makefile now routes these through:
+From the repo root, the Make targets load the API settings from the local environment. Set separate values for `KEYCLOAK_SERVICE_SECRET`, `MEDIA_ACCESS_KEY` and `MEDIA_SECRET_KEY` in `.env` before starting the backend.
 
 ```bash
 make api-dev
@@ -22,5 +21,19 @@ make api-start
 
 - Spring Boot runs Flyway migrations embedded from `../infra/db/migrations` at application startup.
 - Hibernate is configured with `ddl-auto=validate`; it validates the Flyway-managed schema rather than mutating it.
-- Migration files are forward-only once deployed. Add a new `V####__description.sql` file for schema changes.
-- Spring Data JPA repositories own database access, with native repository queries where PostgreSQL-specific behavior is needed.
+- Edit the canonical pre-production baseline directly. Verify fresh installation using the existing Flyway startup path.
+- Repositories use Spring Data JPA and JDBC, including PostgreSQL queries for bounded discovery, conditional writes and leased work. Collection queries join public identifiers, and list endpoints use scoped cursors or keyset pages. [Request and data paths](../docs/ARCHITECTURE.md#request-and-data-paths)
+
+Lifecycle and consent mutations use conditional writes. PostgreSQL enforces one active grant per owner, recipient and connection. Audit writes for committed transitions join the caller transaction. The scale plan tracks the remaining measurements for query cost, concurrency and geographic retrieval. Retention horizons for historical media and consent lists, and the policy for recording failed attempts alongside committed changes, still require explicit decisions. [Scale tasks](../docs/PRODUCTION_SCALE_TASKS.md)
+
+## Overload controls
+
+HTTP requests and unary media RPCs share per-process admission limits. HTTP 413 means the request body exceeded 256 KiB. HTTP 429 carries the rate-limit retry interval. HTTP 503 with `Retry-After` signals temporary saturation. File uploads use the signed object-storage URL. The database pool requires at least six connections per process, one for each admission class at the minimum setting. [Probe behavior, pool sizing and operational metrics](../infra/kubernetes.md#interactive-overload)
+
+## Retrying member commands
+
+Send `Idempotency-Key` on every authenticated POST to the jobs and connections endpoints. Generate the key once per user action as Unix time in seconds, a dot and a lowercase UUID. Preserve it through timeouts, temporary service errors, rate limiting and token renewal. Retry the original target and request body with the current credentials. After an acknowledged success, a deliberate new post uses a new key.
+
+Keys are scoped to the signed-in member and operation and expire after 24 hours. A successful replay returns HTTP 201 with the current authorized resource. A missing or malformed header returns 400. HTTP 409 with `COMMAND_KEY_CONFLICT` means the input changed, `COMMAND_EXPIRED` means the key is outside its time window, and `COMMAND_SUPERSEDED` means the application decision has since changed. Refresh the resource before submitting another action. An unavailable resource or replaced invitation can return 404.
+
+Use the connection response's `invitationId` when accepting, declining or withdrawing an invitation. Use its stable `id` to block the relationship or refer to a consent grant. A member may receive 30 new or renewed invitations per UTC clock hour. A 429 response leaves the invitation uncreated and permits retry with the same key. [Actors, states and concurrent outcomes](../docs/PRODUCTION_SCALE_PLAN.md#p11-command-verification)

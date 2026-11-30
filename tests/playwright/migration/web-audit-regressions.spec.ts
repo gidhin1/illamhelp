@@ -1,3 +1,4 @@
+import { staffCode } from "../../../scripts/e2e-staff-otp.cjs";
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
@@ -40,7 +41,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.goto(`${memberOrigin}/connections`);
         const query = page.getByLabel("Find a person", { exact: true });
         await query.press("Enter");
-        await expect(page.getByRole("main").getByRole("alert")).toHaveText("Enter a name, member ID, service, or location.");
+        await expect(page.getByRole("main").getByRole("alert")).toHaveText("Enter a name or member ID.");
         await query.fill("no_matching_member_pwaudit");
         await query.press("Enter");
         await expect(page.getByText(/No people found/)).toBeVisible();
@@ -60,7 +61,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         test.skip(!authenticated, "Requires local API and Keycloak");
         await registerAuditMember(page, memberOrigin);
         await page.goto(`${memberOrigin}/jobs/discover`);
-        await expect(page.getByRole("heading", { name: "Jobs from connections", level: 2 })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Find jobs" })).toBeVisible();
         const contrast = await new AxeBuilder({ page })
           .include('nav[aria-label="Job workspace sections"]')
           .withRules(["color-contrast"]).analyze();
@@ -92,6 +93,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(page.getByRole("navigation", { name: "Admin navigation" })).toHaveCount(0);
         await page.getByLabel("Username or email").fill(admin.username!);
         await page.getByLabel("Password", { exact: true }).fill(admin.password!);
+        await page.getByLabel("Authenticator code").fill(staffCode());
         await page.getByRole("main").getByRole("button", { name: "Sign in", exact: true }).click();
         await expect(page.getByRole("heading", { name: "Review work", exact: true })).toBeVisible();
         for (const [route, queueName, detailId] of [

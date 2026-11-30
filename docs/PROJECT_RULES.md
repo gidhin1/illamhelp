@@ -1,5 +1,9 @@
 # Project Rules
 
+## Pre-production contract
+
+Until the project owner announces launch, keep one current contract across the API, web, admin, Android and iPhone. Update affected clients, tests, fixtures and docs together. Use unnumbered first-party routes, RPCs, events and UI labels. Edit the fresh-install schema directly and test it through existing provisioning on an isolated database. Existing databases require separate authorization for deletion. [Repository instructions](../AGENTS.md)
+
 ## 1) Product Rules
 
 - A provider cannot accept jobs until identity and required documents are verified.
@@ -8,7 +12,7 @@
 - Admin moderation actions must include actor ID, reason, and timestamp.
 - Platform content must be reviewed by admin before publishing.
 - Image/video uploads are allowed only for service-relevant professional content.
-- Media is publicly visible only after both AI review and human review approval.
+- Member playback requires approval and permission to see the parent job or profile.
 - PII/contact information must stay masked by default between users.
 - Mutual acquaintance approval is mandatory before PII consent requests.
 - Only data owner can grant or revoke access to their PII/contact details.
@@ -30,8 +34,7 @@
 
 ## 3) Engineering Rules
 
-- Language baseline: TypeScript strict mode for mobile/web/api.
-- API contracts are backward compatible within a major version.
+- Use Java and Maven for the Spring Boot API and strict TypeScript for web, admin, shared packages and mobile.
 - All external integrations use adapter interfaces (no vendor lock in core domain).
 - New modules require:
   - Unit tests
@@ -85,13 +88,12 @@
 
 ## 8) Media Moderation Rules (Mandatory)
 
-- All images/videos must enter `quarantine` state on upload.
-- AI moderation must run on every media item with versioned model metadata.
-- Human moderation must review every media item, even when AI marks as safe.
-- Approved media moves to `approved` state and becomes publicly retrievable.
+- Store incoming files privately in quarantine. Verification documents follow their own private review workflow.
+- Record which checks ran and their detector revisions. Incomplete coverage and scanner outages require review.
+- Technical checks may reject a file. Staff approval is required to release job or profile media to its intended audience.
 - Rejected media remains private and includes standardized rejection reason codes.
 - Public endpoints must filter out all non-approved media states.
-- Download access must be signed, short-lived, and rate-limited.
+- Authorize issuance of short-lived playback links. An existing link can serve reads until its 60-second expiry.
 - All moderation actions must be auditable and immutable.
 
 ## 9) PII Sharing Rules (Mandatory)

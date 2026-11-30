@@ -1,8 +1,9 @@
-import type { JSX } from "react";
+import { type JSX } from "react";
 import { analyticsPreferenceDescription, appearanceChoices } from "@illamhelp/shared-types";
 import { ScrollView, Text, View } from "react-native";
 import { saveAnalyticsPreference, useAnalyticsPreference } from "../analytics-preference";
 import { AppButton, Banner, SectionCard } from "../components";
+import { AccountDeletionCard } from "../AccountDeletionCard";
 import type { MobileRouteKey } from "../navigation/registry";
 import { useAppStyles, useThemePreference } from "../theme-context";
 
@@ -13,7 +14,11 @@ const shortcuts = [
   { title: "Help and support", detail: "Find answers, policies, and support.", route: "help", label: "Open Help" }
 ] as const;
 
-export function SettingsScreen({ onOpen }: { onOpen: (route: MobileRouteKey) => void }): JSX.Element {
+export function SettingsScreen({ onOpen, accessToken, onSignOut }: {
+  onOpen: (route: MobileRouteKey) => void;
+  accessToken: string;
+  onSignOut: () => void;
+}): JSX.Element {
   const styles = useAppStyles();
   const { preference, preferenceError, setPreference } = useThemePreference();
   const { choice, ready, saving, error } = useAnalyticsPreference();
@@ -50,6 +55,7 @@ export function SettingsScreen({ onOpen }: { onOpen: (route: MobileRouteKey) => 
           <AppButton label={label} variant="secondary" onPress={() => onOpen(route)} testID={`settings-open-${route}`} />
         </View>
       ))}
+      <AccountDeletionCard accessToken={accessToken} onSignOut={onSignOut} />
     </ScrollView>
   );
 }

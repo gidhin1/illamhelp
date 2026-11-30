@@ -1,7 +1,7 @@
 package com.illamhelp.api.jobs;
 
 import com.illamhelp.api.common.ApiException;
-import com.illamhelp.api.common.CursorPages;
+import com.illamhelp.api.common.CommandReceipts;
 import com.illamhelp.api.audit.AuditService;
 import com.illamhelp.api.config.AppProperties;
 import com.illamhelp.api.notifications.NotificationService;
@@ -15,11 +15,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class JobsService {
@@ -42,14 +41,12 @@ public class JobsService {
     this.assignmentRevokeWindowMinutes = properties.jobAssignmentRevokeWindowMinutes();
   }
 
-  public JobPage list(String userId, Integer limit, String cursorValue) {
-    int safeLimit = limit == null ? 50 : Math.max(1, Math.min(limit, 100));
-    CursorPages.Cursor cursor = CursorPages.decode(cursorValue);
-    List<Map<String, Object>> rows = jobRepository.listVisible(userId, cursor.createdAt(), cursor.id(), safeLimit + 1);
-    Map<String, Object> page = CursorPages.response(rows, safeLimit, "createdAt");
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> items = (List<Map<String, Object>>) page.get("items");
-    return new JobPage(items.stream().map(this::publicJobRecord).toList(), safeLimit, (String) page.get("nextCursor"));
+  public JobRecord getVisibleJob(String userId, UUID jobId) {
+    Map<String, Object> row = jobRepository.findVisibleJob(userId, jobId);
+    if (row == null || row.isEmpty()) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Job unavailable");
+    }
+    return publicJobRecord(row);
   }
 
   public List<JobRecord> search(String userId, SearchJobsRequest query) {
@@ -75,16 +72,20 @@ public class JobsService {
     }
     int limit = integer(query.limit(), 20, 1, 50, "limit");
     String effectiveStatuses = statuses == null ? "posted" : statuses;
-    boolean postgres = jobsSearchService.usePostgresRanking();
-    JobsSearchService.SearchResult indexed = postgres ? new JobsSearchService.SearchResult(false, List.of())
-        : jobsSearchService.searchJobIds(new JobsSearchService.SearchCriteria(
-        rawQuery, rawCategory, rawLocationText, minSeekerRating, Arrays.asList(effectiveStatuses.split(",")),
-        latitude, longitude, radiusKm, limit));
-    if (indexed.available() && indexed.ids().isEmpty()) {
-      return List.of();
-    }
+    boolean canIncludePublic = !"connections_only".equals(visibility)
+        && Arrays.asList(effectiveStatuses.split(",")).contains("posted");
+    var indexed = !jobsSearchService.usePostgresRanking() && canIncludePublic
+        ? jobsSearchService.searchJobIds(new JobsSearchService.SearchCriteria(rawQuery, rawCategory, rawLocationText, limit))
+        : new JobsSearchService.SearchResult(false, List.of());
+
+    // Public cards omit private fields, restricted jobs and history. For mixed
+    // queries use index matches as ranking hints while SQL evaluates the complete audience.
+    boolean onlyIndexCandidates = indexed.available() && "public".equals(visibility)
+        && "posted".equals(effectiveStatuses) && rawQuery == null && rawLocationText == null
+        && latitude == null && minSeekerRating == null;
+    if (onlyIndexCandidates && indexed.ids().isEmpty()) return List.of();
     String[] preferredIds = indexed.available() ? indexed.ids().toArray(String[]::new) : null;
-    return jobRepository.searchVisible(preferredIds, userId, q, postgres ? rawQuery : null, category, locationText, minSeekerRating,
+    return jobRepository.searchVisible(preferredIds, onlyIndexCandidates, userId, q, rawQuery, category, locationText, minSeekerRating,
         effectiveStatuses, visibility, latitude, longitude, radiusKm, limit)
         .stream().map(this::publicJobRecord).toList();
   }
@@ -102,16 +103,13 @@ public class JobsService {
       Integer limit) {
   }
 
-  public record JobPage(List<JobRecord> items, int limit, String nextCursor) {
-  }
-
   public record JobRecord(String id, String seekerUserId, String category, String title, String description,
       String locationText, Double locationLatitude, Double locationLongitude, Double seekerRating, String visibility,
-      String status, String assignedProviderUserId, String acceptedApplicationId, String createdAt, String updatedAt) {
+      String status, String assignedProviderUserId, String acceptedApplicationId, String createdAt, String updatedAt) implements CommandReceipts.Resource {
   }
 
   public record ApplicationRecord(String id, String jobId, String providerUserId, String status, String message,
-      String createdAt, String updatedAt) {
+      String createdAt, String updatedAt) implements CommandReceipts.Resource {
   }
 
   @Transactional
@@ -121,9 +119,8 @@ public class JobsService {
           "locationLatitude and locationLongitude must be provided together");
     }
     Map<String, Object> job = jobRepository.createJob(userId, request.category(), request.title(), request.description(),
-        request.locationText(), request.visibility() == null ? "public" : request.visibility(),
+        request.locationText(), request.locationLabel(), request.visibility() == null ? "public" : request.visibility(),
         request.locationLatitude(), request.locationLongitude());
-    indexAfterCommit(job);
     auditService.logEvent(userId, null, "job_created", null, Map.of("jobId", String.valueOf(job.get("id"))));
     return publicJobRecord(job);
   }
@@ -143,6 +140,12 @@ public class JobsService {
     }
     Map<String, Object> application = jobRepository.applyAuthorized(userId, jobId, request == null ? null : request.message());
     if (application == null || application.isEmpty()) {
+      var existing = jobRepository.listApplications(jobId, userId, 1);
+      if (!existing.isEmpty()) {
+        var previous = publicApplicationRecord(existing.getFirst());
+        if (List.of("applied", "shortlisted").contains(previous.status())) return previous;
+        throw new ApiException(HttpStatus.CONFLICT, "Your application is final. Choose another job.");
+      }
       throw new ApiException(HttpStatus.CONFLICT, "Job is no longer open for applications");
     }
     auditService.logEvent(userId, seekerUserId, "job_application_submitted", null,
@@ -157,9 +160,15 @@ public class JobsService {
         .map(this::publicApplicationRecord).toList();
   }
 
-  public List<ApplicationRecord> listMyApplications(String userId) {
-    return jobRepository.listMyApplications(userId, MAX_ARRAY_RESULTS).stream()
-        .map(this::publicApplicationRecord).toList();
+  public ApplicationRecord replayApplication(String id, String actor, String action) {
+    var row = jobRepository.applicationByParticipant(id, actor);
+    if (row == null || row.isEmpty()) throw new ApiException(HttpStatus.NOT_FOUND, "Application unavailable");
+    var result = publicApplicationRecord(row);
+    if ((action.equals("apply") && List.of("withdrawn","rejected").contains(result.status()))
+        || (action.equals("assign") && !result.status().equals("accepted"))) {
+      throw new ApiException(HttpStatus.CONFLICT, "This application is no longer active. Refresh the job.", "COMMAND_SUPERSEDED");
+    }
+    return result;
   }
 
   @Transactional
@@ -180,7 +189,6 @@ public class JobsService {
     Map<String, Object> accepted = jobRepository.acceptAuthorized(applicationId, seekerUserId);
     requireChanged(accepted, "Job is no longer open for acceptance");
     jobRepository.rejectOtherApplications(jobId, applicationId);
-    indexAfterCommit(jobRepository.findIndexableJob(jobId));
     auditService.logEvent(seekerUserId, String.valueOf(application.get("provider_user_id")), "job_application_accepted", null,
         Map.of("jobId", String.valueOf(application.get("job_id")), "applicationId", applicationId));
     notificationService.create(String.valueOf(application.get("provider_user_id")), "job_application_accepted", "Application accepted!",
@@ -314,7 +322,6 @@ public class JobsService {
     jobRepository.updateAcceptedApplicationStatus(applicationId, "rejected");
     Map<String, Object> updated = jobRepository.reopenJob(jobId);
     requireChanged(updated, "Assignment is no longer active");
-    indexAfterCommit(updated);
     auditService.logEvent(actorUserId, String.valueOf(job.get("assigned_provider_user_id")), "job_assignment_revoked", null,
         eventMetadata("jobId", jobId, "revokedApplicationId", applicationId, "reason", normalizedReason(reason)));
     notificationService.create(String.valueOf(job.get("assigned_provider_user_id")), "job_application_rejected", "Assignment revoked",
@@ -327,6 +334,11 @@ public class JobsService {
   @Transactional
   public JobRecord cancelBooking(String jobId, String actorUserId, String reason) {
     Map<String, Object> job = job(jobId);
+    boolean canCancel = actorUserId.equals(String.valueOf(job.get("seeker_user_id")))
+        || actorUserId.equals(String.valueOf(job.get("assigned_provider_user_id")));
+    if (!canCancel) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Actor is not allowed to cancel this booking");
+    }
     if ("completed".equals(String.valueOf(job.get("status")))) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Completed booking cannot be cancelled");
     }
@@ -335,11 +347,6 @@ public class JobsService {
     }
     if (!List.of("posted", "accepted", "in_progress").contains(String.valueOf(job.get("status")))) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Job cannot be cancelled from current state");
-    }
-    boolean canCancel = actorUserId.equals(String.valueOf(job.get("seeker_user_id")))
-        || actorUserId.equals(String.valueOf(job.get("assigned_provider_user_id")));
-    if (!canCancel) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Actor is not allowed to cancel this booking");
     }
     if (job.get("accepted_application_id") != null) {
       String nextStatus = actorUserId.equals(String.valueOf(job.get("assigned_provider_user_id"))) ? "withdrawn" : "rejected";
@@ -374,7 +381,6 @@ public class JobsService {
   private Map<String, Object> setJobStatus(String jobId, String expectedStatus, String status) {
     Map<String, Object> updated = jobRepository.transitionJobStatus(jobId, expectedStatus, status);
     requireChanged(updated, "Job status changed before this operation completed");
-    indexAfterCommit(updated);
     return updated;
   }
 
@@ -382,19 +388,6 @@ public class JobsService {
     if (changed == null || changed.isEmpty()) {
       throw new ApiException(HttpStatus.CONFLICT, message);
     }
-  }
-
-  private void indexAfterCommit(Map<String, Object> job) {
-    if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-      jobsSearchService.indexJob(job);
-      return;
-    }
-    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-      @Override
-      public void afterCommit() {
-        jobsSearchService.indexJob(job);
-      }
-    });
   }
 
   private Map<String, Object> job(String jobId) {
@@ -570,6 +563,7 @@ public class JobsService {
       @NotBlank @Size(min = 4, max = 120) String title,
       @NotBlank @Size(min = 10, max = 1000) String description,
       @NotBlank @Size(min = 2, max = 160) String locationText,
+      @Size(max = 160) String locationLabel,
       @NotBlank @Pattern(regexp = "public|connections_only") String visibility,
       @DecimalMin("-90.0") @DecimalMax("90.0") Double locationLatitude,
       @DecimalMin("-180.0") @DecimalMax("180.0") Double locationLongitude) {

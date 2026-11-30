@@ -158,13 +158,14 @@ async function resetBrowserSession(page: Page): Promise<void> {
 }
 async function openAuthEntry(page: Page, mode: "register" | "login"): Promise<void> {
   await gotoHome(page);
+  const main = page.getByRole("main");
   if (mode === "register") {
-    await page.getByRole("link", { name: /join now|sign up|create account|register/i }).first().click();
+    await main.getByRole("link", { name: /join now|sign up|create account|register/i }).first().click();
     await expect(page.getByLabel("First name")).toBeVisible();
     return;
   }
 
-  await page.getByRole("link", { name: /sign in/i }).first().click();
+  await main.getByRole("link", { name: /sign in/i }).first().click();
   await expect(page.getByLabel("Username or email")).toBeVisible();
 }
 
@@ -184,7 +185,7 @@ async function registerByUi(page: Page, user: E2eUser): Promise<AuthUiSession> {
     await page.locator("form button[type='submit']").first().click();
     try {
       const session = await assertAuthResponse(responsePromise, "register");
-      await expect(page).toHaveURL(/\/jobs$/);
+      await expect(page).toHaveURL(/\/jobs\/discover$/);
       return session;
     } catch (error) {
       if (attempt < 8 && isAuthRateLimitedError(error)) {
@@ -485,7 +486,7 @@ test("web connections page validates empty query", async ({ page }) => {
 
   await page.getByLabel("Find a person").fill("   ");
   await page.getByRole("button", { name: "Search people" }).click();
-  await expect(page.getByText("Enter a name, member ID, service, or location.").first()).toBeVisible();
+  await expect(page.getByText("Enter a name or member ID.").first()).toBeVisible();
 });
 
 test("web notifications page lists unread connection alert and allows mark-read", async ({
@@ -571,8 +572,10 @@ test("web connections search finds a member by service/location query", async ({
     await waitForSuccessMessage(providerPage, "Profile updated.");
 
     await clickMainNav(page, "People");
-    await page.getByLabel("Find a person").fill(`plumber kakkanad ${provider.username}`);
-    await page.getByRole("button", { name: "Search people", exact: true }).click();
+    await page.getByRole("button", { name: "Worker directory" }).click();
+    await page.getByLabel("Service offered").fill("plumbing");
+    await page.getByLabel("City or area (optional)").fill("Kakkanad");
+    await page.getByRole("button", { name: "Find workers" }).click();
     const matches = page.getByRole("region", { name: "Search results" });
     await expect(matches.getByText(`Member ID: ${provider.username}`, { exact: true })).toBeVisible();
   } finally {

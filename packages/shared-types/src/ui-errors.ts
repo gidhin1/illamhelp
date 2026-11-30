@@ -18,3 +18,7 @@ export function formatUiError(error: unknown, fallback: string): string {
   }
   return Object.hasOwn(nextSteps, message) ? nextSteps[message] : message;
 }
+
+export function needsPageRestart(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "PAGE_RESTART_REQUIRED";
+}

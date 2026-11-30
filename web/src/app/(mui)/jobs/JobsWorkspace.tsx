@@ -1,29 +1,25 @@
 "use client";
 
-import { applicationMessageHint, formatUiError, validateApplicationMessage } from "@illamhelp/shared-types";
+import { readListPages, type JobCard, type JobListSection, type JobListEntry, type JobFilters, applicationMessageHint, formatUiError, needsPageRestart, validateApplicationMessage } from "@illamhelp/shared-types";
 
 import { Dialog } from "@illamhelp/ui-web/dialog";
 
+import { rememberList, returningList, restoreListPosition } from "@/lib/list-return";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { MediaPreviewGrid } from "@/components/media/MediaPreviewGrid";
 import { PageShell } from "@/components/PageShell";
-import { PersonSummary } from "@/components/PersonSummary";
 import { RequireSession } from "@/components/session/RequireSession";
 import { useSession } from "@/components/session/SessionProvider";
 import {
   applyToJob,
   createJob,
   formatDate,
-  getProfileByUserId,
-  JobApplicationRecord,
   JobRecord,
   listJobMediaPage,
-  listJobs,
-  listMyJobApplications,
-  ProfileRecord,
+  listJobInventory,
   PublicMediaAssetRecord,
   withdrawJobApplication
 } from "@/lib/api";
@@ -45,6 +41,7 @@ interface CreateJobFormState {
   title: string;
   description: string;
   locationText: string;
+  locationLabel: string;
   visibility: "public" | "connections_only";
 }
 
@@ -53,29 +50,11 @@ const initialCreateJobForm: CreateJobFormState = {
   title: "",
   description: "",
   locationText: "",
+  locationLabel: "",
   visibility: "public"
 };
 
-function buildLatestApplicationByJob(
-  applications: JobApplicationRecord[]
-): Record<string, JobApplicationRecord> {
-  const sorted = [...applications].sort(
-    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-  );
-  const result: Record<string, JobApplicationRecord> = {};
-  for (const application of sorted) {
-    if (!result[application.jobId]) {
-      result[application.jobId] = application;
-    }
-  }
-  return result;
-}
-
-function isPendingApplication(status: JobApplicationRecord["status"]): boolean {
-  return status === "applied" || status === "shortlisted";
-}
-
-function jobPrivacyLabel(job: JobRecord): string {
+function jobPrivacyLabel(job: Pick<JobRecord, "visibility">): string {
   return job.visibility === "connections_only" ? "Connections only" : "Public";
 }
 
@@ -116,10 +95,6 @@ function ActionEmptyState({
   );
 }
 
-export default function JobsPage(): JSX.Element {
-  return <JobsWorkspace section="discover" />;
-}
-
 function ApprovedJobMedia({ jobId, accessToken }: { jobId: string; accessToken: string }): JSX.Element {
   const [items, setItems] = useState<PublicMediaAssetRecord[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -145,17 +120,31 @@ function ApprovedJobMedia({ jobId, accessToken }: { jobId: string; accessToken: 
 export function JobsWorkspace({
   section = "discover"
 }: {
-  section?: "discover" | "posted" | "assigned";
+  section?: JobListSection;
 }): JSX.Element {
+  const { user } = useSession();
+  return <MemberJobs key={section + (user?.publicUserId ?? "")} section={section} />;
+}
+
+function MemberJobs({ section }: { section: JobListSection }) {
   const { accessToken, user } = useSession();
+  const liveToken = useRef(accessToken);
+  useLayoutEffect(() => { liveToken.current = accessToken; }, [accessToken]);
+  const signedIn = Boolean(accessToken);
+  const [mark] = useState(() => returningList(user?.publicUserId));
+  const saved = mark?.state.kind === "jobs" ? mark.state : undefined;
+  const initialDepth = useRef(saved?.pages ?? 1);
+  const pages = useRef(1);
+  const restore = useRef(mark);
+  const pending = useRef<AbortController | null>(null);
   const router = useRouter();
-  const [jobs, setJobs] = useState<JobRecord[]>([]);
+  const [jobs, setJobs] = useState<JobListEntry[]>([]);
+  const [draft, setDraft] = useState(saved?.draft ?? { q: "", category: "", area: "" });
+  const [filters, setFilters] = useState<JobFilters>(saved?.filters ?? {});
   const [openMediaJobId, setOpenMediaJobId] = useState<string | null>(null);
-  const [profilesByUserId, setProfilesByUserId] = useState<Record<string, ProfileRecord>>({});
   const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [myApplicationsByJob, setMyApplicationsByJob] = useState<
-    Record<string, JobApplicationRecord>
-  >({});
+  const [recommendedAvailable, setRecommendedAvailable] = useState(false);
+  const [partial, setPartial] = useState(false);
   const [listLoading, setListLoading] = useState(true);
   const listGeneration = useRef(0);
   const [listError, setListError] = useState<string | null>(null);
@@ -168,121 +157,88 @@ export function JobsWorkspace({
   const [jobActionLoadingId, setJobActionLoadingId] = useState<string | null>(null);
   const [jobActionError, setJobActionError] = useState<string | null>(null);
   const [jobActionSuccess, setJobActionSuccess] = useState<string | null>(null);
-  const [applyingJob, setApplyingJob] = useState<JobRecord | null>(null);
+  const [applyingJob, setApplyingJob] = useState<JobCard | null>(null);
   const [applicationMessage, setApplicationMessage] = useState("");
   const [applicationError, setApplicationError] = useState<string | null>(null);
 
   const loadJobs = useCallback(async (): Promise<void> => {
-    if (!accessToken) return;
+    if (!signedIn || !liveToken.current || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
     const generation = ++listGeneration.current;
     setListLoading(true);
     setListError(null);
     try {
-      const [jobsResult, myApplications] = await Promise.all([
-        listJobs(accessToken, { limit: 100 }),
-        listMyJobApplications(accessToken)
-      ]);
+      const jobsResult = await readListPages(
+        cursor => listJobInventory(section, liveToken.current!, filters, cursor, controller.signal),
+        initialDepth.current, (row: JobListEntry) => row.id, controller.signal);
       if (generation !== listGeneration.current) return;
+      initialDepth.current = 1;
+      pages.current = jobsResult.pages;
+      setRecommendedAvailable(Boolean(jobsResult.recommendedAvailable));
+      setPartial(Boolean(jobsResult.partial));
       setJobs(jobsResult.items);
       setNextCursor(jobsResult.nextCursor);
-      setMyApplicationsByJob(buildLatestApplicationByJob(myApplications));
     } catch (requestError) {
       if (generation === listGeneration.current) setListError(formatUiError(requestError, "Couldn’t load jobs. Refresh the list to try again."));
     } finally {
-      if (generation === listGeneration.current) setListLoading(false);
+      if (generation === listGeneration.current) { pending.current = null; setListLoading(false); }
     }
-  }, [accessToken]);
+  }, [signedIn, section, filters]);
 
   const loadMoreJobs = async (): Promise<void> => {
-    if (!accessToken || !nextCursor) return;
+    if (!accessToken || !nextCursor || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
     const generation = ++listGeneration.current;
     setListLoading(true);
     setListError(null);
     try {
-      const result = await listJobs(accessToken, { limit: 100, cursor: nextCursor });
+      const result = await listJobInventory(section, accessToken, filters, nextCursor, controller.signal);
       if (generation !== listGeneration.current) return;
+      pages.current++;
       setJobs((previous) => [...previous, ...result.items]);
+      setPartial(Boolean(result.partial));
       setNextCursor(result.nextCursor);
     } catch (requestError) {
-      if (generation === listGeneration.current) setListError(formatUiError(requestError, "Couldn’t load more jobs. Try again."));
+      if (generation !== listGeneration.current) return;
+      if (needsPageRestart(requestError)) {
+        setJobs([]);
+        setNextCursor(null);
+        setPartial(false);
+      }
+      setListError(formatUiError(requestError, "Couldn’t load more jobs. Try again."));
     } finally {
-      if (generation === listGeneration.current) setListLoading(false);
+      if (generation === listGeneration.current) { pending.current = null; setListLoading(false); }
     }
   };
 
+  const invalidateList = useCallback(() => { listGeneration.current++; pending.current?.abort(); pending.current = null; }, []);
+
   useEffect(() => {
+    setJobs([]);
+    setPartial(false);
+    setNextCursor(null);
     void loadJobs();
-  }, [loadJobs]);
+    return invalidateList;
+  }, [invalidateList, loadJobs]);
 
   useEffect(() => {
-    if (!accessToken || jobs.length === 0) return;
-    const ids = Array.from(
-      new Set(
-        jobs
-          .flatMap((job) => [job.seekerUserId, job.assignedProviderUserId])
-          .filter((userId): userId is string => Boolean(userId))
-      )
-    ).filter((userId) => !profilesByUserId[userId]);
-    if (ids.length === 0) return;
+    if (!restore.current || listLoading || listError || !accessToken) return;
+    const frame = requestAnimationFrame(() => {
+      if (restore.current) restoreListPosition(restore.current);
+      restore.current = undefined;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [accessToken, listLoading, listError]);
 
-    let cancelled = false;
-    void (async () => {
-      const entries = await Promise.all(
-        ids.map(async (userId) => {
-          try {
-            return [userId, await getProfileByUserId(userId, accessToken)] as const;
-          } catch {
-            return null;
-          }
-        })
-      );
-      if (!cancelled) {
-        setProfilesByUserId((previous) => ({
-          ...previous,
-          ...Object.fromEntries(entries.filter((entry): entry is [string, ProfileRecord] => entry !== null))
-        }));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [accessToken, jobs, profilesByUserId]);
+  const remember = (id: string, jobId: string) => {
+    if (user) rememberList(user.publicUserId, `/jobs/${jobId}`, `job-row-${id}`,
+      { kind: "jobs", filters, draft, pages: pages.current });
+  };
 
-  const jobsPostedByMe = useMemo(() => {
-    const currentUserId = user?.publicUserId;
-    if (!currentUserId) return [];
-    return jobs.filter((job) => job.seekerUserId === currentUserId);
-  }, [jobs, user?.publicUserId]);
-
-  const jobsAssignedToMe = useMemo(() => {
-    const currentUserId = user?.publicUserId;
-    if (!currentUserId) return [];
-    return jobs.filter(
-      (job) => job.assignedProviderUserId === currentUserId && job.seekerUserId !== currentUserId
-    );
-  }, [jobs, user?.publicUserId]);
-
-  const jobsFromConnectedPeople = useMemo(() => {
-    const currentUserId = user?.publicUserId;
-    return jobs.filter(
-      (job) =>
-        job.seekerUserId !== currentUserId &&
-        job.assignedProviderUserId !== currentUserId &&
-        (job.visibility === "connections_only" || job.status !== "posted")
-    );
-  }, [jobs, user?.publicUserId]);
-
-  const publicJobs = useMemo(() => {
-    const currentUserId = user?.publicUserId;
-    return jobs.filter(
-      (job) =>
-        job.seekerUserId !== currentUserId &&
-        job.assignedProviderUserId !== currentUserId &&
-        job.visibility === "public" &&
-        job.status === "posted"
-    );
-  }, [jobs, user?.publicUserId]);
   const headerCopy = useMemo(() => {
+    if (section === "applications") return { title: "My applications", subtitle: "Track your applications and open the jobs you can still view." };
     if (section === "posted") {
       return {
         title: "Jobs posted by me",
@@ -317,7 +273,8 @@ export function JobsWorkspace({
         key: "assigned" as const,
         label: "Assigned to me",
         href: "/jobs/assigned"
-      }
+      },
+      { key: "applications", label: "My applications", href: "/jobs/applications" }
     ],
     []
   );
@@ -336,7 +293,6 @@ export function JobsWorkspace({
     setPostedJob(null);
     try {
       const created = await createJob(form, accessToken);
-      setJobs((previous) => [created, ...previous]);
       setPostedJob(created);
       setForm(initialCreateJobForm);
       // A list request started before the write can still return the old list.
@@ -357,12 +313,12 @@ export function JobsWorkspace({
     setJobActionError(null);
     setJobActionSuccess(null);
     try {
-      const created = await applyToJob(
+      await applyToJob(
         jobId,
         { message: message.trim() || undefined },
         accessToken
       );
-      setMyApplicationsByJob((previous) => ({ ...previous, [jobId]: created }));
+      void loadJobs();
       setJobActionSuccess("Application submitted.");
       setApplyingJob(null);
       setApplicationMessage("");
@@ -375,68 +331,52 @@ export function JobsWorkspace({
     }
   };
 
-  const onWithdraw = async (application: JobApplicationRecord): Promise<void> => {
-    if (!accessToken) return;
-    setJobActionLoadingId(application.jobId);
+  const onWithdraw = async (id: string): Promise<void> => {
+    if (!accessToken || jobActionLoadingId) return;
+    setJobActionLoadingId(id);
     setJobActionError(null);
-    setJobActionSuccess(null);
     try {
-      const updated = await withdrawJobApplication(application.id, accessToken);
-      setMyApplicationsByJob((previous) => ({ ...previous, [application.jobId]: updated }));
+      await withdrawJobApplication(id, accessToken);
       setJobActionSuccess("Application withdrawn.");
-    } catch (requestError) {
-      setJobActionError(
-        formatUiError(requestError, "Couldn’t withdraw your application. Refresh the job and try again.")
-      );
+      await loadJobs();
+    } catch (error) {
+      setJobActionError(formatUiError(error, "Couldn’t withdraw your application. Refresh and try again."));
     } finally {
       setJobActionLoadingId(null);
     }
   };
 
-  const renderJobs = (items: JobRecord[], type: "posted" | "external"): JSX.Element => (
+  const renderJobs = (items: JobListEntry[]): JSX.Element => (
     <div className="job-record-list">
-      {items.map((job) => {
-        const application = myApplicationsByJob[job.id] ?? null;
-        const canApply = type === "external" && job.status === "posted"
-          && (!application || application.status === "withdrawn" || application.status === "rejected");
-        const canWithdraw = type === "external" && job.status === "posted"
-          && application ? isPendingApplication(application.status) : false;
-        const personId = type === "posted" ? job.assignedProviderUserId ?? job.seekerUserId : job.seekerUserId;
-        const mediaOpen = openMediaJobId === job.id;
+      {items.map(({ id, job, applicantCount, applicationStatus, submittedAt }) => {
+        const mediaOpen = openMediaJobId === job?.id;
+        const application = applicationStatus && (
+          <div className="stack">
+            <p>Application {applicationStatus}{submittedAt ? ` · ${formatDate(submittedAt)}` : ""}</p>
+            {(applicationStatus === "applied" || applicationStatus === "shortlisted") && (
+              <div><p className="field-hint">Withdrawal is final for this job.</p>
+                <Button variant="secondary" disabled={!!jobActionLoadingId} onClick={() => void onWithdraw(id)}>Withdraw application</Button>
+              </div>
+            )}
+          </div>
+        );
+        if (!job) return <Card as="article" variant="record" key={id}><h3>Job unavailable</h3>{application}</Card>;
         return (
-          <Card as="article" className="job-record stack" key={job.id} variant="record">
+          <Card as="article" className="job-record stack" id={`job-row-${id}`} key={id} variant="record">
             <div className="card-record-heading">
-              <h3><Link href={`/jobs/${job.id}`} className="job-story-title">{job.title}</Link></h3>
+              <h3><Link onNavigate={() => remember(id, job.id)} href={`/jobs/${job.id}`} className="job-story-title">{job.title}</Link></h3>
               <StatusLabel tone={jobStatusTone(job.status)}>{job.status.replaceAll("_", " ")}</StatusLabel>
             </div>
-            <p className="job-story-meta">
-              {job.category} · {job.locationText} · Posted {formatDate(job.createdAt).split(",")[0]}
-            </p>
-            <div className="job-story-topline">
-              <PersonSummary
-                userId={personId}
-                profile={profilesByUserId[personId]}
-                meta={type === "posted" && !job.assignedProviderUserId ? "No provider assigned yet" : undefined}
-                compact
-              />
-            </div>
-            <p className="job-record-description">{job.description}</p>
-            <div className="job-story-foot">
-              <div className="job-story-privacy">
-                <span>Visibility: {jobPrivacyLabel(job)}</span>
-              </div>
-              <div className="job-story-actions">
-              {type === "posted" ? (
-                <Button type="button" variant="ghost" onClick={() => router.push(`/jobs/${job.id}`)}>Manage job</Button>
-              ) : null}
-              {canApply ? (
-                <Button type="button" disabled={jobActionLoadingId === job.id} onClick={() => { setApplyingJob(job); setApplicationMessage(""); setApplicationError(null); }}>Apply for job</Button>
-              ) : null}
-              {canWithdraw && application ? (
-                <Button type="button" variant="secondary" disabled={jobActionLoadingId === job.id} onClick={() => void onWithdraw(application)}>Withdraw application</Button>
-              ) : null}
-              {type === "external" ? <Link className="button ghost" href={`/jobs/${job.id}`}>View details</Link> : null}
-              </div>
+            <p className="job-story-meta">{[job.category, job.locationLabel, formatDate(job.createdAt).split(",")[0]].filter(Boolean).join(" · ")}</p>
+            {section === "discover" && job.reason && filters.sort === "recommended" && <p className="job-story-meta">{job.reason}</p>}
+            <span>Visibility: {jobPrivacyLabel(job)}</span>
+            {section === "posted" && <p>{applicantCount == null ? "Applicant count unavailable. Refresh jobs to retry." : `Applicants: ${applicantCount}`}</p>}
+            {application}
+            <div className="job-story-actions">
+              {section === "posted"
+                ? <Button variant="ghost" onClick={() => { remember(id, job.id); router.push(`/jobs/${job.id}`); }}>Manage job</Button>
+                : <Link className="button ghost" onNavigate={() => remember(id, job.id)} href={`/jobs/${job.id}`}>View details</Link>}
+              {section === "discover" && <Button disabled={!!jobActionLoadingId} onClick={() => { setApplyingJob(job); setApplicationMessage(""); setApplicationError(null); }}>Apply for job</Button>}
             </div>
             {accessToken ? (
               <div>
@@ -511,15 +451,15 @@ export function JobsWorkspace({
                     </div>
                     <a className="button ghost" href="#post-new-job">Create job</a>
                   </div>
-                  {jobsPostedByMe.length > 0 ? (
-                    renderJobs(jobsPostedByMe, "posted")
-                  ) : (
+                  {jobs.length > 0 ? (
+                    renderJobs(jobs)
+                  ) : !listLoading && !listError ? (
                     <ActionEmptyState
                       title="No jobs posted"
                       body="Post a job and choose who can view it."
                       action={<a className="button ghost" href="#post-new-job">Create job</a>}
                     />
-                  )}
+                  ) : null}
                 </section>
               ) : null}
 
@@ -554,6 +494,9 @@ export function JobsWorkspace({
                         onChange={(e) => setForm((prev) => ({ ...prev, locationText: e.target.value }))}
                         required
                       />
+                    </Field>
+                    <Field label="Public city or district (optional)" hint="Shown on Discover. Leave out street addresses.">
+                      <TextInput maxLength={160} value={form.locationLabel} onChange={(e) => setForm(prev => ({ ...prev, locationLabel: e.target.value }))} />
                     </Field>
                     <Field label="Title" hint="e.g. Fix a leaking kitchen tap">
                       <TextInput
@@ -592,70 +535,33 @@ export function JobsWorkspace({
               {jobActionSuccess ? <Banner tone="success">{jobActionSuccess}</Banner> : null}
               {listLoading ? <JobsLoadingSkeleton label={`Loading ${headerCopy.title.toLowerCase()}`} /> : null}
 
-              <div className="stack" style={{ gap: "var(--spacing-3xl)" }}>
-                {section === "assigned" ? (
-                  <section className="media-section-stack" aria-labelledby="assigned-jobs-heading">
-                    <div className="media-section-title">
-                      <div>
-                        <p className="surface-label">Accepted work</p>
-                        <h2 id="assigned-jobs-heading">Jobs assigned to me</h2>
-                      </div>
-                    </div>
-                    {jobsAssignedToMe.length > 0 ? (
-                      renderJobs(jobsAssignedToMe, "external")
-                    ) : (
-                      <ActionEmptyState
-                        title="No assigned jobs"
-                        body="Assigned work appears here after a seeker accepts you for a job."
-                        action={<Link className="button ghost" href="/jobs/discover">Discover jobs</Link>}
-                      />
-                    )}
-                  </section>
-                ) : null}
-
-                {section === "discover" ? (
-                  <>
-                    <section className="media-section-stack" aria-labelledby="network-jobs-heading">
-                      <div className="media-section-title">
-                        <div>
-                                                    <h2 id="network-jobs-heading">Jobs from connections</h2>
-                        </div>
-                      </div>
-                      {jobsFromConnectedPeople.length > 0 ? (
-                        renderJobs(jobsFromConnectedPeople, "external")
-                      ) : (
-                        <ActionEmptyState
-                          title="No jobs from connections"
-                          body="Jobs that your connections share with their network appear here."
-                          action={<Link className="button ghost" href="/connections">Review people</Link>}
-                        />
-                      )}
-                    </section>
-
-                    <section className="media-section-stack" aria-labelledby="public-jobs-heading">
-                      <div className="media-section-title">
-                        <div>
-                                                    <h2 id="public-jobs-heading">Public jobs</h2>
-                        </div>
-                      </div>
-                      {publicJobs.length > 0 ? (
-                        renderJobs(publicJobs, "external")
-                      ) : (
-                        <ActionEmptyState
-                          title="No public jobs"
-                          body="Refresh to check for new job posts."
-                          action={<Button type="button" variant="ghost" onClick={() => void loadJobs()}>Refresh jobs</Button>}
-                        />
-                      )}
-                    </section>
-                  </>
-                ) : null}
-              </div>
-
+              {section === "discover" && (
+                <form className="grid two" onSubmit={event => { event.preventDefault(); setFilters({ ...draft, sort: filters.sort }); }}>
+                  <Field label="Keywords"><TextInput value={draft.q} onChange={e => setDraft({ ...draft, q: e.target.value })} /></Field>
+                  <Field label="Trade"><TextInput value={draft.category} onChange={e => setDraft({ ...draft, category: e.target.value })} /></Field>
+                  <Field label="City or district" hint="Leave blank to search across India."><TextInput value={draft.area} onChange={e => setDraft({ ...draft, area: e.target.value })} /></Field>
+                  {recommendedAvailable && <Field label="Sort jobs">
+                    <SelectInput value={filters.sort ?? "newest"} onChange={event =>
+                      setFilters(current => ({ ...current, sort: event.target.value === "recommended" ? "recommended" : "newest" }))}>
+                      <option value="newest">Newest</option>
+                      <option value="recommended">Recommended</option>
+                    </SelectInput>
+                  </Field>}
+                  <div><Button type="submit">Find jobs</Button></div>
+                </form>
+              )}
+              {section === "discover" && partial && <Banner tone="info">Some jobs couldn’t load. Select Find jobs to try again.</Banner>}
+              {section !== "posted" && (jobs.length ? renderJobs(jobs) : !nextCursor && !listLoading && !listError && (
+                <ActionEmptyState title={section === "applications" ? "No applications yet" : section === "assigned" ? "No assigned jobs" : "No matching jobs"}
+                  body={section === "discover" ? "Try a different trade or city, or clear the filters to browse all open jobs." : "Find open work on Discover."} />
+              ))}
+              {section === "discover" && filters.sort === "recommended" && !nextCursor && !listLoading && !listError && (
+                <div><Button variant="secondary" onClick={() => setFilters(current => ({ ...current, sort: "newest" }))}>Browse all by newest</Button></div>
+              )}
               {nextCursor ? (
                 <div style={{ display: "flex", justifyContent: "center" }}>
                   <Button type="button" variant="secondary" disabled={listLoading} onClick={() => void loadMoreJobs()}>
-                    {listLoading ? "Loading jobs" : "Load more jobs"}
+                    {listLoading ? "Loading jobs" : listError ? "Retry loading more jobs" : "Load more jobs"}
                   </Button>
                 </div>
               ) : null}

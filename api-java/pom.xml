@@ -33,6 +33,11 @@
 
   <dependencies>
     <dependency>
+      <groupId>io.nats</groupId>
+      <artifactId>jnats</artifactId>
+      <version>2.27.0</version>
+    </dependency>
+    <dependency>
       <groupId>com.twelvemonkeys.imageio</groupId>
       <artifactId>imageio-webp</artifactId>
       <version>3.15.3</version>
@@ -195,7 +200,7 @@
         <configuration>
           <excludes>
             <exclude>com/illamhelp/api/proto/**</exclude>
-            <exclude>illamhelp/internal/events/v1/**</exclude>
+            <exclude>illamhelp/internal/events/**</exclude>
             <exclude>com/illamhelp/api/media/Grpc*</exclude>
           </excludes>
         </configuration>

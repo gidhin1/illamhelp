@@ -194,7 +194,7 @@ export interface AdminTimelineResponse {
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ??
-  "http://localhost:4000/api/v1";
+  "http://localhost:4000/api";
 
 const mediaClient = createMediaClient({
   baseUrl: process.env.NEXT_PUBLIC_MEDIA_GRPC_WEB_URL
@@ -242,8 +242,8 @@ async function apiRequest<T>(
       payload = undefined;
     }
     const message = asErrorMessage(payload, `Request failed with ${response.status}`);
-    if (response.status === 401 && typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("illamhelp:auth-expired"));
+    if (response.status === 401 && accessToken && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("illamhelp:auth-expired", { detail: accessToken }));
     }
     throw new ApiRequestError(message, response.status);
   }
@@ -258,11 +258,20 @@ async function apiRequest<T>(
 export function login(payload: {
   username: string;
   password: string;
+  otp: string;
 }): Promise<AuthSessionResponse> {
   return apiRequest<AuthSessionResponse>("/auth/login", {
     method: "POST",
     body: JSON.stringify(payload)
   });
+}
+
+export function refreshStaff(refreshToken: string): Promise<AuthSessionResponse> {
+  return apiRequest("/auth/refresh", { method: "POST", body: JSON.stringify({ refreshToken, staff: true }) });
+}
+
+export function logoutStaff(refreshToken: string): Promise<unknown> {
+  return apiRequest("/auth/logout", { method: "POST", body: JSON.stringify({ refreshToken, staff: true }) });
 }
 
 export function authMe(accessToken: string): Promise<AuthenticatedUser> {

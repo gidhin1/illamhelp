@@ -41,7 +41,18 @@ public class MediaAutomatedModerationWorker {
     this.allowedVideoTypes = mediaTypes(properties.mediaAllowedVideoTypes());
   }
 
+  private final java.util.concurrent.Semaphore slot = new java.util.concurrent.Semaphore(1);
+
   public Outcome processNext() {
+    if (!slot.tryAcquire()) return Outcome.none();
+    try {
+      return processClaim();
+    } finally {
+      slot.release();
+    }
+  }
+
+  private Outcome processClaim() {
     Work work = transactions.execute(status -> claim());
     if (work.outcome() != null) {
       return work.outcome();

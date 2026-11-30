@@ -1,12 +1,13 @@
 import { mediaChecksum } from "../media-checksum";
 import type { JSX } from "react";
-import { applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, validateApplicationMessage, type BookingAction } from "@illamhelp/shared-types";
+import { useListPosition } from "../navigation/useListPosition";
+import { readListPages, needsPageRestart, applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, validateApplicationMessage, type BookingAction, type JobListSection, type JobListEntry, type JobFilters } from "@illamhelp/shared-types";
 
 import {
-  acceptJobApplication, applyToJob,
+  acceptJobApplication, applyToJob, ApiRequestError, getJob,
   AuthenticatedUser, cancelBooking, closeBooking, completeBooking,
   completeMediaUpload, requestMediaReview,
-  createJob, createMediaUploadTicket, formatDate, getProfileByUserId, JobApplicationRecord, JobRecord, listJobApplications, listJobMediaPage, listJobsPage, listMyJobApplications,
+  createJob, createMediaUploadTicket, formatDate, getProfileByUserId, JobApplicationRecord, JobRecord, listJobApplications, listJobMediaPage, listJobInventory,
   markPaymentDone,
   listOwnJobMedia, markPaymentReceived, MediaAssetRecord, MediaKind, ProfileRecord, PublicMediaAssetRecord, rejectJobApplication,
   revokeJobAssignment,
@@ -17,8 +18,9 @@ import {
   validateJobPayload, shouldForceSignOut, asError, CreateJobPayload
 } from "../utils";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Keyboard, Pressable, ScrollView, Text, View } from "react-native";
+import { SegmentedButtons } from "react-native-paper";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useAppStyles } from "../theme-context";
@@ -60,15 +62,26 @@ export function JobsScreen({
   accessToken,
   user,
   onSessionInvalid,
+  focusedJobId, onOpenJob, onBack, active = true,
   section = "discover"
 }: {
   accessToken: string;
   user: AuthenticatedUser;
   onSessionInvalid: () => void;
-  section?: "discover" | "posted" | "assigned";
+  focusedJobId?: string;
+  active?: boolean;
+  onOpenJob: (id: string) => void;
+  onBack: () => void;
+  section?: JobListSection;
 }): JSX.Element {
   const styles = useAppStyles();
   const currentUserId = user.publicUserId;
+  const [entries, setEntries] = useState<JobListEntry[]>([]);
+  const [recommendedAvailable, setRecommendedAvailable] = useState(false);
+  const [partial, setPartial] = useState(false);
+  const [filterDraft, setFilterDraft] = useState({ q: "", area: "", category: "" });
+  const [filters, setFilters] = useState<JobFilters>({});
+  const [locationLabel, setLocationLabel] = useState("");
   const [jobs, setJobs] = useState<JobRecord[]>([]);
   const [jobMediaByJobId, setJobMediaByJobId] = useState<Record<string, PublicMediaAssetRecord[]>>({});
   const [profilesByUserId, setProfilesByUserId] = useState<Record<string, ProfileRecord>>({});
@@ -87,14 +100,17 @@ export function JobsScreen({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [postedJob, setPostedJob] = useState<JobRecord | null>(null);
-  const scrollRef = useRef<ScrollView>(null);
+  const position = useListPosition(active);
+  const scrollRef = position.props.ref;
+  const pages = useRef(1);
+  const resumeDepth = useRef(1);
+  const pending = useRef<AbortController | null>(null);
 
   const [jobActionLoadingId, setJobActionLoadingId] = useState<string | null>(null);
   const [jobActionError, setJobActionError] = useState<string | null>(null);
   const [jobActionSuccess, setJobActionSuccess] = useState<string | null>(null);
   const [applyMessage, setApplyMessage] = useState("");
   const [applicationError, setApplicationError] = useState<string | null>(null);
-  const [openDiscoverJobId, setOpenDiscoverJobId] = useState<string | null>(null);
   const [applyingJobId, setApplyingJobId] = useState<string | null>(null);
   const [decisionReason, setDecisionReason] = useState("");
   const [assigningId, setAssigningId] = useState<string | null>(null);
@@ -102,11 +118,6 @@ export function JobsScreen({
   const [bookingDecision, setBookingDecision] = useState<{ jobId: string; action: "cancel" | "revoke" } | null>(null);
   const [bookingReason, setBookingReason] = useState("");
   const [bookingNotice, setBookingNotice] = useState<{ jobId: string; tone: "success" | "error"; message: string } | null>(null);
-  const [applicantCountsByJob, setApplicantCountsByJob] = useState<Record<string, number>>({});
-  const [applicantCountsLoadingByJob, setApplicantCountsLoadingByJob] = useState<
-    Record<string, boolean>
-  >({});
-  const [ownJobManagerVisible, setOwnJobManagerVisible] = useState(false);
   const [ownMedia, setOwnMedia] = useState<MediaAssetRecord[]>([]);
   const [jobMediaLoading, setJobMediaLoading] = useState(false);
   const [jobMediaLoadError, setJobMediaLoadError] = useState<string | null>(null);
@@ -115,13 +126,13 @@ export function JobsScreen({
   const [jobMediaUploading, setJobMediaUploading] = useState(false);
   const [pickedJobMediaFiles, setPickedJobMediaFiles] = useState<PickedMediaFile[]>([]);
 
-  const [selectedOwnJobId, setSelectedOwnJobId] = useState<string | null>(null);
   const [selectedOwnJobApplications, setSelectedOwnJobApplications] = useState<
     JobApplicationRecord[]
   >([]);
   const [selectedApplicantProfile, setSelectedApplicantProfile] = useState<ProfileRecord | null>(
     null
   );
+  const [applicationsUnavailable, setApplicationsUnavailable] = useState(false);
   const [selectedOwnJobLoading, setSelectedOwnJobLoading] = useState(false);
 
   const latestDraftRef = useRef<CreateJobPayload>({
@@ -132,48 +143,11 @@ export function JobsScreen({
     visibility: "public"
   });
 
+  const focusedJob = focusedJobId ? jobs.find((job) => job.id === focusedJobId) : undefined;
+  const selectedOwnJob = focusedJob?.seekerUserId === currentUserId ? focusedJob : undefined;
+  const selectedOwnJobId = selectedOwnJob?.id;
   const managerApplications = selectedOwnJobApplications.filter((application) => application.jobId === selectedOwnJobId);
 
-  const jobsPostedByMe = useMemo(
-    () => jobs.filter((job) => job.seekerUserId === currentUserId),
-    [jobs, currentUserId]
-  );
-  const jobsAssignedToMe = useMemo(
-    () =>
-      jobs
-        .filter(
-          (job) =>
-            job.assignedProviderUserId === currentUserId && job.seekerUserId !== currentUserId
-        ),
-    [jobs, currentUserId]
-  );
-  const jobsFromConnectedPeople = useMemo(
-    () =>
-      jobs
-        .filter(
-          (job) =>
-            job.seekerUserId !== currentUserId &&
-            job.assignedProviderUserId !== currentUserId &&
-            (job.visibility === "connections_only" || job.status !== "posted")
-        ),
-    [jobs, currentUserId]
-  );
-  const publicJobs = useMemo(
-    () =>
-      jobs
-        .filter(
-          (job) =>
-            job.seekerUserId !== currentUserId &&
-            job.assignedProviderUserId !== currentUserId &&
-            job.visibility === "public" &&
-            job.status === "posted"
-        ),
-    [jobs, currentUserId]
-  );
-  const selectedOwnJob = useMemo(
-    () => jobs.find((job) => job.id === selectedOwnJobId) ?? null,
-    [jobs, selectedOwnJobId]
-  );
   const personName = useCallback(
     (userId: string | null | undefined): string => {
       if (!userId) return "Not assigned yet";
@@ -198,6 +172,7 @@ export function JobsScreen({
   const showAssignedSection = section === "assigned";
   const showDiscoverSection = section === "discover";
   const headerCopy = useMemo(() => {
+    if (section === "applications") return { eyebrow: "Jobs", title: "My applications", subtitle: "Track your applications and see which jobs are still available." };
     if (showPostedSection) {
       return {
         eyebrow: "Jobs",
@@ -217,113 +192,53 @@ export function JobsScreen({
       title: "Discover work",
       subtitle: "Browse public jobs and jobs from your connections."
     };
-  }, [showAssignedSection, showDiscoverSection, showPostedSection]);
+  }, [section, showAssignedSection, showPostedSection]);
 
-  const loadOwnJobApplicantCounts = useCallback(
-    async (jobRows: JobRecord[]): Promise<void> => {
-      const ownJobs = jobRows.filter((job) => job.seekerUserId === currentUserId);
-      if (ownJobs.length === 0) {
-        setApplicantCountsByJob({});
-        setApplicantCountsLoadingByJob({});
-        return;
-      }
-
-      setApplicantCountsLoadingByJob(
-        Object.fromEntries(ownJobs.map((job) => [job.id, true]))
-      );
-      const countEntries = await Promise.all(
-        ownJobs.map(async (job) => {
-          try {
-            const rows = await listJobApplications(job.id, accessToken);
-            return [job.id, rows.length] as const;
-          } catch {
-            return [job.id, 0] as const;
-          }
-        })
-      );
-      setApplicantCountsByJob(Object.fromEntries(countEntries));
-      setApplicantCountsLoadingByJob(
-        Object.fromEntries(ownJobs.map((job) => [job.id, false]))
-      );
-    },
-    [accessToken, currentUserId]
-  );
-
-  const load = useCallback(async (): Promise<void> => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [jobRows, myApplicationRows] = await Promise.all([
-        listJobsPage(accessToken),
-        listMyJobApplications(accessToken)
-      ]);
-      setJobs(jobRows.items);
-      setNextCursor(jobRows.nextCursor);
-      setMyApplicationsByJob(latestApplicationByJob(myApplicationRows));
-      const mediaEntries = await Promise.all(
-        jobRows.items.map(async (job) => {
-          try {
-            const page = await listJobMediaPage(job.id, accessToken);
-            return [job.id, page.items.filter((asset) => asset.purpose === "job")] as const;
-          } catch {
-            return [job.id, []] as const;
-          }
-        })
-      );
-      setJobMediaByJobId(Object.fromEntries(mediaEntries));
-      await loadOwnJobApplicantCounts(jobRows.items);
-    } catch (requestError) {
-      const message = asError(requestError, "Couldn’t load jobs. Refresh the list to try again.");
-      setError(message);
-      if (shouldForceSignOut(message)) {
-        onSessionInvalid();
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [accessToken, loadOwnJobApplicantCounts, onSessionInvalid]);
-
+  const loadGeneration = useRef(0);
   const loadMore = useCallback(async (): Promise<void> => {
-    if (!nextCursor) return;
+    if (!nextCursor || loading || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    const generation = ++loadGeneration.current;
     setLoading(true);
     setError(null);
     try {
-      const page = await listJobsPage(accessToken, nextCursor);
-      setJobs((previous) => [...previous, ...page.items]);
+      const page = await listJobInventory(section, accessToken, filters, nextCursor, controller.signal);
+      if (generation !== loadGeneration.current) return;
+      pages.current++;
+      setEntries((previous) => [...previous, ...page.items]);
+      setRecommendedAvailable(Boolean(page.recommendedAvailable));
+      setPartial(Boolean(page.partial));
       setNextCursor(page.nextCursor);
-      const mediaEntries = await Promise.all(
-        page.items.map(async (job) => {
-          try {
-            const mediaPage = await listJobMediaPage(job.id, accessToken);
-            return [job.id, mediaPage.items.filter((asset) => asset.purpose === "job")] as const;
-          } catch {
-            return [job.id, []] as const;
-          }
-        })
-      );
-      setJobMediaByJobId((previous) => ({ ...previous, ...Object.fromEntries(mediaEntries) }));
     } catch (requestError) {
+      if (generation !== loadGeneration.current) return;
+      if (needsPageRestart(requestError)) {
+        setEntries([]);
+        setNextCursor(null);
+        setPartial(false);
+      }
       const message = asError(requestError, "Couldn’t load more jobs. Try again.");
       setError(message);
       if (shouldForceSignOut(message)) {
         onSessionInvalid();
       }
     } finally {
-      setLoading(false);
+      if (generation === loadGeneration.current) { pending.current = null; setLoading(false); }
     }
-  }, [accessToken, nextCursor, onSessionInvalid]);
+  }, [accessToken, section, filters, loading, nextCursor, onSessionInvalid]);
 
   const loadSelectedOwnJobApplications = useCallback(
     async (jobId: string): Promise<void> => {
       setSelectedOwnJobLoading(true);
       try {
         const rows = await listJobApplications(jobId, accessToken);
+        setApplicationsUnavailable(false);
         setSelectedOwnJobApplications(
           rows.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
         );
-        setApplicantCountsByJob((previous) => ({ ...previous, [jobId]: rows.length }));
-        setApplicantCountsLoadingByJob((previous) => ({ ...previous, [jobId]: false }));
       } catch (requestError) {
+        setSelectedOwnJobApplications([]);
+        setApplicationsUnavailable(true);
         const message = asError(requestError, "Couldn’t load applicants. Refresh the job to try again.");
         setJobActionError(message);
         if (shouldForceSignOut(message)) {
@@ -335,10 +250,6 @@ export function JobsScreen({
     },
     [accessToken, onSessionInvalid]
   );
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   useEffect(() => {
     const ids = Array.from(
@@ -360,7 +271,7 @@ export function JobsScreen({
           }
         })
       );
-      if (!cancelled) {
+      if (!cancelled && entries.some((entry) => entry !== null)) {
         setProfilesByUserId((previous) => ({
           ...previous,
           ...Object.fromEntries(entries.filter((entry): entry is [string, ProfileRecord] => entry !== null))
@@ -371,27 +282,6 @@ export function JobsScreen({
       cancelled = true;
     };
   }, [accessToken, jobs, profilesByUserId, selectedOwnJobApplications]);
-
-  useEffect(() => {
-    if (!selectedOwnJobId || !ownJobManagerVisible) {
-      setSelectedOwnJobApplications([]);
-      return;
-    }
-    void loadSelectedOwnJobApplications(selectedOwnJobId);
-  }, [loadSelectedOwnJobApplications, ownJobManagerVisible, selectedOwnJobId]);
-
-  useEffect(() => {
-    if (!selectedOwnJobId) {
-      return;
-    }
-    const stillExists = jobs.some((job) => job.id === selectedOwnJobId);
-    if (!stillExists) {
-      setSelectedOwnJobId(null);
-      setSelectedOwnJobApplications([]);
-      setSelectedApplicantProfile(null);
-      setOwnJobManagerVisible(false);
-    }
-  }, [jobs, selectedOwnJobId]);
 
   const refreshOwnJobMedia = useCallback(async (jobId: string): Promise<void> => {
     setJobMediaLoading(true);
@@ -415,9 +305,77 @@ export function JobsScreen({
     }
   }, [accessToken]);
 
+  const load = useCallback(async (): Promise<void> => {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    const generation = ++loadGeneration.current;
+    setLoading(true);
+    setError(null);
+    setJobMediaLoadError(null);
+    try {
+      if (focusedJobId) {
+        const job = await getJob(focusedJobId, accessToken);
+        if (generation !== loadGeneration.current) return;
+        if (job.seekerUserId !== currentUserId) {
+          setJobs([job]);
+          try {
+            const applications = job.status === "posted" ? await listJobApplications(job.id, accessToken) : [];
+            if (generation !== loadGeneration.current) return;
+            setMyApplicationsByJob(latestApplicationByJob(applications));
+            setApplicationsUnavailable(false);
+          } catch (requestError) {
+            if (generation !== loadGeneration.current) return;
+            setApplicationsUnavailable(true);
+            setMyApplicationsByJob({});
+            const message = asError(requestError, "Couldn’t load application details. Refresh the job to try again.");
+            setError(message);
+            if (shouldForceSignOut(message)) { onSessionInvalid(); return; }
+          }
+          try {
+            const media = await listJobMediaPage(job.id, accessToken);
+            if (generation === loadGeneration.current) setJobMediaByJobId({ [job.id]: media.items });
+          } catch (mediaError) {
+            if (generation === loadGeneration.current) setJobMediaLoadError(asError(mediaError, "Couldn’t load job media. Refresh to try again."));
+          }
+        } else {
+          setJobs([job]);
+          await Promise.all([loadSelectedOwnJobApplications(job.id), refreshOwnJobMedia(job.id)]);
+        }
+        return;
+      }
+      const page = await readListPages(cursor => listJobInventory(section, accessToken, filters, cursor, controller.signal), resumeDepth.current, (row: JobListEntry) => row.id, controller.signal);
+      if (generation !== loadGeneration.current) return;
+      pages.current = page.pages;
+      resumeDepth.current = 1;
+      setEntries(page.items);
+      setRecommendedAvailable(Boolean(page.recommendedAvailable));
+      setPartial(Boolean(page.partial));
+      setNextCursor(page.nextCursor);
+    } catch (requestError) {
+      if (generation !== loadGeneration.current) return;
+      if (focusedJobId) setJobs([]);
+      const message = focusedJobId && requestError instanceof ApiRequestError && requestError.status === 404
+        ? "Job unavailable. Go back to find other jobs."
+        : asError(requestError, "Couldn’t load jobs. Try refreshing.");
+      setError(message);
+      if (shouldForceSignOut(message)) {
+        onSessionInvalid();
+      }
+    } finally {
+      if (generation === loadGeneration.current) { pending.current = null; setLoading(false); }
+    }
+  }, [accessToken, currentUserId, focusedJobId, section, filters, loadSelectedOwnJobApplications, refreshOwnJobMedia, onSessionInvalid]);
+
+  const latestLoad = useRef(load);
+  useLayoutEffect(() => { latestLoad.current = load; }, [load]);
+  const detailLoad = focusedJobId ? load : null;
   useEffect(() => {
-    if (selectedOwnJobId && ownJobManagerVisible) void refreshOwnJobMedia(selectedOwnJobId);
-  }, [selectedOwnJobId, ownJobManagerVisible, refreshOwnJobMedia]);
+    setEntries([]);
+    setNextCursor(null);
+    if (active) void latestLoad.current();
+    return () => { loadGeneration.current++; pending.current?.abort(); pending.current = null; };
+  }, [section, filters, currentUserId, detailLoad, active]);
 
   const onCreate = async (): Promise<void> => {
     if (submitting) return;
@@ -430,6 +388,7 @@ export function JobsScreen({
       title: latestDraftRef.current.title.trim(),
       description: latestDraftRef.current.description.trim(),
       locationText: latestDraftRef.current.locationText.trim(),
+      locationLabel: locationLabel.trim(),
       visibility: latestDraftRef.current.visibility
     };
 
@@ -442,7 +401,7 @@ export function JobsScreen({
 
     try {
       const created = await createJob(payload, accessToken);
-      setJobs((previous) => [created, ...previous]);
+      void load();
       setPostedJob(created);
       scrollRef.current?.scrollTo({ y: 0, animated: false });
       latestDraftRef.current = {
@@ -456,11 +415,9 @@ export function JobsScreen({
       setTitle("");
       setDescription("");
       setLocationText("");
+      setLocationLabel("");
       setVisibility("public");
       setSelectedApplicantProfile(null);
-      setOwnJobManagerVisible(false);
-      setApplicantCountsByJob((previous) => ({ ...previous, [created.id]: 0 }));
-      setApplicantCountsLoadingByJob((previous) => ({ ...previous, [created.id]: false }));
     } catch (requestError) {
       const message = asError(requestError, "Couldn’t post the job. Check the details and try again.");
       setSubmitError(message);
@@ -525,24 +482,6 @@ export function JobsScreen({
     });
   };
 
-  const openJobManager = (jobId: string): void => {
-    setSelectedOwnJobId(jobId);
-    setSelectedOwnJobApplications([]);
-    setSelectedOwnJobLoading(true);
-    setSelectedApplicantProfile(null);
-    setApplyingJobId(null);
-    setAssigningId(null);
-    setAssignmentError(null);
-    setDecisionReason("");
-    setBookingDecision(null);
-    setBookingNotice(null);
-    setPickedJobMediaFiles([]);
-    setJobMediaError(null);
-    setJobMediaSuccess(null);
-    setOwnJobManagerVisible(true);
-    scrollRef.current?.scrollTo({ y: 0, animated: false });
-  };
-
   const onAcceptApplicant = async (application: JobApplicationRecord): Promise<void> => {
     if (selectedOwnJob?.status !== "posted" || application.jobId !== selectedOwnJob.id ||
         assigningId !== application.id || !isPendingJobApplicationStatus(application.status)) return;
@@ -555,7 +494,6 @@ export function JobsScreen({
       setSelectedOwnJobApplications((previous) => previous.map((item) => item.id === accepted.id ? accepted : item));
       setAssigningId(null);
       await load();
-      await loadSelectedOwnJobApplications(accepted.jobId);
       setJobActionSuccess("Job assigned.");
       scrollRef.current?.scrollTo({ y: 0, animated: false });
     }, setAssignmentError);
@@ -569,9 +507,6 @@ export function JobsScreen({
         accessToken
       );
       await load();
-      if (selectedOwnJobId) {
-        await loadSelectedOwnJobApplications(selectedOwnJobId);
-      }
       setDecisionReason("");
       setJobActionSuccess("Applicant rejected.");
     });
@@ -799,128 +734,99 @@ export function JobsScreen({
     }
   };
 
-  const renderExternalJobs = (rows: JobRecord[], compact = false): JSX.Element => {
-    if (!loading && rows.length === 0) {
-      return <Text style={styles.cardBodyMuted}>No jobs here yet.</Text>;
-    }
-
+  const renderJobDetail = (job: JobRecord): JSX.Element => {
+    const application = myApplicationsByJob[job.id] ?? null;
+    const canApply =
+      !loading && !applicationsUnavailable && job.status === "posted" &&
+      !application;
+    const canWithdraw =
+      !loading && !applicationsUnavailable && job.status === "posted" &&
+      !!application &&
+      isPendingJobApplicationStatus(application.status);
+    const isAssignedProvider = job.assignedProviderUserId === currentUserId;
     return (
-      <View style={styles.stackSmall}>
-        {rows.map((job) => {
-          const application = myApplicationsByJob[job.id] ?? null;
-          const canApply =
-            job.status === "posted" &&
-            (!application ||
-              application.status === "withdrawn" ||
-              application.status === "rejected");
-          const canWithdraw =
-            job.status === "posted" &&
-            !!application &&
-            isPendingJobApplicationStatus(application.status);
-          const isAssignedProvider = job.assignedProviderUserId === currentUserId;
-          const detailsOpen = !compact || openDiscoverJobId === job.id;
-
-          return (
-            <CardSurface key={job.id} variant="record">
-              <Text style={styles.dataTitle}>{job.title}</Text>
-              <Text style={styles.dataMeta}>
-                {job.category} · {job.locationText}
-              </Text>
-              <Text style={styles.dataMeta}>
-                Visibility: {job.visibility === "connections_only" ? "Connections only" : "Public"}
-              </Text>
-              <StatusLabel label={job.status.replaceAll("_", " ")} />
-              {application ? (
-                <Text style={styles.dataMeta}>
-                  {canWithdraw ? "Application submitted" : `Your application: ${application.status}`}
-                </Text>
-              ) : null}
-              {compact ? (
-                <AppButton
-                  label={detailsOpen ? "Hide job details" : "View job details"}
-                  variant="secondary"
-                  expanded={detailsOpen}
-                  disabled={!!jobActionLoadingId}
-                  onPress={() => {
-                    setOpenDiscoverJobId(detailsOpen ? null : job.id);
-                    setApplyingJobId(null);
-                    setApplyMessage("");
-                    setApplicationError(null);
-                  }}
-                  testID={`jobs-details-${job.id}`}
-                />
-              ) : null}
-              {detailsOpen ? (
-                <>
-                  <Text style={styles.dataMeta}>Posted by: {personName(job.seekerUserId)}</Text>
-                  <Text style={styles.dataMeta}>{personMeta(job.seekerUserId)}</Text>
-                  <Text style={styles.dataMeta}>{job.description}</Text>
-                  <Text style={styles.dataMeta}>Posted: {formatDate(job.createdAt)}</Text>
-                  {canApply && applyingJobId === job.id ? (
-                    <View style={styles.stackSmall}>
-                      <InputField
-                        label="Message to the job poster (optional)"
-                        value={applyMessage}
-                        onChangeText={(message) => { setApplyMessage(message); setApplicationError(null); }}
-                        multiline
-                        testID="jobs-apply-message"
-                      />
-                      <Text style={styles.dataMeta}>{applicationMessageHint}</Text>
-                      {applicationError ? <Banner tone="error" message={applicationError} testID="jobs-application-error" /> : null}
-                      <AppButton
-                        label={jobActionLoadingId === `apply-${job.id}` ? "Applying..." : "Submit application"}
-                        onPress={() => void onApply(job.id)}
-                        disabled={!!jobActionLoadingId}
-                        testID={`jobs-apply-submit-${job.id}`}
-                      />
-                      <AppButton label="Cancel application" variant="ghost" disabled={!!jobActionLoadingId} onPress={() => setApplyingJobId(null)} />
-                    </View>
-                  ) : canApply ? (
-                    <AppButton
-                      label="Apply for job"
-                      disabled={!!jobActionLoadingId}
-                      onPress={() => {
-                        setApplyMessage("");
-                        setApplicationError(null);
-                        setApplyingJobId(job.id);
-                      }}
-                      testID={`jobs-apply-${job.id}`}
-                    />
-                  ) : null}
-                  {canWithdraw && application ? (
-                    <AppButton
-                      label={
-                        jobActionLoadingId === `withdraw-${application.id}`
-                          ? "Removing..."
-                          : "Withdraw application"
-                      }
-                      onPress={() => {
-                        void onWithdraw(application);
-                      }}
-                      variant="secondary"
-                      disabled={jobActionLoadingId === `withdraw-${application.id}`}
-                      testID={`jobs-withdraw-${application.id}`}
-                    />
-                  ) : null}
-                  {isAssignedProvider ? renderBooking(job, "provider") : null}
-                  <MediaPreviewList
-                    items={approvedMedia(jobMediaByJobId[job.id] ?? [])}
-                    emptyText="No approved job media yet."
-                    deferVideo
-                    testID={`jobs-media-${job.id}`}
-                  />
-                </>
-              ) : null}
-            </CardSurface>
-          );
-        })}
-      </View>
+      <CardSurface key={job.id} variant="record">
+        <Text style={styles.dataTitle}>{job.title}</Text>
+        <Text style={styles.dataMeta}>
+          {job.category} · {job.locationText}
+        </Text>
+        <Text style={styles.dataMeta}>
+          Visibility: {job.visibility === "connections_only" ? "Connections only" : "Public"}
+        </Text>
+        <StatusLabel label={job.status.replaceAll("_", " ")} />
+        {application ? (
+          <Text style={styles.dataMeta}>
+            {canWithdraw ? "Application submitted" : `Your application: ${application.status}`}
+          </Text>
+        ) : null}
+        <Text style={styles.dataMeta}>Posted by: {personName(job.seekerUserId)}</Text>
+        <Text style={styles.dataMeta}>{personMeta(job.seekerUserId)}</Text>
+        <Text style={styles.dataMeta}>{job.description}</Text>
+        <Text style={styles.dataMeta}>Posted: {formatDate(job.createdAt)}</Text>
+        {canApply && applyingJobId === job.id ? (
+          <View style={styles.stackSmall}>
+            <InputField
+              label="Message to the job poster (optional)"
+              value={applyMessage}
+              onChangeText={(message) => { setApplyMessage(message); setApplicationError(null); }}
+              multiline
+              testID="jobs-apply-message"
+            />
+            <Text style={styles.dataMeta}>{applicationMessageHint}</Text>
+            {applicationError ? <Banner tone="error" message={applicationError} testID="jobs-application-error" /> : null}
+            <AppButton
+              label={jobActionLoadingId === `apply-${job.id}` ? "Applying..." : "Submit application"}
+              onPress={() => void onApply(job.id)}
+              disabled={!!jobActionLoadingId}
+              testID={`jobs-apply-submit-${job.id}`}
+            />
+            <AppButton label="Cancel application" variant="ghost" disabled={!!jobActionLoadingId} onPress={() => setApplyingJobId(null)} />
+          </View>
+        ) : canApply ? (
+          <AppButton
+            label="Apply for job"
+            disabled={!!jobActionLoadingId}
+            onPress={() => {
+              setApplyMessage("");
+              setApplicationError(null);
+              setApplyingJobId(job.id);
+            }}
+            testID={`jobs-apply-${job.id}`}
+          />
+        ) : null}
+        {canWithdraw && application ? (
+          <>
+          <Text style={styles.dataMeta}>Withdrawal is final for this job.</Text>
+          <AppButton
+            label={
+              jobActionLoadingId === `withdraw-${application.id}`
+                ? "Removing..."
+                : "Withdraw application"
+            }
+            onPress={() => {
+              void onWithdraw(application);
+            }}
+            variant="secondary"
+            disabled={jobActionLoadingId === `withdraw-${application.id}`}
+            testID={`jobs-withdraw-${application.id}`}
+          />
+          </>
+        ) : null}
+        {isAssignedProvider ? renderBooking(job, "provider") : null}
+        {jobMediaLoadError ? <Banner tone="error" message={jobMediaLoadError} /> : null}
+        <MediaPreviewList
+          items={approvedMedia(jobMediaByJobId[job.id] ?? [])}
+          emptyText={jobMediaLoadError ? "" : loading ? "Loading job media…" : "No approved job media yet."}
+          deferVideo
+          testID={`jobs-media-${job.id}`}
+        />
+      </CardSurface>
     );
   };
 
   return (
     <ScrollView
-      ref={scrollRef}
+      {...position.props}
       contentContainerStyle={styles.screenScroll}
       testID="jobs-scroll"
       automaticallyAdjustKeyboardInsets
@@ -929,15 +835,16 @@ export function JobsScreen({
     >
       <View style={styles.screenHeader}>
         <Text style={styles.pill}>{headerCopy.eyebrow}</Text>
-        <Text style={styles.screenTitle}>{headerCopy.title}</Text>
-        <Text style={styles.screenSubtitle}>{headerCopy.subtitle}</Text>
+        <Text style={styles.screenTitle}>{focusedJobId ? "Job details" : headerCopy.title}</Text>
+        {focusedJobId ? <AppButton label="Go back" variant="ghost" onPress={onBack} testID="jobs-manage-back" /> :
+          <Text style={styles.screenSubtitle}>{headerCopy.subtitle}</Text>}
       </View>
       {error ? <Banner tone="error" message={error} testID="jobs-error-banner" /> : null}
-      {postedJob && !ownJobManagerVisible ? (
+      {postedJob && !focusedJobId ? (
         <CardSurface variant="action">
           <Banner tone="success" message="Job posted." testID="jobs-success-banner" />
           <Text style={styles.dataTitle}>{postedJob.title}</Text>
-          <AppButton label="Review applicants" variant="secondary" onPress={() => openJobManager(postedJob.id)} testID="jobs-posted-review" />
+          <AppButton label="Review applicants" variant="secondary" onPress={() => onOpenJob(postedJob.id)} testID="jobs-posted-review" />
         </CardSurface>
       ) : null}
       {jobActionError ? (
@@ -947,7 +854,7 @@ export function JobsScreen({
         <Banner tone="success" message={jobActionSuccess} testID="jobs-action-success-banner" />
       ) : null}
 
-      {!ownJobManagerVisible ? (
+      {!focusedJobId ? (
         <>
           {showPostedSection ? (
             <>
@@ -994,6 +901,8 @@ export function JobsScreen({
                   placeholder="Area and city, town or village"
                   testID="jobs-location"
                 />
+                <InputField label="Public city or district (optional)" value={locationLabel} onChangeText={setLocationLabel}
+                  placeholder="Shown on Discover. Leave out street addresses." testID="jobs-public-location" />
                 <Text style={styles.fieldLabel}>Visibility</Text>
                 <View style={styles.roleRow}>
                   <Pressable
@@ -1053,103 +962,65 @@ export function JobsScreen({
                 />
               </SectionCard>
 
-              <View style={styles.stackSmall}>
-                <Text accessibilityRole="header" style={styles.cardTitle}>Jobs posted by me</Text>
-                {loading ? <Text style={styles.cardBodyMuted}>Loading jobs...</Text> : null}
-                {!loading && jobsPostedByMe.length === 0 ? (
-                  <Text style={styles.cardBodyMuted}>You have not posted any jobs yet.</Text>
-                ) : null}
-                <View style={styles.stackSmall}>
-                  {jobsPostedByMe.map((job) => {
-                    const isCountLoading = applicantCountsLoadingByJob[job.id] ?? true;
-                    const applicantCount = isCountLoading ? null : applicantCountsByJob[job.id] ?? 0;
-                    const noApplicants = applicantCount === 0;
-                    return (
-                      <CardSurface key={job.id} variant="record">
-                        <Text style={styles.dataTitle}>{job.title}</Text>
-                        <Text style={styles.dataMeta}>
-                          {job.category} · {job.locationText}
-                        </Text>
-                        <Text style={styles.dataMeta}>
-                          Visibility: {job.visibility === "connections_only" ? "Connections only" : "Public"}
-                        </Text>
-                        <Text style={styles.dataMeta}>Status: {job.status}</Text>
-                        <Text style={styles.dataMeta}>
-                          Assigned provider: {personName(job.assignedProviderUserId)}
-                        </Text>
-                        <Text style={styles.dataMeta}>
-                          Applicants: {applicantCount ?? "..."}
-                        </Text>
-                        <Text style={styles.dataMeta}>Created: {formatDate(job.createdAt)}</Text>
-                        <MediaPreviewList
-                          items={approvedMedia(jobMediaByJobId[job.id] ?? [])}
-                          emptyText="No approved job media yet."
-                          deferVideo
-                          testID={`jobs-posted-media-${job.id}`}
-                        />
-                        {isCountLoading ? (
-                          <Text style={styles.dataMeta}>Loading applicants...</Text>
-                        ) : null}
-                        {!isCountLoading && noApplicants ? (
-                          <Text style={styles.dataMeta} testID={`jobs-no-applicants-${job.id}`}>
-                            No applicants
-                          </Text>
-                        ) : null}
-                        <AppButton
-                          label={
-                            job.assignedProviderUserId || noApplicants ? "Manage job" : "Review applicants"
-                          }
-                          onPress={() => openJobManager(job.id)}
-                          variant="secondary"
-                          testID={`jobs-manage-${job.id}`}
-                        />
-                      </CardSurface>
-                    );
-                  })}
-                </View>
-              </View>
             </>
           ) : null}
-
-          {showAssignedSection ? (
-            <View style={styles.stackSmall}>
-                <Text accessibilityRole="header" style={styles.cardTitle}>Jobs assigned to me</Text>
-                {renderExternalJobs(jobsAssignedToMe)}
-              </View>
-          ) : null}
-
-          {showDiscoverSection ? (
-            <>
-              <View style={styles.stackSmall}>
-                <Text accessibilityRole="header" style={styles.cardTitle}>Jobs from connected people</Text>
-                {renderExternalJobs(jobsFromConnectedPeople, true)}
-              </View>
-
-              <View style={styles.stackSmall}>
-                <Text accessibilityRole="header" style={styles.cardTitle}>Public jobs</Text>
-                {renderExternalJobs(publicJobs, true)}
-              </View>
-            </>
-          ) : null}
+          {showDiscoverSection && (
+            <SectionCard title="Find open jobs">
+              <InputField label="Keywords" value={filterDraft.q} onChangeText={q => setFilterDraft({ ...filterDraft, q })} testID="jobs-filter-keywords" />
+              <InputField label="Trade" value={filterDraft.category} onChangeText={category => setFilterDraft({ ...filterDraft, category })} testID="jobs-filter-trade" />
+              <InputField label="City or district" value={filterDraft.area} onChangeText={area => setFilterDraft({ ...filterDraft, area })} testID="jobs-filter-area" />
+              <Text style={styles.cardBodyMuted}>Leave the city blank to search across India.</Text>
+              {recommendedAvailable && <>
+                <Text style={styles.dataMeta}>Sort jobs</Text>
+                <SegmentedButtons value={filters.sort ?? "newest"}
+                  onValueChange={value => { Keyboard.dismiss(); setFilters(current => ({ ...current, sort: value === "recommended" ? "recommended" : "newest" })); }}
+                  buttons={[{ value: "newest", label: "Newest" }, { value: "recommended", label: "Recommended" }]} />
+              </>}
+              <AppButton label="Find jobs" onPress={() => { Keyboard.dismiss(); setFilters({ ...filterDraft, sort: filters.sort }); }} testID="jobs-filter-submit" />
+            </SectionCard>
+          )}
+          <View style={styles.stackSmall}>
+            {showDiscoverSection && !loading && !error && partial && <Text style={styles.cardBodyMuted}>Some jobs couldn’t load. Tap Find jobs to try again.</Text>}
+            {loading && <Text style={styles.cardBodyMuted}>Loading jobs…</Text>}
+            {!loading && !error && !nextCursor && !entries.length && <Text style={styles.cardBodyMuted}>{
+              showDiscoverSection ? "No matching jobs. Try another trade or city, or clear the filters." :
+              section === "applications" ? "No applications yet." : showPostedSection ? "You have not posted any jobs yet." : "No assigned jobs."
+            }</Text>}
+            {entries.map(({ id, job, applicantCount, applicationStatus, submittedAt }) => (
+              <CardSurface key={id} variant="record">
+                <Text style={styles.dataTitle}>{job?.title ?? "Job unavailable"}</Text>
+                {job && <>
+                  <Text style={styles.dataMeta}>{[job.category, job.locationLabel].filter(Boolean).join(" · ")}</Text>
+                  <Text style={styles.dataMeta}>{job.visibility === "connections_only" ? "Connections only" : "Public"} · {formatDate(job.createdAt)}</Text>
+                  {showDiscoverSection && filters.sort === "recommended" && job.reason && <Text style={styles.dataMeta}>{job.reason}</Text>}
+                  <StatusLabel label={job.status.replaceAll("_", " ")} />
+                </>}
+                {showPostedSection && <Text style={styles.dataMeta}>{applicantCount == null ? "Applicant count unavailable. Refresh jobs to retry." : `Applicants: ${applicantCount}`}</Text>}
+                {applicationStatus && <Text style={styles.dataMeta}>Application {applicationStatus}{submittedAt ? ` · ${formatDate(submittedAt)}` : ""}</Text>}
+                {applicationStatus && isPendingJobApplicationStatus(applicationStatus) && <>
+                  <Text style={styles.dataMeta}>Withdrawal is final for this job.</Text>
+                  <AppButton label="Withdraw application" disabled={!!jobActionLoadingId} onPress={() => void runJobAction(id, async () => {
+                    await withdrawJobApplication(id, accessToken);
+                    await load();
+                    setJobActionSuccess("Application withdrawn.");
+                  })} />
+                </>}
+                {job && <AppButton label={showPostedSection ? "Manage job" : "View job details"} variant="secondary"
+                  testID={`jobs-${showPostedSection ? "manage" : "details"}-${job.id}`} onPress={() => { position.remember(); resumeDepth.current = pages.current; onOpenJob(job.id); }} />}
+              </CardSurface>
+            ))}
+          </View>
         </>
       ) : null}
 
-      {selectedOwnJob && ownJobManagerVisible ? (
+      {focusedJobId && loading && !focusedJob ? <Text style={styles.cardBodyMuted}>Loading job details…</Text> : null}
+      {focusedJob && !selectedOwnJob ? renderJobDetail(focusedJob) : null}
+      {selectedOwnJob ? (
         <SectionCard
           variant="action"
           title={`Manage job: ${selectedOwnJob.title}`}
           subtitle={`Status: ${selectedOwnJob.status}`}
         >
-          <AppButton
-            label="Back to jobs list"
-            onPress={() => {
-              setOwnJobManagerVisible(false);
-              scrollRef.current?.scrollTo({ y: 0, animated: false });
-            }}
-            variant="ghost"
-            disabled={jobMediaUploading || !!jobActionLoadingId}
-            testID="jobs-manage-back"
-          />
           {selectedOwnJob.status !== "posted" ? renderBooking(selectedOwnJob, "owner") : null}
           <Text style={styles.cardTitle} accessibilityRole="header">Applicants</Text>
           {selectedOwnJob.assignedProviderUserId ? (
@@ -1158,7 +1029,7 @@ export function JobsScreen({
             </Text>
           ) : null}
           {selectedOwnJobLoading ? <Text style={styles.cardBodyMuted}>Loading applicants...</Text> : null}
-          {!selectedOwnJobLoading && managerApplications.length === 0 ? (
+          {!loading && !selectedOwnJobLoading && !applicationsUnavailable && managerApplications.length === 0 ? (
             <Text style={styles.cardBodyMuted} testID="jobs-applicants-empty">
               No applicants yet.
             </Text>
@@ -1302,9 +1173,12 @@ export function JobsScreen({
         </SectionCard>
       ) : null}
 
+      {showDiscoverSection && !focusedJobId && filters.sort === "recommended" && !nextCursor && !loading && !error && (
+        <AppButton variant="secondary" label="Browse all by newest" onPress={() => setFilters(current => ({ ...current, sort: "newest" }))} />
+      )}
       {nextCursor ? (
         <AppButton
-          label={loading ? "Loading jobs" : "Load more jobs"}
+          label={loading ? "Loading jobs" : error ? "Retry loading more jobs" : "Load more jobs"}
           onPress={() => {
             void loadMore();
           }}
@@ -1315,12 +1189,9 @@ export function JobsScreen({
       ) : null}
 
       <AppButton
-        label={loading ? "Refreshing..." : "Refresh jobs"}
+        label={loading ? "Refreshing..." : focusedJobId ? "Refresh job details" : "Refresh jobs"}
         onPress={() => {
           void load();
-          if (selectedOwnJobId) {
-            void loadSelectedOwnJobApplications(selectedOwnJobId);
-          }
         }}
         variant="ghost"
         disabled={loading}

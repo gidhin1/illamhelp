@@ -5,7 +5,7 @@ Next.js user-facing web application for IllamHelp seekers and providers.
 ## Tech Stack
 
 - **Framework**: Next.js 16 (App Router, Turbopack)
-- **UI**: CSS design system consuming `@illamhelp/ui-tokens`
+- **UI**: MUI components from the shared `@illamhelp/ui-web` package and `@illamhelp/ui-tokens`
 - **Data tables**: `@tanstack/react-table` for high-volume tabular views
 - **Typography**: Inter (body), Space Grotosk (display)
 - **Theme**: Purple-Blue brand (`#6A5ACD`)
@@ -25,7 +25,7 @@ Default URL: `http://localhost:3001`
 make dev-web WEB_PORT=3000
 
 # Custom API base
-NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api/v1 make dev-web
+NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api make dev-web
 ```
 
 If the selected port is busy, `make dev-web` auto-picks the next free port.
@@ -35,22 +35,17 @@ If a stale Next.js lock file exists, it is removed automatically.
 
 | Route | Description |
 |-------|-------------|
-| `/` | Home feed with KPI cards and job activity |
-| `/auth/login` | Login |
-| `/auth/register` | Registration |
-| `/jobs` | Job board: create, apply, manage, DataTable views |
-| `/connections` | Search + connect with people, manage requests |
-| `/consent` | Privacy controls: request/grant/revoke data access |
-| `/notifications` | Activity feed with read/unread management |
-| `/profile` | Profile view with media uploads and activity log |
-| `/verification` | Identity verification submission |
+| `/` | Signed-out landing page or member home |
+| `/auth/login`, `/auth/register`, `/auth/onboarding` | Member sign-in, registration and onboarding |
+| `/jobs/discover`, `/jobs/[id]` | Search open jobs, read one listing and apply |
+| `/jobs/posted`, `/jobs/applications`, `/jobs/assigned` | Manage personal work and booking actions |
+| `/connections`, `/consent` | Find people, respond to invitations and manage contact sharing |
+| `/profile`, `/profile/[userId]`, `/verification` | Manage a profile and media, view another member or submit private documents |
+| `/notifications`, `/settings`, `/delete-account` | Alerts, preferences and account deletion |
 
-## Architecture
+## Sessions and media
 
-- **Navigation**: Responsive sidebar (desktop) + bottom tab bar (mobile web)
-- **Layout**: 3-column PageShell (sidebar → main feed → right sidebar)
-- **Data**: All data fetched via `@/lib/api` functions using bearer tokens
-- **Components**: Shared primitives in `src/components/ui/primitives.tsx`
+The hosted login uses the web server to exchange Keycloak codes and renew sessions. Google and Facebook appear when configured. Member media uses the shared gRPC-Web client to obtain upload and playback URLs. The browser transfers file bytes directly to storage. [Authentication setup](../docs/SOCIAL_LOGIN_PLAN.md) · [Media and access rules](../docs/ARCHITECTURE.md#who-can-see-a-result)
 
 ## Build
 

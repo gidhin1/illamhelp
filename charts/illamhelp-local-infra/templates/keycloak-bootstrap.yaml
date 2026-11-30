@@ -25,9 +25,19 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
           image: {{ .Values.images.keycloak | quote }}
+          env:
+            - name: KEYCLOAK_SERVICE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.runtimeSecretName }}
+                  key: KEYCLOAK_SERVICE_SECRET
           envFrom:
             - secretRef:
                 name: {{ include "illamhelp-local-infra.secretName" . }}
+            {{- with .Values.keycloak.memberWebSecretName }}
+            - secretRef:
+                name: {{ . | quote }}
+            {{- end }}
           command: ["/bin/bash", "-c"]
           args:
             - |
@@ -40,3 +50,59 @@ spec:
               for role in both seeker provider admin support; do
                 /opt/keycloak/bin/kcadm.sh get clients/$CLIENT_ID/roles/$role -r illamhelp >/dev/null 2>&1 || /opt/keycloak/bin/kcadm.sh create clients/$CLIENT_ID/roles -r illamhelp -s name=$role
               done
+
+              kc=/opt/keycloak/bin/kcadm.sh
+              configure_member_client() {
+                local client_name="$1" callback="$2" is_public="$3" client_secret="${4:-}"
+                local client_id mapper_id mapper_path
+                client_id=$("$kc" get clients -r illamhelp -q "clientId=$client_name" --fields id                   --format csv --noquotes | tail -n 1)
+                local -a client_settings=(
+                  -s enabled=true -s protocol=openid-connect -s "publicClient=$is_public"
+                  -s standardFlowEnabled=true -s directAccessGrantsEnabled=false
+                  -s implicitFlowEnabled=false -s serviceAccountsEnabled=false
+                  -s "redirectUris=[\"$callback\"]"
+                  -s 'attributes={"pkce.code.challenge.method":"S256"}'
+                )
+                if [[ -n "$client_secret" ]]; then
+                  client_settings+=(-s "secret=$client_secret")
+                fi
+                if [[ -z "$client_id" ]]; then
+                  client_id=$("$kc" create clients -r illamhelp -i -s "clientId=$client_name" "${client_settings[@]}")
+                else
+                  "$kc" update "clients/$client_id" -r illamhelp "${client_settings[@]}"
+                fi
+                mapper_path="clients/$client_id/protocol-mappers/models"
+                mapper_id=$("$kc" get "$mapper_path" -r illamhelp --fields id,name --format csv --noquotes |
+                  sed -n 's/,illamhelp-api-audience$//p')
+                local -a mapper_settings=(
+                  -s name=illamhelp-api-audience -s protocol=openid-connect -s protocolMapper=oidc-audience-mapper
+                  -s 'config={"included.client.audience":"illamhelp-api","access.token.claim":"true","id.token.claim":"false"}'
+                )
+                if [[ -z "$mapper_id" ]]; then
+                  "$kc" create "$mapper_path" -r illamhelp "${mapper_settings[@]}"
+                else
+                  "$kc" update "$mapper_path/$mapper_id" -r illamhelp "${mapper_settings[@]}"
+                fi
+              }
+
+              if [[ -n "${WEB_AUTH_ORIGIN:-}" && -n "${WEB_AUTH_CLIENT_SECRET:-}" ]]; then
+                configure_member_client illamhelp-member-web "${WEB_AUTH_ORIGIN%/}/auth/oidc/callback" false "$WEB_AUTH_CLIENT_SECRET"
+                if [[ -n "${KEYCLOAK_SMTP_CONFIG:-}" ]]; then
+                  "$kc" update realms/illamhelp -s "smtpServer=$KEYCLOAK_SMTP_CONFIG" -s resetPasswordAllowed=true
+                fi
+              fi
+              if [[ -n "${ANDROID_AUTH_REDIRECT_URI:-}" ]]; then
+                if [[ ! "$ANDROID_AUTH_REDIRECT_URI" =~ ^https://[a-zA-Z0-9.-]+/auth/android/callback$ ]]; then
+                  echo "Expected an HTTPS Android App Link ending in /auth/android/callback" >&2
+                  exit 1
+                fi
+                configure_member_client illamhelp-member-android "$ANDROID_AUTH_REDIRECT_URI" true
+              fi
+
+              (
+              {{- .Files.Get "files/configure-staff.sh" | nindent 16 }}
+              )
+
+              (
+              {{- .Files.Get "files/configure-identity-service.sh" | nindent 16 }}
+              )

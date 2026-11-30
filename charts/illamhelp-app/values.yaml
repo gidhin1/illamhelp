@@ -32,6 +32,8 @@ config:
   strictOriginCheck: "true"
   trustedProxyCidrs: ""
   keycloakUrl: "http://illamhelp-keycloak:8080"
+  keycloakIssuerUri: ""
+  keycloakJwkSetUri: ""
   keycloakRealm: illamhelp
   keycloakClientId: illamhelp-api
   minioEndpoint: "http://illamhelp-minio:9000"
@@ -48,11 +50,27 @@ config:
 # Use an existing Secret by default. make k8s-up creates it from the ignored .env file.
 secrets:
   create: false
-  name: illamhelp-secrets
+  name: illamhelp-api-runtime
   values: {}
 
 # Spring Boot HTTP/gRPC deployment settings.
+workers:
+  scanner:
+    resources:
+      requests: {cpu: 250m, memory: 512Mi, ephemeral-storage: 256Mi}
+      limits: {cpu: "1", memory: 1Gi, ephemeral-storage: 2Gi}
+  cleanup:
+    resources:
+      requests: {cpu: 100m, memory: 384Mi, ephemeral-storage: 64Mi}
+      limits: {cpu: 500m, memory: 768Mi, ephemeral-storage: 256Mi}
+
 api:
+  databaseBudget:
+    poolPerPod: 18
+    drainingPods: 1
+    reservedConnections: 20
+    serverConnections: 100
+  runtimeSecretRevision: ""
   replicas: 1
   httpPort: 4000
   grpcPort: 9090
@@ -66,6 +84,8 @@ api:
 
 # Customer web deployment settings.
 web:
+  # Optional existing Secret with WEB_AUTH_* environment variables.
+  memberAuthSecretName: ""
   replicas: 1
   port: 3000
   resources:
@@ -90,6 +110,11 @@ admin:
 
 # Browser gRPC-Web gateway settings.
 envoy:
+  # Private HTTPS entry point for local kind when no ingress controller is installed.
+  memberHttps:
+    tlsSecretName: ""
+    authority: localhost:3443
+    port: 9443
   replicas: 1
   port: 9091
   resources:
@@ -105,6 +130,9 @@ ingress:
   enabled: true
   className: ""
   annotations: {}
+  tls: []
+  keycloakHost: ""
+  keycloakServiceName: illamhelp-keycloak
 
 # NetworkPolicy is opt-in because local kind installations may use different ingress controllers.
 networkPolicy:

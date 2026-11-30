@@ -1,5 +1,7 @@
 import { CURRENT_LEGAL_VERSIONS, PRIVACY_POLICY_SECTIONS } from "@illamhelp/shared-types";
 
+import Link from "next/link";
+
 import { PageShell } from "@/components/PageShell";
 import { AnalyticsViewTracker } from "@/components/analytics/AnalyticsViewTracker";
 import { LegalDocument } from "@/components/legal/LegalContent";
@@ -17,9 +19,11 @@ export default function PrivacyPolicyPage(): JSX.Element {
       />
       <LegalDocument
         page="privacy"
-        version={CURRENT_LEGAL_VERSIONS.privacyPolicy}
         sections={PRIVACY_POLICY_SECTIONS}
       />
+      <div className="container legal-link-row">
+        <Link href="/delete-account">Request account deletion</Link>
+      </div>
     </PageShell>
   );
 }

@@ -6,7 +6,7 @@ import com.illamhelp.api.consent.ConsentService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.util.Base64;
+import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +52,9 @@ public class ProfilesService {
 
   public ProfileRecord getProfileForViewer(String targetUserId, String viewerUserId) {
     targetUserId = resolveInternalUserId(targetUserId);
+    if (targetUserId == null || profileRepository.blocked(targetUserId, viewerUserId)) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Profile unavailable");
+    }
     if (targetUserId.equals(viewerUserId)) {
       return getOwnProfile(targetUserId);
     }
@@ -143,7 +146,7 @@ public class ProfilesService {
         visibility);
   }
 
-  private String resolveInternalUserId(String identifier) {
+  String resolveInternalUserId(String identifier) {
     if (identifier != null && identifier.matches("(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")) {
       return identifier;
     }
@@ -168,40 +171,22 @@ public class ProfilesService {
       Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
       cipher.init(Cipher.ENCRYPT_MODE, piiEncryptionKey, new GCMParameterSpec(GCM_AUTH_TAG_LENGTH_BITS, iv));
       byte[] encryptedAndTag = cipher.doFinal(value.trim().getBytes(StandardCharsets.UTF_8));
-      int ciphertextLength = encryptedAndTag.length - GCM_AUTH_TAG_LENGTH_BITS / 8;
-      byte[] ciphertext = java.util.Arrays.copyOfRange(encryptedAndTag, 0, ciphertextLength);
-      byte[] tag = java.util.Arrays.copyOfRange(encryptedAndTag, ciphertextLength, encryptedAndTag.length);
-      Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
-      return ("v1:" + encoder.encodeToString(iv) + ":" + encoder.encodeToString(ciphertext) + ":" + encoder.encodeToString(tag))
-          .getBytes(StandardCharsets.UTF_8);
+      return ByteBuffer.allocate(iv.length + encryptedAndTag.length).put(iv).put(encryptedAndTag).array();
     } catch (Exception exception) {
       throw new IllegalStateException("Unable to encrypt profile contact field", exception);
     }
   }
 
   private String decryptOptionalPii(byte[] encrypted) {
-    if (encrypted == null || encrypted.length == 0) {
-      return null;
-    }
-    String value = new String(encrypted, StandardCharsets.UTF_8);
-    if (!value.startsWith("v1:")) {
-      return value;
-    }
-    String[] parts = value.split(":");
-    if (parts.length != 4) {
+    if (encrypted == null || encrypted.length < GCM_IV_LENGTH_BYTES + GCM_AUTH_TAG_LENGTH_BITS / 8) {
       return null;
     }
     try {
-      Base64.Decoder decoder = Base64.getUrlDecoder();
-      byte[] iv = decoder.decode(parts[1]);
-      byte[] ciphertext = decoder.decode(parts[2]);
-      byte[] tag = decoder.decode(parts[3]);
-      byte[] encryptedAndTag = new byte[ciphertext.length + tag.length];
-      System.arraycopy(ciphertext, 0, encryptedAndTag, 0, ciphertext.length);
-      System.arraycopy(tag, 0, encryptedAndTag, ciphertext.length, tag.length);
       Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-      cipher.init(Cipher.DECRYPT_MODE, piiEncryptionKey, new GCMParameterSpec(GCM_AUTH_TAG_LENGTH_BITS, iv));
-      return new String(cipher.doFinal(encryptedAndTag), StandardCharsets.UTF_8).trim();
+      cipher.init(Cipher.DECRYPT_MODE, piiEncryptionKey,
+          new GCMParameterSpec(GCM_AUTH_TAG_LENGTH_BITS, encrypted, 0, GCM_IV_LENGTH_BYTES));
+      return new String(cipher.doFinal(encrypted, GCM_IV_LENGTH_BYTES, encrypted.length - GCM_IV_LENGTH_BYTES),
+          StandardCharsets.UTF_8).trim();
     } catch (Exception exception) {
       return null;
     }

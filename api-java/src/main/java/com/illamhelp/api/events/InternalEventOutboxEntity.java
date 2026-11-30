@@ -19,9 +19,6 @@ public class InternalEventOutboxEntity {
   @Column(name = "event_name", nullable = false)
   private String eventName;
 
-  @Column(name = "event_version", nullable = false)
-  private String eventVersion;
-
   @Column(name = "actor_user_id")
   private UUID actorUserId;
 
@@ -48,11 +45,10 @@ public class InternalEventOutboxEntity {
   protected InternalEventOutboxEntity() {
   }
 
-  InternalEventOutboxEntity(String eventName, String eventVersion, UUID actorUserId, byte[] payloadProtobuf,
+  InternalEventOutboxEntity(String eventName, UUID actorUserId, byte[] payloadProtobuf,
       Map<String, Object> payloadJson, Map<String, Object> headers) {
     this.id = UUID.randomUUID();
     this.eventName = eventName;
-    this.eventVersion = eventVersion;
     this.actorUserId = actorUserId;
     this.payloadProtobuf = payloadProtobuf;
     this.payloadJson = payloadJson;
@@ -68,10 +64,6 @@ public class InternalEventOutboxEntity {
 
   String getEventName() {
     return eventName;
-  }
-
-  String getEventVersion() {
-    return eventVersion;
   }
 
   UUID getActorUserId() {

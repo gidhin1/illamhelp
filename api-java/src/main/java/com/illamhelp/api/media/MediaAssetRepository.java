@@ -23,7 +23,7 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
       SELECT id, owner_user_id AS "ownerUserId", profile_user_id AS "profileUserId", job_id AS "jobId",
              purpose::text, kind::text, bucket_name AS "bucketName",
              object_key AS "objectKey", content_type AS "contentType", file_size_bytes AS "fileSizeBytes",
-             checksum_sha256 AS "checksumSha256", state::text, created_at AS "createdAt", updated_at AS "updatedAt",
+             checksum_sha256 AS "checksumSha256", completion_etag AS "completionEtag", state::text, created_at AS "createdAt", updated_at AS "updatedAt",
              CASE WHEN state = 'rejected'::media_state THEN
                moderation_reason_codes[array_upper(moderation_reason_codes, 1)] END AS "rejectionReasonCode",
              coalesce((
@@ -99,6 +99,25 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
   List<Map<String, Object>> listVerificationDocuments(@Param("userId") String userId,
       @Param("cursorCreatedAt") String cursorCreatedAt, @Param("cursorId") String cursorId, @Param("limit") int limit);
 
+  @Query(value = "SELECT id::text FROM users WHERE id=cast(:userId as uuid) FOR UPDATE", nativeQuery = true)
+  String lockUploadOwner(@Param("userId") String userId);
+
+  @Query(value = """
+      SELECT EXISTS (SELECT 1 FROM media_assets WHERE owner_user_id=cast(:userId as uuid)
+        AND state='uploaded' OFFSET 15 LIMIT 1)
+      """, nativeQuery = true)
+  boolean outstandingUploadLimitReached(@Param("userId") String userId);
+
+  @Query(value = """
+      SELECT EXISTS (
+        SELECT 1 FROM media_assets WHERE owner_user_id=cast(:userId as uuid)
+          AND (purpose='verification_document')=:verification
+          AND state IN ('uploaded','scanning','ai_reviewed','human_review_pending','appeal_pending')
+        OFFSET 63 LIMIT 1
+      )
+      """, nativeQuery = true)
+  boolean reviewBacklogFull(@Param("userId") String userId, @Param("verification") boolean verification);
+
   @Modifying
   @Query(value = """
       INSERT INTO media_assets (
@@ -128,16 +147,16 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
       SELECT id, owner_user_id AS "ownerUserId", profile_user_id AS "profileUserId", job_id AS "jobId",
              purpose::text, bucket_name AS "bucketName", object_key AS "objectKey",
              content_type AS "contentType", file_size_bytes AS "fileSizeBytes", checksum_sha256 AS "checksumSha256",
-             state::text
+             completion_etag AS "completionEtag", (created_at + interval '24 hours' <= now()) AS expired, state::text
       FROM media_assets WHERE id = cast(:mediaId as uuid) AND owner_user_id = cast(:userId as uuid)
       """, nativeQuery = true)
   Map<String, Object> findOwnedAsset(@Param("userId") String userId, @Param("mediaId") String mediaId);
 
   @Query(value = """
       WITH changed AS (
-        UPDATE media_assets SET state = 'scanning'::media_state, updated_at = now()
+        UPDATE media_assets SET state = 'scanning'::media_state, completion_etag = :etag, updated_at = now()
         WHERE id = cast(:mediaId as uuid) AND owner_user_id = cast(:userId as uuid)
-          AND state = 'uploaded'::media_state
+          AND state = 'uploaded'::media_state AND created_at > now() - interval '24 hours' AND upload_cleanup_token IS NULL
         RETURNING id, owner_user_id, profile_user_id, job_id, purpose, kind, bucket_name, object_key, content_type, file_size_bytes,
                   checksum_sha256, state, created_at, updated_at
       )
@@ -147,7 +166,7 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
              checksum_sha256 AS "checksumSha256", state::text, created_at AS "createdAt", updated_at AS "updatedAt"
       FROM changed
       """, nativeQuery = true)
-  Map<String, Object> completeUpload(@Param("userId") String userId, @Param("mediaId") String mediaId);
+  Map<String, Object> completeUpload(@Param("userId") String userId, @Param("mediaId") String mediaId, @Param("etag") String etag);
 
   @Query(value = "SELECT id::text FROM users WHERE lower(username) = lower(:identifier) LIMIT 1", nativeQuery = true)
   String findInternalUserIdByUsername(@Param("identifier") String identifier);
@@ -250,6 +269,14 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
       """, nativeQuery = true)
   String findPendingHumanReviewJobId(@Param("mediaId") String mediaId);
 
+  @Query(value = """
+      SELECT EXISTS (SELECT 1 FROM moderation_jobs WHERE media_asset_id=cast(:mediaId as uuid)
+        AND stage='human_review' AND status::text=:decision AND assigned_moderator_user_id=cast(:actor as uuid)
+        AND reason_code IS NOT DISTINCT FROM cast(:reason as text) AND details->>'notes'=:notes)
+      """, nativeQuery = true)
+  boolean matchesCompletedReview(@Param("mediaId") String mediaId, @Param("decision") String decision,
+      @Param("actor") String actor, @Param("reason") String reason, @Param("notes") String notes);
+
   @Modifying
   @Query(value = """
       UPDATE moderation_jobs SET status = cast(:status as moderation_status),
@@ -294,14 +321,7 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
         SELECT 1 FROM jobs j WHERE j.id = cast(:jobId as uuid) AND (
           j.seeker_user_id = cast(:viewerUserId as uuid)
           OR j.assigned_provider_user_id = cast(:viewerUserId as uuid)
-          OR (j.status = 'posted'::job_status AND (
-            j.visibility = 'public'::job_visibility
-            OR (j.visibility = 'connections_only'::job_visibility AND EXISTS (
-              SELECT 1 FROM connections c WHERE c.status = 'accepted'::connection_status
-                AND ((c.user_a_id = cast(:viewerUserId as uuid) AND c.user_b_id = j.seeker_user_id)
-                  OR (c.user_b_id = cast(:viewerUserId as uuid) AND c.user_a_id = j.seeker_user_id)))
-            )
-          ))
+          OR (j.status = 'posted' AND job_audience_allows(j.seeker_user_id, cast(:viewerUserId as uuid), j.visibility))
         )
       )
       """, nativeQuery = true)
@@ -313,11 +333,11 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
           AND (
             j.seeker_user_id = cast(:userId as uuid)
             OR j.assigned_provider_user_id = cast(:userId as uuid)
-            OR EXISTS (
+            OR (job_audience_allows(j.seeker_user_id, cast(:userId as uuid), j.visibility) AND EXISTS (
               SELECT 1 FROM job_applications ja
               WHERE ja.job_id = j.id AND ja.provider_user_id = cast(:userId as uuid)
                 AND ja.status IN ('applied'::application_status, 'shortlisted'::application_status, 'accepted'::application_status)
-            )
+            ))
           )
       )
       """, nativeQuery = true)

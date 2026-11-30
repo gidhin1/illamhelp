@@ -1,3 +1,4 @@
+import { staffCode } from "../../../scripts/e2e-staff-otp.cjs";
 import { adminOrigin } from "../utils/audit-origins";
 import { expect, test } from '@playwright/test';
 
@@ -14,6 +15,7 @@ test('authenticated admin displays at phone and desktop widths', async ({ page }
   await page.goto(`${origin}/auth/login`);
   await page.getByLabel('Username or email').fill(username);
   await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByLabel("Authenticator code").fill(staffCode());
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Review work' })).toBeVisible();
 

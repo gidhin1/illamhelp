@@ -1,7 +1,7 @@
 FROM node:24-alpine AS build
 WORKDIR /workspace
 
-ARG NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api/v1
+ARG NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 ARG NEXT_PUBLIC_MEDIA_GRPC_WEB_URL=http://localhost:9091
 ARG NEXT_PUBLIC_GA4_MEASUREMENT_ID=
 ARG NEXT_PUBLIC_GTM_ID=
@@ -19,6 +19,7 @@ COPY patches patches
 COPY web/package.json web/package.json
 RUN pnpm install --frozen-lockfile
 
+COPY tests/postgres/fixtures/people-search-response.json tests/postgres/fixtures/people-search-response.json
 COPY web web
 RUN pnpm --filter @illamhelp/web build
 
@@ -31,7 +32,7 @@ RUN addgroup -S -g 10001 nodejs && adduser -S -u 10001 nextjs -G nodejs
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=build /workspace/web/.next/standalone /app
 COPY --from=build /workspace/web/.next/static /app/web/.next/static
-RUN mkdir -p /app/web/public
+COPY --from=build /workspace/web/public /app/web/public
 USER 10001:10001
 EXPOSE 3000
 CMD ["node", "server.js"]

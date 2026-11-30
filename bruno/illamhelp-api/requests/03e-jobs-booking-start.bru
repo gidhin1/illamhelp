@@ -14,6 +14,7 @@ post {
 }
 
 headers {
+  Idempotency-Key: {{$timestamp}}.{{$guid}}
   Authorization: Bearer {{providerAccessToken}}
 }
 

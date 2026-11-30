@@ -85,7 +85,7 @@ describe("mobile analytics", () => {
     expect(bridge.logEvent).toHaveBeenCalledWith(
       "job_media_uploaded",
       expect.objectContaining({
-        schema_version: "v1",
+
         analytics_user_id: "analytics-mobile-user",
         media_kind: "video"
       })

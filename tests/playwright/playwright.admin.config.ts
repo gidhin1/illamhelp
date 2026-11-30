@@ -22,7 +22,7 @@ const webTarget = pickBaseUrl(
 const adminBaseUrl = adminTarget.baseUrl;
 const webBaseUrl = webTarget.baseUrl;
 const adminApiBaseOrigin = adminApiTarget.baseUrl;
-const adminApiBaseUrl = process.env.PW_ADMIN_API_BASE_URL ?? `${adminApiBaseOrigin.replace(/\/$/, "")}/api/v1`;
+const adminApiBaseUrl = process.env.PW_ADMIN_API_BASE_URL ?? `${adminApiBaseOrigin.replace(/\/$/, "")}/api`;
 const adminApiPort = new URL(adminApiBaseOrigin).port || "4011";
 const adminAuthRateLimitMax = process.env.PW_AUTH_RATE_LIMIT_MAX ?? "2000";
 const defaultAdminApiCorsOrigins = [
@@ -82,7 +82,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `PORT="${adminApiPort}" NODE_ENV=test AUTH_RATE_LIMIT_MAX="${adminAuthRateLimitMax}" CORS_ORIGINS="${adminCorsOrigins}" STRICT_ORIGIN_CHECK=true mvn -f api-java/pom.xml spring-boot:run`,
+      command: `PORT="${adminApiPort}" NODE_ENV=test AUTH_RATE_LIMIT_MAX="${adminAuthRateLimitMax}" CORS_ORIGINS="${adminCorsOrigins}" STRICT_ORIGIN_CHECK=true python3 scripts/run-api.py mvn -f api-java/pom.xml spring-boot:run`,
       url: adminApiTarget.healthUrl,
       timeout: 240_000,
       cwd: repoRoot,
