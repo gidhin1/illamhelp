@@ -11,8 +11,15 @@ PSQL = [*(sys.argv[1:] or ["psql"]), "-XAtq", "-v", "ON_ERROR_STOP=1"]
 MEMBERS = 25_000
 
 
-def run(statement, *, check=True):
-    return subprocess.run(PSQL, input=statement, capture_output=True, text=True, check=check, timeout=120)
+def run(statement, *, timeout=120):
+    return subprocess.run(PSQL, input=statement, capture_output=True, text=True, check=True, timeout=timeout)
+
+
+def seed(label, statement):
+    started = time.monotonic()
+    print(f"Seeding {MEMBERS} {label}...", flush=True)
+    run(statement, timeout=300)
+    print(f"Seeded {label} in {time.monotonic() - started:.1f}s", flush=True)
 
 
 def value(statement):
@@ -58,11 +65,15 @@ def main():
     if value("SELECT current_database() = 'people_concurrency' AND to_regclass('public.users') IS NULL") != "t":
         raise SystemExit("Use a fresh disposable people_concurrency database.")
     run((MIGRATIONS / "V0001__baseline.sql").read_text())
-    run(f"""
+    seed("users", f"""
         INSERT INTO users(id, username, role)
         SELECT md5(i::text)::uuid, 'worker_' || i, 'both' FROM generate_series(1, {MEMBERS}) i;
+    """)
+    seed("profiles", """
         INSERT INTO profiles(user_id, first_name, city, service_categories)
         SELECT id, 'Asha', 'Pune', ARRAY['plumbing'] FROM users;
+    """)
+    seed("restricted jobs", """
         INSERT INTO jobs(seeker_user_id, category, title, description, location_text, visibility)
         SELECT id, 'painting', 'Paint wall', 'Repair', 'PrivateSite', 'connections_only' FROM users;
     """)

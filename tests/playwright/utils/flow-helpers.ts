@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { expect, Locator, Page } from "@playwright/test";
 
 export const UUID_PATTERN =
@@ -14,14 +15,8 @@ export interface E2eUser {
 
 const MEMBER_ID_PATTERN = /\b[a-z0-9._-]{3,40}\b/i;
 
-function suffix(): string {
-  const ts = Date.now().toString(36).slice(-5);
-  const rand = Math.random().toString(36).slice(2, 5);
-  return `${ts}${rand}`;
-}
-
 export function makeUser(type: E2eUser["userType"]): E2eUser {
-  const id = suffix();
+  const id = randomBytes(6).toString("hex");
   const prefix = type === "seeker" ? "s" : type === "provider" ? "p" : "b";
   const shortId = id.slice(-4);
   return {
@@ -29,7 +24,7 @@ export function makeUser(type: E2eUser["userType"]): E2eUser {
     lastName: `E2E${shortId}`,
     email: `${prefix}${id}@i.test`,
     username: `${prefix}_${id}`,
-    password: `Ih#${id}9A`,
+    password: `Ih#${randomBytes(12).toString("hex")}9A`,
     userType: type
   };
 }
