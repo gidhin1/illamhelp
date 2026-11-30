@@ -16,12 +16,20 @@ EXPOSE 4000 9090
 
 FROM api-runtime AS speech-base
 ARG TARGETARCH
-RUN if [ "$TARGETARCH" = "arm64" ]; then \
+RUN set -e; if [ "$TARGETARCH" = "arm64" ]; then \
       sed -i -E 's#http://(archive|security)\.ubuntu\.com/ubuntu/#https://ports.ubuntu.com/ubuntu-ports/#' \
         /etc/apt/sources.list.d/ubuntu.sources; \
+    elif [ "$TARGETARCH" = "amd64" ]; then \
+      for source in archive security; do \
+        printf 'https://azure.archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://%s.ubuntu.com/ubuntu/\tpriority:2\n' "$source" \
+          > "/etc/apt/$source-mirrors.list"; \
+        sed -i "s|^URIs: http://$source[.]ubuntu[.]com/ubuntu/$|URIs: mirror+file:/etc/apt/$source-mirrors.list|" \
+          /etc/apt/sources.list.d/ubuntu.sources; \
+      done; \
     else \
       sed -i 's|http://|https://|' /etc/apt/sources.list.d/ubuntu.sources; \
-    fi
+    fi; \
+    printf 'Acquire::https::Timeout "20";\nAPT::Update::Error-Mode "any";\n' > /etc/apt/apt.conf.d/80-scanner-mirrors
 
 FROM speech-base AS whisper-build
 RUN apt-get -o Acquire::Retries=2 update && \
