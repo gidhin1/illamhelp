@@ -1,6 +1,7 @@
 import type { JSX } from "react";
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  Keyboard,
   Pressable,
   ScrollView,
   type StyleProp,
@@ -417,7 +418,7 @@ export function MobileShell({
     <View style={styles.shell}>
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 10) + 2 }]}>
         <Pressable
-          onPress={onToggleDrawer}
+          onPress={() => { Keyboard.dismiss(); onToggleDrawer(); }}
           style={({ pressed }) => [styles.headerSide, pressed ? styles.pressed : null]}
           accessibilityRole="button"
           accessibilityLabel="Open navigation menu"
@@ -487,7 +488,7 @@ export function MobileShell({
           </AnimatedView>
           <GestureDetector gesture={drawerPanGesture}>
             <AnimatedView accessibilityViewIsModal accessible={false} style={[styles.drawer, drawerPanelStyle, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 16 }]}>
-              <ScrollView contentContainerStyle={styles.drawerScroll} showsVerticalScrollIndicator={false}>
+              <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.drawerScroll} showsVerticalScrollIndicator={false}>
                 <View style={styles.profileCard}>
                   <View style={styles.avatar}>
                     <Text style={styles.avatarText}>{initials}</Text>

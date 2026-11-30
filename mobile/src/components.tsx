@@ -242,6 +242,7 @@ export function InputField({
   value,
   onChangeText,
   placeholder,
+  maxLength,
   secureTextEntry = false,
   autoComplete,
   textContentType,
@@ -255,6 +256,7 @@ export function InputField({
   value: string;
   onChangeText: (next: string) => void;
   placeholder?: string;
+  maxLength?: number;
   secureTextEntry?: boolean;
   autoComplete?: TextInputProps["autoComplete"];
   textContentType?: TextInputProps["textContentType"];
@@ -283,6 +285,7 @@ export function InputField({
         style={{ backgroundColor: theme.colors.surface }}
         contentStyle={{ minHeight }}
         value={value}
+        maxLength={maxLength}
         onChangeText={onChangeText}
         placeholder={placeholder}
         placeholderTextColor={theme.colors.muted}

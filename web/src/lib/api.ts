@@ -1,3 +1,6 @@
+import { memberCommands } from "@illamhelp/shared-types";
+import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
+import { readJobInventory, type JobListSection, type JobFilters } from "@illamhelp/shared-types";
 import { WEB_SESSION } from "./member-session";
 import { trackEvent, utmParams } from "./analytics";
 
@@ -13,25 +16,16 @@ export const CONSENT_FIELDS: ConsentField[] = [
 ];
 
 export interface ApiErrorPayload {
+  code?: string;
   statusCode?: number;
   message?: string | string[];
   error?: string;
 }
 
-interface PaginatedListResponse<T> {
-  items?: T[];
-  limit?: number;
-  nextCursor?: string | null;
-}
-
-function normalizeListPayload<T>(payload: T[] | PaginatedListResponse<T> | undefined): T[] {
-  return Array.isArray(payload) ? payload : payload?.items ?? [];
-}
-
 export class ApiRequestError extends Error {
   readonly statusCode: number;
 
-  constructor(message: string, statusCode: number) {
+  constructor(message: string, statusCode: number, readonly code?: string) {
     super(message);
     this.name = "ApiRequestError";
     this.statusCode = statusCode;
@@ -99,6 +93,7 @@ export interface JobApplicationRecord {
 }
 
 export interface ConnectionRecord {
+  invitationId: string;
   id: string;
   userAId: string;
   userBId: string;
@@ -108,14 +103,6 @@ export interface ConnectionRecord {
   decidedAt: string | null;
 }
 
-export interface ConnectionSearchCandidate {
-  userId: string;
-  displayName: string;
-  locationLabel: string | null;
-  serviceCategories: string[];
-  recentJobCategories: string[];
-  recentLocations: string[];
-}
 
 export interface ProfileRecord {
   userId: string;
@@ -228,7 +215,7 @@ export interface PublicMediaAssetRecord {
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ??
-  "http://localhost:4000/api/v1";
+  "http://localhost:4000/api";
 
 function asErrorMessage(payload: ApiErrorPayload | undefined, fallback: string): string {
   if (!payload) {
@@ -246,11 +233,26 @@ function asErrorMessage(payload: ApiErrorPayload | undefined, fallback: string):
   return fallback;
 }
 
+export function requestAccountDeletion(text: string, accessToken: string): Promise<{ accepted: boolean }> {
+  return apiRequest("/auth/account-deletion", { method: "POST", body: JSON.stringify({ text }) }, accessToken);
+}
+
 async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
   accessToken?: string
 ): Promise<T> {
+  if (options.method === "POST" && (path === "/jobs" || path.startsWith("/jobs/") || path.startsWith("/connections/"))) {
+    return memberCommands.send(path, String(options.body ?? ""), () => crypto.randomUUID(), key => {
+      const headers = new Headers(options.headers);
+      headers.set("Idempotency-Key", key);
+      return sendRequest<T>(path, { ...options, headers }, accessToken);
+    });
+  }
+  return sendRequest<T>(path, options, accessToken);
+}
+
+async function sendRequest<T>(path: string, options: RequestInit, accessToken?: string): Promise<T> {
   const headers = new Headers(options.headers ?? {});
   if (!headers.has("Content-Type") && options.body) {
     headers.set("Content-Type", "application/json");
@@ -273,10 +275,10 @@ async function apiRequest<T>(
       payload = undefined;
     }
     const message = asErrorMessage(payload, `Request failed with ${response.status}`);
-    if (response.status === 401 && typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("illamhelp:auth-expired"));
+    if (response.status === 401 && accessToken && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("illamhelp:auth-expired", {detail: accessToken}));
     }
-    throw new ApiRequestError(message, response.status);
+    throw new ApiRequestError(message, response.status, payload?.code);
   }
 
   if (response.status === 204) {
@@ -352,20 +354,12 @@ export interface CursorPageResponse<T> {
   nextCursor: string | null;
 }
 
-export function listJobs(
-  accessToken: string,
-  pagination?: { limit?: number; cursor?: string }
-): Promise<CursorPageResponse<JobRecord>> {
-  const params = new URLSearchParams();
-  if (pagination?.limit != null) {
-    params.set("limit", String(pagination.limit));
-  }
-  if (pagination?.cursor) {
-    params.set("cursor", pagination.cursor);
-  }
-  const query = params.toString();
-  const path = query ? `/jobs?${query}` : "/jobs";
-  return apiRequest<CursorPageResponse<JobRecord>>(path, {}, accessToken);
+export function getJob(jobId: string, accessToken: string): Promise<JobRecord> {
+  return apiRequest<JobRecord>(`/jobs/${encodeURIComponent(jobId)}`, {}, accessToken);
+}
+
+export function listJobInventory(section: JobListSection, accessToken: string, filters: JobFilters = {}, cursor?: string, signal?: AbortSignal) {
+  return readJobInventory(section, filters, cursor, <T>(path: string) => apiRequest<T>(path, { signal }, accessToken));
 }
 
 export function createJob(
@@ -374,6 +368,7 @@ export function createJob(
     title: string;
     description: string;
     locationText: string;
+    locationLabel?: string;
     visibility: "public" | "connections_only";
   },
   accessToken: string
@@ -420,10 +415,6 @@ export function listJobApplications(
   accessToken: string
 ): Promise<JobApplicationRecord[]> {
   return apiRequest<JobApplicationRecord[]>(`/jobs/${jobId}/applications`, {}, accessToken);
-}
-
-export function listMyJobApplications(accessToken: string): Promise<JobApplicationRecord[]> {
-  return apiRequest<JobApplicationRecord[]>("/jobs/applications/mine", {}, accessToken);
 }
 
 export function acceptJobApplication(
@@ -583,28 +574,22 @@ export function requestConnection(
   });
 }
 
-export function searchConnections(
-  payload: { q?: string; limit?: number },
-  accessToken: string
-): Promise<ConnectionSearchCandidate[]> {
-  const params = new URLSearchParams();
-  if (payload.q && payload.q.trim().length > 0) {
-    params.set("q", payload.q.trim());
-  }
-  if (typeof payload.limit === "number") {
-    params.set("limit", String(payload.limit));
-  }
-  const queryString = params.toString();
-  const path = queryString ? `/connections/search?${queryString}` : "/connections/search";
-  return apiRequest<ConnectionSearchCandidate[]>(path, {}, accessToken);
+export function searchPeople(mode: PeopleMode, query: PeopleQuery, accessToken: string, cursor?: string, signal?: AbortSignal) {
+  return apiRequest<CursorPageResponse<DirectoryMember>>(peoplePath(mode, query, cursor), { signal }, accessToken);
+}
+
+export type PeopleRelationship = ConnectionRecord & Pick<DirectoryMember, "displayName" | "locationLabel" | "serviceCategories">;
+
+export function relationshipPage(section: RelationshipSection, accessToken: string, cursor?: string, signal?: AbortSignal) {
+  return apiRequest<CursorPageResponse<PeopleRelationship>>(peoplePath(section, {}, cursor), { signal }, accessToken);
 }
 
 export function acceptConnection(
-  connectionId: string,
+  invitationId: string,
   accessToken: string
 ): Promise<ConnectionRecord> {
   return apiRequest<ConnectionRecord>(
-    `/connections/${connectionId}/accept`,
+    `/connections/${invitationId}/accept`,
     {
       method: "POST"
     },
@@ -618,11 +603,11 @@ export function acceptConnection(
 }
 
 export function declineConnection(
-  connectionId: string,
+  invitationId: string,
   accessToken: string
 ): Promise<ConnectionRecord> {
   return apiRequest<ConnectionRecord>(
-    `/connections/${connectionId}/decline`,
+    `/connections/${invitationId}/decline`,
     {
       method: "POST"
     },
@@ -713,9 +698,7 @@ export function updateMyProfile(
 }
 
 export function listConsentRequests(accessToken: string): Promise<AccessRequestRecord[]> {
-  return apiRequest<AccessRequestRecord[] | PaginatedListResponse<AccessRequestRecord>>(
-    "/consent/requests", {}, accessToken
-  ).then((payload) => normalizeListPayload(payload));
+  return listConsentRequestsPage(accessToken).then(page => page.items);
 }
 
 export function listConsentRequestsPage(accessToken: string, cursor?: string): Promise<CursorPageResponse<AccessRequestRecord>> {
@@ -724,9 +707,7 @@ export function listConsentRequestsPage(accessToken: string, cursor?: string): P
 }
 
 export function listConsentGrants(accessToken: string): Promise<ConsentGrantRecord[]> {
-  return apiRequest<ConsentGrantRecord[] | PaginatedListResponse<ConsentGrantRecord>>(
-    "/consent/grants", {}, accessToken
-  ).then((payload) => normalizeListPayload(payload));
+  return listConsentGrantsPage(accessToken).then(page => page.items);
 }
 
 export function listConsentGrantsPage(accessToken: string, cursor?: string): Promise<CursorPageResponse<ConsentGrantRecord>> {
@@ -827,7 +808,7 @@ export async function listOwnJobMedia(jobId: string, accessToken: string): Promi
 }
 
 export function listMyMedia(accessToken: string): Promise<MediaAssetRecord[]> {
-  return listMyMediaPage(accessToken).then((payload) => normalizeListPayload(payload));
+  return listMyMediaPage(accessToken).then(page => page.items);
 }
 
 export async function requestMediaReview(mediaId: string, accessToken: string): Promise<MediaAssetRecord> {
@@ -841,7 +822,7 @@ export async function listMyMediaPage(accessToken: string, cursor?: string): Pro
 }
 
 export function listPublicApprovedMedia(ownerUserId: string, accessToken: string): Promise<PublicMediaAssetRecord[]> {
-  return listPublicApprovedMediaPage(ownerUserId, accessToken).then((payload) => normalizeListPayload(payload));
+  return listPublicApprovedMediaPage(ownerUserId, accessToken).then(page => page.items);
 }
 
 export async function listPublicApprovedMediaPage(

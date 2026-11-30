@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -38,22 +39,28 @@ public class AdminOversightController {
   private final ProfilesService profilesService;
   private final VerificationService verificationService;
   private final ObjectMapper objectMapper;
+  private final AuditService audit;
 
   public AdminOversightController(AuditEventRepository auditEventRepository, ProfilesService profilesService,
-      VerificationService verificationService, ObjectMapper objectMapper) {
+      VerificationService verificationService, ObjectMapper objectMapper, AuditService audit) {
     this.auditEventRepository = auditEventRepository;
     this.profilesService = profilesService;
     this.verificationService = verificationService;
     this.objectMapper = objectMapper;
+    this.audit = audit;
+  }
+
+  private Map<String, Object> member(String memberId) {
+    return memberId.matches(UUID_PATTERN)
+        ? auditEventRepository.memberById(memberId)
+        : auditEventRepository.memberByUsername(memberId);
   }
 
   @GetMapping("/admin/oversight/timeline")
-  public TimelineResponse timeline(@Valid @ModelAttribute TimelineRequest request) {
+  public TimelineResponse timeline(@Valid @ModelAttribute TimelineRequest request, @AuthenticationPrincipal Jwt jwt) {
     String memberId = request.memberId();
     int safeLimit = request.limit() == null ? 50 : request.limit();
-    Map<String, Object> member = memberId.matches(UUID_PATTERN)
-        ? auditEventRepository.memberById(memberId)
-        : auditEventRepository.memberByUsername(memberId);
+    Map<String, Object> member = member(memberId);
     String userId = String.valueOf(member.get("userId"));
     List<AccessRequestRecord> accessRequests = auditEventRepository.accessRequests(userId, safeLimit).stream()
         .map(AdminOversightController::accessRequestRecord).toList();
@@ -63,17 +70,25 @@ public class AdminOversightController {
         .map(this::normalizeMetadata)
         .map(AdminOversightController::auditTimelineEvent)
         .toList();
+    audit.logEvent(CurrentUser.fromJwt(jwt).userId(), userId, "member_timeline_viewed", null, Map.of());
     return new TimelineResponse(memberRecord(member), accessRequests, consentGrants, auditEvents);
   }
 
+  @Transactional
   @PatchMapping("/admin/oversight/members/{userId}/verify")
-  public ProfilesService.ProfileRecord verifyMember(@PathVariable String userId, @Valid @RequestBody VerifyMemberRequest request) {
-    return profilesService.setVerified(userId, request.verified());
+  public ProfilesService.ProfileRecord verifyMember(@PathVariable String userId, @Valid @RequestBody VerifyMemberRequest request,
+      @AuthenticationPrincipal Jwt jwt) {
+    var profile = profilesService.setVerified(userId, request.verified());
+    String targetId = String.valueOf(member(userId).get("userId"));
+    audit.logEvent(CurrentUser.fromJwt(jwt).userId(), targetId, "member_verification_changed", null, Map.of("verified", request.verified()));
+    return profile;
   }
 
   @GetMapping("/admin/oversight/verifications")
-  public VerificationService.VerificationPage verifications(@Valid @ModelAttribute VerificationListRequest request) {
-    return verificationService.listForAdmin(request.status(), request.limit(), request.cursor());
+  public VerificationService.VerificationPage verifications(@Valid @ModelAttribute VerificationListRequest request, @AuthenticationPrincipal Jwt jwt) {
+    var page = verificationService.listForAdmin(request.status(), request.limit(), request.cursor());
+    audit.logEvent(CurrentUser.fromJwt(jwt).userId(), null, "verification_queue_viewed", null, Map.of("count", page.items().size()));
+    return page;
   }
 
   @PostMapping("/admin/oversight/verifications/{id}/review")

@@ -6,6 +6,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.stereotype.Service;
@@ -13,6 +16,8 @@ import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
@@ -30,13 +35,18 @@ public class StorageService {
     this.properties = properties;
   }
 
-  public PresignedPutTicket presignedPut(String bucket, String key, String contentType, String checksumSha256) {
+  public PresignedPutTicket presignedPut(String bucket, String key, String contentType, long bytes, String checksumSha256) {
     Instant expiresAt = Instant.now().plus(Duration.ofMinutes(15));
     try (S3Presigner presigner = presigner()) {
+      String checksum = Base64.getEncoder().encodeToString(HexFormat.of().parseHex(checksumSha256));
       PutObjectRequest request = PutObjectRequest.builder()
           .bucket(bucket)
           .key(key)
           .contentType(contentType)
+          .contentLength(bytes)
+          .ifNoneMatch("*")
+          .tagging("illamhelp-upload=unconfirmed")
+          .checksumSHA256(checksum)
           .metadata(Map.of("checksum-sha256", checksumSha256))
           .build();
       String url = presigner.presignPutObject(PutObjectPresignRequest.builder()
@@ -46,18 +56,24 @@ public class StorageService {
           .url()
           .toString();
       Map<String, String> requiredHeaders = new LinkedHashMap<>();
+      // The browser or native HTTP stack sets the signed Content-Length from the file body.
       requiredHeaders.put("Content-Type", contentType);
+      requiredHeaders.put("If-None-Match", "*");
+      requiredHeaders.put("x-amz-tagging", "illamhelp-upload=unconfirmed");
+      requiredHeaders.put("x-amz-checksum-sha256", checksum);
       requiredHeaders.put("x-amz-meta-checksum-sha256", checksumSha256);
       return new PresignedPutTicket(url, expiresAt.toString(), requiredHeaders);
     }
   }
 
   public PresignedGetTicket presignedGet(String bucket, String key) {
-    Instant expiresAt = Instant.now().plus(Duration.ofMinutes(15));
+    Duration lifetime = Duration.ofSeconds(60);
+    Instant expiresAt = Instant.now().plus(lifetime);
     try (S3Presigner presigner = presigner()) {
-      GetObjectRequest request = GetObjectRequest.builder().bucket(bucket).key(key).build();
+      GetObjectRequest request = GetObjectRequest.builder().bucket(bucket).key(key)
+          .responseCacheControl("private, no-store").build();
       String url = presigner.presignGetObject(GetObjectPresignRequest.builder()
-              .signatureDuration(Duration.ofMinutes(15))
+              .signatureDuration(lifetime)
               .getObjectRequest(request)
               .build())
           .url()
@@ -66,11 +82,35 @@ public class StorageService {
     }
   }
 
+  public void confirmObject(String bucket, String key) {
+    try (S3Client client = client()) {
+      client.deleteObjectTagging(request -> request.bucket(bucket).key(key));
+    }
+  }
+
   public UploadedObject headObject(String bucket, String key) {
     try (S3Client client = client()) {
       HeadObjectResponse response = client.headObject(HeadObjectRequest.builder().bucket(bucket).key(key).build());
       return new UploadedObject(response.contentType(), response.contentLength(),
           response.metadata().get("checksum-sha256"), response.eTag());
+    }
+  }
+
+  /** Remove one bounded page. Re-listing after partial progress also handles a lost acknowledgement. */
+  public boolean eraseVersionPage(String bucket, String key) {
+    try (S3Client client = client()) {
+      var page = client.listObjectVersions(r -> r.bucket(bucket).prefix(key).maxKeys(32));
+      var objects = new ArrayList<ObjectIdentifier>();
+      page.versions().stream().filter(v -> key.equals(v.key())).forEach(v -> objects.add(
+          ObjectIdentifier.builder().key(key).versionId(v.versionId()).build()));
+      page.deleteMarkers().stream().filter(v -> key.equals(v.key())).forEach(v -> objects.add(
+          ObjectIdentifier.builder().key(key).versionId(v.versionId()).build()));
+      if (objects.isEmpty()) return true;
+      var removed = client.deleteObjects(r -> r.bucket(bucket).delete(d -> d.objects(objects)));
+      if (!removed.errors().isEmpty()) throw new IllegalStateException("Storage could not erase all requested versions");
+      return !Boolean.TRUE.equals(page.isTruncated()) || objects.size() < 32;
+    } catch (NoSuchBucketException alreadyDeleted) {
+      return true;
     }
   }
 
@@ -103,6 +143,7 @@ public class StorageService {
 
   private S3Client client() {
     return S3Client.builder()
+        .overrideConfiguration(config -> config.apiCallTimeout(Duration.ofSeconds(30)).apiCallAttemptTimeout(Duration.ofSeconds(10)))
         .endpointOverride(URI.create(properties.minioEndpoint()))
         .region(Region.of(properties.minioRegion()))
         .credentialsProvider(StaticCredentialsProvider.create(

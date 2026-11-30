@@ -1,1 +1,5 @@
-export { default } from "./JobsWorkspace";
+import { redirect } from "next/navigation";
+
+export default function JobsPage() {
+  redirect("/jobs/discover");
+}

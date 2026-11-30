@@ -15,6 +15,7 @@ graphify-out/
 .agents/
 *.class
 android/
+!web/src/app/auth/android/
 ios/
 mobile/.expo/
 mobile/.expo-shared/

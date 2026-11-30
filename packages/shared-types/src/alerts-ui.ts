@@ -1,6 +1,7 @@
 export type AlertDestination = {
   route: "jobs-posted" | "people" | "privacy" | "verify";
   href: string;
+  jobId?: string;
   label: string;
 };
 
@@ -28,6 +29,7 @@ export function alertDestination(type: string, data: Record<string, unknown>): A
     const jobHref = typeof jobId === "string" && /^[\w-]+$/.test(jobId) ? `/jobs/${jobId}` : "/jobs/posted";
     return {
       route: "jobs-posted",
+      ...(typeof jobId === "string" && jobHref !== "/jobs/posted" ? { jobId } : {}),
       href: type === "job_application_received" && jobHref !== "/jobs/posted" ? `${jobHref}#job-applicants` : jobHref,
       label: type === "job_application_received" ? "Review applicants" : "Open posted jobs"
     };

@@ -23,14 +23,16 @@ mobile/
 │   ├── utils.ts              # Utility functions
 │   └── screens/
 │       ├── AuthScreen.tsx     # Login / Register
-│       ├── HomeScreen.tsx     # Activity feed with KPIs + job list
-│       ├── JobsScreen.tsx     # Job board (create, apply, manage)
+│       ├── HomeScreen.tsx     # Member home and job actions
+│       ├── JobsScreen.tsx     # Discover, posted jobs, applications and assigned work
 │       ├── ConnectionsScreen.tsx  # People search + connections
 │       ├── ConsentScreen.tsx  # Privacy controls
 │       ├── NotificationsScreen.tsx  # Alerts feed
 │       ├── ProfileScreen.tsx  # Profile management
 │       └── VerificationScreen.tsx   # Identity verification
 ```
+
+Native clients share paged job and People flows and the media client. Job-video upload and approved playback were exercised with the native file picker on a Pixel emulator and an iPhone simulator. Real-provider staging checks and store-release checks are tracked separately. [Native media evidence](../BACKEND_SEARCH_MODERATION_PLAN.md#account-deletion-and-native-job-video-verification) · [Sign-in and deletion gates](../docs/SOCIAL_LOGIN_PLAN.md)
 
 ## Native build compatibility
 
@@ -66,8 +68,8 @@ make dev-mobile-ios        # iOS simulator
 
 ### API Base URL
 
-- iOS simulator: `http://localhost:4000/api/v1`
-- Android emulator: `http://10.0.2.2:4000/api/v1`
+- iOS simulator: `http://localhost:4000/api`
+- Android emulator: `http://10.0.2.2:4000/api`
 
 Use the Android debug build (`make dev-mobile-android`) with the local HTTP
 API. For Android release builds, set the HTTPS API and media proxy URLs before
@@ -84,7 +86,7 @@ build needed 5 GB of Gradle heap to collect release dependency metadata.
 Override for LAN/device in development:
 
 ```bash
-EXPO_PUBLIC_API_BASE_URL=http://<lan-ip>:4000/api/v1 make dev-mobile
+EXPO_PUBLIC_API_BASE_URL=http://<lan-ip>:4000/api make dev-mobile
 ```
 
 ### Cache Reset

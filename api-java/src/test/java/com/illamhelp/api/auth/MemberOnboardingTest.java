@@ -30,6 +30,7 @@ class MemberOnboardingTest {
 
   @Test
   void apiRequiresAnAccessTokenFromAnIllamHelpClient() {
+    when(users.activeMember(memberId, LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY)).thenReturn(true);
     assertThat(onboarding.allowsApiAccess(token("illamhelp-api", "Bearer").build())).isTrue();
     assertThat(onboarding.allowsApiAccess(token("account-console", "Bearer").build())).isFalse();
     assertThat(onboarding.allowsApiAccess(token("illamhelp-api", "ID").build())).isFalse();
@@ -39,13 +40,21 @@ class MemberOnboardingTest {
   void checksAudienceStaffAndOnboardingBeforeMemberActions() {
     var verified = token("illamhelp-member-web", "Bearer").build();
     assertThat(onboarding.allowsApiAccess(verified)).isFalse();
-    when(profiles.existsByUserId(memberId)).thenReturn(true);
-    when(policies.hasCurrentAcceptance(memberId)).thenReturn(true);
+    when(users.activeMember(memberId, LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY)).thenReturn(true);
     assertThat(onboarding.allowsApiAccess(verified)).isTrue();
     assertThat(onboarding.allowsApiAccess(token("illamhelp-member-web", "Bearer").audience(List.of("account")).build()))
         .isFalse();
     Jwt staff = token("illamhelp-member-web", "Bearer")
         .claim("resource_access", Map.of("illamhelp-api", Map.of("roles", List.of("support")))).build();
+    assertThat(onboarding.allowsApiAccess(staff)).isFalse();
+  }
+
+  @Test
+  void staffAccessRequiresBothTheStaffClientAndTheCurrentDatabaseRole() {
+    Jwt staff = token(MemberOnboarding.STAFF_CLIENT, "Bearer")
+        .claim("resource_access", Map.of("illamhelp-api", Map.of("roles", List.of("support")))).build();
+    when(users.activeStaff(memberId, "support")).thenReturn(true, false);
+    assertThat(onboarding.allowsApiAccess(staff)).isTrue();
     assertThat(onboarding.allowsApiAccess(staff)).isFalse();
   }
 

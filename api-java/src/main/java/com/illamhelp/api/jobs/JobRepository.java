@@ -9,7 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface JobRepository extends JpaRepository<JobEntity, UUID> {
-  @Query(value = """
+  String VISIBLE_JOB_SELECT = """
       SELECT j.id, j.seeker_user_id AS "seekerUserId", j.category, j.title, j.description, j.location_text AS "locationText",
              j.location_latitude AS "locationLatitude", j.location_longitude AS "locationLongitude",
              j.visibility::text, j.status::text, j.assigned_provider_user_id AS "assignedProviderUserId",
@@ -20,16 +20,11 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       FROM jobs j JOIN users seeker ON seeker.id = j.seeker_user_id
       LEFT JOIN users provider ON provider.id = j.assigned_provider_user_id
       WHERE (j.seeker_user_id = cast(:userId as uuid) OR j.assigned_provider_user_id = cast(:userId as uuid)
-        OR (j.status = 'posted' AND (j.visibility = 'public' OR (j.visibility = 'connections_only' AND EXISTS (
-          SELECT 1 FROM connections c WHERE c.status = 'accepted' AND
-            ((c.user_a_id = cast(:userId as uuid) AND c.user_b_id = j.seeker_user_id)
-             OR (c.user_b_id = cast(:userId as uuid) AND c.user_a_id = j.seeker_user_id)))))))
-        AND (cast(:cursorCreatedAt as text) IS NULL
-          OR (j.created_at, j.id) < (cast(:cursorCreatedAt as timestamptz), cast(:cursorId as uuid)))
-      ORDER BY j.created_at DESC, j.id DESC LIMIT :limit
-      """, nativeQuery = true)
-  List<Map<String, Object>> listVisible(@Param("userId") String userId,
-      @Param("cursorCreatedAt") String cursorCreatedAt, @Param("cursorId") String cursorId, @Param("limit") int limit);
+        OR (j.status = 'posted' AND job_audience_allows(j.seeker_user_id, cast(:userId as uuid), j.visibility)))
+      """;
+
+  @Query(value = VISIBLE_JOB_SELECT + " AND j.id = :jobId", nativeQuery = true)
+  Map<String, Object> findVisibleJob(@Param("userId") String userId, @Param("jobId") UUID jobId);
 
   @Query(value = """
       WITH ranked_ids AS (
@@ -51,13 +46,12 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       LEFT JOIN users provider ON provider.id = j.assigned_provider_user_id
       LEFT JOIN ranked_ids ranked ON ranked.id = j.id
       CROSS JOIN search_terms search
-      WHERE (cast(:preferredIds as text[]) IS NULL OR ranked.id IS NOT NULL)
+      WHERE (NOT :onlyIndexCandidates OR ranked.id IS NOT NULL)
         AND (j.seeker_user_id = cast(:userId as uuid) OR j.assigned_provider_user_id = cast(:userId as uuid)
-        OR (j.status = 'posted'::job_status AND (j.visibility = 'public'::job_visibility
-          OR (j.visibility = 'connections_only'::job_visibility AND EXISTS (
-            SELECT 1 FROM connections c WHERE c.status = 'accepted'::connection_status AND
-              ((c.user_a_id = cast(:userId as uuid) AND c.user_b_id = j.seeker_user_id)
-               OR (c.user_b_id = cast(:userId as uuid) AND c.user_a_id = j.seeker_user_id)))))))
+        OR (j.status = 'posted' AND job_audience_allows(j.seeker_user_id, cast(:userId as uuid), j.visibility)))
+        AND (j.seeker_user_id = cast(:userId as uuid) OR j.assigned_provider_user_id = cast(:userId as uuid)
+          OR NOT EXISTS (SELECT 1 FROM job_applications mine WHERE mine.job_id = j.id
+            AND mine.provider_user_id = cast(:userId as uuid) AND mine.status IN ('withdrawn', 'rejected')))
         AND (cast(:q as text) IS NULL OR lower(j.title) LIKE :q OR lower(j.description) LIKE :q
           OR lower(j.category) LIKE :q OR lower(j.location_text) LIKE :q
           OR j.search_vector @@ search.terms
@@ -74,15 +68,15 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
               * cos(radians(j.location_longitude) - radians(cast(:longitude as double precision)))
               + sin(radians(cast(:latitude as double precision))) * sin(radians(j.location_latitude))
           )))) <= cast(:radiusKm as double precision)))
-      ORDER BY ranked.search_rank NULLS LAST,
-        CASE WHEN lower(j.title) = search.keyword OR lower(j.category) = search.keyword THEN 0
+      ORDER BY CASE WHEN lower(j.title) = search.keyword OR lower(j.category) = search.keyword THEN 0
              WHEN j.search_vector @@ search.terms THEN 1 ELSE 2 END,
         ts_rank_cd(j.search_vector, search.terms) DESC NULLS LAST,
+        CASE WHEN search.keyword IS NOT NULL THEN ranked.search_rank END NULLS LAST,
         greatest(word_similarity(search.keyword, lower(j.title)),
                  word_similarity(search.keyword, lower(j.location_text))) DESC NULLS LAST,
         j.created_at DESC, j.id DESC LIMIT :limit
       """, nativeQuery = true)
-  List<Map<String, Object>> searchVisible(@Param("preferredIds") String[] preferredIds, @Param("userId") String userId, @Param("q") String query,
+  List<Map<String, Object>> searchVisible(@Param("preferredIds") String[] preferredIds, @Param("onlyIndexCandidates") boolean onlyIndexCandidates, @Param("userId") String userId, @Param("q") String query,
       @Param("rankedQuery") String rankedQuery, @Param("category") String category,
       @Param("locationText") String locationText, @Param("minSeekerRating") Double minSeekerRating, @Param("statuses") String statuses,
       @Param("visibility") String visibility, @Param("latitude") Double latitude,
@@ -90,8 +84,8 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
 
   @Query(value = """
       WITH created AS (
-        INSERT INTO jobs (seeker_user_id, category, title, description, location_text, visibility, location_latitude, location_longitude)
-        VALUES (cast(:userId as uuid), :category, :title, :description, :locationText, cast(:visibility as job_visibility),
+        INSERT INTO jobs (seeker_user_id, category, title, description, location_text, location_label, visibility, location_latitude, location_longitude)
+        VALUES (cast(:userId as uuid), :category, :title, :description, :locationText, nullif(btrim(:locationLabel), ''), cast(:visibility as job_visibility),
                 cast(:locationLatitude as double precision), cast(:locationLongitude as double precision))
         RETURNING id, seeker_user_id, category, title, description, location_text, location_latitude, location_longitude, visibility, status,
                   assigned_provider_user_id, accepted_application_id, created_at, updated_at
@@ -105,7 +99,8 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       FROM created LEFT JOIN profiles p ON p.user_id = created.seeker_user_id
       """, nativeQuery = true)
   Map<String, Object> createJob(@Param("userId") String userId, @Param("category") String category, @Param("title") String title,
-      @Param("description") String description, @Param("locationText") String locationText, @Param("visibility") String visibility,
+      @Param("description") String description, @Param("locationText") String locationText,
+      @Param("locationLabel") String locationLabel, @Param("visibility") String visibility,
       @Param("locationLatitude") Double locationLatitude, @Param("locationLongitude") Double locationLongitude);
 
   @Query(value = """
@@ -122,12 +117,8 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       SELECT j.seeker_user_id, j.status::text, j.visibility::text
       FROM jobs j WHERE j.id = cast(:jobId as uuid) AND (
         j.seeker_user_id = cast(:userId as uuid)
-        OR j.visibility = 'public'::job_visibility
-        OR (j.visibility = 'connections_only'::job_visibility AND EXISTS (
-          SELECT 1 FROM connections c WHERE c.status = 'accepted'::connection_status AND
-            ((c.user_a_id = cast(:userId as uuid) AND c.user_b_id = j.seeker_user_id)
-             OR (c.user_b_id = cast(:userId as uuid) AND c.user_a_id = j.seeker_user_id))))
-      )
+        OR job_audience_allows(j.seeker_user_id, cast(:userId as uuid), j.visibility))
+      FOR SHARE OF j
       """, nativeQuery = true)
   Map<String, Object> applicationEligibility(@Param("userId") String userId, @Param("jobId") String jobId);
 
@@ -138,13 +129,8 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
         FROM jobs j WHERE j.id = cast(:jobId as uuid)
           AND j.status = 'posted'::job_status
           AND j.seeker_user_id <> cast(:userId as uuid)
-          AND (j.visibility = 'public'::job_visibility
-            OR (j.visibility = 'connections_only'::job_visibility AND EXISTS (
-              SELECT 1 FROM connections c WHERE c.status = 'accepted'::connection_status AND
-                ((c.user_a_id = cast(:userId as uuid) AND c.user_b_id = j.seeker_user_id)
-                 OR (c.user_b_id = cast(:userId as uuid) AND c.user_a_id = j.seeker_user_id)))))
-        ON CONFLICT (job_id, provider_user_id) DO UPDATE
-          SET message = EXCLUDED.message, status = 'applied', updated_at = now()
+          AND job_audience_allows(j.seeker_user_id, cast(:userId as uuid), j.visibility)
+        ON CONFLICT (job_id, provider_user_id) DO NOTHING
         RETURNING id, job_id, provider_user_id, status, message, created_at, updated_at
       )
       SELECT id, job_id AS "jobId", provider_user_id AS "providerUserId", status::text, message,
@@ -166,17 +152,8 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       @Param("limit") int limit);
 
   @Query(value = """
-      SELECT ja.id, ja.job_id AS "jobId", ja.provider_user_id AS "providerUserId", ja.status::text, ja.message,
-             ja.created_at AS "createdAt", ja.updated_at AS "updatedAt",
-             coalesce(nullif(trim(provider.username), ''), 'member_' || substring(md5(provider.id::text) FROM 1 FOR 10)) AS "providerPublicUserId"
-      FROM job_applications ja JOIN users provider ON provider.id = ja.provider_user_id
-      WHERE ja.provider_user_id = cast(:userId as uuid) ORDER BY ja.created_at DESC LIMIT :limit
-      """, nativeQuery = true)
-  List<Map<String, Object>> listMyApplications(@Param("userId") String userId, @Param("limit") int limit);
-
-  @Query(value = """
       SELECT ja.id, ja.job_id, ja.provider_user_id, ja.status::text, j.seeker_user_id, j.status::text AS job_status
-      FROM job_applications ja JOIN jobs j ON j.id = ja.job_id WHERE ja.id = cast(:applicationId as uuid)
+      FROM job_applications ja JOIN jobs j ON j.id = ja.job_id WHERE ja.id = cast(:applicationId as uuid) FOR UPDATE OF j
       """, nativeQuery = true)
   Map<String, Object> applicationWithJob(@Param("applicationId") String applicationId);
 
@@ -188,6 +165,14 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
   Map<String, Object> applicationById(@Param("applicationId") String applicationId);
 
   @Query(value = """
+      SELECT a.id, a.job_id AS "jobId", a.provider_user_id AS "providerUserId", a.status::text, a.message,
+             a.created_at AS "createdAt", a.updated_at AS "updatedAt"
+      FROM job_applications a JOIN jobs j ON j.id=a.job_id WHERE a.id=cast(:id as uuid)
+        AND cast(:actor as uuid) IN (a.provider_user_id,j.seeker_user_id)
+      """, nativeQuery = true)
+  Map<String, Object> applicationByParticipant(@Param("id") String id, @Param("actor") String actor);
+
+  @Query(value = """
       WITH assigned AS (
         UPDATE jobs j SET status = 'accepted'::job_status,
           assigned_provider_user_id = ja.provider_user_id,
@@ -197,10 +182,12 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
           AND j.seeker_user_id = cast(:seekerUserId as uuid)
           AND j.status = 'posted'::job_status
           AND ja.status IN ('applied'::application_status, 'shortlisted'::application_status)
+          AND job_audience_allows(j.seeker_user_id, ja.provider_user_id, j.visibility)
         RETURNING j.accepted_application_id
       ), changed AS (
         UPDATE job_applications ja SET status = 'accepted'::application_status, updated_at = now()
         FROM assigned a WHERE ja.id = a.accepted_application_id
+          AND ja.status IN ('applied', 'shortlisted')
         RETURNING ja.id, ja.job_id, ja.provider_user_id, ja.status, ja.message, ja.created_at, ja.updated_at
       )
       SELECT id, job_id AS "jobId", provider_user_id AS "providerUserId", status::text, message,
@@ -239,7 +226,7 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       """, nativeQuery = true)
   void rejectOtherApplications(@Param("jobId") String jobId, @Param("applicationId") String applicationId);
 
-  @Query(value = "SELECT id, seeker_user_id, status::text, assigned_provider_user_id, accepted_application_id FROM jobs WHERE id = cast(:jobId as uuid)", nativeQuery = true)
+  @Query(value = "SELECT id, seeker_user_id, status::text, assigned_provider_user_id, accepted_application_id FROM jobs WHERE id = cast(:jobId as uuid) FOR UPDATE", nativeQuery = true)
   Map<String, Object> jobState(@Param("jobId") String jobId);
 
   @Query(value = """

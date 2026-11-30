@@ -1,3 +1,4 @@
+import { staffCode } from "../../../scripts/e2e-staff-otp.cjs";
 import { expect, Locator, Page, test } from "@playwright/test";
 
 import {
@@ -113,19 +114,10 @@ async function gotoAdminHome(page: Page): Promise<void> {
 }
 
 async function clickMainNav(page: Page, label: string): Promise<void> {
-  const candidates = label === "Jobs" ? ["Discover", "Jobs"] : [label];
-
-  for (const candidate of candidates) {
-    const link = page
-      .getByRole("link", { name: new RegExp(`\\b${escapeRegex(candidate)}\\b`, "i") })
-      .first();
-    if (await link.isVisible().catch(() => false)) {
-      await link.click();
-      return;
-    }
-  }
-
-  throw new Error(`Main navigation link not found for label '${label}'.`);
+  const name = label === "Jobs" ? /^(Discover|Jobs)$/i : new RegExp(`^${escapeRegex(label)}$`, "i");
+  const link = page.getByRole("link", { name }).filter({ visible: true }).first();
+  await expect(link).toBeVisible();
+  await link.click();
 }
 
 async function openJobsSection(
@@ -154,6 +146,7 @@ async function openJobsSection(
     await targetLink.click();
   }
 
+  await expect(page).toHaveURL(new RegExp(`/jobs/${section}(?:[?#].*)?$`));
   await expect(page.getByRole("heading", { name: expectedHeadings[section] }).first()).toBeVisible();
 }
 
@@ -262,8 +255,9 @@ async function waitForAuthRedirectOrError(page: Page, expectedUrl: RegExp): Prom
 
 async function openAuthEntry(page: Page, mode: "register" | "login"): Promise<void> {
   await gotoHome(page);
+  const main = page.getByRole("main");
   if (mode === "register") {
-    const registerLink = page
+    const registerLink = main
       .getByRole("link", { name: /join now|sign up|create account|register/i })
       .first();
     await registerLink.click();
@@ -271,7 +265,7 @@ async function openAuthEntry(page: Page, mode: "register" | "login"): Promise<vo
     return;
   }
 
-  const signInLink = page
+  const signInLink = main
     .getByRole("link", { name: /sign in/i })
     .first();
   await signInLink.click();
@@ -295,7 +289,7 @@ async function registerByUi(page: Page, user: E2eUser): Promise<AuthSessionRespo
     await submitButton.click();
     try {
       const session = await assertAuthResponse(responsePromise, "register");
-      await waitForAuthRedirectOrError(page, /\/jobs$/);
+      await waitForAuthRedirectOrError(page, /\/jobs\/discover$/);
       return session;
     } catch (error) {
       if (attempt < 8 && isAuthRateLimitedError(error)) {
@@ -321,7 +315,7 @@ async function loginByUi(page: Page, user: E2eUser): Promise<AuthSessionResponse
     await submitButton.click();
     try {
       const session = await assertAuthResponse(responsePromise, "login");
-      await waitForAuthRedirectOrError(page, /\/jobs$/);
+      await waitForAuthRedirectOrError(page, /\/jobs\/discover$/);
       return session;
     } catch (error) {
       if (attempt < 8 && isAuthRateLimitedError(error)) {
@@ -345,6 +339,7 @@ async function createJobByUi(
   payload: {
     category: string;
     locationText: string;
+    locationLabel?: string;
     title: string;
     description: string;
     visibility?: "public" | "connections_only";
@@ -354,7 +349,8 @@ async function createJobByUi(
     await openJobsSection(page, "posted");
   }
   await page.getByLabel("Category").fill(payload.category);
-  await page.getByLabel("Location").fill(payload.locationText);
+  await page.getByLabel("Location", { exact: true }).fill(payload.locationText);
+  if (payload.locationLabel) await page.getByLabel("Public city or district (optional)").fill(payload.locationLabel);
   await page.getByLabel("Title").fill(payload.title);
   await page.getByLabel("Description").fill(payload.description);
 
@@ -524,6 +520,7 @@ async function loginToAdminPortalByUi(page: Page, user: AdminPortalUser): Promis
   await expect(userInput).toBeVisible({ timeout: 10_000 });
   await userInput.fill(user.username);
   await page.getByLabel("Password").fill(user.password);
+  await page.getByLabel("Authenticator code").fill(staffCode());
   await page.getByRole("main").getByRole("button", { name: /^Sign in$/i }).click();
 
   await poll(async () => {
@@ -619,51 +616,47 @@ test("web UI full flow: auth -> jobs -> connections -> consent", async ({ browse
   }
 });
 
-test("web E2E connection lifecycle: decline -> re-request -> accept -> block", async ({
-  page
-}) => {
-  test.setTimeout(45_000);
-  const requester = makeUser("both");
-  const owner = makeUser("both");
+test("web E2E connection lifecycle: decline -> re-request -> accept -> block", async ({ browser }) => {
+  test.slow();
+  const requester = await browser.newPage();
+  const recipient = await browser.newPage();
+  try {
+    await registerByUi(requester, makeUser("both"));
+    const sender = await readCurrentUserId(requester);
+    await registerByUi(recipient, makeUser("both"));
+    const receiver = await readCurrentUserId(recipient);
+    await sendConnectionRequestByUi(requester, receiver);
 
-  await registerByUi(page, requester);
-  const requesterUserId = await readCurrentUserId(page);
+    const pending = await findConnectionRow(recipient, sender);
+    await pending.getByRole("button", { name: "Decline request" }).click();
+    await waitForSuccessMessage(recipient, "Connection request declined.");
+    await expect(personCard(recipient, sender)).toHaveCount(0);
 
-  await signOutIfVisible(page);
-  await registerByUi(page, owner);
-  const ownerUserId = await readCurrentUserId(page);
+    await requester.reload();
+    await sendConnectionRequestByUi(requester, receiver);
+    await recipient.reload();
+    const inbox = recipient.getByRole("region", { name: "Requests to you" });
+    await inbox.getByRole("article").filter({ hasText: sender }).getByRole("button", { name: "Accept request" }).click();
+    await waitForSuccessMessage(recipient, "Connection accepted.");
+    await expect(inbox.getByRole("article")).toHaveCount(0);
 
-  await signOutIfVisible(page);
-  await loginByUi(page, requester);
-  await sendConnectionRequestByUi(page, ownerUserId);
+    const connected = recipient.getByRole("region", { name: "Connected people" }).getByRole("article").filter({ hasText: sender });
+    await expect(connected.getByText("Connected", { exact: true })).toBeVisible();
+    await connected.getByRole("button", { name: /Block/ }).click();
+    await expect(connected.getByText("This ends the connection and any contact sharing between you.")).toBeVisible();
+    await connected.getByRole("button", { name: "Keep connection" }).click();
+    await connected.getByRole("button", { name: /Block/ }).click();
+    await connected.getByRole("button", { name: "Block person", exact: true }).click();
+    await waitForSuccessMessage(recipient, "Person blocked.");
+    await expect(connected).toHaveCount(0);
 
-  await signOutIfVisible(page);
-  await loginByUi(page, owner);
-  const firstPendingRow = await findConnectionRow(page, requesterUserId);
-  await firstPendingRow.getByRole("button", { name: "Decline" }).click();
-  await waitForSuccessMessage(page, "Connection request declined.");
-  await expect(personCard(page, requesterUserId)).toHaveCount(0);
-
-  await signOutIfVisible(page);
-  await loginByUi(page, requester);
-  await sendConnectionRequestByUi(page, ownerUserId);
-
-  await signOutIfVisible(page);
-  await loginByUi(page, owner);
-  const secondPendingRow = await findConnectionRow(page, requesterUserId);
-  await secondPendingRow.getByRole("button", { name: "Accept" }).click();
-  await waitForSuccessMessage(page, "Connection accepted.");
-
-  const acceptedRow = await findConnectionRow(page, requesterUserId);
-  await expect(acceptedRow.getByText("Connected", { exact: true })).toBeVisible();
-  await acceptedRow.getByRole("button", { name: "Block" }).click();
-  await expect(acceptedRow.getByText("This ends the connection and any contact sharing between you.")).toBeVisible();
-  await acceptedRow.getByRole("button", { name: "Keep connection" }).click();
-  await expect(acceptedRow.getByText("Connected", { exact: true })).toBeVisible();
-  await acceptedRow.getByRole("button", { name: "Block" }).click();
-  await acceptedRow.getByRole("button", { name: "Block person", exact: true }).click();
-  await waitForSuccessMessage(page, "Person blocked.");
-  await expect(personCard(page, requesterUserId)).toHaveCount(0);
+    await requester.reload();
+    await requester.getByLabel("Find a person").fill(receiver);
+    await requester.getByRole("button", { name: "Search people" }).click();
+    await expect(requester.getByText(/No people found/)).toBeVisible();
+  } finally {
+    await Promise.all([requester.close(), recipient.close()]);
+  }
 });
 
 test("web E2E jobs visibility: connections_only blocks non-connections", async ({ browser }) => {
@@ -690,6 +683,11 @@ test("web E2E jobs visibility: connections_only blocks non-connections", async (
       visibility: "connections_only"
     });
 
+    await jobCard(seekerPage, title).getByRole("button", { name: "Manage job" }).click();
+    await expect(seekerPage.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    await expect(seekerPage).toHaveURL(/\/jobs\/[0-9a-f-]{36}$/i);
+    const jobPath = new URL(seekerPage.url()).pathname;
+
     await registerByUi(providerPage, provider);
     const providerUserId = await readCurrentUserId(providerPage);
 
@@ -698,6 +696,14 @@ test("web E2E jobs visibility: connections_only blocks non-connections", async (
       jobCard(providerPage, title)
     ).toHaveCount(0);
 
+    await providerPage.goto(jobPath);
+    await expect(providerPage.getByRole("heading", { name: "Job unavailable" })).toBeVisible();
+    await expect(providerPage.getByText(title, { exact: true })).toHaveCount(0);
+    const jobReads = await providerPage.evaluate(() => performance.getEntriesByType("resource")
+      .map((entry) => new URL(entry.name).pathname)
+      .filter((path) => /^\/api(?:\/member)?\/jobs(?:\/|$)/.test(path))
+      .map((path) => path.replace(/^\/api(?:\/member)?/, "")));
+    expect(jobReads).toEqual([jobPath]);
     await sendConnectionRequestByUi(providerPage, seekerUserId);
 
     const seekerConnectionRow = await findConnectionRow(seekerPage, providerUserId);
@@ -712,7 +718,8 @@ test("web E2E jobs visibility: connections_only blocks non-connections", async (
       return (await card.isVisible().catch(() => false)) ? card : undefined;
     }, 10_000);
     await expect(connectedJobRow).toBeVisible();
-    await connectedJobRow.getByRole("button", { name: "Apply for job" }).click();
+    await providerPage.goto(jobPath);
+    await expect(providerPage.getByRole("heading", { name: title, exact: true })).toBeVisible();
     await providerPage.getByLabel("Message to the job poster").fill("I can complete this service through your trusted network.");
     await providerPage.getByRole("button", { name: "Submit application" }).click();
     await waitForSuccessMessage(providerPage, "Application submitted.");
@@ -867,29 +874,57 @@ test("web E2E verification lifecycle: submit -> admin review -> user notificatio
   }
 });
 
-test("web E2E application lifecycle: apply -> withdraw -> apply again", async ({ page }) => {
+test("web E2E application lifecycle: withdrawal is final for an open job", async ({ page, browser }) => {
   test.setTimeout(45_000);
   const seeker = makeUser("seeker");
   const provider = makeUser("provider");
   const jobTitle = `Withdraw E2E ${Date.now().toString(36).slice(-5)}`;
 
-  await registerByUi(page, seeker);
-  await createJobByUi(page, {
-    category: "plumber",
-    locationText: "Kochi",
-    title: jobTitle,
-    description: "Need a provider for a plumbing repair appointment.",
-    visibility: "public"
-  });
+  const newerTitle = `Assistant for ${jobTitle}`;
+  const posterPage = await browser.newPage({ baseURL: process.env.PW_WEB_BASE_URL });
+  try {
+    await registerByUi(posterPage, seeker);
+    await createJobByUi(posterPage, {
+      category: "plumber",
+      locationText: "12 Private Example Street",
+      locationLabel: "Kochi",
+      title: jobTitle,
+      description: "Need a provider for a plumbing repair appointment.",
+      visibility: "public"
+    });
+    await createJobByUi(posterPage, {
+      category: "plumber", locationText: "Another private location", locationLabel: "Kochi",
+      title: newerTitle, description: "Assist the repair crew with a plumbing appointment.", visibility: "public"
+    });
+  } finally {
+    await posterPage.close();
+  }
 
-  await signOutIfVisible(page);
   await registerByUi(page, provider);
   await openJobsSection(page, "discover");
-  const targetJobCard = jobCard(page, jobTitle);
+  const targetJobCard = page.locator("article").filter({ has: page.getByRole("heading", { name: jobTitle, exact: true }) });
+  await expect(targetJobCard).toBeVisible();
+  await page.getByLabel("City or district", { exact: true }).fill("Pune");
+  await page.getByRole("button", { name: "Find jobs" }).click();
+  await expect(targetJobCard).toHaveCount(0);
+  await page.getByLabel("Keywords", { exact: true }).fill(jobTitle);
+  await page.getByLabel("City or district", { exact: true }).fill("Cochin");
+  await page.getByRole("button", { name: "Find jobs" }).click();
+  await expect(targetJobCard).toContainText("Kochi");
+  await expect(targetJobCard).not.toContainText("12 Private Example Street");
+  const titles = page.locator("article h3");
+  await expect(titles.first()).toHaveText(newerTitle);
+  await page.getByLabel("Sort jobs").selectOption("recommended");
+  await expect(titles.first()).toHaveText(jobTitle);
+  await expect(targetJobCard).toContainText("Exact match");
+  await page.getByRole("button", { name: "Browse all by newest" }).click();
+  await expect(page.getByLabel("Sort jobs")).toHaveValue("newest");
+  await expect(titles.first()).toHaveText(newerTitle);
   await expect(targetJobCard).toBeVisible();
 
   await targetJobCard.getByRole("link", { name: "View details", exact: true }).click();
   await expect(page.getByRole("heading", { name: jobTitle, level: 1 })).toBeVisible();
+  const detailPath = new URL(page.url()).pathname;
   const message = page.getByLabel("Message to the job poster (optional)", { exact: true });
   await message.fill("abc");
   await page.getByRole("button", { name: "Submit application" }).click();
@@ -899,16 +934,23 @@ test("web E2E application lifecycle: apply -> withdraw -> apply again", async ({
   await page.getByRole("button", { name: "Submit application" }).click();
   await expect(page.getByRole("heading", { name: "Your application", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Back to jobs" }).click();
+  await expect(page.getByLabel("Keywords", { exact: true })).toHaveValue(jobTitle);
+  await expect(page.getByLabel("City or district", { exact: true })).toHaveValue("Cochin");
+  await expect(page.getByRole("heading", { name: newerTitle, exact: true })).toBeVisible();
+  await expect(targetJobCard).toHaveCount(0);
+  await page.getByRole("navigation", { name: "Job workspace sections" }).getByRole("link", { name: "My applications" }).click();
   await expect(targetJobCard.getByRole("button", { name: "Withdraw application" })).toBeVisible();
 
   await targetJobCard.getByRole("button", { name: "Withdraw application" }).click();
   await waitForSuccessMessage(page, "Application withdrawn.");
-  await expect(targetJobCard.getByRole("button", { name: "Apply for job" })).toBeVisible();
-
-  await targetJobCard.getByRole("button", { name: "Apply for job" }).click();
-  await page.getByLabel("Message to the job poster").fill("I remain available and can complete this job safely.");
-  await page.getByRole("button", { name: "Submit application" }).click();
-  await waitForSuccessMessage(page, "Application submitted.");
+  await expect(targetJobCard.getByText(/Application withdrawn ·/)).toBeVisible();
+  await openJobsSection(page, "discover");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Discover jobs", exact: true })).toBeVisible();
+  await expect(targetJobCard).toHaveCount(0);
+  await page.goto(detailPath);
+  await expect(page.getByText("Your application is withdrawn. Choose another job in Discover.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Submit application" })).toHaveCount(0);
 });
 
 test("web E2E owner can cancel a posted job before assignment", async ({ page }) => {

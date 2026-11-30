@@ -24,7 +24,7 @@ export default function MemberOnboardingPage(): JSX.Element {
       }
       if (!response.ok) throw new Error();
       const setup = await response.json() as SetupStatus;
-      if (setup.complete) window.location.replace("/jobs");
+      if (setup.complete) window.location.replace("/jobs/discover");
       else setStatus(setup);
     }).catch(() => {
       if (!controller.signal.aborted) setError("We couldn’t load your profile setup. Refresh this page to try again.");
@@ -67,7 +67,7 @@ export default function MemberOnboardingPage(): JSX.Element {
         return;
       }
       if (!response.ok) throw new Error();
-      window.location.replace("/jobs");
+      window.location.replace("/jobs/discover");
     } catch {
       setError("We couldn’t save your profile. Try again.");
     } finally {
@@ -126,6 +126,7 @@ export default function MemberOnboardingPage(): JSX.Element {
                 setError("We couldn’t sign you out. Try again.");
               }
             }}>Sign out</button>
+            <Link href="/delete-account" className={styles.help}>Review account deletion</Link>
           </div>
           <div className={styles.privacyChoice}><AnalyticsConsentBanner inline /></div>
         </div>

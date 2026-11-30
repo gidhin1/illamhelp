@@ -38,7 +38,7 @@ public class AuthController {
   @PostMapping("/auth/login")
   @ResponseStatus(HttpStatus.CREATED)
   public KeycloakAuthService.AuthSession login(@Valid @RequestBody LoginRequest request) {
-    return authService.login(request.username(), request.password());
+    return authService.login(request.username(), request.password(), request.otp());
   }
 
   @PostMapping("/auth/register")
@@ -59,13 +59,13 @@ public class AuthController {
   @PostMapping("/auth/refresh")
   @ResponseStatus(HttpStatus.CREATED)
   public KeycloakAuthService.AuthSession refresh(@Valid @RequestBody RefreshRequest request) {
-    return authService.refresh(request.refreshToken());
+    return authService.refresh(request.refreshToken(), Boolean.TRUE.equals(request.staff()));
   }
 
   @PostMapping("/auth/logout")
   @ResponseStatus(HttpStatus.CREATED)
   public LogoutResponse logout(@Valid @RequestBody RefreshRequest request) {
-    authService.logout(request.refreshToken());
+    authService.logout(request.refreshToken(), Boolean.TRUE.equals(request.staff()));
     return new LogoutResponse(true);
   }
 
@@ -80,10 +80,11 @@ public class AuthController {
 
   public record LoginRequest(
       @NotBlank @Size(min = 3, max = 120) String username,
-      @NotBlank @Size(min = 8, max = 128) String password) {
+      @NotBlank @Size(min = 8, max = 128) String password,
+      @Pattern(regexp = "[0-9]{6}") String otp) {
   }
 
-  public record RefreshRequest(@NotBlank String refreshToken) {
+  public record RefreshRequest(@NotBlank String refreshToken, Boolean staff) {
   }
 
   public record LogoutResponse(boolean success) {

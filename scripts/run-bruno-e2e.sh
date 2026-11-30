@@ -18,7 +18,7 @@ COLLECTION_DIR="${ROOT_DIR}/bruno/illamhelp-api"
 RUN_TARGET="requests"
 RUN_TAGS="${BRUNO_TAGS:-e2e}"
 ENV_NAME="${BRUNO_ENV:-local}"
-BASE_URL="${BRUNO_BASE_URL:-http://localhost:4000/api/v1}"
+BASE_URL="${BRUNO_BASE_URL:-http://localhost:4000/api}"
 BRUNO_PRINT_EXPORTS="${BRUNO_PRINT_EXPORTS:-false}"
 BRUNO_LOGIN_ONLY="${BRUNO_LOGIN_ONLY:-false}"
 BRUNO_PREFER_GENERATED_USERS="${BRUNO_PREFER_GENERATED_USERS:-false}"
@@ -46,8 +46,9 @@ json_escape_login_payload() {
   node -e '
     const username = process.argv[1];
     const password = process.argv[2];
-    process.stdout.write(JSON.stringify({ username, password }));
-  ' "${username}" "${password}"
+    const otp = process.argv[3] === "ADMIN" ? require(process.argv[4]).staffCode() : undefined;
+    process.stdout.write(JSON.stringify({ username, password, otp }));
+  ' "${username}" "${password}" "${3:-}" "${ROOT_DIR}/scripts/e2e-staff-otp.cjs"
 }
 
 extract_access_token() {
@@ -170,7 +171,7 @@ login_for_token() {
   fi
 
   local payload
-  payload="$(json_escape_login_payload "${username}" "${password}")"
+  payload="$(json_escape_login_payload "${username}" "${password}" "${label}")"
 
   local raw_response
   raw_response="$(auth_request_with_retry "/auth/login" "${payload}" "${label}" "login")"

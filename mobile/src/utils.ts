@@ -23,15 +23,6 @@ export function validateJobPayload(payload: CreateJobPayload): string | null {
   return errors.length > 0 ? errors.join(", ") : null;
 }
 
-export function randomHex(length: number): string {
-  const alphabet = "0123456789abcdef";
-  let output = "";
-  for (let index = 0; index < length; index += 1) {
-    output += alphabet[Math.floor(Math.random() * alphabet.length)];
-  }
-  return output;
-}
-
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) {
     return `${bytes} B`;
@@ -95,5 +86,6 @@ export interface CreateJobPayload {
   title: string;
   description: string;
   locationText: string;
+  locationLabel?: string;
   visibility: "public" | "connections_only";
 }

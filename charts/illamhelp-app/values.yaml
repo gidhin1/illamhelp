@@ -50,11 +50,27 @@ config:
 # Use an existing Secret by default. make k8s-up creates it from the ignored .env file.
 secrets:
   create: false
-  name: illamhelp-secrets
+  name: illamhelp-api-runtime
   values: {}
 
 # Spring Boot HTTP/gRPC deployment settings.
+workers:
+  scanner:
+    resources:
+      requests: {cpu: 250m, memory: 512Mi, ephemeral-storage: 256Mi}
+      limits: {cpu: "1", memory: 1Gi, ephemeral-storage: 2Gi}
+  cleanup:
+    resources:
+      requests: {cpu: 100m, memory: 384Mi, ephemeral-storage: 64Mi}
+      limits: {cpu: 500m, memory: 768Mi, ephemeral-storage: 256Mi}
+
 api:
+  databaseBudget:
+    poolPerPod: 18
+    drainingPods: 1
+    reservedConnections: 20
+    serverConnections: 100
+  runtimeSecretRevision: ""
   replicas: 1
   httpPort: 4000
   grpcPort: 9090

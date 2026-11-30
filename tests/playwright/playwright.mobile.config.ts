@@ -16,7 +16,7 @@ const mobileTarget = pickBaseUrl(
 );
 const mobileBaseUrl = mobileTarget.baseUrl;
 const apiBaseOrigin = apiTarget.baseUrl;
-const apiBaseUrl = process.env.PW_MOBILE_API_BASE_URL ?? `${apiBaseOrigin.replace(/\/$/, "")}/api/v1`;
+const apiBaseUrl = process.env.PW_MOBILE_API_BASE_URL ?? `${apiBaseOrigin.replace(/\/$/, "")}/api`;
 const playwrightAuthRateLimitMax = process.env.PW_AUTH_RATE_LIMIT_MAX ?? "2000";
 const apiPort = new URL(apiBaseOrigin).port || "4012";
 const mobilePort = new URL(mobileBaseUrl).port || "3102";
@@ -73,7 +73,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `PORT="${apiPort}" NODE_ENV=test AUTH_RATE_LIMIT_MAX="${playwrightAuthRateLimitMax}" CORS_ORIGINS="${corsOrigins}" STRICT_ORIGIN_CHECK=true mvn -f api-java/pom.xml spring-boot:run`,
+      command: `PORT="${apiPort}" NODE_ENV=test AUTH_RATE_LIMIT_MAX="${playwrightAuthRateLimitMax}" CORS_ORIGINS="${corsOrigins}" STRICT_ORIGIN_CHECK=true python3 scripts/run-api.py mvn -f api-java/pom.xml spring-boot:run`,
       url: apiTarget.healthUrl,
       timeout: 240_000,
       cwd: repoRoot,

@@ -1,3 +1,4 @@
+import { staffCode } from "../../../scripts/e2e-staff-otp.cjs";
 import { expect, Locator, Page, test } from "@playwright/test";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
@@ -154,7 +155,7 @@ async function registerWebUser(page: Page, user: E2eUser): Promise<AuthSession> 
 
     try {
       const session = await assertAuthResponse(responsePromise, "register");
-      await expect(page).toHaveURL(/\/jobs$/);
+      await expect(page).toHaveURL(/\/jobs\/discover$/);
       return session;
     } catch (error) {
       if (attempt < 8 && isAuthRateLimitedError(error)) {
@@ -181,7 +182,7 @@ async function loginWebUser(page: Page, user: E2eUser): Promise<AuthSession> {
 
     try {
       const session = await assertAuthResponse(responsePromise, "login");
-      await expect(page).toHaveURL(/\/jobs$/);
+      await expect(page).toHaveURL(/\/jobs\/discover$/);
       return session;
     } catch (error) {
       if (attempt < 8 && isAuthRateLimitedError(error)) {
@@ -220,6 +221,7 @@ async function loginAdminPortalByUi(page: Page, user: AdminPortalUser): Promise<
   await expect(userInput).toBeVisible({ timeout: 10_000 });
   await userInput.fill(user.username);
   await page.getByLabel("Password").fill(user.password);
+  await page.getByLabel("Authenticator code").fill(staffCode());
   await page.getByRole("main").getByRole("button", { name: "Sign in" }).click();
 
   await waitForAnyVisible(
@@ -261,6 +263,7 @@ test("admin portal login shows error for invalid credentials", async ({ page }) 
   await page.goto(`${adminBaseUrl}/auth/login`);
   await page.getByLabel("Username or email").fill(`invalid_admin_${Date.now().toString(36)}`);
   await page.getByLabel("Password").fill("wrong-password");
+  await page.getByLabel("Authenticator code").fill("000000");
   await page.getByRole("main").getByRole("button", { name: "Sign in" }).click();
 
   const errorBanner = page.getByRole("main").getByRole("alert").filter({
@@ -393,12 +396,13 @@ test("signed-in member cannot access operations pages", async ({ browser }) => {
     await adminPage.goto(`${adminBaseUrl}/auth/login`);
     await adminPage.getByLabel("Username or email").fill(member.username);
     await adminPage.getByLabel("Password").fill(member.password);
+    await adminPage.getByLabel("Authenticator code").fill("000000");
     await adminPage.getByRole("main").getByRole("button", { name: "Sign in" }).click();
-    await expect(adminPage.getByRole("heading", { name: "Admin access required" })).toBeVisible();
+    await expect(adminPage.getByRole("alert")).toBeVisible();
 
     for (const route of ["/moderation", "/verifications", "/audit"]) {
       await adminPage.goto(`${adminBaseUrl}${route}`);
-      await expect(adminPage.getByRole("heading", { name: "Admin access required" })).toBeVisible();
+      await expect(adminPage.getByRole("heading", { name: "Sign in required" })).toBeVisible();
     }
   } finally {
     await memberPage.close();

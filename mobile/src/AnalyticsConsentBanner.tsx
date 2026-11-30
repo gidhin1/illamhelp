@@ -6,7 +6,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { saveAnalyticsPreference, useAnalyticsPreference } from "./analytics-preference";
 import { useAppTheme } from "./theme-context";
 
-export function AnalyticsConsentBanner(): JSX.Element | null {
+export function AnalyticsConsentBanner({ inline = false }: { inline?: boolean } = {}): JSX.Element | null {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const { choice, ready, saving, error } = useAnalyticsPreference();
@@ -15,10 +15,7 @@ export function AnalyticsConsentBanner(): JSX.Element | null {
 
   const styles = StyleSheet.create({
     banner: {
-      position: "absolute",
-      left: 14,
-      right: 14,
-      bottom: 14 + insets.bottom,
+      ...(inline ? {} : { position: "absolute" as const, left: 14, right: 14, bottom: 14 + insets.bottom }),
       gap: 10,
       padding: 14,
       borderRadius: 16,

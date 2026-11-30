@@ -63,3 +63,25 @@ export function clearRefreshToken(): void {
   const secure = window.location.protocol === "https:" ? "; Secure" : "";
   document.cookie = `${REFRESH_TOKEN_KEY}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
 }
+
+// Used only to schedule renewal after the API has authenticated the restored session.
+export function remainingTokenSeconds(token: string, now = Date.now()): number | null {
+  try {
+    const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const { exp } = JSON.parse(atob(payload));
+    return typeof exp === "number" && Number.isFinite(exp) ? Math.max(0, exp - now / 1000) : null;
+  } catch {
+    return null;
+  }
+}
+
+
+// Only an invalidation signal is shared with other tabs. Credentials stay in the session cookies.
+export const SESSION_CHANGE = "illamhelp:session-change";
+export function announceSessionChange(): void {
+  try {
+    window.localStorage.setItem(SESSION_CHANGE, crypto.randomUUID());
+  } catch {
+    // Browsers that restrict storage recheck the cookies when the tab returns to the foreground.
+  }
+}

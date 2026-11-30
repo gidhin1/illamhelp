@@ -74,7 +74,7 @@ export default function RegisterForm({ google, facebook }: { google: boolean; fa
         acceptanceSource: "web"
       });
       await applyAuthSession(session);
-      router.push("/jobs");
+      router.push("/jobs/discover");
     } catch (requestError) {
       setError(formatUiError(requestError, "Couldn’t create your account. Check your details and try again."));
     } finally {

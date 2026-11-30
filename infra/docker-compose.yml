@@ -59,12 +59,18 @@ services:
     depends_on:
       minio:
         condition: service_healthy
-    entrypoint: /bin/sh -c
-    command: >
-      "until mc alias set local http://minio:9000 ${MINIO_ROOT_USER} ${MINIO_ROOT_PASSWORD}; do sleep 2; done &&
-      mc mb -p local/${MINIO_BUCKET_QUARANTINE:-illamhelp-quarantine} || true &&
-      mc mb -p local/${MINIO_BUCKET_APPROVED:-illamhelp-approved} || true &&
-      mc mb -p local/${MINIO_BUCKET_PRIVATE:-illamhelp-private} || true"
+    environment:
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MEDIA_ACCESS_KEY: ${MEDIA_ACCESS_KEY}
+      MEDIA_SECRET_KEY: ${MEDIA_SECRET_KEY}
+      MINIO_BUCKET_QUARANTINE: ${MINIO_BUCKET_QUARANTINE:-illamhelp-quarantine}
+      MINIO_BUCKET_APPROVED: ${MINIO_BUCKET_APPROVED:-illamhelp-approved}
+      MINIO_BUCKET_PRIVATE: ${MINIO_BUCKET_PRIVATE:-illamhelp-private}
+    volumes:
+      - ../charts/illamhelp-local-infra/files/configure-media-storage.sh:/bootstrap/storage.sh:ro
+    entrypoint: ["/bin/sh", "/bootstrap/storage.sh"]
 
   nats:
     image: nats@sha256:e4bf19f15fd3218814a4e3c9e0064e1334bd8aa20d5984b9f1a0afd084f8cc00

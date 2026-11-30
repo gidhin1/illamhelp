@@ -55,15 +55,15 @@ browser checks use visible sign-in, sign-out, and consent controls.
 
 ## Environment overrides
 
-- `PW_API_BASE_URL` (default: `http://localhost:4010/api/v1`)
+- `PW_API_BASE_URL` (default: `http://localhost:4010/api`)
 - `PW_API_BASE_ORIGIN` (default: `http://localhost:4010`)
 - `PW_WEB_BASE_URL` (default: `http://localhost:3100`)
 - `PW_ADMIN_BASE_URL` (default: `http://localhost:3103`)
 - `PW_ADMIN_API_BASE_ORIGIN` (default: `http://localhost:4011`)
-- `PW_ADMIN_API_BASE_URL` (default: `http://localhost:4011/api/v1`)
+- `PW_ADMIN_API_BASE_URL` (default: `http://localhost:4011/api`)
 - `PW_MOBILE_BASE_URL` (default: `http://localhost:3102`)
 - `PW_MOBILE_API_BASE_ORIGIN` (default: `http://localhost:4012`)
-- `PW_MOBILE_API_BASE_URL` (default: `http://localhost:4012/api/v1`)
+- `PW_MOBILE_API_BASE_URL` (default: `http://localhost:4012/api`)
 - `PW_REUSE_EXISTING_SERVERS` (`true` by default outside CI; set `false` to force Playwright-started servers)
 - If a local dev server is already reachable, Playwright auto-detects it and reuses it. The default dev ports are `4000` for the API, `3000` for web, `3003` for admin, and `3002` for mobile.
 - `PW_AUTH_RATE_LIMIT_MAX` (default: `2000` for Playwright-started API server)

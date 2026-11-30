@@ -37,6 +37,11 @@ data:
                             expose_headers: grpc-status,grpc-message
                           routes:
                             - match:
+                                path: /media.AdminMediaService/ProcessModerationJobs
+                              route:
+                                cluster: scanner_grpc
+                                timeout: 30s
+                            - match:
                                 prefix: /
                               route:
                                 cluster: media_grpc
@@ -90,11 +95,15 @@ data:
                               route:
                                 cluster: member_keycloak
                             - match:
-                                path_separated_prefix: /api/v1
+                                path_separated_prefix: /api/member
+                              route:
+                                cluster: member_web
+                            - match:
+                                path_separated_prefix: /api
                               route:
                                 cluster: member_api
                             - match:
-                                path_separated_prefix: /media.v1.MediaService
+                                path_separated_prefix: /media.MediaService
                               route:
                                 cluster: member_grpc_web
                             - match:
@@ -107,7 +116,8 @@ data:
                           "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
         {{- end }}
       clusters:
-        - name: media_grpc
+        {{- range $cluster, $role := dict "media_grpc" "api" "scanner_grpc" "scanner" }}
+        - name: {{ $cluster }}
           connect_timeout: 2s
           type: STRICT_DNS
           dns_lookup_family: V4_ONLY
@@ -118,14 +128,15 @@ data:
               explicit_http_config:
                 http2_protocol_options: {}
           load_assignment:
-            cluster_name: media_grpc
+            cluster_name: {{ $cluster }}
             endpoints:
               - lb_endpoints:
                   - endpoint:
                       address:
                         socket_address:
-                          address: {{ include "illamhelp-app.fullname" . }}-api
-                          port_value: {{ .Values.api.grpcPort }}
+                          address: {{ include "illamhelp-app.fullname" $ }}-{{ $role }}
+                          port_value: {{ $.Values.api.grpcPort }}
+        {{- end }}
         {{- if .Values.envoy.memberHttps.tlsSecretName }}
         {{- $app := include "illamhelp-app.fullname" . }}
         {{- range $cluster, $endpoint := dict

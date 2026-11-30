@@ -17,31 +17,30 @@ class InternalEventsServiceTest {
     InternalEventOutboxRepository repository = mock(InternalEventOutboxRepository.class);
     InternalEventsService service = new InternalEventsService(repository);
 
-    service.mediaUploadTicketIssued(ACTOR_ID, "media", "quarantine", "actor/media", "image", "image/jpeg", 512L, "digest");
+    service.mediaUploadTicketIssued(ACTOR_ID, "media");
 
     ArgumentCaptor<InternalEventOutboxEntity> saved = ArgumentCaptor.forClass(InternalEventOutboxEntity.class);
     verify(repository).save(saved.capture());
     InternalEventOutboxEntity event = saved.getValue();
     assertThat(event.getEventName()).isEqualTo("internal.media.upload_ticket_issued");
-    assertThat(event.getEventVersion()).isEqualTo("v1");
     assertThat(event.getActorUserId()).isEqualTo(UUID.fromString(ACTOR_ID));
     assertThat(event.getStatus()).isEqualTo("pending");
-    assertThat(event.getPayloadJson()).containsEntry("mediaId", "media").containsEntry("fileSizeBytes", 512L);
+    assertThat(event.getPayloadJson()).isEqualTo(Map.of("mediaId", "media"));
     assertThat(event.getHeaders()).containsEntry("contentType", "application/x-protobuf");
     assertThat(event.getPayloadProtobuf()).isNotEmpty();
   }
 
   @Test
-  void completionPayloadRecordsStorageVerificationTruthfully() {
+  void completionOnlyCarriesTheMediaReference() throws Exception {
     InternalEventOutboxRepository repository = mock(InternalEventOutboxRepository.class);
     InternalEventsService service = new InternalEventsService(repository);
 
-    service.mediaUploadCompleted(ACTOR_ID, "media", "etag", true);
+    service.mediaUploadCompleted(ACTOR_ID, "media");
 
     ArgumentCaptor<InternalEventOutboxEntity> saved = ArgumentCaptor.forClass(InternalEventOutboxEntity.class);
     verify(repository).save(saved.capture());
     Map<String, Object> payload = saved.getValue().getPayloadJson();
-    assertThat(payload).containsEntry("mediaId", "media").containsEntry("etag", "etag").containsEntry("verifiedByHead", true);
-    assertThat(saved.getValue().getPayloadProtobuf()).contains((byte) 0x30, (byte) 0x01);
+    assertThat(payload).isEqualTo(Map.of("mediaId", "media"));
+    assertThat(illamhelp.internal.events.MediaEvents.MediaChanged.parseFrom(saved.getValue().getPayloadProtobuf()).getMediaId()).isEqualTo("media");
   }
 }

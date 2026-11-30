@@ -1,37 +1,37 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { currentSession, endSession, readSession, saveSession } from "./session-storage";
+import { logoutStaff, refreshStaff, type AuthSessionResponse } from "../../lib/api";
 
-import { clearAccessToken, readAccessToken, writeAccessToken } from "./session-storage";
-
-describe("admin session cookie storage", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
+vi.mock("../../lib/api", () => ({ logoutStaff: vi.fn(), refreshStaff: vi.fn() }));
+const initial = {accessToken: "access", refreshToken: "refresh", expiresIn: 1} as AuthSessionResponse;
+const rotated = {...initial, accessToken: "next", refreshToken: "rotated", expiresIn: 60};
+describe("staff sessions", () => {
+  beforeEach(() => {
+    const items = new Map<string,string>();
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("sessionStorage", { getItem: (key:string) => items.get(key) ?? null,
+      setItem: (key:string,value:string) => items.set(key,value), removeItem: (key:string) => items.delete(key) });
+    vi.mocked(logoutStaff).mockResolvedValue({});
+    saveSession(initial);
   });
-
-  it("returns no token during server rendering", () => {
-    expect(readAccessToken()).toBeNull();
+  afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); });
+  it("coalesces renewal and revokes the latest token on logout", async () => {
+    vi.mocked(refreshStaff).mockResolvedValue(rotated);
+    const results = await Promise.all([currentSession(), currentSession()]);
+    expect(results[0]).toEqual(results[1]);
+    expect(refreshStaff).toHaveBeenCalledExactlyOnceWith("refresh");
+    endSession();
+    expect(logoutStaff).toHaveBeenCalledExactlyOnceWith("rotated");
+    expect(readSession()).toBeNull();
   });
-
-  it("uses an admin-only secure cookie and clears it on sign out", () => {
-    const documentStub = { cookie: "illamhelp_admin_access_token=admin%20token" };
-    vi.stubGlobal("window", { location: { protocol: "https:" } });
-    vi.stubGlobal("document", documentStub);
-
-    expect(readAccessToken()).toBe("admin token");
-    writeAccessToken("new token");
-    expect(documentStub.cookie).toContain("illamhelp_admin_access_token=new%20token");
-    expect(documentStub.cookie).toContain("; Secure");
-    clearAccessToken();
-    expect(documentStub.cookie).toContain("Max-Age=0");
-  });
-
-  it("omits Secure on non-https origins and ignores unrelated cookies", () => {
-    const documentStub = { cookie: "theme=dark; other=value" };
-    vi.stubGlobal("window", { location: { protocol: "http:" } });
-    vi.stubGlobal("document", documentStub);
-
-    expect(readAccessToken()).toBeNull();
-    writeAccessToken("admin token");
-    expect(documentStub.cookie).toContain("illamhelp_admin_access_token=admin%20token");
-    expect(documentStub.cookie).not.toContain("; Secure");
+  it("discards and revokes a rotated session arriving after logout", async () => {
+    let release!: (session: AuthSessionResponse) => void;
+    vi.mocked(refreshStaff).mockReturnValue(new Promise(resolve => {release = resolve;}));
+    const pending = currentSession();
+    endSession();
+    release(rotated);
+    expect(await pending).toBeNull();
+    expect(logoutStaff).toHaveBeenCalledWith("rotated");
+    expect(readSession()).toBeNull();
   });
 });

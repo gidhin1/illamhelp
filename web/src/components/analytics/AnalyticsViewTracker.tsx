@@ -11,13 +11,13 @@ export function AnalyticsViewTracker<TName extends AnalyticsEventName>({
   params
 }: {
   event: TName;
-  params: Omit<AnalyticsParamsByEvent[TName], "schema_version">;
+  params: AnalyticsParamsByEvent[TName];
 }): null {
   const paramsKey = JSON.stringify(params);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
-      const stableParams = JSON.parse(paramsKey) as Omit<AnalyticsParamsByEvent[TName], "schema_version">;
+      const stableParams = JSON.parse(paramsKey) as AnalyticsParamsByEvent[TName];
       trackEvent(event, stableParams);
     }, 1_000);
     return () => window.clearTimeout(timeout);

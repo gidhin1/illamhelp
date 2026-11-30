@@ -21,11 +21,13 @@ class AdminOversightControllerTest {
     when(repository.accessRequests("u", 50)).thenReturn(List.of());
     when(repository.consentGrants("u", 50)).thenReturn(List.of());
     when(repository.timelineEvents("u", 50)).thenReturn(List.of(Map.of("metadata", "{\"requestId\":\"r\"}")));
+    AuditService audit = mock(AuditService.class);
     AdminOversightController controller = new AdminOversightController(repository, mock(ProfilesService.class),
-        mock(VerificationService.class), new ObjectMapper());
+        mock(VerificationService.class), new ObjectMapper(), audit);
 
     AdminOversightController.TimelineResponse response =
-        controller.timeline(new AdminOversightController.TimelineRequest("public", null));
+        controller.timeline(new AdminOversightController.TimelineRequest("public", null), jwt("staff"));
+    verify(audit).logEvent("staff", "u", "member_timeline_viewed", null, Map.of());
     AdminOversightController.AuditTimelineEvent event = response.auditEvents().getFirst();
     assertThat(((Map<?, ?>) event.metadata()).get("requestId")).isEqualTo("r");
   }
@@ -33,10 +35,14 @@ class AdminOversightControllerTest {
   @Test
   void delegatesVerificationActions() {
     ProfilesService profiles = mock(ProfilesService.class);
+    AuditEventRepository repository = mock(AuditEventRepository.class);
+    when(repository.memberByUsername("u")).thenReturn(Map.of("userId","id"));
     VerificationService verification = mock(VerificationService.class);
-    AdminOversightController controller = new AdminOversightController(mock(AuditEventRepository.class), profiles, verification, new ObjectMapper());
+    AuditService audit = mock(AuditService.class);
+    AdminOversightController controller = new AdminOversightController(repository, profiles, verification, new ObjectMapper(), audit);
 
-    controller.verifyMember("u", new AdminOversightController.VerifyMemberRequest(true));
+    controller.verifyMember("u", new AdminOversightController.VerifyMemberRequest(true), jwt("staff"));
+    verify(audit).logEvent("staff", "id", "member_verification_changed", null, Map.of("verified", true));
     controller.reviewVerification("r", new AdminOversightController.VerificationReviewRequest("approved", null), jwt("admin"));
     verify(profiles).setVerified("u", true);
     verify(verification).review("r", "admin", new VerificationService.ReviewVerificationInput("approved", null));

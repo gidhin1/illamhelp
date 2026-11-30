@@ -34,7 +34,7 @@ API_PID=$!
 PORT="${WEB_PORT}" corepack pnpm dev:web &
 WEB_PID=$!
 
-echo "API: http://localhost:4000/api/v1/health"
+echo "API: http://localhost:4000/api/health"
 echo "Swagger: http://localhost:4000/api/docs"
 echo "Web: http://localhost:${WEB_PORT}"
 echo "Mobile (Expo): corepack pnpm dev:mobile"

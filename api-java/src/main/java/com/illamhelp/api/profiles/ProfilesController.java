@@ -1,6 +1,8 @@
 package com.illamhelp.api.profiles;
 
 import com.illamhelp.api.common.CurrentUser;
+import com.illamhelp.api.audit.AuditService;
+import java.util.Map;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -19,10 +21,12 @@ import tools.jackson.databind.node.NullNode;
 
 @RestController
 public class ProfilesController {
+  private final AuditService audit;
   private final ProfilesService profilesService;
   private final VerificationService verificationService;
 
-  public ProfilesController(ProfilesService profilesService, VerificationService verificationService) {
+  public ProfilesController(ProfilesService profilesService, VerificationService verificationService, AuditService audit) {
+    this.audit = audit;
     this.profilesService = profilesService;
     this.verificationService = verificationService;
   }
@@ -61,7 +65,12 @@ public class ProfilesController {
 
   @GetMapping("/profiles/{userId}")
   public ProfilesService.ProfileRecord byId(@PathVariable String userId, @AuthenticationPrincipal Jwt jwt) {
-    return profilesService.getProfileForViewer(userId, CurrentUser.fromJwt(jwt).userId());
+    var viewer = CurrentUser.fromJwt(jwt);
+    var profile = profilesService.getProfileForViewer(userId, viewer.userId());
+    if (viewer.roles().contains("admin") || viewer.roles().contains("support")) {
+      audit.logEvent(viewer.userId(), profilesService.resolveInternalUserId(userId), "staff_profile_viewed", null, Map.of());
+    }
+    return profile;
   }
 
   public record SubmitVerificationRequest(

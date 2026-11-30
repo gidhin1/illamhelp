@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiFetch, endSession, memberAuthConfig, sessionAccessToken } from "@/lib/server/member-auth";
 
-const restRoots = new Set(["jobs", "profiles", "connections", "consent", "notifications"]);
+const restRoots = new Set(["jobs", "people", "profiles", "connections", "consent", "notifications"]);
 const mediaMethods = new Set([
   "CreateUploadTicket", "CompleteUpload", "ListMyMedia", "ListProfileMedia", "ListJobMedia",
   "ListVerificationDocuments", "RequestMediaReview"
@@ -22,13 +22,14 @@ async function proxy(request: NextRequest, context: RouteContext<"/api/member/[.
   try {
     if (route === "logout" && request.method === "POST") return await endSession(config, request);
     const media = request.method === "POST" && path.length === 2
-      && path[0] === "media.v1.MediaService" && mediaMethods.has(path[1]);
-    const auth = (route === "auth/me" && request.method === "GET") || route === "auth/member-onboarding";
+      && path[0] === "media.MediaService" && mediaMethods.has(path[1]);
+    const auth = (route === "auth/me" && request.method === "GET") || route === "auth/member-onboarding"
+      || (route === "auth/account-deletion" && request.method === "POST");
     if (!media && !auth && !restRoots.has(path[0])) return new NextResponse(null, { status: 404, headers: noStore });
     const token = await sessionAccessToken(config, request);
     if (!token) return new NextResponse(null, { status: 401, headers: noStore });
     const headers = new Headers();
-    for (const name of ["content-type", "accept", "x-grpc-web"]) {
+    for (const name of ["content-type", "accept", "x-grpc-web", "idempotency-key"]) {
       const value = request.headers.get(name);
       if (value) headers.set(name, value);
     }

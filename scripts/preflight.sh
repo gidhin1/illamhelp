@@ -78,6 +78,12 @@ if [[ -f "$ENV_FILE" ]]; then
     fi
   fi
 
+  for key in KEYCLOAK_SERVICE_SECRET MEDIA_ACCESS_KEY MEDIA_SECRET_KEY; do
+    if [[ -z "$(trim_quotes "$(read_env_value "$key" "$ENV_FILE")")" ]]; then
+      missing_requirements+=("$key must be set in .env")
+    fi
+  done
+
   if [[ -z "$keycloak_admin" || -z "$keycloak_admin_password" ]]; then
     missing_requirements+=("KEYCLOAK_ADMIN and KEYCLOAK_ADMIN_PASSWORD must be set in .env")
   fi

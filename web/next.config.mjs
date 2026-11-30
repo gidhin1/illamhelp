@@ -8,7 +8,7 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   logging: {
-    incomingRequests: { ignore: [/^\/auth\/oidc\/callback(?:[/?]|$)/] }
+    incomingRequests: { ignore: [/^\/auth\/(?:oidc|android)\/callback(?:[/?]|$)/] }
   },
   async headers() {
     return [

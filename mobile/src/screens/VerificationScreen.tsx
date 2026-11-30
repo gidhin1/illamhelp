@@ -1,3 +1,4 @@
+import { mediaChecksum } from "../media-checksum";
 import type { JSX } from "react";
 import { readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes, verificationPrivacy, verificationStatus } from "@illamhelp/shared-types";
 
@@ -14,7 +15,6 @@ import {
 } from "../api";
 
 import {
-  randomHex,
   shouldForceSignOut, asError
 } from "../utils";
 
@@ -183,7 +183,7 @@ export function VerificationScreen({
           purpose: "verification_document",
           contentType: pickedDocumentFile.mimeType,
           fileSizeBytes: pickedDocumentFile.size,
-          checksumSha256: randomHex(64),
+          checksumSha256: await mediaChecksum(pickedDocumentFile.uri),
           originalFileName: pickedDocumentFile.name
         },
         accessToken

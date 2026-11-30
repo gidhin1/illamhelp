@@ -8,7 +8,7 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/jobs/applications/mine
+  url: {{baseUrl}}/jobs/mine/applications
   body: none
   auth: none
 }
@@ -23,11 +23,11 @@ tests {
   });
 
   test("jobs applications mine includes latest application", function () {
-    expect(res.body).to.be.an("array");
+    expect(res.body.items).to.be.an("array");
     const applicationId = bru.getVar("applicationId") || bru.getEnvVar("applicationId");
-    const row = (res.body || []).find((item) => item.id === applicationId);
+    const row = res.body.items.find((item) => item.id === applicationId);
     expect(row).to.not.equal(undefined);
-    expect(row.jobId).to.equal(bru.getVar("jobId") || bru.getEnvVar("jobId"));
+    expect(row.job.id).to.equal(bru.getVar("jobId") || bru.getEnvVar("jobId"));
     expect(row.status).to.be.oneOf(["applied", "accepted", "shortlisted", "rejected", "withdrawn"]);
   });
 }

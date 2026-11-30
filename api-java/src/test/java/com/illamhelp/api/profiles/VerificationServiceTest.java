@@ -66,7 +66,7 @@ class VerificationServiceTest {
     assertThat(result.status()).isEqualTo("rejected");
     assertThat(result.reviewerNotes()).isEqualTo("Upload a current certificate.");
     verify(audit).logEvent("reviewer", "applicant", "verification_request_rejected", null,
-        Map.of("verificationRequestId", "request", "reviewerNotes", "Upload a current certificate."));
+        Map.of("verificationRequestId", "request"));
     verify(notifications).create(eq("applicant"), eq("verification_rejected"), eq("Verification not approved"),
         any(String.class), eq(Map.of("verificationRequestId", "request", "decision", "rejected")));
     verifyNoInteractions(profiles, users, analytics);

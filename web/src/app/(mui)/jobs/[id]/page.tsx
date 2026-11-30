@@ -1,5 +1,7 @@
 "use client";
 
+import { backToList } from "@/lib/list-return";
+
 import { applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, formatUiError, validateApplicationMessage, type BookingAction } from "@illamhelp/shared-types";
 
 import { LinkButton } from "@/components/ui/LinkButton";
@@ -31,7 +33,8 @@ import {
   listJobApplications,
   listJobMediaPage,
   listOwnJobMedia,
-  listJobs,
+  getJob,
+  ApiRequestError,
   markPaymentDone,
   markPaymentReceived,
   MediaAssetRecord,
@@ -74,12 +77,17 @@ async function sha256Hex(file: File): Promise<string> {
 }
 
 export default function JobDetailPage(): JSX.Element {
-  const { accessToken, user } = useSession();
+  const { user } = useSession();
   const params = useParams<{ id: string }>();
-  const jobId = params.id;
+  return <JobDetail key={JSON.stringify([params.id, user?.publicUserId])} jobId={params.id} />;
+}
+
+function JobDetail({ jobId }: { jobId: string }): JSX.Element {
+  const { accessToken, user } = useSession();
 
   const [job, setJob] = useState<JobRecord | null>(null);
   const [applications, setApplications] = useState<JobApplicationRecord[]>([]);
+  const [applicationsUnavailable, setApplicationsUnavailable] = useState(false);
   const [ownJobMedia, setOwnJobMedia] = useState<MediaAssetRecord[]>([]);
   const [mediaLoading, setMediaLoading] = useState(false);
   const [mediaLoadError, setMediaLoadError] = useState<string | null>(null);
@@ -89,7 +97,7 @@ export default function JobDetailPage(): JSX.Element {
     null
   );
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -108,6 +116,9 @@ export default function JobDetailPage(): JSX.Element {
   const [mediaMessage, setMediaMessage] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadGeneration = useRef(0);
+  const pendingDetail = useRef<{ token: string; request: Promise<JobRecord> } | null>(null);
 
   const refreshJobMedia = useCallback(async (id: string, owner: boolean): Promise<void> => {
     if (!accessToken) return;
@@ -128,34 +139,50 @@ export default function JobDetailPage(): JSX.Element {
     }
   }, [accessToken]);
 
-  const loadJobContext = useCallback(async (): Promise<void> => {
-    if (!accessToken || !jobId) {
+  const loadJobContext = useCallback(async (reusePending = false): Promise<void> => {
+    if (!accessToken || !user?.publicUserId || !jobId) {
       return;
     }
     setLoading(true);
     setError(null);
+    const generation = ++loadGeneration.current;
+    const pending = reusePending && pendingDetail.current?.token === accessToken
+      ? pendingDetail.current
+      : { token: accessToken, request: getJob(jobId, accessToken) };
+    pendingDetail.current = pending;
     try {
-      const [jobsResult, applicationRows] = await Promise.all([
-        listJobs(accessToken, { limit: 200 }),
-        listJobApplications(jobId, accessToken)
-      ]);
-      const foundJob = jobsResult.items.find((item) => item.id === jobId) ?? null;
+      const foundJob = await pending.request;
+      if (generation !== loadGeneration.current) return;
+      const owner = foundJob.seekerUserId === user?.publicUserId;
       setJob(foundJob);
-      setApplications(
-        [...applicationRows].sort(
-          (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-        )
-      );
-      if (foundJob) void refreshJobMedia(foundJob.id, foundJob.seekerUserId === user?.publicUserId);
+      void refreshJobMedia(jobId, owner);
+      try {
+        const rows = owner || foundJob.status === "posted" ? await listJobApplications(jobId, accessToken) : [];
+        if (generation !== loadGeneration.current) return;
+        setApplications(rows.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()));
+        setApplicationsUnavailable(false);
+      } catch {
+        if (generation !== loadGeneration.current) return;
+        setApplications([]);
+        setApplicationsUnavailable(true);
+      }
     } catch (requestError) {
-      setError(formatUiError(requestError, "Couldn’t load this job. Go back and try opening it again."));
+      if (generation !== loadGeneration.current) return;
+      setJob(null);
+      setApplications([]);
+      if (!(requestError instanceof ApiRequestError && requestError.statusCode === 404)) {
+        setError(formatUiError(requestError, "Couldn’t load this job. Try again."));
+      }
     } finally {
-      setLoading(false);
+      if (pendingDetail.current === pending) pendingDetail.current = null;
+      if (generation === loadGeneration.current) setLoading(false);
     }
   }, [accessToken, jobId, refreshJobMedia, user?.publicUserId]);
 
   useEffect(() => {
-    void loadJobContext();
+    const generation = loadGeneration;
+    void loadJobContext(true);
+    return () => { generation.current++; };
   }, [loadJobContext]);
 
   useEffect(() => {
@@ -182,7 +209,7 @@ export default function JobDetailPage(): JSX.Element {
           }
         })
       );
-      if (!cancelled) {
+      if (!cancelled && entries.some((entry) => entry !== null)) {
         setProfilesByUserId((previous) => ({
           ...previous,
           ...Object.fromEntries(entries.filter((entry): entry is [string, ProfileRecord] => entry !== null))
@@ -449,11 +476,11 @@ export default function JobDetailPage(): JSX.Element {
         <div className="container stack">
           <SectionHeader
             eyebrow="Job details"
-            title={job && !isOwner ? job.title : "Manage this job"}
+            title={isOwner ? "Manage this job" : job?.title || "Job details"}
             subtitle={isOwner ? "Review applications, assign the job, and update its status." : undefined}
             actions={
               <>
-                <LinkButton href={backToJobsHref} variant="ghost">Back to jobs</LinkButton>
+                <LinkButton href={backToJobsHref} onClick={event => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && backToList(user?.publicUserId)) event.preventDefault(); }} variant="ghost">Back to jobs</LinkButton>
                 {isOwner ? <a className="button secondary" href="#job-applicants">Review applicants</a> : null}
                 {booking ? <a className="button secondary" href="#job-booking">Go to booking</a> : null}
                 {isOwner ? <a className="button secondary" href="#job-media">Manage job media</a> : null}
@@ -462,14 +489,14 @@ export default function JobDetailPage(): JSX.Element {
           />
           <RequireSession>
             <div className="stack">
-              {error ? <Banner tone="error">{error}</Banner> : null}
+              {error ? <><Banner tone="error">{error}</Banner><Button variant="secondary" onClick={() => void loadJobContext()}>Retry job details</Button></> : null}
               {actionError ? <Banner tone="error">{actionError}</Banner> : null}
               {actionSuccess ? <Banner tone="success">{actionSuccess}</Banner> : null}
               {loading ? <p className="muted-text">Loading job...</p> : null}
-              {!loading && !job ? (
+              {!loading && !error && !job ? (
                 <Card variant="action" className="stack">
-                  <h3>Job not found</h3>
-                  <p className="muted-text">This job is not visible to your account.</p>
+                  <h3>Job unavailable</h3>
+                  <p className="muted-text">Return to Discover to find open jobs.</p>
                 </Card>
               ) : null}
 
@@ -520,14 +547,20 @@ export default function JobDetailPage(): JSX.Element {
                   </Card>
 
                   <div className="stack">
-                    {!isOwner && job.status === "posted" ? (
+                    {applicationsUnavailable ? (
+                      <Card variant="action" className="stack">
+                        <Banner tone="error">Couldn’t load application details.</Banner>
+                        <Button variant="secondary" onClick={() => void loadJobContext()}>Retry application details</Button>
+                      </Card>
+                    ) : null}
+                    {!loading && !applicationsUnavailable && !isOwner && job.status === "posted" ? (
                       <Card variant="action" className="stack" id="job-application">
-                        <h2>{myApplication && isPendingApplication(myApplication.status) ? "Your application" : "Apply for this job"}</h2>
+                        <h2>{myApplication ? "Your application" : "Apply for this job"}</h2>
                         {myApplication && isPendingApplication(myApplication.status) ? (
                           <>
                             <p className="muted-text">
                               Application submitted on{" "}
-                              {formatDate(myApplication.createdAt)}.
+                              {formatDate(myApplication.createdAt)}. Withdrawal is final for this job.
                             </p>
                             <Button
                               type="button"
@@ -540,6 +573,8 @@ export default function JobDetailPage(): JSX.Element {
                                 : "Withdraw application"}
                             </Button>
                           </>
+                        ) : myApplication ? (
+                          <p>Your application is {myApplication.status}. Choose another job in Discover.</p>
                         ) : (
                           <form className="stack" onSubmit={(event) => void onApply(event)}>
                             <Field label="Message to the job poster (optional)" hint={applicationMessageHint} error={applicationError ?? undefined}>
@@ -557,7 +592,7 @@ export default function JobDetailPage(): JSX.Element {
                       </Card>
                     ) : null}
 
-                    {isOwner ? (
+                    {!loading && !applicationsUnavailable && isOwner ? (
                       <Card variant="review" className="stack" id="job-applicants">
                         <h2>Applicants</h2>
                         {job.assignedProviderUserId ? <p>Assigned to {profilesByUserId[job.assignedProviderUserId]?.displayName || job.assignedProviderUserId}</p> : null}

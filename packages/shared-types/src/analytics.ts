@@ -35,7 +35,7 @@ export interface AnalyticsConsentChoice {
 export interface AnalyticsBaseParams {
   surface: AnalyticsSurface;
   route?: string;
-  schema_version?: "v1";
+
   utm_source?: string;
   utm_medium?: string;
   utm_campaign?: string;

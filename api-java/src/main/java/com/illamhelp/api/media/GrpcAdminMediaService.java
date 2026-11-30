@@ -3,21 +3,21 @@ package com.illamhelp.api.media;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.illamhelp.api.auth.MemberOnboarding;
 import com.illamhelp.api.common.AuthenticatedUser;
-import com.illamhelp.api.proto.media.v1.GetModerationDetailsRequest;
-import com.illamhelp.api.proto.media.v1.ListModerationQueueRequest;
-import com.illamhelp.api.proto.media.v1.ModerationDetails;
-import com.illamhelp.api.proto.media.v1.ModerationJob;
-import com.illamhelp.api.proto.media.v1.ModerationMedia;
-import com.illamhelp.api.proto.media.v1.ModerationQueueItem;
-import com.illamhelp.api.proto.media.v1.ModerationQueuePage;
-import com.illamhelp.api.proto.media.v1.ProcessModerationJobsRequest;
-import com.illamhelp.api.proto.media.v1.ProcessModerationJobsResponse;
-import com.illamhelp.api.proto.media.v1.ReviewMediaRequest;
+import com.illamhelp.api.proto.media.GetModerationDetailsRequest;
+import com.illamhelp.api.proto.media.ListModerationQueueRequest;
+import com.illamhelp.api.proto.media.ModerationDetails;
+import com.illamhelp.api.proto.media.ModerationJob;
+import com.illamhelp.api.proto.media.ModerationMedia;
+import com.illamhelp.api.proto.media.ModerationQueueItem;
+import com.illamhelp.api.proto.media.ModerationQueuePage;
+import com.illamhelp.api.proto.media.ProcessModerationJobsRequest;
+import com.illamhelp.api.proto.media.ProcessModerationJobsResponse;
+import com.illamhelp.api.proto.media.ReviewMediaRequest;
 import io.grpc.stub.StreamObserver;
 import org.springframework.stereotype.Service;
 
 @Service
-public class GrpcAdminMediaService extends com.illamhelp.api.proto.media.v1.AdminMediaServiceGrpc.AdminMediaServiceImplBase {
+public class GrpcAdminMediaService extends com.illamhelp.api.proto.media.AdminMediaServiceGrpc.AdminMediaServiceImplBase {
   private final MediaModerationService moderationService;
   private final ObjectMapper objectMapper;
 
@@ -32,9 +32,10 @@ public class GrpcAdminMediaService extends com.illamhelp.api.proto.media.v1.Admi
   @Override
   public void listModerationQueue(ListModerationQueueRequest request, StreamObserver<ModerationQueuePage> responseObserver) {
     try {
-      GrpcAuth.requireStaff(GrpcAuth.currentUser(onboarding));
+      AuthenticatedUser user = GrpcAuth.currentUser(onboarding);
+      GrpcAuth.requireStaff(user);
       responseObserver.onNext(ModerationQueuePage.newBuilder()
-          .addAllItems(moderationService.listModerationQueue(blankToNull(request.getStage()), blankToNull(request.getStatus()),
+          .addAllItems(moderationService.listModerationQueue(user.userId(), blankToNull(request.getStage()), blankToNull(request.getStatus()),
               request.getLimit() == 0 ? 50 : request.getLimit(), request.getQuery(), request.getNewestFirst()).stream().map(this::queueItem).toList())
           .build());
       responseObserver.onCompleted();
@@ -46,8 +47,9 @@ public class GrpcAdminMediaService extends com.illamhelp.api.proto.media.v1.Admi
   @Override
   public void getModerationDetails(GetModerationDetailsRequest request, StreamObserver<ModerationDetails> responseObserver) {
     try {
-      GrpcAuth.requireStaff(GrpcAuth.currentUser(onboarding));
-      MediaModerationService.ModerationDetails details = moderationService.getModerationDetails(request.getMediaId());
+      AuthenticatedUser user = GrpcAuth.currentUser(onboarding);
+      GrpcAuth.requireStaff(user);
+      MediaModerationService.ModerationDetails details = moderationService.getModerationDetails(user.userId(), request.getMediaId());
       responseObserver.onNext(ModerationDetails.newBuilder()
           .setMedia(moderationMedia(details.media()))
           .addAllModerationJobs(details.moderationJobs().stream().map(this::moderationJob).toList())
@@ -80,7 +82,7 @@ public class GrpcAdminMediaService extends com.illamhelp.api.proto.media.v1.Admi
   }
 
   @Override
-  public void reviewMedia(ReviewMediaRequest request, StreamObserver<com.illamhelp.api.proto.media.v1.MediaAsset> responseObserver) {
+  public void reviewMedia(ReviewMediaRequest request, StreamObserver<com.illamhelp.api.proto.media.MediaAsset> responseObserver) {
     try {
       AuthenticatedUser user = GrpcAuth.currentUser(onboarding);
       GrpcAuth.requireStaff(user);

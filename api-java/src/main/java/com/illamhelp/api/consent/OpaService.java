@@ -10,7 +10,7 @@ public class OpaService {
   private final AppProperties properties;
   private final RestClient restClient;
 
-  public OpaService(AppProperties properties, RestClient.Builder builder) {
+  public OpaService(AppProperties properties, @org.springframework.beans.factory.annotation.Qualifier("policyClient") RestClient.Builder builder) {
     this.properties = properties;
     this.restClient = builder.build();
   }

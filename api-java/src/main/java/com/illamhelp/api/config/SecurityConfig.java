@@ -34,15 +34,20 @@ public class SecurityConfig {
         .csrf(csrf -> csrf.disable())
         .cors(Customizer.withDefaults())
         .authorizeHttpRequests(auth -> auth
-            .requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
-            .requestMatchers(HttpMethod.POST, "/api/v1/auth/register").permitAll()
-            .requestMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll()
-            .requestMatchers(HttpMethod.POST, "/api/v1/auth/refresh").permitAll()
-            .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout").permitAll()
-            .requestMatchers(HttpMethod.GET, "/api/v1/media/public/**").permitAll()
-            .requestMatchers("/api/docs/**", "/v3/api-docs/**", "/swagger-ui/**", "/api/swagger-ui/**").permitAll()
+            .requestMatchers(HttpMethod.GET, "/api/health", "/api/health/live", "/api/health/startup").permitAll()
+            .requestMatchers(HttpMethod.POST, "/api/auth/register").permitAll()
+            .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+            .requestMatchers(HttpMethod.POST, "/api/auth/refresh").permitAll()
+            .requestMatchers(HttpMethod.POST, "/api/auth/logout").permitAll()
+            .requestMatchers(HttpMethod.GET, "/api/media/public/**").permitAll()
+            .requestMatchers("/api/docs/**", "/api/openapi/**", "/swagger-ui/**", "/api/swagger-ui/**").permitAll()
+            .requestMatchers(HttpMethod.POST, properties.apiPrefix() + "/auth/account-deletion").authenticated()
             .requestMatchers(HttpMethod.GET, properties.apiPrefix() + "/auth/member-onboarding").authenticated()
             .requestMatchers(HttpMethod.POST, properties.apiPrefix() + "/auth/member-onboarding").authenticated()
+            .requestMatchers("/actuator/**").access((authentication, context) -> new AuthorizationDecision(
+                authentication.get() instanceof JwtAuthenticationToken token
+                    && MemberOnboarding.STAFF_CLIENT.equals(token.getToken().getClaimAsString("azp"))
+                    && onboarding.allowsApiAccess(token.getToken())))
             .anyRequest().access((authentication, context) -> new AuthorizationDecision(
                 authentication.get() instanceof JwtAuthenticationToken token
                     && onboarding.allowsApiAccess(token.getToken()))))

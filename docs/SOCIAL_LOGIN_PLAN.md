@@ -21,8 +21,11 @@ Apple evaluates data collection, private email at signup and consent for adverti
 - [ ] Verify a real Google account and delivery through the hosted staging mail relay.
 - [x] Add the Facebook web sign-in and registration entry points behind `WEB_AUTH_FACEBOOK`. Verify the Keycloak handoff and account setup with a disposable broker.
 - [ ] Configure the Meta app and qualify public Facebook login on staging.
-- [ ] Wire the native apps, including Apple sign-in for the iOS social release.
-- [ ] Complete account deletion, reviewer access and privacy disclosures for both stores.
+- [x] Add opt-in Android browser authentication, Keycloak PKCE client provisioning, Android App Links metadata, SecureStore refresh, and native member onboarding.
+- [ ] Verify the signed Android release against a public staging App Link and real Google and Facebook accounts.
+- [ ] Implement and qualify Apple sign-in for the iPhone social release.
+- [x] Implement account deletion on web and mobile, including the public deletion-request page and durable cleanup.
+- [ ] Verify deletion on the current iPhone build and with real linked providers. Complete reviewer access and privacy disclosures for both stores.
 
 A local Keycloak and PostgreSQL smoke test with disposable fixtures verified that incomplete members receive HTTP 403 on member endpoints, stale policy versions are rejected, and completion can be retried with the same identity. The same member signed in with both username and email, retained the public username, and signed out successfully. Headless Chromium and WebKit verified hosted password sign-in by username and email, local SMTP password recovery, and the Google entry point through a disposable OIDC broker. The check also covered session reload, concurrent refresh, logout, origin checks and gRPC-Web. The web forms use the existing IllamHelp design system and official provider artwork from Google and Meta. Layout checks covered 320–1440 px in light and dark modes. Chromium and WebKit passed Facebook handoff and onboarding through the disposable broker. A separate Chromium check verified that Keycloak collects and confirms an email when the test provider supplies none, before granting member access. The analytics choice sits below onboarding so it cannot cover the form. Continue using design-taste-frontend for the native sign-in and onboarding interfaces.
 
@@ -84,6 +87,12 @@ Configure Keycloak to accept email or username, enable password registration and
 3. Supply the Meta app's privacy and data-deletion details. Verify the public app with an account outside the Meta tester roles before enabling the flag for members. [Meta platform policies](https://developers.facebook.com/devpolicy/)
 
 
+### Configure the Android test build
+
+- On the same HTTPS member host, serve `/.well-known/assetlinks.json` and register the exact `/auth/android/callback` URL on Keycloak client `illamhelp-member-android`. Set `ANDROID_AUTH_REDIRECT_URI` on the Keycloak bootstrap Secret to provision the public S256 PKCE client. Set `ANDROID_APP_LINK_SHA256_CERT_FINGERPRINTS` on the member web workload to the colon-separated SHA-256 signing certificate fingerprint. For multiple authorised builds use comma-separated fingerprints. Use the Play App Signing certificate for Play-distributed builds.
+- Build Android with `EXPO_PUBLIC_ANDROID_AUTH_ISSUER` and `EXPO_PUBLIC_ANDROID_AUTH_REDIRECT_URI`. The Expo config installs a verified App Link for the exact HTTPS callback. Optional build flags are `EXPO_PUBLIC_ANDROID_AUTH_GOOGLE`, `EXPO_PUBLIC_ANDROID_AUTH_FACEBOOK`, and `EXPO_PUBLIC_ANDROID_AUTH_RESET`. Enable each option after its Keycloak configuration is ready. Use a signed Android build to verify the app association before promoting any flag. [Android App Links](https://developer.android.com/training/app-links) · [Expo AuthSession](https://docs.expo.dev/versions/v53.0.0/sdk/auth-session/)
+- The Android app puts the refresh token in OS-backed SecureStore, validates the callback, and routes new members through the existing API onboarding gate. Android and iOS Expo bundle exports, Android App Link and backup-rule config, mobile unit tests, and web production build passed locally. Signed-device authentication awaits the staging domain and signing fingerprint. The iPhone build continues to offer first-party password sign-in while native Apple sign-in is pending.
+
 ## Store submission checks
 
 - **Account deletion.** Provide a discoverable in-app deletion path on both platforms and a public web deletion-request page linked from Play Console. Exercise deletion with password and social accounts. Revoke sessions, revoke Apple authorization tokens where applicable, remove the account and associated data, and disclose any justified retention. Verify that signing in again cannot restore deleted profile data. [Apple account deletion](https://developer.apple.com/support/offering-account-deletion-in-your-app/) · [Google Play account deletion](https://support.google.com/googleplay/android-developer/answer/13327111)
@@ -102,3 +111,13 @@ Configure Keycloak to accept email or username, enable password registration and
 | Rollback and recovery | Disable new logins per provider while preserving identity links. Verify how existing sessions expire. Before broad rollout, give social-only members a verified recovery or second sign-in method and test it during a provider outage. |
 
 **First milestone:** one Google staging sign-in creates a fully onboarded member, one newly registered password member posts a test job, links Google and sees that same job, and both sessions survive reload and end on logout. Production rollout and additional buttons follow independently.
+
+### Account deletion implementation
+
+- Added deletion from member settings on web and mobile and a public `/delete-account` page for the Play Console link. Both flows require recent sign-in and explicit confirmation. Members with active bookings must resolve them first.
+- PostgreSQL permanently removes member data and retains a hashed deletion marker to prevent old sessions from recreating the profile. A durable cleanup queue removes the Keycloak identity, search documents, and stored media. Apple authorization revocation will be required when Apple sign-in is enabled.
+- Local password-account verification passed through the public page in Chromium. Desktop and mobile widths fit in light and dark themes. The browser returned to deletion after sign-in, kept submit disabled until confirmation, displayed the receipt, and reopened signed out.
+- The live API rejected an anonymous request and incorrect confirmation, accepted a retry idempotently, blocked the old session from member and onboarding endpoints, erased the disposable user and job, and revoked Keycloak sign-in. Password sessions in this realm omit `auth_time`, so the API checks the start of the matching Keycloak session rather than treating refreshed access tokens as recent sign-in.
+- The Android native build exposed a missing Expo Linking dependency. Adding the SDK-compatible version fixed native startup. Hosted provider deletion still needs a staging check with real linked accounts.
+- Android Settings deletion passed in the rebuilt Pixel 10 debug app. Typed confirmation produced the receipt and returned the app to sign-in. The iPhone job-video test used the installed simulator preview and did not exercise the new deletion screen. Verify deletion on the current iPhone build and with linked provider accounts on staging before closing the store gate.
+- Local validation passed with 171 Java tests and the JaCoCo gate, 25 mobile tests, and web and mobile lint and type checks.

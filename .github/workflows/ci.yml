@@ -37,22 +37,42 @@ jobs:
         run: pnpm lint
       - name: Typecheck
         run: pnpm typecheck
-      - name: Test
-        run: pnpm test
-      - name: Test moderation qualification
-        run: python3 -m unittest discover -s tests/media -p 'test_*.py'
-      - name: Test PostgreSQL search and moderation contracts
+      - name: Test moderation qualification and capacity measurements
+        run: |
+          python3 -m unittest discover -s tests/media -p 'test_*.py'
+          python3 -m unittest discover -s tests/capacity -p 'test_*.py'
+      - name: Test workspace and PostgreSQL contracts
         env:
           POSTGRES_IMAGE: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
         run: |
-          postgres=$(docker run --detach --rm --network none \
-            --env POSTGRES_HOST_AUTH_METHOD=trust "$POSTGRES_IMAGE")
+          export PEOPLE_TEST_DB_PASSWORD
+          PEOPLE_TEST_DB_PASSWORD=$(openssl rand -hex 24)
+          postgres=$(docker run --detach --rm --publish 127.0.0.1::5432 \
+            --env POSTGRES_PASSWORD="$PEOPLE_TEST_DB_PASSWORD" --env POSTGRES_DB=people_contract "$POSTGRES_IMAGE")
           trap 'docker stop "$postgres" >/dev/null' EXIT
+          redis=$(docker run --detach --rm --publish 127.0.0.1::6379 redis@sha256:d146f83b1e0f02fc27c26a50cee39338c736674c5959db84363e6ae3cd9e02d2)
+          trap 'docker stop "$redis" "$postgres" >/dev/null' EXIT
+          redis_endpoint=$(docker port "$redis" 6379/tcp)
+          export REDIS_URL="redis://127.0.0.1:${redis_endpoint##*:}"
           timeout 45s bash -ec '
             until docker exec "$1" pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
           ' _ "$postgres"
           python3 tests/postgres/job_search_contract.py \
             docker exec -i "$postgres" psql -U postgres -d postgres
+          python3 tests/postgres/people_search_contract.py \
+            docker exec -i "$postgres" psql -U postgres -d postgres
+          docker exec "$postgres" createdb -U postgres people_concurrency
+          python3 tests/postgres/people_concurrency.py \
+            docker exec -i "$postgres" psql -U postgres -d people_concurrency
+          endpoint=$(docker port "$postgres" 5432/tcp)
+          P13_DB="$postgres" PEOPLE_TEST_DB_PORT="${endpoint##*:}" bash scripts/with-media-storage-fixture.sh bash scripts/with-outbox-fixtures.sh pnpm test
+
+      - name: Test replica overload recovery and member cache isolation
+        timeout-minutes: 10
+        run: |
+          python3 -B tests/overload/rehearse.py api-java/target/*.jar
+          pnpm --filter @illamhelp/web build
+          python3 -B tests/overload/web_cache.py
 
   gitleaks:
     name: Secret Scan (Gitleaks)
@@ -182,6 +202,12 @@ jobs:
           helm template illamhelp charts/illamhelp-local-infra --namespace illamhelp >/tmp/illamhelp-local-infra.yaml
           helm template illamhelp charts/illamhelp-local-infra --namespace illamhelp --set opensearch.enabled=true >/tmp/illamhelp-local-infra-with-search.yaml
           helm template illamhelp-app charts/illamhelp-app --namespace illamhelp >/tmp/illamhelp-app.yaml
+          helm template pool-budget charts/illamhelp-app --set api.replicas=2,api.databaseBudget.poolPerPod=11 >/dev/null
+          if helm template pool-budget charts/illamhelp-app --set api.replicas=3 >/dev/null 2>/tmp/pool-budget-error; then
+            echo "Expected the over-allocated database pool to fail chart rendering" >&2
+            exit 1
+          fi
+          grep -F "exceed the PostgreSQL connection budget" /tmp/pool-budget-error
           helm template illamhelp-app charts/illamhelp-app --namespace illamhelp \
             --set images.api.repository=illamhelp/api-speech \
             --set-string config.clamavHost=illamhelp-clamav >/tmp/illamhelp-app-with-speech.yaml

@@ -2,21 +2,21 @@ package com.illamhelp.api.media;
 
 import com.illamhelp.api.auth.MemberOnboarding;
 import com.illamhelp.api.common.AuthenticatedUser;
-import com.illamhelp.api.proto.media.v1.CompleteUploadRequest;
-import com.illamhelp.api.proto.media.v1.CreateUploadTicketRequest;
-import com.illamhelp.api.proto.media.v1.DownloadableMediaPage;
-import com.illamhelp.api.proto.media.v1.ListJobMediaRequest;
-import com.illamhelp.api.proto.media.v1.ListMyMediaRequest;
-import com.illamhelp.api.proto.media.v1.ListProfileMediaRequest;
-import com.illamhelp.api.proto.media.v1.ListVerificationDocumentsRequest;
-import com.illamhelp.api.proto.media.v1.MediaPage;
-import com.illamhelp.api.proto.media.v1.RequestMediaReviewRequest;
-import com.illamhelp.api.proto.media.v1.UploadTicket;
+import com.illamhelp.api.proto.media.CompleteUploadRequest;
+import com.illamhelp.api.proto.media.CreateUploadTicketRequest;
+import com.illamhelp.api.proto.media.DownloadableMediaPage;
+import com.illamhelp.api.proto.media.ListJobMediaRequest;
+import com.illamhelp.api.proto.media.ListMyMediaRequest;
+import com.illamhelp.api.proto.media.ListProfileMediaRequest;
+import com.illamhelp.api.proto.media.ListVerificationDocumentsRequest;
+import com.illamhelp.api.proto.media.MediaPage;
+import com.illamhelp.api.proto.media.RequestMediaReviewRequest;
+import com.illamhelp.api.proto.media.UploadTicket;
 import io.grpc.stub.StreamObserver;
 import org.springframework.stereotype.Service;
 
 @Service
-public class GrpcMediaService extends com.illamhelp.api.proto.media.v1.MediaServiceGrpc.MediaServiceImplBase {
+public class GrpcMediaService extends com.illamhelp.api.proto.media.MediaServiceGrpc.MediaServiceImplBase {
   private final MediaService mediaService;
 
   private final MemberOnboarding onboarding;
@@ -54,7 +54,7 @@ public class GrpcMediaService extends com.illamhelp.api.proto.media.v1.MediaServ
   }
 
   @Override
-  public void completeUpload(CompleteUploadRequest request, StreamObserver<com.illamhelp.api.proto.media.v1.MediaAsset> responseObserver) {
+  public void completeUpload(CompleteUploadRequest request, StreamObserver<com.illamhelp.api.proto.media.MediaAsset> responseObserver) {
     try {
       AuthenticatedUser user = GrpcAuth.currentUser(onboarding);
       responseObserver.onNext(GrpcMediaMappers.mediaAsset(
@@ -67,7 +67,7 @@ public class GrpcMediaService extends com.illamhelp.api.proto.media.v1.MediaServ
 
   @Override
   public void requestMediaReview(RequestMediaReviewRequest request,
-      StreamObserver<com.illamhelp.api.proto.media.v1.MediaAsset> responseObserver) {
+      StreamObserver<com.illamhelp.api.proto.media.MediaAsset> responseObserver) {
     try {
       AuthenticatedUser user = GrpcAuth.currentUser(onboarding);
       responseObserver.onNext(GrpcMediaMappers.mediaAsset(mediaService.requestReview(user.userId(), request.getMediaId())));

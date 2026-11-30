@@ -32,7 +32,7 @@ public class AnalyticsEventPublisher {
         "provider_verified",
         Map.of(
             "surface", "server",
-            "schema_version", "v1",
+
             "verification_request_id", verificationRequestId));
   }
 
@@ -72,7 +72,7 @@ public class AnalyticsEventPublisher {
   }
 
   private boolean isAllowedParam(String key) {
-    return List.of("surface", "schema_version", "verification_request_id").contains(key);
+    return List.of("surface", "verification_request_id").contains(key);
   }
 
   private boolean isAllowedValue(Object value) {

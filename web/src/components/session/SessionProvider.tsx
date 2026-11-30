@@ -1,5 +1,9 @@
 "use client";
 
+import { browserCommandStorage, memberCommands } from "@illamhelp/shared-types";
+import { usePathname } from "next/navigation";
+import { clearListReturn, leaveListJourney } from "@/lib/list-return";
+
 import {
   createContext,
   useCallback,
@@ -15,16 +19,19 @@ import {
   AuthSessionResponse,
   AuthenticatedUser,
   authMe,
-  logoutSession,
-  refreshSession
+  logoutSession
 } from "@/lib/api";
 
+import { renewSession } from "./renew-session";
 import { WEB_SESSION, WEB_SESSION_MARKER } from "@/lib/member-session";
 
 import {
+  SESSION_CHANGE,
+  announceSessionChange,
   clearAccessToken,
   clearRefreshToken,
   readAccessToken,
+  remainingTokenSeconds,
   readRefreshToken,
   writeAccessToken,
   writeRefreshToken
@@ -53,7 +60,12 @@ export function SessionProvider({
   const [error, setError] = useState<string | null>(null);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const pathname = usePathname();
+  useEffect(() => { if (pathname) leaveListJourney(pathname); }, [pathname]);
+
   const clearSession = useCallback(() => {
+    memberCommands.clear();
+    clearListReturn();
     clearAccessToken();
     clearRefreshToken();
     setAccessToken(null);
@@ -76,11 +88,8 @@ export function SessionProvider({
         return;
       }
       try {
-        const session = await refreshSession(token);
-        writeAccessToken(session.accessToken);
-        if (session.refreshToken) {
-          writeRefreshToken(session.refreshToken);
-        }
+        const session = await renewSession(token);
+        if (!session || readAccessToken() !== session.accessToken) return;
         setAccessToken(session.accessToken);
         scheduleRefresh(session.expiresIn);
       } catch {
@@ -96,7 +105,9 @@ export function SessionProvider({
         try {
           const response = await fetch("/api/member/auth/me", { cache: "no-store" });
           if (response.ok) {
-            setUser(await response.json() as AuthenticatedUser);
+            const me = await response.json() as AuthenticatedUser;
+            memberCommands.bind(me.userId, browserCommandStorage);
+            setUser(me);
             setAccessToken(WEB_SESSION);
             setError(null);
             setLoading(false);
@@ -114,27 +125,32 @@ export function SessionProvider({
 
     try {
       const me = await authMe(token);
+      if (readAccessToken() !== token) return;
+      const remaining = remainingTokenSeconds(token);
+      if (remaining !== null && readRefreshToken()) scheduleRefresh(remaining);
       setAccessToken(token);
+      memberCommands.bind(me.userId, browserCommandStorage);
       setUser(me);
       setError(null);
     } catch {
+      if (readAccessToken() !== token) return;
       // Access token expired — attempt refresh
       const refresh = readRefreshToken();
       if (refresh) {
         try {
-          const session = await refreshSession(refresh);
-          writeAccessToken(session.accessToken);
-          if (session.refreshToken) {
-            writeRefreshToken(session.refreshToken);
-          }
+          const session = await renewSession(refresh);
+          if (!session || readAccessToken() !== session.accessToken) return;
           setAccessToken(session.accessToken);
           const me = await authMe(session.accessToken);
+          if (readAccessToken() !== session.accessToken) return;
+          memberCommands.bind(me.userId, browserCommandStorage);
           setUser(me);
           setError(null);
           scheduleRefresh(session.expiresIn);
           return;
         } catch {
-          // Refresh also failed — fall through to sign out
+          if (readRefreshToken() !== refresh) return;
+          // An active renewal failed.
         }
       }
       clearSession();
@@ -146,6 +162,18 @@ export function SessionProvider({
 
   useEffect(() => {
     void refreshUser();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SESSION_CHANGE) void refreshUser();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshUser();
+    };
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [refreshUser]);
 
   const applyAuthSession = useCallback(
@@ -156,6 +184,7 @@ export function SessionProvider({
       }
       setAccessToken(session.accessToken);
       setLoading(true);
+      announceSessionChange();
       await refreshUser();
       if (session.expiresIn) {
         scheduleRefresh(session.expiresIn);
@@ -169,6 +198,7 @@ export function SessionProvider({
       void fetch("/api/member/logout", { method: "POST" }).then((response) => {
         if (!response.ok) throw new Error();
         clearSession();
+        announceSessionChange();
         setError(null);
       }).catch(() => setError("We couldn’t sign you out. Try again."));
       return;
@@ -176,6 +206,7 @@ export function SessionProvider({
     const refresh = readRefreshToken();
     clearSession();
     setError(null);
+    announceSessionChange();
     // Fire-and-forget server-side logout
     if (refresh) {
       void logoutSession(refresh).catch(() => {
@@ -189,20 +220,20 @@ export function SessionProvider({
       return;
     }
 
-    const onAuthExpired = (): void => {
+    const onAuthExpired = (event: Event): void => {
+      const failedToken = (event as CustomEvent).detail;
+      if (failedToken && failedToken !== WEB_SESSION && failedToken !== readAccessToken()) return;
       // Attempt silent refresh before signing out
       const refresh = readRefreshToken();
       if (refresh) {
-        void refreshSession(refresh)
+        void renewSession(refresh)
           .then((session) => {
-            writeAccessToken(session.accessToken);
-            if (session.refreshToken) {
-              writeRefreshToken(session.refreshToken);
-            }
+            if (!session || readAccessToken() !== session.accessToken) return;
             setAccessToken(session.accessToken);
             scheduleRefresh(session.expiresIn);
           })
           .catch(() => {
+            if (readRefreshToken() !== refresh) return;
             clearSession();
             setError("Your session expired. Sign in again.");
             setLoading(false);

@@ -1,3 +1,4 @@
+export * from "./job-inventory";
 export * from "./legal-ui";
 
 export * from "./alerts-ui";
@@ -7,7 +8,7 @@ export * from "./booking-ui";
 
 export * from "./analytics";
 export * from "./legal";
-export { formatUiError } from "./ui-errors";
+export { formatUiError, needsPageRestart } from "./ui-errors";
 
 export type UserRole = "seeker" | "provider" | "admin" | "support";
 
@@ -114,6 +115,7 @@ export type AppNavRouteKey =
   | "jobs"
   | "jobs-discover"
   | "jobs-posted"
+  | "jobs-applications"
   | "jobs-assigned"
   | "alerts"
   | "privacy"
@@ -232,6 +234,16 @@ export const MOBILE_NAVIGATION: AppNavItem[] = [
         order: 3,
         mobileTitle: "Assigned Jobs",
         webHref: "/jobs/assigned"
+      },
+      {
+        key: "jobs-applications",
+        label: "My applications",
+        shortLabel: "Applications",
+        icon: "jobs",
+        placement: "drawer",
+        order: 4,
+        mobileTitle: "My applications",
+        webHref: "/jobs/applications"
       }
     ]
   },
@@ -280,3 +292,7 @@ export { applicationMessageHint, validateApplicationMessage } from "./job-applic
 export { contactShareStatus, validateStopSharingReason } from "./contact-sharing";
 
 export { mediaAppealError, mediaAppealReceipt, pendingMediaReviewLabel } from "./media-review";
+export * from "./people";
+export * from "./list-pages";
+
+export * from "./member-commands";

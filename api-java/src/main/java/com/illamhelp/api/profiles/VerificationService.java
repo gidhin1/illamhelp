@@ -7,7 +7,6 @@ import com.illamhelp.api.common.CursorPages;
 import com.illamhelp.api.audit.AuditService;
 import com.illamhelp.api.notifications.NotificationService;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -106,10 +105,8 @@ public class VerificationService {
       authUserService.getAnalyticsUserIdByUserId(targetUserId)
           .ifPresent(analyticsUserId -> analyticsEventPublisher.publishProviderVerified(analyticsUserId, requestId));
     }
-    Map<String, Object> auditMetadata = new HashMap<>();
-    auditMetadata.put("verificationRequestId", requestId);
-    auditMetadata.put("reviewerNotes", body == null ? null : body.notes());
-    auditService.logEvent(actorUserId, targetUserId, "verification_request_" + status, null, auditMetadata);
+    auditService.logEvent(actorUserId, targetUserId, "verification_request_" + status, null,
+        Map.of("verificationRequestId", requestId));
     boolean approved = "approved".equals(status);
     notificationService.create(
         targetUserId,

@@ -47,9 +47,8 @@ export function LegalContactDetails({ includeEntity = false }: { includeEntity?:
   );
 }
 
-export function LegalDocument({ page, version, sections }: {
+export function LegalDocument({ page, sections }: {
   page: "terms" | "privacy";
-  version: string;
   sections: readonly LegalSection[];
 }): JSX.Element {
   const { title, description } = legalPages[page];
@@ -59,7 +58,6 @@ export function LegalDocument({ page, version, sections }: {
         <SectionHeader title={title} subtitle={description} />
         <LegalNavigation current={page} />
         <dl className="legal-details legal-version">
-          <div><dt>Version</dt><dd>{version}</dd></div>
           <div><dt>Effective</dt><dd><time dateTime={CURRENT_LEGAL_VERSIONS.effectiveDate}>{CURRENT_LEGAL_VERSIONS.effectiveDate}</time></dd></div>
           <div><dt>Last updated</dt><dd><time dateTime={CURRENT_LEGAL_VERSIONS.lastUpdatedDate}>{CURRENT_LEGAL_VERSIONS.lastUpdatedDate}</time></dd></div>
         </dl>

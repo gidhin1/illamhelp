@@ -201,7 +201,6 @@ export function LegalHelpContent({ initialTab = "help", compact = false, onOpen,
 
       {sections ? (
         <>
-          <Text style={styles.dataMeta}>Version {activeTab === "terms" ? CURRENT_LEGAL_VERSIONS.terms : CURRENT_LEGAL_VERSIONS.privacyPolicy}</Text>
           <Text style={styles.dataMeta}>Effective {CURRENT_LEGAL_VERSIONS.effectiveDate} · Last updated {CURRENT_LEGAL_VERSIONS.lastUpdatedDate}</Text>
           <View onLayout={(event) => remember("index", event)}>
             <AppButton label="On this page" variant="secondary" expanded={indexOpen} onPress={() => setIndexOpen(!indexOpen)} testID="legal-section-index" />

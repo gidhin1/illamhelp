@@ -14,6 +14,13 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
   boolean existsByUserId(UUID userId);
 
   @Query(value = """
+      SELECT EXISTS (SELECT FROM connections
+        WHERE user_a_id=least(cast(:owner AS uuid),cast(:viewer AS uuid))
+          AND user_b_id=greatest(cast(:owner AS uuid),cast(:viewer AS uuid)) AND status='blocked')
+      """, nativeQuery = true)
+  boolean blocked(@Param("owner") String owner, @Param("viewer") String viewer);
+
+  @Query(value = """
       SELECT
         (SELECT count(*)::int FROM jobs WHERE seeker_user_id = cast(:userId as uuid)) AS "totalJobs",
         (SELECT count(*)::int FROM connections WHERE user_a_id = cast(:userId as uuid) OR user_b_id = cast(:userId as uuid)) AS "totalConnections",

@@ -29,7 +29,8 @@ Before starting, set credentials in `.env` (do not commit):
 
 - `POSTGRES_USER`, `POSTGRES_PASSWORD`, `DATABASE_URL`
 - `REDIS_PASSWORD`
-- `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`
+- `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` for storage bootstrap
+- `MEDIA_ACCESS_KEY`, `MEDIA_SECRET_KEY` for API object operations and `KEYCLOAK_SERVICE_SECRET` for realm user operations. Generate each secret independently, for example with `openssl rand -hex 32`.
 - `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD`
 - `NATS_USER`, `NATS_PASSWORD`
 - `OPENSEARCH_USERNAME`, `OPENSEARCH_PASSWORD`, `OPENSEARCH_INITIAL_ADMIN_PASSWORD`
@@ -53,11 +54,10 @@ make keycloak-bootstrap
 
 ## DB Migrations
 
-Schema creation and upgrades run inside the Spring Boot API through Flyway at
+Schema creation runs inside the Spring Boot API through Flyway at
 startup. The current pre-production schema is a single baseline in
 `infra/db/migrations/V0001__baseline.sql`, embedded into the Maven-built API jar.
-After a data-bearing environment is deployed, preserve the baseline and add new
-versioned migration files for later changes.
+Edit this baseline directly during pre-production and test against a fresh database.
 
 ## Stop / Reset
 
@@ -84,15 +84,9 @@ make api-dev
 
 Swagger/OpenAPI remains intentionally accessible while this application is
 pre-production. Before any public production deployment, protect `/api/docs`
-and `/v3/api-docs` with credentials or disable them, and verify this in the
+and `/api/openapi` with credentials or disable them, and verify this in the
 release security checklist.
 
 ## Image Security Exceptions
 
-Docker image references are pinned by digest so locally tested content cannot
-drift silently. On 2026-05-25, fresh pulls of the current upstream
-`postgres:18-alpine` and `minio/minio:latest` tags still resolved to images
-reported by Trivy with critical Go component CVEs. These are temporary
-upstream-image exceptions recorded in `infra/trivy-image-exceptions.txt`; they
-must be removed as soon as rebuilt fixed images are published and must block a
-production release if still present.
+The repository records temporary exceptions for pinned infrastructure images. Review them against the image scan for the build being released. Any remaining exception blocks production release. [Image exception list](trivy-image-exceptions.txt)

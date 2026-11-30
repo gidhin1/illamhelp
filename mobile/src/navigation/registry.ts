@@ -25,5 +25,5 @@ export function getNavigationItem(key: AppNavRouteKey): AppNavItem | undefined {
 }
 
 export function isJobsRoute(key: MobileRouteKey): boolean {
-  return key === "jobs-discover" || key === "jobs-posted" || key === "jobs-assigned";
+  return key === "jobs-discover" || key === "jobs-posted" || key === "jobs-assigned" || key === "jobs-applications";
 }

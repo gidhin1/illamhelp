@@ -4,7 +4,7 @@ import type {
   AnalyticsParamsByEvent
 } from "@illamhelp/shared-types";
 
-const STORAGE_KEY = "illamhelp.analyticsConsent.v1";
+const STORAGE_KEY = "illamhelp.analyticsConsent";
 
 type NativeAnalyticsBridge = {
   logEvent?: (event: string, params: Record<string, unknown>) => void;
@@ -103,13 +103,13 @@ export function identifyAnalyticsUser(nextAnalyticsUserId: string | null | undef
 
 export function trackEvent<TName extends AnalyticsEventName>(
   event: TName,
-  params: Omit<AnalyticsParamsByEvent[TName], "schema_version"> & { schema_version?: "v1" }
+  params: AnalyticsParamsByEvent[TName]
 ): void {
   if (!analyticsConfigured() || readAnalyticsConsent().analytics !== "granted") {
     return;
   }
   (globalThis as MemoryGlobal).illamhelpNativeAnalytics?.logEvent?.(event, {
-    schema_version: "v1",
+
     analytics_user_id: analyticsUserId,
     ...params
   });

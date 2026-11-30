@@ -17,13 +17,15 @@ import styles from "../auth-flow.module.css";
 import { FacebookSignInLink } from "../FacebookSignInLink";
 import { GoogleSignInLink } from "../GoogleSignInLink";
 
-export default function LoginForm({ hosted, google, facebook, reset, retry }: {
+export default function LoginForm({ hosted, google, facebook, reset, retry, returnTo }: {
   hosted: boolean;
   google: boolean;
   facebook: boolean;
   reset: boolean;
   retry: boolean;
+  returnTo: "/jobs/discover" | "/delete-account";
 }): JSX.Element {
+  const query = returnTo === "/delete-account" ? "?next=%2Fdelete-account" : "";
   const router = useRouter();
   const { applyAuthSession } = useSession();
   const [username, setUsername] = useState("");
@@ -39,7 +41,7 @@ export default function LoginForm({ hosted, google, facebook, reset, retry }: {
     try {
       const session = await login({ username, password });
       await applyAuthSession(session);
-      router.push("/jobs");
+      router.push(returnTo);
     } catch (requestError) {
       setError(formatUiError(requestError, "Couldn’t sign in. Try again."));
     } finally {
@@ -59,9 +61,9 @@ export default function LoginForm({ hosted, google, facebook, reset, retry }: {
             {error ? <div className="banner error" role="alert">{error}</div> : null}
             {hosted ? (
               <div className="stack">
-                <a className={`button ${styles.provider}`} href="/auth/oidc/password">Sign in with password</a>
-                {google ? <GoogleSignInLink /> : null}
-                {facebook ? <FacebookSignInLink /> : null}
+                <a className={`button ${styles.provider}`} href={`/auth/oidc/password${query}`}>Sign in with password</a>
+                {google ? <GoogleSignInLink query={query} /> : null}
+                {facebook ? <FacebookSignInLink query={query} /> : null}
                 <div className={styles.actions}>
                   {reset ? <a className={styles.help} href="/auth/oidc/reset">Forgot your password?</a> : null}
                   <Link prefetch={false} className={styles.help} href="/auth/register">Create an account</Link>

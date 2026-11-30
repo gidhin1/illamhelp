@@ -1,0 +1,22 @@
+{
+  "description": "Engineering fixture only. Higher grades represent nearby work in the Pune request and more specific task descriptions for the Kochi requests. These are illustrative labels, not independent member judgments.",
+  "cases": {
+    "pune": "pune-plumbing",
+    "kochi": "kochi-plumbing",
+    "kochi-ml": "kochi-plumbing",
+    "kochi-latin": "kochi-plumbing",
+    "kochi-typo": "kochi-plumbing",
+    "rural": "wayanad-door",
+    "empty": "jaipur-empty"
+  },
+  "pools": {
+    "pune-plumbing": {"near": 3, "far": 2},
+    "kochi-plumbing": {
+      "exact": 1, "lexical": 2, "kochi-0": 3, "kochi-1": 3, "kochi-2": 3, "kochi-3": 3,
+      "kochi-4": 3, "kochi-5": 3, "kochi-6": 3, "kochi-7": 3, "kochi-8": 3, "kochi-9": 3,
+      "kochi-10": 3, "kochi-11": 3
+    },
+    "wayanad-door": {"rural": 3},
+    "jaipur-empty": {}
+  }
+}

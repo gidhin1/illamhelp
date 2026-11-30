@@ -6,7 +6,7 @@ export async function GET(request: NextRequest, context: RouteContext<"/auth/oid
   if (!config) return new NextResponse("Sign-in option unavailable", { status: 404 });
   const { action } = await context.params;
   try {
-    return action === "callback" ? await finishLogin(config, request) : await beginLogin(config, action);
+    return action === "callback" ? await finishLogin(config, request) : await beginLogin(config, action, request.nextUrl.searchParams.get("next"));
   } catch {
     const response = NextResponse.redirect(new URL("/auth/login?signin=retry", config.origin), 303);
     response.headers.set("Cache-Control", "no-store");

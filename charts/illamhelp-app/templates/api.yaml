@@ -1,25 +1,44 @@
+{{- $budget := .Values.api.databaseBudget -}}
+{{- $live := add .Values.api.replicas 1 (max .Values.api.replicas $budget.drainingPods) -}}
+{{- if gt (add (mul $live $budget.poolPerPod) 24 $budget.reservedConnections) (int64 $budget.serverConnections) -}}
+{{- fail "API pools across serving, surge and draining pods exceed the PostgreSQL connection budget" -}}
+{{- end }}
+{{- range $role := list "api" "scanner" "cleanup" }}
+{{- with $ }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "illamhelp-app.fullname" . }}-api
+  name: {{ include "illamhelp-app.fullname" . }}-{{ $role }}
   labels:
     {{- include "illamhelp-app.labels" . | nindent 4 }}
-    app.kubernetes.io/component: api
+    app.kubernetes.io/component: {{ $role }}
 spec:
-  replicas: {{ .Values.api.replicas }}
+  replicas: {{ ternary .Values.api.replicas 1 (eq $role "api") }}
+  {{- if eq $role "api" }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  {{- else }}
+  strategy: {type: Recreate}
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name }}
-      app.kubernetes.io/component: api
+      app.kubernetes.io/component: {{ $role }}
   template:
     metadata:
       annotations:
+        runtime-secret-revision: {{ .Values.api.runtimeSecretRevision | quote }}
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
       labels:
         app.kubernetes.io/instance: {{ .Release.Name }}
-        app.kubernetes.io/component: api
+        app.kubernetes.io/component: {{ $role }}
     spec:
+      terminationGracePeriodSeconds: 45
       automountServiceAccountToken: false
       # Service environment variables can override Spring scanner settings.
       enableServiceLinks: false
@@ -33,7 +52,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
-        - name: api
+        - name: {{ $role }}
           securityContext:
             {{- include "illamhelp-app.containerSecurityContext" . | nindent 12 }}
             runAsUser: 10001
@@ -46,6 +65,22 @@ spec:
             - name: grpc
               containerPort: {{ .Values.api.grpcPort }}
           env:
+            - name: DB_POOL_MAX
+              value: {{ ternary .Values.api.databaseBudget.poolPerPod 6 (eq $role "api") | quote }}
+            - name: MEDIA_MODERATION_WORKER_ENABLED
+              value: {{ eq $role "scanner" | quote }}
+            - name: MANUAL_SCANNING_ENABLED
+              value: {{ eq $role "scanner" | quote }}
+            - name: CLEANUP_WORKER_ENABLED
+              value: {{ eq $role "cleanup" | quote }}
+            {{- if ne $role "api" }}
+            - name: OUTBOX_ENABLED
+              value: "false"
+            {{- end }}
+            {{- if eq $role "cleanup" }}
+            - name: SPRING_GRPC_SERVER_ENABLED
+              value: "false"
+            {{- end }}
             - name: PORT
               value: {{ .Values.api.httpPort | quote }}
             - name: GRPC_PORT
@@ -55,26 +90,41 @@ spec:
                 name: {{ include "illamhelp-app.fullname" . }}-config
             - secretRef:
                 name: {{ include "illamhelp-app.secretName" . }}
+          startupProbe:
+            httpGet:
+              path: /api/health/startup
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 1
+            failureThreshold: 90
           readinessProbe:
             httpGet:
-              path: /api/v1/health
+              path: /api/health
               port: http
-            initialDelaySeconds: 20
-            periodSeconds: 10
+            timeoutSeconds: 1
+            periodSeconds: 2
+            failureThreshold: 2
           livenessProbe:
             httpGet:
-              path: /api/v1/health
+              path: /api/health/live
               port: http
-            initialDelaySeconds: 45
+            timeoutSeconds: 2
             periodSeconds: 20
           resources:
+            {{- if eq $role "api" }}
             {{- toYaml .Values.api.resources | nindent 12 }}
+            {{- else }}
+            {{- toYaml (index .Values.workers $role).resources | nindent 12 }}
+            {{- end }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
       volumes:
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ ternary "1Gi" "128Mi" (eq $role "scanner") }}
+{{- end }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -91,6 +141,20 @@ spec:
     - name: http
       port: {{ .Values.api.httpPort }}
       targetPort: http
+    - name: grpc
+      port: {{ .Values.api.grpcPort }}
+      targetPort: grpc
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "illamhelp-app.fullname" . }}-scanner
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: scanner
+  ports:
     - name: grpc
       port: {{ .Values.api.grpcPort }}
       targetPort: grpc

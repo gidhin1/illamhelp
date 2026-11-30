@@ -23,6 +23,7 @@ export default function AdminLoginPage(): React.JSX.Element {
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [otp, setOtp] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,7 +38,7 @@ export default function AdminLoginPage(): React.JSX.Element {
     setSubmitting(true);
     setError(null);
     try {
-      const session = await login({ username, password });
+      const session = await login({ username, password, otp });
       await applyAuthSession(session);
       router.replace("/");
     } catch (requestError) {
@@ -74,6 +75,10 @@ export default function AdminLoginPage(): React.JSX.Element {
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                 />
+              </Field>
+              <Field label="Authenticator code">
+                <TextInput required autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}"
+                  maxLength={6} placeholder="6-digit code" value={otp} onChange={event => setOtp(event.target.value)} />
               </Field>
               <Button type="submit" disabled={submitting}>
                 {submitting ? "Signing in..." : "Sign in"}

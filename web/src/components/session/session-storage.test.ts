@@ -4,6 +4,7 @@ import {
   clearAccessToken,
   clearRefreshToken,
   readAccessToken,
+  remainingTokenSeconds,
   readRefreshToken,
   writeAccessToken,
   writeRefreshToken
@@ -48,4 +49,11 @@ describe("web session cookie storage", () => {
     expect(documentStub.cookie).toContain("illamhelp_refresh_token=");
     expect(documentStub.cookie).toContain("Max-Age=0");
   });
+});
+
+it("schedules restored bearer sessions from the issuer expiry", () => {
+  const token = `header.${btoa(JSON.stringify({ exp: 190 })).replace(/=+$/, "")}.signature`;
+  expect(remainingTokenSeconds(token, 100_000)).toBe(90);
+  expect(remainingTokenSeconds(token, 200_000)).toBe(0);
+  expect(remainingTokenSeconds("invalid")).toBeNull();
 });

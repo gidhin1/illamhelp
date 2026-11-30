@@ -39,7 +39,7 @@ export function memberAuthConfig() {
   };
 }
 type Config = NonNullable<ReturnType<typeof memberAuthConfig>>;
-interface LoginFlow { verifier: string; nonce: string }
+interface LoginFlow { verifier: string; nonce: string; returnTo?: "/delete-account" }
 interface Session {
   accessToken: string;
   refreshToken: string;
@@ -84,14 +84,16 @@ function cookieId(request: NextRequest, name: string) {
   return value && identifierPattern.test(value) ? value : null;
 }
 
-export async function beginLogin(config: Config, action: string) {
+export async function beginLogin(config: Config, action: string, next?: string | null) {
   const enabled = (action === "google" && config.google) || (action === "facebook" && config.facebook)
     || (action === "reset" && config.reset) || action === "password";
   if (!enabled) {
     return redirect(config, "/auth/login");
   }
   const id = randomId();
-  const flow: LoginFlow = { verifier: randomId(), nonce: randomId() };
+  const flow: LoginFlow = {
+    verifier: randomId(), nonce: randomId(), returnTo: next === "/delete-account" ? next : undefined
+  };
   const store = await redis(config);
   await store.set(flowKey(id), JSON.stringify(flow), { EX: FLOW_LIFETIME });
   const endpoint = action === "reset" ? "forgot-credentials" : "auth";
@@ -111,6 +113,7 @@ export async function beginLogin(config: Config, action: string) {
     url.searchParams.set("kc_idp_hint", "");
     url.searchParams.set("prompt", "login");
   }
+  if (flow.returnTo && action !== "reset") url.searchParams.set("prompt", "login");
   const response = NextResponse.redirect(url, 303);
   response.headers.set("Cache-Control", "no-store");
   response.cookies.set(FLOW_COOKIE, id, cookieOptions(config, FLOW_LIFETIME));
@@ -178,7 +181,7 @@ export async function finishLogin(config: Config, request: NextRequest) {
   const flow = await store.getDel(flowKey(id));
   const code = params.get("code");
   if (!flow || !code || params.has("error") || (params.has("iss") && params.get("iss") !== config.issuer)) return failure;
-  const { nonce, verifier } = JSON.parse(flow) as LoginFlow;
+  const { nonce, verifier, returnTo } = JSON.parse(flow) as LoginFlow;
   let session: Session | undefined;
   try {
     const token = await (await keycloak(config, "token", {
@@ -195,7 +198,7 @@ export async function finishLogin(config: Config, request: NextRequest) {
     const oldId = cookieId(request, SESSION_COOKIE);
     if (oldId) await store.del(sessionKey(oldId));
     await store.set(sessionKey(sessionId), JSON.stringify(session), { EX: ttl(session) });
-    const response = redirect(config, complete ? "/jobs" : "/auth/onboarding");
+    const response = redirect(config, returnTo === "/delete-account" ? returnTo : complete ? "/jobs/discover" : "/auth/onboarding");
     response.cookies.set(SESSION_COOKIE, sessionId, cookieOptions(config, ttl(session)));
     response.cookies.set(WEB_SESSION_MARKER, "1", { ...cookieOptions(config, ttl(session)), httpOnly: false });
     response.cookies.set(FLOW_COOKIE, "", cookieOptions(config, 0));
@@ -272,7 +275,7 @@ export async function sessionAccessToken(config: Config, request: NextRequest) {
 }
 
 export function apiFetch(path: string, accessToken: string, init?: RequestInit) {
-  const origin = (process.env.WEB_AUTH_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:4000/api/v1").replace(/\/$/, "");
+  const origin = (process.env.WEB_AUTH_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:4000/api").replace(/\/$/, "");
   const headers = new Headers(init?.headers);
   headers.set("Authorization", `Bearer ${accessToken}`);
   return fetch(`${origin}${path}`, {

@@ -2,6 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 import { createMediaClient } from "../src/index";
 
 describe("gRPC-Web media contract", () => {
+  it.each([[6, 409], [8, 429], [14, 503]])("preserves media service status %i as HTTP %i", async (grpcStatus, statusCode) => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, {
+      headers: { "grpc-status": String(grpcStatus), "grpc-message": "Try%20again" }
+    }));
+    const client = createMediaClient({ baseUrl: "http://media.test", fetchImpl });
+    await expect(client.completeMediaUpload("upload", {}, "member-token"))
+      .rejects.toMatchObject({ grpcStatus, statusCode, message: "Try again" });
+  });
+
   it("surfaces a trailers-only permission denial from the response headers", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, {
       headers: { "grpc-status": "7", "grpc-message": "Staff%20access%20required" }
@@ -21,7 +30,7 @@ describe("gRPC-Web media contract", () => {
     })).resolves.toEqual([]);
 
     const [url, options] = fetchImpl.mock.calls[0];
-    expect(url).toBe("http://media.test/media.v1.AdminMediaService/ListModerationQueue");
+    expect(url).toBe("http://media.test/media.AdminMediaService/ListModerationQueue");
     expect(new Headers(options?.headers).get("Authorization")).toBe("Bearer staff-token");
     const bytes = new Uint8Array(options?.body as ArrayBuffer);
     // Request fields 2–5 carry status, limit, query, and newest-first.
@@ -41,7 +50,7 @@ describe("gRPC-Web media contract", () => {
       id: "abc", state: "appeal_pending", appealEligible: false
     });
     const [url, options] = fetchImpl.mock.calls[0];
-    expect(url).toBe("http://media.test/media.v1.MediaService/RequestMediaReview");
+    expect(url).toBe("http://media.test/media.MediaService/RequestMediaReview");
     expect(new Headers(options?.headers).get("Authorization")).toBe("Bearer member-token");
     expect([...new Uint8Array(options?.body as ArrayBuffer)]).toEqual([0, 0, 0, 0, 5, 10, 3, 97, 98, 99]);
   });
@@ -56,6 +65,6 @@ describe("gRPC-Web media contract", () => {
     const client = createMediaClient({ baseUrl: "http://media.test", fetchImpl });
 
     await expect(client.reviewMedia("upload", { decision: "approved" }, "staff-token"))
-      .rejects.toMatchObject({ grpcStatus: 9, message: "Review already recorded" });
+      .rejects.toMatchObject({ grpcStatus: 9, statusCode: 412, message: "Review already recorded" });
   });
 });

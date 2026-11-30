@@ -43,7 +43,7 @@ describe("member workflow contracts", () => {
   });
 
   it("routes an applicant alert to its job and falls back when the job reference is missing or malformed", () => {
-    expect(alertDestination("job_application_received", { jobId: "job-123" })?.href).toBe("/jobs/job-123#job-applicants");
+    expect(alertDestination("job_application_received", { jobId: "job-123" })).toMatchObject({ jobId: "job-123", href: "/jobs/job-123#job-applicants" });
     for (const jobId of [undefined, 12, " https://invalid.example", "../profile"]) {
       expect(alertDestination("job_application_received", { jobId })?.href).toBe("/jobs/posted");
     }

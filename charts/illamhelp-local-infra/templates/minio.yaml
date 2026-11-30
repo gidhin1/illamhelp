@@ -97,13 +97,28 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
           image: {{ .Values.images.minioClient | quote }}
+          env:
+            - name: MINIO_BUCKET_QUARANTINE
+              value: {{ .Values.minio.buckets.quarantine | quote }}
+            - name: MINIO_BUCKET_APPROVED
+              value: {{ .Values.minio.buckets.approved | quote }}
+            - name: MINIO_BUCKET_PRIVATE
+              value: {{ .Values.minio.buckets.private | quote }}
+            - name: MEDIA_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.runtimeSecretName }}
+                  key: MEDIA_ACCESS_KEY
+            - name: MEDIA_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.runtimeSecretName }}
+                  key: MEDIA_SECRET_KEY
           envFrom:
             - secretRef:
                 name: {{ include "illamhelp-local-infra.secretName" . }}
           command: ["/bin/sh", "-c"]
           args:
             - |
-              until mc alias set local http://{{ include "illamhelp-local-infra.fullname" . }}-minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"; do sleep 2; done
-              mc mb -p local/illamhelp-quarantine || true
-              mc mb -p local/illamhelp-approved || true
-              mc mb -p local/illamhelp-private || true
+              export MINIO_ENDPOINT=http://{{ include "illamhelp-local-infra.fullname" . }}-minio:9000
+              {{- .Files.Get "files/configure-media-storage.sh" | nindent 14 }}

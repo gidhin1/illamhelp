@@ -1,402 +1,221 @@
 "use client";
 
-import { formatUiError } from "@illamhelp/shared-types";
-
-import type { CSSProperties } from "react";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { formatUiError, PeoplePager, relationshipSections, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { rememberList, returningList, restoreListPosition } from "@/lib/list-return";
 import { useRouter } from "next/navigation";
-
 import { MediaPreviewGrid } from "@/components/media/MediaPreviewGrid";
 import { PageShell } from "@/components/PageShell";
-import { PersonSummary, personLabel } from "@/components/PersonSummary";
+import { PersonSummary } from "@/components/PersonSummary";
 import { RequireSession } from "@/components/session/RequireSession";
 import { useSession } from "@/components/session/SessionProvider";
-import {
-  Banner,
-  Button,
-  Card,
-  EmptyState,
-  Field,
-  SectionHeader,
-  Skeleton,
-  StatusLabel,
-  TextInput
-} from "@/components/ui/primitives";
-import {
-  acceptConnection,
-  blockConnection,
-  ConnectionSearchCandidate,
-  ConnectionRecord,
-  declineConnection,
-  formatDate,
-  getProfileByUserId,
-  listConnections,
-  listPublicApprovedMediaPage,
-  ProfileRecord,
-  requestConnection,
-  searchConnections,
-  PublicMediaAssetRecord
-} from "@/lib/api";
+import { Banner, Button, Card, Field, SectionHeader, StatusLabel, TextInput } from "@/components/ui/primitives";
+import { acceptConnection, blockConnection, declineConnection, formatDate, listPublicApprovedMediaPage, relationshipPage,
+  requestConnection, searchPeople, type PeopleRelationship, type PublicMediaAssetRecord } from "@/lib/api";
 
-export default function ConnectionsPage(): JSX.Element {
+type Actions = {
+  token: string; readToken: () => string;
+  revision: number; mutation: number;
+  busy: boolean;
+  act: (action: "request" | "accept" | "decline" | "withdraw" | "block", id: string) => Promise<void>;
+  profile: (handle: string, anchor: string) => void;
+  recordDepth: (key: string, pages: number) => void;
+  recordSearch: (query?: PeopleQuery) => void;
+  view: { search?: PeopleQuery; depths: Record<string, number> };
+};
+
+const idleDirectory = new PeoplePager<DirectoryMember>(async () => ({ items: [], nextCursor: null }), member => member.userId);
+
+function Directory({ mode, ...actions }: Actions & { mode: PeopleMode }) {
+  const workers = mode === "workers";
+  const [q, setQ] = useState(actions.view.search?.q ?? "");
+  const [area, setArea] = useState(actions.view.search?.area ?? "");
+  const [widerArea, setWiderArea] = useState(actions.view.search?.widerArea ?? "");
+  const [pager, setPager] = useState<PeoplePager<DirectoryMember> | null>(() => {
+    const query = actions.view.search;
+    return query ? new PeoplePager((cursor, signal) => searchPeople(mode, query, actions.readToken(), cursor, signal), member => member.userId, actions.view.depths[mode] ?? 1) : null;
+  });
+  const [invalid, setInvalid] = useState(false);
+  const { readToken, revision, mutation } = actions;
+  const store = pager ?? idleDirectory;
+  const page = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  useEffect(() => () => pager?.cancel(), [pager, mutation]);
+  useEffect(() => { if (pager) void pager.load(false, revision || mutation ? 1 : pager.pages); }, [pager, revision, mutation]);
+  const edit = (setter: (value: string) => void, value: string) => { setter(value); actions.recordSearch(); actions.recordDepth(mode, 1); setPager(null); setInvalid(false); };
+  return <div className="stack" data-list-pending={Boolean(pager && !page.loaded && !page.error)}>
+    <form className="stack" onSubmit={event => {
+      event.preventDefault();
+      if (!q.trim() && !(workers && area.trim())) { setInvalid(true); return; }
+      const filters = { q, area, widerArea: workers && area.trim() ? widerArea : "" };
+      actions.recordSearch(filters);
+      actions.recordDepth(mode, 1);
+      setPager(new PeoplePager((cursor, signal) => searchPeople(mode, filters, readToken(), cursor, signal), member => member.userId));
+    }}>
+      <Field label={workers ? "Service offered" : "Find a person"}>
+        <TextInput value={q} maxLength={120} placeholder={workers ? "e.g. Plumbing" : "Name or member ID"}
+          onChange={event => edit(setQ, event.target.value)} />
+      </Field>
+      <Field label="City or area (optional)">
+        <TextInput value={area} maxLength={120} placeholder="e.g. Pune" onChange={event => edit(setArea, event.target.value)} />
+      </Field>
+      {workers && area.trim() ? <Field label="Also include this area (optional)">
+        <TextInput value={widerArea} maxLength={120} onChange={event => edit(setWiderArea, event.target.value)} />
+      </Field> : null}
+      {invalid ? <Banner tone="error">{workers ? "Enter a service or area." : "Enter a name or member ID."}</Banner> : null}
+      <div><Button type="submit" disabled={page.loading}>{page.loading ? "Searching…" : workers ? "Find workers" : "Search people"}</Button></div>
+    </form>
+    {page.error ? <Banner tone="error">{formatUiError(page.error, "Search again to refresh the results.")}</Banner> : null}
+    {pager && page.loaded && !page.nextCursor && !page.items.length ? <p role="status">{workers ? "No workers found. Try another service or area." : "No people found. Try another name or member ID."}</p> : null}
+    {pager && page.items.length > 0 ? <section className="stack" aria-label="Search results">
+      <h3>{workers ? "Matching workers" : "Matching members"}</h3>
+      {page.items.map(m => <article key={m.userId} id={`directory-${m.userId}`} className="people-card">
+        <PersonSummary userId={m.userId} label={m.displayName} meta={[m.locationLabel, ...m.serviceCategories].filter(Boolean).join(" · ")} />
+        <div className="people-card-actions">
+          <Button type="button" variant="secondary" onClick={() => { actions.recordDepth(mode, pager.pages); actions.profile(m.userId, `directory-${m.userId}`); }}>View profile</Button>
+          {m.action === "connect" ? <Button disabled={actions.busy} onClick={() => void actions.act("request", m.userId)}>Send request</Button> : null}
+          {m.action === "respond" && m.invitationId ? <>
+            <Button disabled={actions.busy} onClick={() => void actions.act("accept", m.invitationId!)}>Accept request</Button>
+            <Button variant="ghost" disabled={actions.busy} onClick={() => void actions.act("decline", m.invitationId!)}>Decline request</Button>
+          </> : null}
+          {m.action === "requested" || m.action === "connected" ? <StatusLabel tone={m.action === "connected" ? "success" : "neutral"}>{m.action === "connected" ? "Connected" : "Request sent"}</StatusLabel> : null}
+        </div>
+      </article>)}
+    </section> : null}
+    {pager && page.nextCursor ? <Button variant="secondary" disabled={page.loading} onClick={() => void pager.load(true)}>Show more matches</Button> : null}
+  </div>;
+}
+
+function ProfileMedia({ handle, token }: { handle: string; token: string }) {
+  const [items, setItems] = useState<PublicMediaAssetRecord[]>([]);
+  useEffect(() => {
+    let active = true;
+    void listPublicApprovedMediaPage(handle, token).then(page => {
+      if (active) setItems(page.items.filter(m => m.purpose === "profile"));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [handle, token]);
+  return <MediaPreviewGrid items={items} emptyText="No approved profile media yet." testId={`connection-profile-media-${handle}`} />;
+}
+
+function RelationshipCard({ row, section, me, ...actions }: Actions & { row: PeopleRelationship; section: RelationshipSection; me: string }) {
+  const [confirm, setConfirm] = useState(false);
+  const [showMedia, setShowMedia] = useState(false);
+  const handle = row.userAId === me ? row.userBId : row.userAId;
+  return <article className="people-card" id={`relationship-${row.id}`}>
+    <PersonSummary userId={handle} label={row.displayName} meta={[row.locationLabel, ...row.serviceCategories].filter(Boolean).join(" · ")} />
+    <StatusLabel tone={section === "accepted" ? "success" : "warning"}>{section === "accepted" ? "Connected" : section === "sent" ? "Request sent" : "Request received"}</StatusLabel>
+    <p className="muted-text">Requested {formatDate(row.requestedAt).split(",")[0]}</p>
+    {section === "accepted" ? <>
+      <Button variant="secondary" aria-expanded={showMedia} onClick={() => setShowMedia(!showMedia)}>{showMedia ? "Hide profile media" : "View profile media"}</Button>
+      {showMedia && <ProfileMedia handle={handle} token={actions.token} />}
+    </> : <p className="muted-text">Approved profile media becomes available after you connect.</p>}
+    {confirm ? <div className="stack">
+      <strong>Block {row.displayName}?</strong><p>This ends the connection and any contact sharing between you.</p>
+      <div className="people-card-actions"><Button disabled={actions.busy} onClick={() => void actions.act("block", row.id)}>Block person</Button>
+        <Button variant="ghost" onClick={() => setConfirm(false)}>Keep connection</Button></div>
+    </div> : <div className="people-card-actions">
+      {section === "incoming" ? <Button disabled={actions.busy} onClick={() => void actions.act("accept", row.invitationId)}>Accept request</Button> : null}
+      {section !== "accepted" ? <Button variant="secondary" disabled={actions.busy} onClick={() => void actions.act(section === "sent" ? "withdraw" : "decline", row.invitationId)}>{section === "sent" ? "Withdraw request" : "Decline request"}</Button> : null}
+      <Button variant="secondary" onClick={() => actions.profile(handle, `relationship-${row.id}`)}>View profile</Button>
+      <Button variant="ghost" disabled={actions.busy} onClick={() => setConfirm(true)}>Block {row.displayName}</Button>
+    </div>}
+  </article>;
+}
+
+function RelationshipGroup({ section, title, me, ...actions }: Actions & { section: RelationshipSection; title: string; me: string }) {
+  const { readToken, revision, mutation } = actions;
+  const pager = useMemo(() => new PeoplePager((cursor, signal) => relationshipPage(section, readToken(), cursor, signal), r => r.id, actions.view.depths[section] ?? 1), [section, readToken, actions.view]);
+  const page = useSyncExternalStore(pager.subscribe, pager.snapshot, pager.snapshot);
+  useEffect(() => () => pager.cancel(), [pager, mutation]);
+  useEffect(() => { void pager.load(false, revision || mutation ? 1 : pager.pages); }, [pager, revision, mutation]);
+
+  return <section className="people-group" aria-label={title} data-list-pending={!page.loaded && !page.error}><h3>{title}</h3>
+    {page.loading && !page.loaded ? <p role="status">Loading {title.toLowerCase()}…</p> : null}
+    {page.error ? <Banner tone="error">{formatUiError(page.error, "Refresh connections to try again.")}</Banner> : null}
+    {page.loaded && !page.nextCursor && !page.items.length ? <p className="muted-text">{section === "accepted" ? "No connections yet." : "No pending requests."}</p> : null}
+    <div className="people-record-list">{page.items.map(row => <RelationshipCard key={row.id} {...actions} row={row} section={section} me={me} profile={(handle, anchor) => { actions.recordDepth(section, pager.pages); actions.profile(handle, anchor); }} />)}</div>
+    {page.nextCursor ? <Button variant="secondary" disabled={page.loading} onClick={() => void pager.load(true)}>Show more {title.toLowerCase()}</Button> : null}
+  </section>;
+}
+
+function People({ token, me }: { token: string; me: string }) {
   const router = useRouter();
-  const { accessToken, user } = useSession();
-  const [connections, setConnections] = useState<ConnectionRecord[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [listLoading, setListLoading] = useState(false);
-  const [listError, setListError] = useState<string | null>(null);
-
-  const [targetQuery, setTargetQuery] = useState("");
-  const [requestLoading, setRequestLoading] = useState(false);
-  const [requestError, setRequestError] = useState<string | null>(null);
-  const [requestSuccess, setRequestSuccess] = useState<string | null>(null);
-  const [searchLoading, setSearchLoading] = useState(false);
-  const [lastSearch, setLastSearch] = useState<string | null>(null);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [searchResults, setSearchResults] = useState<ConnectionSearchCandidate[]>([]);
-  const [profilesByUserId, setProfilesByUserId] = useState<Record<string, ProfileRecord>>({});
-  const [profileMediaByUserId, setProfileMediaByUserId] = useState<Record<string, PublicMediaAssetRecord[]>>({});
-
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
-  const [actionId, setActionId] = useState<string | null>(null);
-  const [blockReview, setBlockReview] = useState<string | null>(null);
-
-  const loadConnections = useCallback(async (): Promise<void> => {
-    if (!accessToken) return;
-    setListLoading(true);
-    setListError(null);
-    try {
-      const result = await listConnections(accessToken);
-      setConnections(result.items);
-      setNextCursor(result.nextCursor);
-    } catch (requestErrorValue) {
-      setListError(
-        formatUiError(requestErrorValue, "Couldn’t load connections. Refresh the list to try again.")
-      );
-    } finally {
-      setListLoading(false);
-    }
-  }, [accessToken]);
-
-  const loadMoreConnections = async (): Promise<void> => {
-    if (!accessToken || !nextCursor) return;
-    setListLoading(true);
-    setListError(null);
-    try {
-      const result = await listConnections(accessToken, { cursor: nextCursor });
-      setConnections((previous) => [...previous, ...result.items]);
-      setNextCursor(result.nextCursor);
-    } catch (requestErrorValue) {
-      setListError(
-        formatUiError(requestErrorValue, "Couldn’t load more connections. Try again.")
-      );
-    } finally {
-      setListLoading(false);
-    }
-  };
-
+  const [mark] = useState(() => returningList(me));
+  const saved = mark?.state.kind === "people" ? mark.state : undefined;
+  const [view, setView] = useState<Actions["view"]>(() => ({ search: saved?.search, depths: { ...saved?.depths } }));
+  const current = useRef<Actions["view"]>({ search: saved?.search, depths: { ...saved?.depths } });
+  const [mode, setMode] = useState<PeopleMode>(saved?.mode ?? "members");
+  const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    void loadConnections();
-  }, [loadConnections]);
-
-  const currentUserId = user?.publicUserId;
-  const pendingConnections = useMemo(
-    () => connections.filter((connection) => connection.status === "pending"),
-    [connections]
-  );
-  const acceptedConnections = useMemo(
-    () => connections.filter((connection) => connection.status === "accepted"),
-    [connections]
-  );
-
-  useEffect(() => {
-    if (!accessToken || !currentUserId || acceptedConnections.length === 0) {
-      return;
-    }
-
-    let cancelled = false;
-    void (async () => {
-      const entries = await Promise.all(
-        acceptedConnections.map(async (connection) => {
-          const otherUserId =
-            connection.userAId === currentUserId ? connection.userBId : connection.userAId;
-          try {
-            const page = await listPublicApprovedMediaPage(otherUserId, accessToken);
-            return [otherUserId, page.items.filter((asset) => asset.purpose === "profile")] as const;
-          } catch {
-            return [otherUserId, []] as const;
-          }
-        })
-      );
-      if (!cancelled) {
-        setProfileMediaByUserId(Object.fromEntries(entries));
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [acceptedConnections, accessToken, currentUserId]);
-
-  useEffect(() => {
-    if (!accessToken || connections.length === 0) return;
-    const otherUserIds = Array.from(
-      new Set(
-        connections
-          .map((connection) =>
-            connection.userAId === currentUserId ? connection.userBId : connection.userAId
-          )
-          .filter((userId): userId is string => Boolean(userId))
-      )
-    );
-    const missing = otherUserIds.filter((userId) => !profilesByUserId[userId]);
-    if (missing.length === 0) return;
-
-    let cancelled = false;
-    void (async () => {
-      const entries = await Promise.all(
-        missing.map(async (userId) => {
-          try {
-            return [userId, await getProfileByUserId(userId, accessToken)] as const;
-          } catch {
-            return null;
-          }
-        })
-      );
-      if (!cancelled) {
-        setProfilesByUserId((previous) => ({
-          ...previous,
-          ...Object.fromEntries(entries.filter((entry): entry is [string, ProfileRecord] => entry !== null))
-        }));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [accessToken, connections, currentUserId, profilesByUserId]);
-
-  const submitConnectionRequest = async (targetUserId: string): Promise<void> => {
-    if (!accessToken || requestLoading) return;
-    setRequestLoading(true);
-    setRequestError(null);
-    setRequestSuccess(null);
-    try {
-      const created = await requestConnection({ targetUserId }, accessToken);
-      setConnections((previous) => {
-        const withoutSameId = previous.filter((connection) => connection.id !== created.id);
-        return [created, ...withoutSameId];
+    if (!mark || !root.current) return;
+    const element = root.current;
+    let frame = 0;
+    const sync = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!element.querySelector('[data-list-pending="true"]')) {
+          restoreListPosition(mark);
+          observer.disconnect();
+        }
       });
-      setRequestSuccess("Connection request sent.");
-    } catch (requestErrorValue) {
-      setRequestError(
-        formatUiError(requestErrorValue, "Couldn’t send the request. Open the member’s profile and try again.")
-      );
-    } finally {
-      setRequestLoading(false);
-    }
-  };
-
-  const onSearchConnections = async (): Promise<void> => {
-    if (!accessToken || searchLoading || requestLoading) return;
-    const query = targetQuery.trim();
-    setRequestError(null);
-    setRequestSuccess(null);
-    setSearchError(null);
-    setLastSearch(null);
-    setSearchResults([]);
-    if (!query) {
-      setSearchError("Enter a name, member ID, service, or location.");
-      return;
-    }
-    setSearchLoading(true);
+    };
+    const observer = new MutationObserver(sync);
+    observer.observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-list-pending"] });
+    sync();
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); };
+  }, [mark]);
+  const [revision, refresh] = useState(0);
+  const [mutation, changed] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
+  const act: Actions["act"] = async (action, id) => {
+    if (busy) return;
+    setBusy(true); setNotice(null);
     try {
-      const rows = await searchConnections({ q: query, limit: 8 }, accessToken);
-      setSearchResults(rows);
-      setLastSearch(query);
-    } catch (requestErrorValue) {
-      setSearchError(
-        formatUiError(requestErrorValue, "Couldn’t search for people. Try another search.")
-      );
-    } finally {
-      setSearchLoading(false);
-    }
+      let message: string;
+      if (action === "request") {
+        const row = await requestConnection({ targetUserId: id }, token);
+        message = row.status === "accepted" ? "You’re already connected." :
+          row.requestedByUserId === me ? "Connection request sent." : "This member has already invited you to connect.";
+      } else {
+        const operations = { accept: acceptConnection, decline: declineConnection, withdraw: declineConnection, block: blockConnection };
+        await operations[action](id, token);
+        message = { accept: "Connection accepted.", decline: "Connection request declined.",
+          withdraw: "Connection request withdrawn.", block: "Person blocked." }[action];
+      }
+      setNotice({ error: false, text: message });
+    } catch (e) { setNotice({ error: true, text: formatUiError(e, "Refresh connections and try again.") }); }
+    finally { changed(n => n + 1); setBusy(false); }
   };
+  const liveToken = useRef(token);
+  useLayoutEffect(() => { liveToken.current = token; }, [token]);
+  const readToken = useMemo(() => () => liveToken.current, []);
+  const actions = { token, readToken, revision, mutation, busy, act, view, recordDepth: (key: string, pages: number) => { current.current.depths[key] = pages; },
+    recordSearch: (query?: PeopleQuery) => { current.current.search = query; }, profile: (handle: string, anchor: string) => {
+    const target = `/profile/${encodeURIComponent(handle)}`;
+    rememberList(me, target, anchor, { kind: "people", mode, search: current.current.search, depths: { ...current.current.depths } });
+    router.push(target);
+  } };
+  return <div ref={root} className="stack">
+    {notice ? <Banner tone={notice.error ? "error" : "success"}>{notice.text}</Banner> : null}
+    <Card variant="action" className="stack">
+      <div className="people-card-actions" role="group" aria-label="People search">
+        {(["members", "workers"] as const).map(key => <Button key={key} variant={mode === key ? "primary" : "secondary"}
+          aria-pressed={mode === key} onClick={() => { if (key !== mode) { actions.recordSearch(); setView({ depths: {} }); setMode(key); } }}>{key === "members" ? "Member lookup" : "Worker directory"}</Button>)}
+      </div>
+      <h2>{mode === "members" ? "Find a person" : "Find a worker"}</h2><Directory key={mode} mode={mode} {...actions} />
+    </Card>
+    <section className="media-section-stack" aria-label="Your connections">
+      <div className="media-section-title"><h2>Your connections</h2><Button variant="ghost" disabled={busy} onClick={() => refresh(n => n + 1)}>Refresh connections</Button></div>
+      {relationshipSections.map(s => <RelationshipGroup key={s.key} {...actions} me={me} section={s.key} title={s.title} />)}
+    </section>
+  </div>;
+}
 
-  const updateConnection = async (connectionId: string, action: "accept" | "decline" | "block"): Promise<void> => {
-    if (!accessToken || actionId) return;
-    const connection = connections.find((item) => item.id === connectionId);
-    setActionId(connectionId);
-    setActionError(null);
-    setActionSuccess(null);
-    const operations = { accept: acceptConnection, decline: declineConnection, block: blockConnection };
-    try {
-      const updated = await operations[action](connectionId, accessToken);
-      setConnections((previous) => previous.map((item) => item.id === updated.id ? updated : item));
-      setBlockReview(null);
-      setActionSuccess(action === "accept" ? "Connection accepted." : action === "block" ? "Person blocked."
-        : connection?.requestedByUserId === currentUserId ? "Connection request withdrawn." : "Connection request declined.");
-    } catch (requestErrorValue) {
-      setActionError(formatUiError(requestErrorValue, "Couldn’t update this connection. Refresh the list and try again."));
-    } finally {
-      setActionId(null);
-    }
-  };
-
-  const incoming = pendingConnections.filter((item) => item.requestedByUserId !== currentUserId);
-  const sent = pendingConnections.filter((item) => item.requestedByUserId === currentUserId);
-  const searchMatches = lastSearch === targetQuery.trim() ? searchResults : [];
-  const relationships = new Map(connections.map((item) => [
-    item.userAId === currentUserId ? item.userBId : item.userAId,
-    item
-  ]));
-
-  const renderConnectionCard = (connection: ConnectionRecord, index = 0): JSX.Element => {
-    const otherUserId = connection.userAId === currentUserId ? connection.userBId : connection.userAId;
-    const canAccept = connection.status === "pending" && connection.requestedByUserId !== currentUserId;
-    const canDecline = connection.status === "pending";
-    const reviewingBlock = blockReview === connection.id;
-    const profileMedia = profileMediaByUserId[otherUserId] ?? [];
-    const accepted = connection.status === "accepted";
-
-    return (
-      <article
-        key={connection.id}
-        className="people-card motion-row-change"
-        style={{ "--i": index } as CSSProperties & Record<"--i", number>}
-      >
-        <div className="people-card-header">
-          <PersonSummary userId={otherUserId} profile={profilesByUserId[otherUserId]} compact />
-          <StatusLabel tone={accepted ? "success" : connection.status === "pending" ? "warning" : "neutral"}>
-            {accepted ? "Connected" : canAccept ? "Request received" : "Request sent"}
-          </StatusLabel>
-        </div>
-        <p className="muted-text">Requested {formatDate(connection.requestedAt).split(",")[0]}</p>
-        {accepted ? (
-          <MediaPreviewGrid items={profileMedia} emptyText="No approved profile media yet." testId={`connection-profile-media-${otherUserId}`} />
-        ) : (
-          <p className="muted-text">Approved profile media becomes available after you connect.</p>
-        )}
-        {reviewingBlock ? (
-          <div className="stack people-block-review">
-            <strong>Block {personLabel(profilesByUserId[otherUserId])}?</strong>
-            <p className="muted-text">This ends the connection and any contact sharing between you.</p>
-            <div className="people-card-actions">
-              <Button type="button" disabled={!!actionId} onClick={() => void updateConnection(connection.id, "block")}>Block person</Button>
-              <Button type="button" variant="ghost" disabled={!!actionId} onClick={() => setBlockReview(null)}>Keep connection</Button>
-            </div>
-          </div>
-        ) : (
-          <div className="people-card-actions">
-            {canAccept ? <Button type="button" disabled={!!actionId} onClick={() => void updateConnection(connection.id, "accept")}>Accept request</Button> : null}
-            {canDecline ? (
-              <Button type="button" variant="secondary" disabled={!!actionId} onClick={() => void updateConnection(connection.id, "decline")}>
-                {connection.requestedByUserId === currentUserId ? "Withdraw request" : "Decline request"}
-              </Button>
-            ) : null}
-            <Button type="button" variant="secondary" onClick={() => router.push(`/profile/${encodeURIComponent(otherUserId)}`)}>View profile</Button>
-            <Button type="button" variant="ghost" disabled={!!actionId} onClick={() => setBlockReview(connection.id)}>
-              Block {personLabel(profilesByUserId[otherUserId])}
-            </Button>
-          </div>
-        )}
-      </article>
-    );
-  };
-
-  return (
-    <PageShell>
-      <section className="section">
-        <div className="container stack">
-          <SectionHeader title="People" subtitle="Find members and manage your connections." />
-          <RequireSession>
-            <div className="stack">
-              <Card variant="action" className="stack">
-                <h2>Find a person</h2>
-                {requestError ? <Banner tone="error">{requestError}</Banner> : null}
-                {requestSuccess ? <Banner tone="success">{requestSuccess}</Banner> : null}
-                {searchError ? <Banner tone="error">{searchError}</Banner> : null}
-                <form className="people-search-form" onSubmit={(event: FormEvent<HTMLFormElement>) => {
-                  event.preventDefault();
-                  void onSearchConnections();
-                }}>
-                  <Field label="Find a person">
-                    <TextInput aria-describedby="people-search-hint" value={targetQuery} onChange={(event) => {
-                      setTargetQuery(event.target.value);
-                      setSearchError(null);
-                    }} placeholder="e.g. Anita or plumber" />
-                  </Field>
-                  <Button type="submit" disabled={searchLoading || requestLoading}>
-                    {searchLoading ? "Searching…" : "Search people"}
-                  </Button>
-                </form>
-                <p className="field-hint" id="people-search-hint">Search by name, service, location, or member ID.</p>
-                {lastSearch !== null && lastSearch === targetQuery.trim() && searchMatches.length === 0 ? (
-                  <p className="muted-text" role="status">No people found. Try a different search.</p>
-                ) : null}
-                {searchMatches.length > 0 ? (
-                  <section className="stack" aria-label="Search results">
-                    <h3>Search results</h3>
-                    <div className="people-record-list">
-                      {searchMatches.map((candidate) => {
-                        const relationship = relationships.get(candidate.userId);
-                        const status = relationship?.status;
-                        return (
-                          <article className="people-card" key={candidate.userId}>
-                            <PersonSummary userId={candidate.userId} label={candidate.displayName} meta={[
-                              candidate.locationLabel, candidate.serviceCategories.join(", ")
-                            ].filter(Boolean).join(" · ")} />
-                            <div className="people-card-actions">
-                              <Button type="button" variant="secondary" onClick={() => router.push(`/profile/${encodeURIComponent(candidate.userId)}`)}>View profile</Button>
-                              {status === "accepted" || status === "pending" || status === "blocked" ? (
-                                <StatusLabel tone={status === "accepted" ? "success" : "neutral"}>
-                                  {status === "accepted" ? "Connected" : status === "blocked" ? "Blocked" :
-                                    relationship?.requestedByUserId === currentUserId ? "Request sent" : "Request received"}
-                                </StatusLabel>
-                              ) : (
-                                <Button type="button" disabled={requestLoading || listLoading} onClick={() => void submitConnectionRequest(candidate.userId)}>Send request</Button>
-                              )}
-                            </div>
-                          </article>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ) : null}
-              </Card>
-
-              <section className="media-section-stack" aria-labelledby="current-people-heading">
-                <div className="media-section-title">
-                  <h2 id="current-people-heading">Your connections</h2>
-                  <Button type="button" variant="ghost" disabled={listLoading || !!actionId || requestLoading} onClick={() => void loadConnections()}>Refresh connections</Button>
-                </div>
-                {listError ? <Banner tone="error">{listError}</Banner> : null}
-                {actionError ? <Banner tone="error">{actionError}</Banner> : null}
-                {actionSuccess ? <Banner tone="success">{actionSuccess}</Banner> : null}
-                {listLoading && connections.length === 0 ? <Skeleton lines={3} /> : null}
-                {!listLoading && !listError && !incoming.length && !sent.length && !acceptedConnections.length ? (
-                  <EmptyState title="No active connections" body="Find a member and send them a connection request." />
-                ) : null}
-                {[
-                  { title: "Requests to you", items: incoming },
-                  { title: "Requests you sent", items: sent },
-                  { title: "Connected people", items: acceptedConnections }
-                ].map(({ title, items }) => items.length > 0 ? (
-                  <section className="people-group" key={title}>
-                    <h3>{title}</h3>
-                    <div className="people-record-list">{items.map(renderConnectionCard)}</div>
-                  </section>
-                ) : null)}
-                {nextCursor ? (
-                  <div><Button type="button" variant="secondary" disabled={listLoading || !!actionId || requestLoading} onClick={() => void loadMoreConnections()}>
-                    {listLoading ? "Loading connections…" : "Load more connections"}
-                  </Button></div>
-                ) : null}
-              </section>
-            </div>
-          </RequireSession>
-        </div>
-      </section>
-    </PageShell>
-  );
+export default function ConnectionsPage() {
+  const { accessToken, user } = useSession();
+  return <PageShell><section className="section"><div className="container stack">
+    <SectionHeader title="People" subtitle="Find members, discover workers and respond to invitations." />
+    <RequireSession><>{accessToken && user ? <People key={user.publicUserId} token={accessToken} me={user.publicUserId} /> : null}</></RequireSession>
+  </div></section></PageShell>;
 }

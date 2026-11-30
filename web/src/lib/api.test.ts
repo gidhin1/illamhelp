@@ -1,3 +1,4 @@
+import directoryCards from "../../../tests/postgres/fixtures/people-search-response.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -5,19 +6,21 @@ import {
   canViewConsent,
   completeMediaUpload,
   createMediaUploadTicket,
+  createJob,
   formatDate,
+  getJob,
   getProfileByUserId,
   listConnections,
   listConsentRequests,
   listConsentRequestsPage,
   listVerifications,
-  listJobs,
+  listJobInventory,
   listNotifications,
   login,
   markAllNotificationsRead,
   register,
   requestConsentAccess,
-  searchConnections,
+  searchPeople,
   updateMyProfile
 } from "./api";
 
@@ -33,18 +36,46 @@ describe("web API client", () => {
     vi.unstubAllGlobals();
   });
 
+  it("reuses the posting key after a lost reply with the current member token", async () => {
+    const fetchMock = vi.fn().mockRejectedValueOnce(new Error("lost response"))
+      .mockResolvedValueOnce(jsonResponse({ id: "created" }, 201));
+    vi.stubGlobal("fetch", fetchMock);
+    const draft = { category: "Plumbing", title: "Fix a tap", description: "Repair the leak",
+      locationText: "Pune", visibility: "public" as const };
+    await expect(createJob(draft, "first-token")).rejects.toThrow();
+    await expect(createJob(draft, "renewed-token")).resolves.toMatchObject({ id: "created" });
+    const headers = fetchMock.mock.calls.map(([, options]) => new Headers(options.headers));
+    const key = headers[0].get("Idempotency-Key");
+    expect(key).toMatch(/^\d{10}\.[a-f0-9-]{36}$/);
+    expect(headers[1].get("Idempotency-Key")).toBe(key);
+    expect(headers[1].get("Authorization")).toBe("Bearer renewed-token");
+  });
+
+  it("reads a job by ID in one authenticated request", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ id: "job-id" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(getJob("job-id", "member-token")).resolves.toMatchObject({ id: "job-id" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://localhost:4000/api/jobs/job-id");
+    expect(new Headers(options.headers).get("Authorization")).toBe("Bearer member-token");
+  });
+
   it("sends bearer authentication and keyset pagination for jobs", async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
       items: [],
+      partial: true,
       limit: 25,
       nextCursor: null
     }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await listJobs("access-token", { limit: 25, cursor: "time/id" });
+    const page = await listJobInventory("discover", "access-token", { sort: "newest", q: " pipe repair ", area: "Pune" }, "time/id");
+    expect(page.partial).toBe(true);
 
     const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("http://localhost:4000/api/v1/jobs?limit=25&cursor=time%2Fid");
+    expect(url).toBe("http://localhost:4000/api/jobs/discover?sort=newest&q=pipe+repair&area=Pune&cursor=time%2Fid");
     expect(new Headers(options.headers).get("Authorization")).toBe("Bearer access-token");
   });
 
@@ -61,11 +92,11 @@ describe("web API client", () => {
 
     expect(result.unreadCount).toBe(3);
     expect(fetchMock.mock.calls[0][0]).toBe(
-      "http://localhost:4000/api/v1/notifications?unreadOnly=true&limit=50&cursor=next+page"
+      "http://localhost:4000/api/notifications?unreadOnly=true&limit=50&cursor=next+page"
     );
   });
 
-  it("normalizes cursor-page consent payloads for legacy list callers", async () => {
+  it("reads the first page of consent requests", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
       items: [{ id: "request-1" }],
       limit: 50,
@@ -102,7 +133,7 @@ describe("web API client", () => {
       acceptanceSource: "web"
     });
 
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/v1/auth/register");
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/auth/register");
     expect(fetchMock.mock.calls[0][1]).toMatchObject({
       method: "POST",
       body: JSON.stringify({
@@ -148,34 +179,35 @@ describe("web API client", () => {
     await listConsentRequestsPage("token", "request/id");
     await listVerifications({ status: "pending", limit: 20, cursor: "verify/id" }, "admin-token");
 
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/v1/profiles/member%2Fname");
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/profiles/member%2Fname");
     expect(fetchMock.mock.calls[1][0]).toBe(
-      "http://localhost:4000/api/v1/consent/requests?cursor=request%2Fid"
+      "http://localhost:4000/api/consent/requests?cursor=request%2Fid"
     );
     expect(fetchMock.mock.calls[2][0]).toBe(
-      "http://localhost:4000/api/v1/admin/oversight/verifications?status=pending&limit=20&cursor=verify%2Fid"
+      "http://localhost:4000/api/admin/oversight/verifications?status=pending&limit=20&cursor=verify%2Fid"
     );
   });
 
   it("builds search requests and profile patches from trimmed customer input", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ items: directoryCards, limit: 20, nextCursor: null }))
       .mockResolvedValueOnce(jsonResponse({ userId: "me" }))
       .mockResolvedValueOnce(jsonResponse([]));
     vi.stubGlobal("fetch", fetchMock);
 
-    await searchConnections({ q: "  cleaner near me  ", limit: 5 }, "token");
+    const matches = await searchPeople("workers", { q: "  plumbing  ", area: "Pune" }, "token");
+    expect(matches.items).toEqual(directoryCards);
     await updateMyProfile({ city: "Kochi", serviceCategories: ["cleaner"] }, "token");
-    await searchConnections({ q: "   " }, "token");
+    await searchPeople("members", { q: "Anita" }, "token");
 
     expect(fetchMock.mock.calls[0][0]).toBe(
-      "http://localhost:4000/api/v1/connections/search?q=cleaner+near+me&limit=5"
+      "http://localhost:4000/api/people/workers?q=plumbing&area=Pune"
     );
     expect(fetchMock.mock.calls[1][1]).toMatchObject({
       method: "PATCH",
       body: JSON.stringify({ city: "Kochi", serviceCategories: ["cleaner"] })
     });
-    expect(fetchMock.mock.calls[2][0]).toBe("http://localhost:4000/api/v1/connections/search");
+    expect(fetchMock.mock.calls[2][0]).toBe("http://localhost:4000/api/people/members?q=Anita");
   });
 
   it("serializes consent, media, and notification mutations", async () => {
@@ -209,9 +241,9 @@ describe("web API client", () => {
       method: "POST",
       body: JSON.stringify({ ownerUserId: "owner", field: "email" })
     });
-    expect(fetchMock.mock.calls[1][0]).toBe("http://localhost:4000/api/v1/consent/request-access");
+    expect(fetchMock.mock.calls[1][0]).toBe("http://localhost:4000/api/consent/request-access");
     expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: "POST" });
-    expect(fetchMock.mock.calls[3][0]).toBe("http://localhost:9091/media.v1.MediaService/CompleteUpload");
+    expect(fetchMock.mock.calls[3][0]).toBe("http://localhost:9091/media.MediaService/CompleteUpload");
     expect(fetchMock.mock.calls[4][1]).toMatchObject({ method: "PATCH" });
   });
 

@@ -31,7 +31,7 @@ UPDATE jobs SET status = 'accepted', assigned_provider_user_id = '{viewer}',
   accepted_application_id = '00000000-0000-0000-0000-000000000004' WHERE title = 'Old plumber job';
 """
 
-defaults = dict(preferredIds="NULL", userId=f"'{viewer}'", q="NULL", rankedQuery="NULL",
+defaults = dict(preferredIds="NULL", onlyIndexCandidates="FALSE", userId=f"'{viewer}'", q="NULL", rankedQuery="NULL",
                 category="NULL", locationText="NULL", minSeekerRating="NULL", statuses="'posted'",
                 visibility="NULL", latitude="NULL", longitude="NULL", radiusKm="NULL", limit="50")
 
@@ -51,6 +51,12 @@ END $contract$;
 
 checks = [
     check("public filter only", 2),
+    check("empty public index cannot hide a legitimate connection-only text match", 1, userId=f"'{owner}'",
+          q="'%private job%'", rankedQuery="'private job'", preferredIds="ARRAY[]::text[]"),
+    check("restricted index hint cannot authorize a card", 0, onlyIndexCandidates="TRUE",
+          preferredIds="ARRAY(SELECT id::text FROM jobs WHERE visibility='connections_only')"),
+    check("public inventory respects the candidate set", 1, onlyIndexCandidates="TRUE",
+          preferredIds="ARRAY(SELECT id::text FROM jobs WHERE title='വയറിംഗ്')"),
     check("owner sees connection-only job", 3, userId=f"'{owner}'"),
     check("accepted connection sees connection-only job", 3, userId=f"'{member}'"),
     check("assigned member sees accepted job", 1, statuses="'accepted'"),
@@ -64,8 +70,31 @@ checks = [
     check("result limit", 1, limit="1"),
 ]
 
-baseline, search = (path.read_text() for path in sorted(MIGRATIONS.glob("V000[12]__*.sql")))
-lease_migration = (MIGRATIONS / "V0003__moderation_screening_lease.sql").read_text()
+# Unfiltered recency is the comparison control for the old-job fixture.
+recent_page = "SELECT title FROM jobs WHERE status='posted' AND visibility='public' ORDER BY created_at DESC, id DESC LIMIT 100"
+discovery_fixture = f"""
+INSERT INTO jobs (seeker_user_id, category, title, description, location_text, created_at)
+VALUES ('{owner}', 'drain-repair', 'Pune pipe repair', 'Leaking pipe', 'Pune', '2020-01-01');
+INSERT INTO jobs (seeker_user_id, category, title, description, location_text, created_at)
+SELECT '{owner}', 'gardening', 'Garden ' || n, 'Trim hedge', 'Jaipur', '2025-01-01'
+FROM generate_series(1, 101) n;
+INSERT INTO users(id, username, role)
+VALUES ('00000000-0000-0000-0000-000000000010', 'drain_worker', 'provider');
+INSERT INTO profiles(user_id, first_name, service_categories)
+VALUES ('00000000-0000-0000-0000-000000000010', 'Asha', ARRAY['drain-repair']),
+       ('{member}', 'Asha', ARRAY['painting']);
+INSERT INTO jobs(seeker_user_id, category, title, description, location_text, visibility)
+VALUES ('{owner}', 'wiring', 'Restricted repair', 'Fix wiring', 'PrivateLocality', 'connections_only');
+INSERT INTO connections(user_a_id, user_b_id, requested_by_user_id, status, decided_at)
+VALUES ('{owner}', '00000000-0000-0000-0000-000000000010', '{owner}', 'blocked', now());
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM ({recent_page}) first_page WHERE title = 'Pune pipe repair') THEN
+    RAISE EXCEPTION 'The old posting unexpectedly appeared in the chronological first page';
+  END IF;
+END $$;
+""" + check("target reachable by eligible scoped search", 1, category="'%drain-repair%'", locationText="'%pune%'")
+
+baseline = (MIGRATIONS / "V0001__baseline.sql").read_text()
 media_repository = REPOSITORY.parent.parent / "media/MediaAssetRepository.java"
 claim = next(sql for sql in media_repository.read_text().split('"""') if "WITH candidate AS" in sql)
 lease_fixture = f"""
@@ -151,7 +180,7 @@ END $contract$;
 """
 subprocess.run(
     [*(sys.argv[1:] or ["psql"]), "-X", "-v", "ON_ERROR_STOP=1"],
-    input="BEGIN;\n" + baseline + fixture + search + "\n".join(checks) + lease_migration + lease_fixture + appeal_fixture + "ROLLBACK;\n",
+    input="BEGIN;\n" + baseline + fixture + "\n".join(checks) + discovery_fixture + lease_fixture + appeal_fixture + "ROLLBACK;\n",
     text=True,
     check=True,
 )

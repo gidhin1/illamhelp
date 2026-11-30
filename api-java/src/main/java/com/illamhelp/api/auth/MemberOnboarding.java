@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class MemberOnboarding {
+  public static final String STAFF_CLIENT = "illamhelp-staff";
   private static final Map<String, String> CLIENTS = Map.of(
       "illamhelp-member-web", "web",
       "illamhelp-member-android", "mobile",
@@ -44,17 +45,25 @@ public class MemberOnboarding {
   }
 
   public boolean allowsApiAccess(Jwt token) {
-    if (!"Bearer".equals(token.getClaimAsString("typ"))) {
-      return false;
-    }
-    if (!isMemberClient(token)) {
-      return properties.keycloakClientId().equals(token.getClaimAsString("azp"));
-    }
+    if (!acceptsClient(token, properties.keycloakClientId())) return false;
     try {
-      return status(token).complete();
-    } catch (ApiException exception) {
+      UUID id = UUID.fromString(token.getSubject());
+      var roles = CurrentUser.fromJwt(token, properties.keycloakClientId()).roles();
+      String staffRole = roles.contains("admin") ? "admin" : roles.contains("support") ? "support" : null;
+      if (STAFF_CLIENT.equals(token.getClaimAsString("azp"))) {
+        return staffRole != null && users.activeStaff(id, staffRole);
+      }
+      return staffRole == null && users.activeMember(id, LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY);
+    } catch (ApiException | IllegalArgumentException | NullPointerException exception) {
       return false;
     }
+  }
+
+  public static boolean acceptsClient(Jwt token, String apiClientId) {
+    if (!"Bearer".equals(token.getClaimAsString("typ"))) return false;
+    return (isMemberClient(token) || STAFF_CLIENT.equals(token.getClaimAsString("azp")))
+        ? token.getAudience() != null && token.getAudience().contains(apiClientId)
+        : apiClientId.equals(token.getClaimAsString("azp"));
   }
 
   public Status status(Jwt token) {
@@ -65,6 +74,8 @@ public class MemberOnboarding {
   @Transactional
   public Status complete(Jwt token, Request request) {
     UUID id = requireMember(token);
+    users.lockIdentity(id);
+    if (users.isDeleted(id)) throw new ApiException(HttpStatus.FORBIDDEN, "This account was deleted.");
     policies.validatePolicyVersions(request.acceptedTermsVersion(), request.acceptedPrivacyPolicyVersion());
     if (!isComplete(id)) {
       users.createMemberIfAbsent(id, request.username().toLowerCase(Locale.ROOT));
@@ -100,6 +111,7 @@ public class MemberOnboarding {
       throw new ApiException(HttpStatus.FORBIDDEN, "Invalid member identity. Sign in again.");
     }
     CurrentUser.fromJwt(token, properties.keycloakClientId()).roles().forEach(this::rejectStaff);
+    if (users.isDeleted(id)) throw new ApiException(HttpStatus.FORBIDDEN, "This account was deleted.");
     users.findById(id).ifPresent(member -> rejectStaff(member.getRole()));
     return id;
   }

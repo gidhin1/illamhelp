@@ -3,11 +3,11 @@ package com.illamhelp.api.media;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.illamhelp.api.common.ApiException;
-import com.illamhelp.api.proto.media.v1.DownloadableMedia;
-import com.illamhelp.api.proto.media.v1.MediaAsset;
-import com.illamhelp.api.proto.media.v1.MediaKind;
-import com.illamhelp.api.proto.media.v1.MediaPurpose;
-import com.illamhelp.api.proto.media.v1.MediaState;
+import com.illamhelp.api.proto.media.DownloadableMedia;
+import com.illamhelp.api.proto.media.MediaAsset;
+import com.illamhelp.api.proto.media.MediaKind;
+import com.illamhelp.api.proto.media.MediaPurpose;
+import com.illamhelp.api.proto.media.MediaState;
 import io.grpc.Status;
 import java.lang.reflect.Array;
 import org.springframework.http.HttpStatus;
@@ -147,7 +147,13 @@ final class GrpcMediaMappers {
     if (throwable instanceof ApiException api) {
       return status(api.status()).withDescription(api.getMessage()).asRuntimeException();
     }
-    return Status.INTERNAL.withDescription(throwable.getMessage()).asRuntimeException();
+    if (throwable instanceof org.springframework.dao.DataAccessResourceFailureException
+        || throwable instanceof org.springframework.transaction.CannotCreateTransactionException
+        || throwable instanceof org.springframework.dao.QueryTimeoutException
+        || throwable instanceof org.springframework.dao.CannotAcquireLockException) {
+      return Status.UNAVAILABLE.withDescription("The service is busy. Try again shortly.").asRuntimeException();
+    }
+    return Status.INTERNAL.withDescription("Internal server error").asRuntimeException();
   }
 
   private static Status status(HttpStatus httpStatus) {
@@ -157,6 +163,7 @@ final class GrpcMediaMappers {
       case FORBIDDEN -> Status.PERMISSION_DENIED;
       case NOT_FOUND -> Status.NOT_FOUND;
       case CONFLICT -> Status.ALREADY_EXISTS;
+      case TOO_MANY_REQUESTS -> Status.RESOURCE_EXHAUSTED;
       case BAD_GATEWAY, SERVICE_UNAVAILABLE, GATEWAY_TIMEOUT -> Status.UNAVAILABLE;
       default -> Status.INTERNAL;
     };

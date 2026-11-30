@@ -17,7 +17,7 @@ export function NotificationsScreen({
   accessToken: string;
   onSessionInvalid: () => void;
   onUnreadCountChange: (count: number) => void;
-  onOpen: (route: AlertDestination["route"]) => void;
+  onOpen: (route: AlertDestination["route"], jobId?: string) => void;
 }): JSX.Element {
   const styles = useAppStyles();
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
@@ -139,7 +139,7 @@ export function NotificationsScreen({
               </View>
               <Text style={styles.dataTitle}>{item.title}</Text>
               <Text style={styles.cardBodyMuted}>{item.body}</Text>
-              {action ? <AppButton label={action.label} variant="secondary" onPress={() => onOpen(action.route)} testID={`notifications-open-${item.id}`} /> : null}
+              {action ? <AppButton label={action.label} variant="secondary" onPress={() => onOpen(action.route, action.jobId)} testID={`notifications-open-${item.id}`} /> : null}
               {!item.read ? (
                 <AppButton label={updating === item.id ? "Marking alert…" : "Mark as read"} variant="ghost"
                   disabled={busy} onPress={() => void markRead(item)} testID={`notifications-mark-read-${item.id}`} />

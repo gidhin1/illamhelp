@@ -1,19 +1,25 @@
+import { browserCommandStorage, CURRENT_LEGAL_VERSIONS, memberCommands, type CommandStorage } from "@illamhelp/shared-types";
+import * as Crypto from "expo-crypto";
+import * as SecureStore from "expo-secure-store";
 import type { JSX } from "react";
 import { StatusBar } from "expo-status-bar";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, Keyboard, SafeAreaView, Text, View } from "react-native";
+import { AppState, Keyboard, Linking, Platform, SafeAreaView, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-
-import { CURRENT_LEGAL_VERSIONS } from "@illamhelp/shared-types";
 
 import {
   ApiRequestError,
   authMe,
   AuthenticatedUser,
   AuthSessionResponse,
+  completeMemberOnboarding,
+  type OnboardingProfile,
+  type OnboardingStatus,
+  memberOnboarding,
   getUnreadNotificationCount,
   login,
+  logoutSession,
   refreshSession,
   register
 } from "./src/api";
@@ -23,8 +29,22 @@ import { AppThemeProvider, useAppTheme, useThemePreference } from "./src/theme-c
 import { asError } from "./src/utils";
 import { AuthMode } from "./src/components";
 import { AuthScreen, LoginFormState, RegisterFormState } from "./src/screens/AuthScreen";
+import { jobIdFromLink } from "./src/navigation/job-link";
 import { AppNavigator } from "./src/navigation/AppNavigator";
 import { createSessionRefresh } from "./src/session-refresh";
+import type { TokenResponse } from "expo-auth-session";
+import {
+  hostedAndroidAuth, nativeSession, renewHostedSession, restoreHostedSession, revokeHostedSession,
+  saveHostedRefresh, startHostedAuth, type HostedMethod
+} from "./src/hosted-auth";
+import { MemberOnboardingScreen } from "./src/screens/MemberOnboardingScreen";
+
+const commandStorage: CommandStorage = Platform.OS === "web" ? browserCommandStorage : {
+  fingerprint: text => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, text),
+  read: SecureStore.getItemAsync,
+  write: SecureStore.setItemAsync,
+  remove: SecureStore.deleteItemAsync
+};
 
 const initialLoginForm: LoginFormState = { username: "", password: "" };
 const initialRegisterForm: RegisterFormState = {
@@ -88,46 +108,91 @@ class RootErrorBoundary extends React.Component<
 
 function AppContent(): JSX.Element {
   const { preference, setPreference } = useThemePreference();
+  const theme = useAppTheme();
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [session, setSession] = useState<{
     credentials: AuthSessionResponse;
+    source: "legacy" | "hosted";
     receivedAt: number;
     user: AuthenticatedUser;
   } | null>(null);
   const stopSessionRefresh = useRef<(() => void) | null>(null);
   const accessToken = session?.credentials.accessToken;
   const [unreadAlertsCount, setUnreadAlertsCount] = useState(0);
+  const [hostedSetup, setHostedSetup] = useState<{ tokens: TokenResponse; status: OnboardingStatus } | null>(null);
+  const [restoring, setRestoring] = useState(Boolean(hostedAndroidAuth));
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loginForm, setLoginForm] = useState<LoginFormState>(initialLoginForm);
   const [registerForm, setRegisterForm] = useState<RegisterFormState>(initialRegisterForm);
 
+  const [focusedJobId, setFocusedJobId] = useState<string | null>(null);
+  useEffect(() => {
+    let acceptInitial = true;
+    const openLink = (url: string) => {
+      const jobId = jobIdFromLink(url);
+      if (jobId) setFocusedJobId(jobId);
+    };
+    const subscription = Linking.addEventListener("url", ({ url }) => {
+      acceptInitial = false;
+      openLink(url);
+    });
+    void Linking.getInitialURL().then((url) => {
+      if (acceptInitial && url) openLink(url);
+    }).catch(() => undefined);
+    return () => { acceptInitial = false; subscription.remove(); };
+  }, []);
+
+  const sessionGeneration = useRef(0);
   const signOut = useCallback((): void => {
+    sessionGeneration.current++;
+    setFocusedJobId(null);
+    memberCommands.clear();
     stopSessionRefresh.current?.();
+    if (session?.source === "hosted" || hostedSetup) {
+      void saveHostedRefresh().catch(() => undefined);
+      void revokeHostedSession(hostedSetup?.tokens.refreshToken ?? session?.credentials.refreshToken);
+    } else if (session?.credentials.refreshToken) {
+      void logoutSession(session.credentials.refreshToken).catch(() => undefined);
+    }
+    setHostedSetup(null);
     setSession(null);
     setUnreadAlertsCount(0);
     setAuthError(null);
-  }, []);
+  }, [hostedSetup, session]);
 
-  const applySession = useCallback(async (credentials: AuthSessionResponse): Promise<void> => {
+  const applySession = useCallback(async (credentials: AuthSessionResponse, source: "legacy" | "hosted" = "legacy"): Promise<void> => {
     const receivedAt = Date.now();
-    const user = await authMe(credentials.accessToken);
-    setSession({ credentials, receivedAt, user });
+    const user = source === "hosted" ? mapSessionUser(credentials) : await authMe(credentials.accessToken);
+    if (source === "hosted") await saveHostedRefresh(credentials.refreshToken);
+    memberCommands.bind(user.userId, commandStorage);
+    setSession({ credentials, receivedAt, user, source });
     identifyAnalyticsUser(user.analyticsUserId);
   }, []);
 
   useEffect(() => {
     if (!session) return;
 
+    const generation = sessionGeneration.current;
     const refresh = createSessionRefresh(
       session.credentials,
       session.receivedAt,
-      refreshSession,
+      async token => {
+        const hosted = session.source === "hosted";
+        const updated = await (hosted ? renewHostedSession(token) : refreshSession(token));
+        if (generation !== sessionGeneration.current && updated.refreshToken) {
+          await (hosted ? revokeHostedSession(updated.refreshToken) : logoutSession(updated.refreshToken)).catch(() => undefined);
+        }
+        return updated;
+      },
       (error) => error instanceof ApiRequestError && [400, 401, 403].includes(error.status),
       (credentials) => {
         const receivedAt = Date.now();
         const user = mapSessionUser(credentials);
-        setSession({ credentials, receivedAt, user });
+        if (session.source === "hosted") {
+          void saveHostedRefresh(credentials.refreshToken).catch(() => undefined);
+        }
+        setSession({ credentials, receivedAt, user, source: session.source });
         identifyAnalyticsUser(user.analyticsUserId);
       },
       () => {
@@ -168,6 +233,62 @@ function AppContent(): JSX.Element {
       cancelled = true;
     };
   }, [accessToken]);
+
+  useEffect(() => {
+    if (!hostedAndroidAuth) return;
+    let cancelled = false;
+    void restoreHostedSession().then(async (credentials) => {
+      if (!cancelled && credentials) await applySession(credentials, "hosted");
+    }).catch((error: unknown) => {
+      if (cancelled) return;
+      if (error instanceof ApiRequestError && [400, 401, 403].includes(error.status)) {
+        void saveHostedRefresh().catch(() => undefined);
+      }
+      setAuthError("Couldn’t restore your session. Sign in again.");
+    }).finally(() => {
+      if (!cancelled) setRestoring(false);
+    });
+    return () => { cancelled = true; };
+  }, [applySession]);
+
+  const onHosted = useCallback(async (method: HostedMethod): Promise<void> => {
+    setAuthBusy(true);
+    setAuthError(null);
+    let tokens: TokenResponse | null = null;
+    try {
+      tokens = await startHostedAuth(method);
+      if (!tokens) return;
+      const status = await memberOnboarding(tokens.accessToken);
+      if (status.complete) await applySession(await nativeSession(tokens), "hosted");
+      else setHostedSetup({ tokens, status });
+    } catch (error) {
+      void revokeHostedSession(tokens?.refreshToken);
+      setAuthError(error instanceof ApiRequestError
+        ? asError(error, "Couldn’t sign in. Try again.") : "Couldn’t finish sign-in. Try again.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [applySession]);
+
+  const onCompleteSetup = useCallback(async (profile: OnboardingProfile): Promise<void> => {
+    if (!hostedSetup) return;
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await completeMemberOnboarding(hostedSetup.tokens.accessToken, profile, hostedSetup.status);
+      await applySession(await nativeSession(hostedSetup.tokens), "hosted");
+      setHostedSetup(null);
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 401) {
+        signOut();
+        setAuthError("Your session expired. Sign in again to finish your profile.");
+      } else {
+        setAuthError(asError(error, "Couldn’t save your profile. Try again."));
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [applySession, hostedSetup, signOut]);
 
   const onLogin = useCallback(async (): Promise<void> => {
     Keyboard.dismiss();
@@ -229,33 +350,54 @@ function AppContent(): JSX.Element {
     }
   }, [applySession, registerForm]);
 
+  if (hostedSetup) {
+    return <MemberOnboardingScreen accessToken={hostedSetup.tokens.accessToken} busy={authBusy} error={authError} onSubmit={onCompleteSetup} onCancel={signOut} />;
+  }
+
+  if (restoring) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.surface, padding: 24 }}>
+        <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.ink }}>Checking sign-in…</Text>
+      </SafeAreaView>
+    );
+  }
+
   if (session) {
     return (
-      <AppNavigator
-        accessToken={session.credentials.accessToken}
-        user={session.user}
-        unreadAlertsCount={unreadAlertsCount}
-        signOut={signOut}
-        setUnreadAlertsCount={setUnreadAlertsCount}
-        themePreference={preference}
-        setThemePreference={setPreference}
-      />
+      <>
+        <AppNavigator
+          focusedJobId={focusedJobId}
+          setFocusedJobId={setFocusedJobId}
+          accessToken={session.credentials.accessToken}
+          user={session.user}
+          unreadAlertsCount={unreadAlertsCount}
+          signOut={signOut}
+          setUnreadAlertsCount={setUnreadAlertsCount}
+          themePreference={preference}
+          setThemePreference={setPreference}
+        />
+        <AnalyticsConsentBanner />
+      </>
     );
   }
 
   return (
-    <AuthScreen
-      mode={authMode}
-      setMode={setAuthMode}
-      loginForm={loginForm}
-      setLoginForm={setLoginForm}
-      registerForm={registerForm}
-      setRegisterForm={setRegisterForm}
-      busy={authBusy}
-      error={authError}
-      onLogin={onLogin}
-      onRegister={onRegister}
-    />
+    <>
+      <AuthScreen
+        mode={authMode}
+        setMode={setAuthMode}
+        loginForm={loginForm}
+        setLoginForm={setLoginForm}
+        registerForm={registerForm}
+        setRegisterForm={setRegisterForm}
+        busy={authBusy}
+        error={authError}
+        onLogin={onLogin}
+        onHosted={hostedAndroidAuth ? onHosted : undefined}
+        onRegister={onRegister}
+      />
+      {hostedAndroidAuth ? null : <AnalyticsConsentBanner />}
+    </>
   );
 }
 
@@ -265,7 +407,6 @@ function ThemedApp(): JSX.Element {
     <View style={{ flex: 1 }}>
       <StatusBar style={theme.mode === "dark" ? "light" : "dark"} />
       <AppContent />
-      <AnalyticsConsentBanner />
     </View>
   );
 }

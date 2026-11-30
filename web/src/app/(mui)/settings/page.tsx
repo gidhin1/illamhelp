@@ -71,6 +71,11 @@ export default function SettingsPage(): JSX.Element {
                     onClick={() => changeAnalytics(!analytics)}>{analytics ? "Turn off analytics" : "Turn on analytics"}</Button>
                 </div>
               </Card>
+              <Card variant="action" className="stack">
+                <h2>Delete your account</h2>
+                <p className="muted-text">Permanently remove your IllamHelp account and associated data.</p>
+                <div><Link className="button secondary" href="/delete-account">Review account deletion</Link></div>
+              </Card>
               <div className="card-row-list">
                 {shortcuts.map(({ title, detail, href, label }) => (
                   <div className="card-list-row settings-row" key={href}>

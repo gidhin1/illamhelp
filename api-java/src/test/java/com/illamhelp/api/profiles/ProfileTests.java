@@ -29,7 +29,7 @@ class ProfileTests {
   void controllerDelegatesProfileAndVerificationActions() {
     ProfilesService profiles = mock(ProfilesService.class);
     VerificationService verification = mock(VerificationService.class);
-    ProfilesController controller = new ProfilesController(profiles, verification);
+    ProfilesController controller = new ProfilesController(profiles, verification, mock(com.illamhelp.api.audit.AuditService.class));
     var update = new ProfilesService.UpdateProfileRequest("A", null, null, null, null, null, null, null, null);
     controller.me(jwt("u"));
     controller.dashboard(jwt("u"));
@@ -118,7 +118,7 @@ class ProfileTests {
     ProfileRepository repository = mock(ProfileRepository.class);
     ProfilesService service = new ProfilesService(repository, mock(ConsentService.class), properties());
     ProfileRepository.ProfileRow row = profileRow();
-    when(row.getPiiEmailEncrypted()).thenReturn("v1:invalid".getBytes());
+    when(row.getPiiEmailEncrypted()).thenReturn("unprotected@example.com".getBytes());
     when(repository.profileRow("u")).thenReturn(row);
 
     ProfilesService.ProfileContact contact = service.getOwnProfile("u").contact();
@@ -234,7 +234,7 @@ class ProfileTests {
     VerificationService verification = mock(VerificationService.class);
     when(verification.getMyVerification("u")).thenReturn(null);
 
-    Object response = new ProfilesController(profiles, verification).myVerification(jwt("u"));
+    Object response = new ProfilesController(profiles, verification, mock(com.illamhelp.api.audit.AuditService.class)).myVerification(jwt("u"));
 
     assertThat(response).isEqualTo(NullNode.getInstance());
   }
@@ -242,6 +242,15 @@ class ProfileTests {
   private ProfileRepository.ProfileRow profileRow() {
     ProfileRepository.ProfileRow row = mock(ProfileRepository.ProfileRow.class);
     mockDefaultProfileRow(row);
+    ProfileRepository repository = mock(ProfileRepository.class);
+    var email = ArgumentCaptor.forClass(byte[].class);
+    var phone = ArgumentCaptor.forClass(byte[].class);
+    new ProfilesService(repository, mock(ConsentService.class), properties())
+        .upsertFromRegistration("u", "First", "Last", "email@example.com", "5555");
+    verify(repository).upsertRegistrationProfile(eq("u"), eq("First"), eq("Last"), any(String[].class),
+        email.capture(), phone.capture());
+    when(row.getPiiEmailEncrypted()).thenReturn(email.getValue());
+    when(row.getPiiPhoneEncrypted()).thenReturn(phone.getValue());
     return row;
   }
 
@@ -256,8 +265,6 @@ class ProfileTests {
     when(row.getFirstName()).thenReturn("First");
     when(row.getLastName()).thenReturn("Last");
     when(row.getDisplayName()).thenReturn("First Last");
-    when(row.getPiiEmailEncrypted()).thenReturn("email@example.com".getBytes());
-    when(row.getPiiPhoneEncrypted()).thenReturn("5555".getBytes());
     when(row.getPiiAlternatePhoneEncrypted()).thenReturn(null);
     when(row.getPiiFullAddressEncrypted()).thenReturn(null);
   }

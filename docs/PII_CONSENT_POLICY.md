@@ -44,10 +44,7 @@ Applies to all seeker-provider and provider-seeker interactions on IllamHelp.
 ## Revocation Model
 
 - Owner can revoke at any time.
-- Revocation takes effect immediately:
-  - API responses stop returning revoked fields
-  - Cached views are invalidated
-  - Existing signed links for sensitive artifacts are invalidated
+- The next authorized API read must withhold revoked contact fields. A block also prevents new media links for that viewer. A media link already issued goes directly to storage and can serve bytes until its 60-second expiry. [Local revocation checks](PRODUCTION_SCALE_PLAN.md#p12-identity-and-revocation-verification)
 - Revocation does not require other party approval.
 
 ## Access Controls

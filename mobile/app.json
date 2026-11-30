@@ -2,13 +2,18 @@
   "expo": {
     "name": "IllamHelp",
     "slug": "illamhelp",
+    "scheme": "illamhelp",
     "version": "0.1.0",
     "newArchEnabled": true,
     "entryPoint": "./index.js",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "plugins": ["./plugins/withFmtAppleClangFix", "./plugins/withUIKitScenes"],
+    "plugins": [
+      "./plugins/withFmtAppleClangFix",
+      "./plugins/withUIKitScenes",
+      ["expo-secure-store", { "faceIDPermission": false }]
+    ],
     "splash": {
       "image": "./assets/splash.png",
       "resizeMode": "contain",

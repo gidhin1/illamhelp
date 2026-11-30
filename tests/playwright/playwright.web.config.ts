@@ -29,7 +29,7 @@ const adminTarget = pickBaseUrl(
 const webBaseUrl = webTarget.baseUrl;
 const adminBaseUrl = adminTarget.baseUrl;
 const apiBaseOrigin = apiTarget.baseUrl;
-const apiBaseUrl = process.env.PW_API_BASE_URL ?? `${apiBaseOrigin.replace(/\/$/, "")}/api/v1`;
+const apiBaseUrl = process.env.PW_API_BASE_URL ?? `${apiBaseOrigin.replace(/\/$/, "")}/api`;
 const ga4MeasurementId = process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID ?? "G-PLAYWRIGHT";
 const e2eAnalyticsConsent = process.env.PW_E2E_ANALYTICS_CONSENT ?? "";
 const playwrightAuthRateLimitMax = process.env.PW_AUTH_RATE_LIMIT_MAX ?? "2000";
@@ -96,7 +96,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `PORT="${apiPort}" NODE_ENV=test AUTH_RATE_LIMIT_MAX="${playwrightAuthRateLimitMax}" CORS_ORIGINS="${corsOrigins}" STRICT_ORIGIN_CHECK=true mvn -f api-java/pom.xml spring-boot:run`,
+      command: `PORT="${apiPort}" NODE_ENV=test AUTH_RATE_LIMIT_MAX="${playwrightAuthRateLimitMax}" CORS_ORIGINS="${corsOrigins}" STRICT_ORIGIN_CHECK=true python3 scripts/run-api.py mvn -f api-java/pom.xml spring-boot:run`,
       url: apiTarget.healthUrl,
       timeout: 240_000,
       cwd: repoRoot,

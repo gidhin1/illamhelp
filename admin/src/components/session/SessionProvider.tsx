@@ -13,10 +13,11 @@ import {
 import {
   AuthSessionResponse,
   AuthenticatedUser,
+  ApiRequestError,
   authMe
 } from "@/lib/api";
 
-import { clearAccessToken, readAccessToken, writeAccessToken } from "./session-storage";
+import { currentSession, endSession, readSession, saveSession } from "./session-storage";
 
 interface SessionContextValue {
   accessToken: string | null;
@@ -45,25 +46,27 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
   const [error, setError] = useState<string | null>(null);
 
   const refreshUser = useCallback(async (): Promise<void> => {
-    const token = readAccessToken();
-    if (!token) {
-      setAccessToken(null);
-      setUser(null);
-      setError(null);
-      setLoading(false);
-      return;
-    }
-
+    let expected = readSession()?.accessToken;
     try {
-      const me = await authMe(token);
-      setAccessToken(token);
+      const session = await currentSession();
+      if (!session) {
+        if (readSession()?.accessToken !== expected) return;
+        setAccessToken(null);
+        setUser(null);
+        return;
+      }
+      expected = session.accessToken;
+      const me = await authMe(session.accessToken);
+      if (readSession()?.accessToken !== session.accessToken) return;
+      setAccessToken(session.accessToken);
       setUser(me);
       setError(null);
     } catch (requestError) {
-      clearAccessToken();
+      if (readSession()?.accessToken !== expected) return;
+      if (requestError instanceof ApiRequestError && [400,401,403].includes(requestError.statusCode)) endSession();
       setAccessToken(null);
       setUser(null);
-      setError(requestError instanceof Error ? requestError.message : "Failed to refresh session");
+      setError("Couldn’t verify staff access. Sign in again.");
     } finally {
       setLoading(false);
     }
@@ -75,7 +78,7 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
 
   const applyAuthSession = useCallback(
     async (session: AuthSessionResponse): Promise<void> => {
-      writeAccessToken(session.accessToken);
+      saveSession(session);
       setAccessToken(session.accessToken);
       setLoading(true);
       await refreshUser();
@@ -84,7 +87,7 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
   );
 
   const signOut = useCallback(() => {
-    clearAccessToken();
+    endSession();
     setAccessToken(null);
     setUser(null);
     setError(null);
@@ -95,19 +98,24 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
       return;
     }
 
-    const onAuthExpired = (): void => {
-      clearAccessToken();
+    const onAuthExpired = (event: Event) => {
+      if ((event as CustomEvent).detail !== readSession()?.accessToken) return;
+      endSession();
       setAccessToken(null);
       setUser(null);
       setError("Your session expired. Sign in again.");
-      setLoading(false);
     };
-
+    const expires = readSession()?.expires;
+    const timer = expires && accessToken
+      ? setTimeout(() => void refreshUser(), Math.max(1000, expires - Date.now() - 29_000)) : undefined;
     window.addEventListener("illamhelp:auth-expired", onAuthExpired);
+    window.addEventListener("focus", refreshUser);
     return () => {
+      clearTimeout(timer);
       window.removeEventListener("illamhelp:auth-expired", onAuthExpired);
+      window.removeEventListener("focus", refreshUser);
     };
-  }, []);
+  }, [accessToken, refreshUser]);
 
   const value = useMemo<SessionContextValue>(
     () => ({

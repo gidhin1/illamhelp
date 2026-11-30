@@ -16,7 +16,22 @@
         "values": { "type": "object", "additionalProperties": { "type": "string" } }
       }
     },
-    "api": { "$ref": "#/$defs/httpWorkload" },
+    "api": {
+      "allOf": [{"$ref": "#/$defs/httpWorkload"}],
+      "required": ["databaseBudget"],
+      "properties": {
+        "databaseBudget": {
+          "type": "object", "additionalProperties": false,
+          "required": ["poolPerPod","drainingPods","reservedConnections","serverConnections"],
+          "properties": {
+            "poolPerPod": {"type":"integer","minimum":6},
+            "drainingPods": {"type":"integer","minimum":1},
+            "reservedConnections": {"type":"integer","minimum":1},
+            "serverConnections": {"type":"integer","minimum":1}
+          }
+        }
+      }
+    },
     "web": { "$ref": "#/$defs/httpWorkload" },
     "admin": { "$ref": "#/$defs/httpWorkload" },
     "envoy": { "$ref": "#/$defs/httpWorkload" },

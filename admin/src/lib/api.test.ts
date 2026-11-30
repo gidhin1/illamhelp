@@ -30,7 +30,7 @@ describe("admin API client", () => {
 
     const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(
-      "http://localhost:4000/api/v1/admin/oversight/verifications?status=pending&limit=100&cursor=next%2Fid"
+      "http://localhost:4000/api/admin/oversight/verifications?status=pending&limit=100&cursor=next%2Fid"
     );
     expect(new Headers(options.headers).get("Authorization")).toBe("Bearer admin-token");
   });
@@ -71,10 +71,10 @@ describe("admin API client", () => {
     await fetchMemberTimeline("  member/name  ", "admin-token", 50);
 
     expect(fetchMock.mock.calls[0][0]).toBe(
-      "http://localhost:9091/media.v1.AdminMediaService/ListModerationQueue"
+      "http://localhost:9091/media.AdminMediaService/ListModerationQueue"
     );
     expect(fetchMock.mock.calls[1][0]).toBe(
-      "http://localhost:4000/api/v1/admin/oversight/timeline?memberId=member%2Fname&limit=50"
+      "http://localhost:4000/api/admin/oversight/timeline?memberId=member%2Fname&limit=50"
     );
   });
 
@@ -99,7 +99,7 @@ describe("admin API client", () => {
       message: "Request failed with 401"
     });
 
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:9091/media.v1.AdminMediaService/ReviewMedia");
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:9091/media.AdminMediaService/ReviewMedia");
     expect(fetchMock.mock.calls[0][1]).toMatchObject({
       method: "POST"
     });

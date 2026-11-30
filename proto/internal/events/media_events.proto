@@ -1,0 +1,8 @@
+syntax = "proto3";
+package illamhelp.internal.events;
+
+// Workers look up current state using this opaque identifier. The NATS subject
+// identifies the change and Nats-Msg-Id identifies its committed outbox entry.
+message MediaChanged {
+  string media_id = 1;
+}

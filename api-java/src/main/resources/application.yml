@@ -1,28 +1,46 @@
 server:
   port: ${PORT:4000}
+  shutdown: graceful
+  tomcat:
+    connection-timeout: 5s
+    max-connections: 256
+    threads:
+      max: 48
+    accept-count: 32
   compression:
     enabled: true
   # Forwarded addresses are resolved by RequestGuardFilter only for TRUSTED_PROXY_CIDRS.
   forward-headers-strategy: none
 
 spring:
+  task:
+    scheduling:
+      pool:
+        size: 3
+  lifecycle:
+    timeout-per-shutdown-phase: 15s
   application:
     name: illamhelp-api
   grpc:
     server:
       port: ${GRPC_PORT:9090}
-  config:
-    import:
-      - optional:file:../.env[.properties]
-      - optional:file:.env[.properties]
+      max-inbound-message-size: 256KB
+      max-inbound-metadata-size: 16KB
+      shutdown-grace-period: 15s
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:illamhelp}}
     username: ${POSTGRES_USER:postgres}
     password: ${POSTGRES_PASSWORD:postgres}
     hikari:
       maximum-pool-size: ${DB_POOL_MAX:20}
+      minimum-idle: 1
+      validation-timeout: 500
+      data-source-properties:
+        connectTimeout: 2
+        socketTimeout: 8
+        options: "-c statement_timeout=${DB_STATEMENT_TIMEOUT_MS:5000} -c lock_timeout=${DB_LOCK_TIMEOUT_MS:1000}"
       idle-timeout: ${DB_POOL_IDLE_TIMEOUT_MS:30000}
-      connection-timeout: ${DB_POOL_CONNECT_TIMEOUT_MS:5000}
+      connection-timeout: ${DB_POOL_CONNECT_TIMEOUT_MS:750}
   jpa:
     hibernate:
       ddl-auto: validate
@@ -52,14 +70,21 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
 
 springdoc:
+  api-docs:
+    path: /api/openapi
   swagger-ui:
     path: /api/docs
 
 illamhelp:
-  api-prefix: /api/v1
+  outbox:
+    nats-url: ${NATS_URL:nats://localhost:4222}
+    nats-user: ${NATS_USER:}
+    nats-password: ${NATS_PASSWORD:}
+    enabled: ${OUTBOX_ENABLED:true}
+  api-prefix: /api
   cors-origins: ${CORS_ORIGINS:http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001,http://localhost:3002,http://127.0.0.1:3002,http://localhost:3003,http://127.0.0.1:3003}
   strict-origin-check: ${STRICT_ORIGIN_CHECK:true}
   trusted-proxy-cidrs: ${TRUSTED_PROXY_CIDRS:}
@@ -83,13 +108,10 @@ illamhelp:
   keycloak-realm: ${KEYCLOAK_REALM:illamhelp}
   keycloak-client-id: ${KEYCLOAK_CLIENT_ID:illamhelp-api}
   keycloak-client-secret: ${KEYCLOAK_CLIENT_SECRET:}
-  keycloak-admin-realm: ${KEYCLOAK_ADMIN_REALM:master}
-  keycloak-admin-client-id: ${KEYCLOAK_ADMIN_CLIENT_ID:admin-cli}
-  keycloak-admin-username: ${KEYCLOAK_ADMIN:}
-  keycloak-admin-password: ${KEYCLOAK_ADMIN_PASSWORD:}
+  keycloak-service-secret: ${KEYCLOAK_SERVICE_SECRET:}
   minio-endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
-  minio-access-key: ${MINIO_ROOT_USER:}
-  minio-secret-key: ${MINIO_ROOT_PASSWORD:}
+  minio-access-key: ${MEDIA_ACCESS_KEY:}
+  minio-secret-key: ${MEDIA_SECRET_KEY:}
   minio-region: ${MINIO_REGION:us-east-1}
   minio-quarantine-bucket: ${MINIO_BUCKET_QUARANTINE:illamhelp-quarantine}
   minio-approved-bucket: ${MINIO_BUCKET_APPROVED:illamhelp-approved}
@@ -105,6 +127,8 @@ illamhelp:
   media-visual-executable: ${MEDIA_VISUAL_EXECUTABLE:}
   clamav-host: ${CLAMAV_HOST:}
   clamav-port: ${CLAMAV_PORT:3310}
+  manual-scanning-enabled: ${MANUAL_SCANNING_ENABLED:true}
+  cleanup-worker-enabled: ${CLEANUP_WORKER_ENABLED:true}
   media-moderation-worker-enabled: ${MEDIA_MODERATION_WORKER_ENABLED:true}
   media-moderation-worker-batch-size: ${MEDIA_MODERATION_WORKER_BATCH_SIZE:10}
   media-moderation-worker-delay-ms: ${MEDIA_MODERATION_WORKER_DELAY_MS:5000}

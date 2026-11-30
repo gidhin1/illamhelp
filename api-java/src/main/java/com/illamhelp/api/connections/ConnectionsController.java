@@ -1,19 +1,17 @@
 package com.illamhelp.api.connections;
 
 import com.illamhelp.api.common.CurrentUser;
+import com.illamhelp.api.common.CommandReceipts;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
-import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -22,7 +20,10 @@ import org.springframework.web.bind.annotation.RestController;
 public class ConnectionsController {
   private final ConnectionsService service;
 
-  public ConnectionsController(ConnectionsService service) {
+  private final CommandReceipts commands;
+
+  public ConnectionsController(ConnectionsService service, CommandReceipts commands) {
+    this.commands = commands;
     this.service = service;
   }
 
@@ -32,39 +33,42 @@ public class ConnectionsController {
     return service.list(CurrentUser.fromJwt(jwt).userId(), limit, cursor);
   }
 
-  @GetMapping("/connections/search")
-  public List<ConnectionsService.ConnectionSearchCandidate> search(@AuthenticationPrincipal Jwt jwt,
-      @Valid @ModelAttribute ConnectionSearchRequest request) {
-    return service.search(CurrentUser.fromJwt(jwt).userId(), request.q(), request.limit());
-  }
-
   @PostMapping("/connections/request")
   @ResponseStatus(HttpStatus.CREATED)
   public ConnectionsService.ConnectionRecord request(@AuthenticationPrincipal Jwt jwt,
-      @Valid @RequestBody ConnectionRequest request) {
-    return service.request(CurrentUser.fromJwt(jwt).userId(),
-        new ConnectionsService.ConnectionRequestInput(request.targetUserId(), request.targetQuery()));
+      @Valid @RequestBody ConnectionRequest request,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "connections.request", key, null, request,
+        () -> service.request(actor,
+        new ConnectionsService.ConnectionRequestInput(request.targetUserId(), request.targetQuery())), result -> service.replay(result, actor, "request"));
   }
 
   @PostMapping("/connections/{id}/accept")
   @ResponseStatus(HttpStatus.CREATED)
-  public ConnectionsService.ConnectionRecord accept(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
-    return service.decide(id, CurrentUser.fromJwt(jwt).userId(), "accepted");
+  public ConnectionsService.ConnectionRecord accept(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "connections.accept", key, id, null,
+        () -> service.decide(id, actor, "accepted"), result -> service.replay(result, actor, "accept"));
   }
 
   @PostMapping("/connections/{id}/decline")
   @ResponseStatus(HttpStatus.CREATED)
-  public ConnectionsService.ConnectionRecord decline(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
-    return service.decide(id, CurrentUser.fromJwt(jwt).userId(), "declined");
+  public ConnectionsService.ConnectionRecord decline(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "connections.decline", key, id, null,
+        () -> service.decide(id, actor, "declined"), result -> service.replay(result, actor, "decline"));
   }
 
   @PostMapping("/connections/{id}/block")
   @ResponseStatus(HttpStatus.CREATED)
-  public ConnectionsService.ConnectionRecord block(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
-    return service.decide(id, CurrentUser.fromJwt(jwt).userId(), "blocked");
-  }
-
-  public record ConnectionSearchRequest(@Size(max = 120) String q, @Min(1) @Max(20) Integer limit) {
+  public ConnectionsService.ConnectionRecord block(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "connections.block", key, id, null,
+        () -> service.decide(id, actor, "blocked"), result -> service.replay(result, actor, "block"));
   }
 
   public record ConnectionRequest(@Size(min = 3, max = 40) String targetUserId,

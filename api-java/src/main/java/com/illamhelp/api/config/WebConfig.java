@@ -33,7 +33,7 @@ public class WebConfig implements WebMvcConfigurer {
     registry.addMapping("/**")
         .allowedOrigins(origins.toArray(String[]::new))
         .allowedMethods("GET", "HEAD", "PUT", "PATCH", "POST", "DELETE", "OPTIONS")
-        .allowedHeaders("Content-Type", "Authorization", "Accept", "Origin")
+        .allowedHeaders("Content-Type", "Authorization", "Idempotency-Key", "Accept", "Origin")
         .allowCredentials(false);
   }
 }

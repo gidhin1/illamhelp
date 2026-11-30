@@ -10,6 +10,36 @@ import org.springframework.data.repository.query.Param;
 public interface UserRepository extends JpaRepository<UserEntity, UUID> {
   Optional<UserEntity> findByUsernameIgnoreCase(String username);
 
+  @Query(value = """
+      SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(cast(:userId AS text), 41))
+      """, nativeQuery = true)
+  int lockIdentity(@Param("userId") UUID userId);
+
+  @Query(value = """
+      SELECT EXISTS (
+        SELECT 1 FROM account_deletions
+        WHERE subject_hash = encode(digest(cast(:userId AS text), 'sha256'), 'hex')
+      )
+      """, nativeQuery = true)
+  boolean isDeleted(@Param("userId") UUID userId);
+
+  @Query(value = """
+      SELECT EXISTS (
+        SELECT FROM users u JOIN profiles p ON p.user_id=u.id
+        WHERE u.id=:id AND u.role NOT IN ('admin','support')
+          AND NOT EXISTS (SELECT FROM account_deletions WHERE subject_hash=encode(digest(cast(:id AS text),'sha256'),'hex'))
+          AND EXISTS (SELECT FROM policy_acceptances WHERE user_id=u.id AND document_type='terms' AND version=:terms)
+          AND EXISTS (SELECT FROM policy_acceptances WHERE user_id=u.id AND document_type='privacy_policy' AND version=:privacy)
+      )
+      """, nativeQuery = true)
+  boolean activeMember(@Param("id") UUID id, @Param("terms") String terms, @Param("privacy") String privacy);
+
+  @Query(value = """
+      SELECT EXISTS (SELECT FROM users WHERE id=:id AND cast(role AS text)=:role
+        AND NOT EXISTS (SELECT FROM account_deletions WHERE subject_hash=encode(digest(cast(:id AS text),'sha256'),'hex')))
+      """, nativeQuery = true)
+  boolean activeStaff(@Param("id") UUID id, @Param("role") String role);
+
   @Modifying
   @Query(value = """
       INSERT INTO users (id, role, username)

@@ -3,10 +3,10 @@ import LoginForm from "./LoginForm";
 
 export default async function LoginPage({
   searchParams
-}: { searchParams: Promise<{ signin?: string }> }): Promise<JSX.Element> {
+}: { searchParams: Promise<{ signin?: string; next?: string }> }): Promise<JSX.Element> {
   const config = memberAuthConfig();
-  const { signin } = await searchParams;
+  const { signin, next } = await searchParams;
   return <LoginForm hosted={Boolean(config)} google={config?.google ?? false} facebook={config?.facebook ?? false}
     reset={config?.reset ?? false}
-    retry={signin === "retry"} />;
+    retry={signin === "retry"} returnTo={next === "/delete-account" ? next : "/jobs/discover"} />;
 }

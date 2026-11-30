@@ -91,7 +91,7 @@ The automated flow validates:
 12. `can-view` is `false` after revoke.
 13. Media upload ticket creation succeeds.
 14. Media list includes the newly created media record.
-15. Provider `jobs/applications/mine` includes the tracked application.
+15. Provider `jobs/mine/applications` includes the tracked application.
 16. Connection block transition succeeds and is visible in list.
 17. Verification request submit/read flows succeed.
 18. Admin verification list/review approval succeeds.
@@ -120,8 +120,8 @@ The scripted chain will execute the remaining flow automatically.
 
 New auth endpoints are available:
 
-- `POST /api/v1/auth/register`
-- `POST /api/v1/auth/login`
+- `POST /api/auth/register`
+- `POST /api/auth/login`
 
 Bruno requests:
 

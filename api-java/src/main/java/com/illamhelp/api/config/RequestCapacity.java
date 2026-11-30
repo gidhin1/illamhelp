@@ -1,0 +1,72 @@
+package com.illamhelp.api.config;
+
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tag;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import java.util.concurrent.Semaphore;
+import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+@Component
+class RequestCapacity {
+  enum Lane { GENERAL, APPLY, BOOKING, CONTACT, RECOVERY, MODERATION }
+
+  private static final Pattern APPLY = Pattern.compile("/api/jobs/[^/]+/apply");
+  private static final Pattern BOOKING = Pattern.compile(
+      "/api/jobs/(?:[^/]+/booking/(?:start|complete|payment-done|payment-received|close|revoke-assignment|cancel)"
+          + "|applications/[^/]+/(?:accept|reject|withdraw))");
+  private static final Pattern CONTACT = Pattern.compile("/api/consent/[^/]+/(?:grant|revoke)");
+  private final EnumMap<Lane, Semaphore> slots = new EnumMap<>(Lane.class);
+  private final MeterRegistry metrics;
+  private final AtomicLong nextWarning = new AtomicLong();
+  private static final Logger LOG = LoggerFactory.getLogger(RequestCapacity.class);
+
+  RequestCapacity(@Value("${spring.datasource.hikari.maximum-pool-size}") int pool, MeterRegistry metrics) {
+    this.metrics = metrics;
+    if (pool < Lane.values().length) throw new IllegalArgumentException("DB_POOL_MAX must be at least six");
+    int apply = Math.max(1, pool / 6);
+    int booking = Math.max(1, pool / 6);
+    int contact = Math.max(1, pool / 10);
+    int headroom = Math.min(2, pool - Lane.values().length);
+    add(Lane.GENERAL, pool - apply - booking - contact - 2 - headroom);
+    add(Lane.APPLY, apply);
+    add(Lane.BOOKING, booking);
+    add(Lane.CONTACT, contact);
+    add(Lane.RECOVERY, 1);
+    add(Lane.MODERATION, 1);
+  }
+
+  private void add(Lane lane, int capacity) {
+    var permits = new Semaphore(capacity);
+    slots.put(lane, permits);
+    metrics.gauge("illamhelp.admission.available", List.of(
+        Tag.of("lane", lane.name())), permits, Semaphore::availablePermits);
+  }
+
+  Lane httpLane(String method, String path) {
+    if (!"POST".equals(method)) return Lane.GENERAL;
+    if (path.equals("/api/auth/logout") || path.equals("/api/auth/refresh")) return Lane.RECOVERY;
+    if (APPLY.matcher(path).matches()) return Lane.APPLY;
+    if (BOOKING.matcher(path).matches()) return Lane.BOOKING;
+    if (CONTACT.matcher(path).matches()) return Lane.CONTACT;
+    return Lane.GENERAL;
+  }
+
+  boolean acquire(Lane lane, String transport) {
+    if (slots.get(lane).tryAcquire()) return true;
+    metrics.counter("illamhelp.admission.rejected", "lane", lane.name(), "transport", transport).increment();
+    long now = System.currentTimeMillis();
+    long next = nextWarning.get();
+    if (now >= next && nextWarning.compareAndSet(next, now + 60_000)) {
+      LOG.warn("Interactive capacity exhausted for {} on {}. Inspect illamhelp.admission.rejected.", lane, transport);
+    }
+    return false;
+  }
+
+  void release(Lane lane) { slots.get(lane).release(); }
+}

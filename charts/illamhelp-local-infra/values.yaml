@@ -14,6 +14,7 @@ images:
 storageClassName: standard
 
 # Use the Secret generated from .env by make k8s-up.
+runtimeSecretName: illamhelp-api-runtime
 secrets:
   create: false
   name: illamhelp-secrets
@@ -33,6 +34,10 @@ redis:
     requests: { cpu: 50m, memory: 64Mi }
     limits: { cpu: 250m, memory: 256Mi }
 minio:
+  buckets:
+    quarantine: illamhelp-quarantine
+    approved: illamhelp-approved
+    private: illamhelp-private
   replicas: 1
   size: 2Gi
   resources:

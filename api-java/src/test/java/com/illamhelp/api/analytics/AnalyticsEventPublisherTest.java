@@ -40,7 +40,7 @@ class AnalyticsEventPublisherTest {
                 "name": "provider_verified",
                 "params": {
                   "surface": "server",
-                  "schema_version": "v1",
+
                   "verification_request_id": "request-1"
                 }
               }]
@@ -50,7 +50,7 @@ class AnalyticsEventPublisherTest {
 
     publisher.publishServerEvent("analytics-user", "provider_verified", Map.of(
         "surface", "server",
-        "schema_version", "v1",
+
         "verification_request_id", "request-1",
         "email", "private@example.com"));
 

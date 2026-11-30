@@ -1,10 +1,12 @@
 "use client";
 
+import { backToList } from "@/lib/list-return";
+
 import { formatUiError } from "@illamhelp/shared-types";
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { approvedMedia } from "@/components/media/MediaUploadPanel";
 import { MediaPreviewGrid } from "@/components/media/MediaPreviewGrid";
@@ -55,35 +57,48 @@ export default function PublicProfilePage(): JSX.Element {
   const profilePicture = profileMedia.find((asset) => asset.kind === "image") ?? profileMedia[0] ?? null;
   const isOwnProfile = user?.publicUserId === targetUserId;
 
+  const profileRead = useRef(0);
   const loadProfile = useCallback(async (): Promise<void> => {
     if (!accessToken || !targetUserId) return;
+    const read = ++profileRead.current;
     setLoading(true);
+    setProfile(null);
+    setMediaAssets([]);
+    setMediaCursor(null);
     setError(null);
     try {
       const [profileRecord, mediaPage] = await Promise.all([
         getProfileByUserId(targetUserId, accessToken),
         listPublicApprovedMediaPage(targetUserId, accessToken).catch(() => ({ items: [], nextCursor: null }))
       ]);
+      if (read !== profileRead.current) return;
       setProfile(profileRecord);
       setMediaAssets(mediaPage.items);
       setMediaCursor(mediaPage.nextCursor);
     } catch (requestError) {
+      if (read !== profileRead.current) return;
       setError(formatUiError(requestError, "Couldn’t load this profile. Go back and try opening it again."));
       setProfile(null);
       setMediaAssets([]);
       setMediaCursor(null);
     } finally {
-      setLoading(false);
+      if (read === profileRead.current) setLoading(false);
     }
   }, [accessToken, targetUserId]);
 
   useEffect(() => {
+    const invalidate = () => { profileRead.current++; };
     void loadProfile();
+    const refresh = () => { if (document.visibilityState === "visible") void loadProfile(); };
+    document.addEventListener("visibilitychange", refresh);
+    return () => { invalidate(); document.removeEventListener("visibilitychange", refresh); };
   }, [loadProfile]);
 
   const loadMoreMedia = async (): Promise<void> => {
     if (!accessToken || !mediaCursor || !targetUserId) return;
+    const read = profileRead.current;
     const page = await listPublicApprovedMediaPage(targetUserId, accessToken, mediaCursor);
+    if (read !== profileRead.current) return;
     setMediaAssets((previous) => [...previous, ...page.items]);
     setMediaCursor(page.nextCursor);
   };
@@ -111,7 +126,7 @@ export default function PublicProfilePage(): JSX.Element {
             eyebrow="Profile"
             title={profile?.displayName ?? "Member profile"}
             subtitle="See profile details and approved media available to you."
-            actions={<Link className="button secondary" href="/connections">Back to People</Link>}
+            actions={<Link className="button secondary" href="/connections" onClick={event => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && backToList(user?.publicUserId)) event.preventDefault(); }}>Back to People</Link>}
           />
           <RequireSession>
             <div className="stack">

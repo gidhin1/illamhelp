@@ -4,6 +4,9 @@ import { Checkbox } from "react-native-paper";
 import { House, LockKeyhole } from "lucide-react-native";
 import { useMemo, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AnalyticsConsentBanner } from "../AnalyticsConsentBanner";
+import { HostedAuthButtons } from "./HostedAuthButtons";
+import type { HostedMethod } from "../hosted-auth";
 import { LegalHelpContent, type LegalHelpTab } from "./LegalHelpScreen";
 
 
@@ -142,6 +145,7 @@ export function AuthScreen({
   busy,
   error,
   onLogin,
+  onHosted,
   onRegister
 }: {
   mode: AuthMode;
@@ -153,6 +157,7 @@ export function AuthScreen({
   busy: boolean;
   error: string | null;
   onLogin: () => Promise<void>;
+  onHosted?: (method: HostedMethod) => Promise<void>;
   onRegister: () => Promise<void>;
 }): JSX.Element {
   const theme = useAppTheme();
@@ -222,36 +227,40 @@ export function AuthScreen({
           <SectionCard
             key="login"
             title="Sign in"
-            subtitle="Sign in with your username or email and password."
+            subtitle={onHosted ? undefined : "Sign in with your username or email and password."}
             motion="rise"
           >
-            <InputField
-              label="Username or email"
-              value={loginForm.username}
-              onChangeText={(value) => setLoginForm({ ...loginForm, username: value })}
-              placeholder="anita_worker_01"
-              autoComplete="username"
-              textContentType="username"
-              testID="auth-login-username"
-            />
-            <InputField
-              label="Password"
-              value={loginForm.password}
-              onChangeText={(value) => setLoginForm({ ...loginForm, password: value })}
-              placeholder="Enter your password"
-              secureTextEntry
-              autoComplete="current-password"
-              textContentType="password"
-              testID="auth-login-password"
-            />
-            <AppButton
-              label={busy ? "Signing in..." : "Sign in"}
-              onPress={() => {
-                void onLogin();
-              }}
-              disabled={busy}
-              testID="auth-login-submit"
-            />
+            {onHosted ? <HostedAuthButtons busy={busy} password onStart={onHosted} /> : (
+              <>
+                <InputField
+                  label="Username or email"
+                  value={loginForm.username}
+                  onChangeText={(value) => setLoginForm({ ...loginForm, username: value })}
+                  placeholder="anita_worker_01"
+                  autoComplete="username"
+                  textContentType="username"
+                  testID="auth-login-username"
+                />
+                <InputField
+                  label="Password"
+                  value={loginForm.password}
+                  onChangeText={(value) => setLoginForm({ ...loginForm, password: value })}
+                  placeholder="Enter your password"
+                  secureTextEntry
+                  autoComplete="current-password"
+                  textContentType="password"
+                  testID="auth-login-password"
+                />
+                <AppButton
+                  label={busy ? "Signing in..." : "Sign in"}
+                  onPress={() => {
+                    void onLogin();
+                  }}
+                  disabled={busy}
+                  testID="auth-login-submit"
+                />
+              </>
+            )}
           </SectionCard>
         ) : (
           <SectionCard
@@ -260,6 +269,7 @@ export function AuthScreen({
             subtitle="Post jobs or offer your services."
             motion="rise"
           >
+            {onHosted ? <HostedAuthButtons busy={busy} password={false} onStart={onHosted} /> : null}
             <InputField
               label="First name"
               value={registerForm.firstName}
@@ -350,6 +360,7 @@ export function AuthScreen({
             Your contact details stay private until you choose to share them with a connection.
           </Text>
         </View>
+        {onHosted ? <AnalyticsConsentBanner inline /> : null}
         <Modal
           visible={legalModalTab !== null}
           transparent

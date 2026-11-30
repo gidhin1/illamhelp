@@ -1,7 +1,7 @@
 FROM node:24-alpine AS build
 WORKDIR /workspace
 
-ARG NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api/v1
+ARG NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 ARG NEXT_PUBLIC_MEDIA_GRPC_WEB_URL=http://localhost:9091
 ARG NEXT_PUBLIC_GA4_MEASUREMENT_ID=
 ARG NEXT_PUBLIC_GTM_ID=
@@ -19,6 +19,7 @@ COPY patches patches
 COPY web/package.json web/package.json
 RUN pnpm install --frozen-lockfile
 
+COPY tests/postgres/fixtures/people-search-response.json tests/postgres/fixtures/people-search-response.json
 COPY web web
 RUN pnpm --filter @illamhelp/web build
 

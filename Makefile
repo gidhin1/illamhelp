@@ -15,8 +15,11 @@ MAVEN := mvn -f api-java/pom.xml
 PNPM := COREPACK_HOME=$(CURDIR)/.tools/corepack corepack pnpm
 KIND_CLUSTER ?= illamhelp
 K8S_NAMESPACE ?= illamhelp
+K8S_SECRET_NAME ?= illamhelp-secrets
+K8S_API_SECRET_NAME ?= illamhelp-api-runtime
 K8S_APP_RELEASE ?= illamhelp-app
 K8S_INFRA_RELEASE ?= illamhelp
+K8S_KEYCLOAK_PERSISTENCE ?=
 K8S_IMAGE_TAG ?= local
 K8S_API_TARGET ?= standard
 K8S_API_TAG := $(K8S_IMAGE_TAG)$(if $(filter-out standard,$(K8S_API_TARGET)),-$(K8S_API_TARGET))
@@ -24,7 +27,7 @@ K8S_API_IMAGE ?= illamhelp/api:$(K8S_API_TAG)
 K8S_CLAMAV_HOST ?= $(if $(filter speech visual,$(K8S_API_TARGET)),$(K8S_INFRA_RELEASE)-clamav)
 K8S_WEB_IMAGE ?= illamhelp/web:$(K8S_IMAGE_TAG)
 K8S_ADMIN_IMAGE ?= illamhelp/admin:$(K8S_IMAGE_TAG)
-K8S_PUBLIC_API_URL ?= http://localhost:4000/api/v1
+K8S_PUBLIC_API_URL ?= http://localhost:4000/api
 K8S_PUBLIC_GRPC_WEB_URL ?= http://localhost:9091
 K8S_PUBLIC_WEB_URL ?= http://localhost:3000
 
@@ -106,13 +109,13 @@ logs:
 	$(COMPOSE) logs -f --tail=200
 
 api-dev:
-	CORS_ORIGINS="$${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001,http://localhost:3002,http://127.0.0.1:3002,http://localhost:3003,http://127.0.0.1:3003}" $(MAVEN) spring-boot:run
+	CORS_ORIGINS="$${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001,http://localhost:3002,http://127.0.0.1:3002,http://localhost:3003,http://127.0.0.1:3003}" python3 scripts/run-api.py $(MAVEN) spring-boot:run
 
 api-build:
 	$(MAVEN) test package
 
 api-start:
-	java -jar api-java/target/api-0.1.0.jar
+	python3 scripts/run-api.py java -jar api-java/target/api-0.1.0.jar
 
 backend: backend-start
 
@@ -204,7 +207,7 @@ dev-mobile-web:
 	$(PNPM) --filter @illamhelp/mobile web
 
 health:
-	curl -fsS http://localhost:4000/api/v1/health
+	curl -fsS http://localhost:4000/api/health
 
 bruno-cli-install:
 	npm install -g @usebruno/cli
@@ -294,9 +297,13 @@ k8s-up:
 	@kind get clusters | grep -qx "$(KIND_CLUSTER)" || { echo "kind cluster '$(KIND_CLUSTER)' does not exist. Run: make k8s-create"; exit 1; }
 	kind export kubeconfig --name "$(KIND_CLUSTER)"
 	kubectl create namespace "$(K8S_NAMESPACE)" --dry-run=client -o yaml | kubectl apply -f -
-	K8S_NAMESPACE="$(K8S_NAMESPACE)" K8S_INFRA_RELEASE="$(K8S_INFRA_RELEASE)" bash scripts/k8s-local-secret.sh
-	helm upgrade --install "$(K8S_INFRA_RELEASE)" charts/illamhelp-local-infra --namespace "$(K8S_NAMESPACE)" --wait --timeout=12m
+	K8S_NAMESPACE="$(K8S_NAMESPACE)" K8S_INFRA_RELEASE="$(K8S_INFRA_RELEASE)" K8S_SECRET_NAME="$(K8S_SECRET_NAME)" K8S_API_SECRET_NAME="$(K8S_API_SECRET_NAME)" bash scripts/k8s-local-secret.sh
+	helm upgrade --install "$(K8S_INFRA_RELEASE)" charts/illamhelp-local-infra --namespace "$(K8S_NAMESPACE)" --set-string secrets.name="$(K8S_SECRET_NAME)" --set-string runtimeSecretName="$(K8S_API_SECRET_NAME)" \
+		$(if $(K8S_KEYCLOAK_PERSISTENCE),--set keycloak.persistence.enabled="$(K8S_KEYCLOAK_PERSISTENCE)") \
+		--wait --timeout=12m
 	helm upgrade --install "$(K8S_APP_RELEASE)" charts/illamhelp-app --namespace "$(K8S_NAMESPACE)" \
+		--set-string secrets.name="$(K8S_API_SECRET_NAME)" \
+		--set-string api.runtimeSecretRevision="$$(kubectl get secret "$(K8S_API_SECRET_NAME)" -n "$(K8S_NAMESPACE)" -o jsonpath='{.metadata.resourceVersion}')" \
 		$(if $(filter visual,$(K8S_API_TARGET)),--values charts/illamhelp-app/values-visual.yaml) \
 		--set images.api.repository=illamhelp/api \
 		--set-string images.api.tag="$(K8S_API_TAG)" \
@@ -308,6 +315,8 @@ k8s-up:
 		--set global.imagePullPolicy=IfNotPresent \
 		--wait --timeout=8m
 	kubectl rollout status deployment/"$(K8S_APP_RELEASE)"-api --namespace "$(K8S_NAMESPACE)" --timeout=180s
+	kubectl rollout status deployment/"$(K8S_APP_RELEASE)"-scanner --namespace "$(K8S_NAMESPACE)" --timeout=180s
+	kubectl rollout status deployment/"$(K8S_APP_RELEASE)"-cleanup --namespace "$(K8S_NAMESPACE)" --timeout=180s
 	kubectl rollout status deployment/"$(K8S_APP_RELEASE)"-web --namespace "$(K8S_NAMESPACE)" --timeout=180s
 	kubectl rollout status deployment/"$(K8S_APP_RELEASE)"-admin --namespace "$(K8S_NAMESPACE)" --timeout=180s
 	kubectl rollout status deployment/"$(K8S_APP_RELEASE)"-envoy --namespace "$(K8S_NAMESPACE)" --timeout=180s
@@ -321,14 +330,14 @@ k8s-logs:
 k8s-port-forward:
 	@echo "Web:   http://localhost:3000"
 	@echo "Admin: http://localhost:3003"
-	@echo "API:   http://localhost:4000/api/v1/health"
+	@echo "API:   http://localhost:4000/api/health"
 	@echo "gRPC:  http://localhost:9091"
 	@echo "Press Ctrl-C to stop all port-forwards."
 	@K8S_NAMESPACE="$(K8S_NAMESPACE)" K8S_APP_RELEASE="$(K8S_APP_RELEASE)" bash scripts/k8s-port-forward.sh
 
 k8s-smoke:
 	kubectl run illamhelp-smoke --namespace "$(K8S_NAMESPACE)" --image=curlimages/curl@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93 --restart=Never --rm -i -- \
-		sh -ec 'curl -fsS http://$(K8S_APP_RELEASE)-api:4000/api/v1/health; curl -fsS -o /dev/null http://$(K8S_APP_RELEASE)-web:3000/; curl -fsS -o /dev/null http://$(K8S_APP_RELEASE)-admin:3003/'
+		sh -ec 'curl -fsS http://$(K8S_APP_RELEASE)-api:4000/api/health; curl -fsS -o /dev/null http://$(K8S_APP_RELEASE)-web:3000/; curl -fsS -o /dev/null http://$(K8S_APP_RELEASE)-admin:3003/'
 
 k8s-down:
 	-helm uninstall "$(K8S_APP_RELEASE)" --namespace "$(K8S_NAMESPACE)"

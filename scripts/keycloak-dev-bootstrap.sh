@@ -188,3 +188,9 @@ for role_name in both seeker provider admin support; do
 done
 
 echo "Keycloak dev bootstrap complete (realms: master, ${KEYCLOAK_REALM}; sslRequired=NONE, role client=${KEYCLOAK_CLIENT_ID})."
+
+docker exec -i "${CONTAINER_NAME}" /bin/bash -s -- "${KEYCLOAK_REALM}" < "${ROOT_DIR}/charts/illamhelp-local-infra/files/configure-staff.sh"
+
+export KEYCLOAK_SERVICE_SECRET
+KEYCLOAK_SERVICE_SECRET="$(read_env_value KEYCLOAK_SERVICE_SECRET "$ENV_FILE")"
+docker exec -i -e KEYCLOAK_SERVICE_SECRET "$CONTAINER_NAME" /bin/bash -s -- "$KEYCLOAK_REALM" "$KEYCLOAK_CLIENT_ID" < "$ROOT_DIR/charts/illamhelp-local-infra/files/configure-identity-service.sh"
