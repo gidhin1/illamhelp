@@ -5,6 +5,8 @@ packages:
   - "packages/*"
 
 minimumReleaseAge: 10080
+minimumReleaseAgeExclude:
+  - "minimatch@11.0.10" # GHSA-3924-r96c-gp9w
 trustPolicy: no-downgrade
 trustPolicyExclude:
   - "eslint-import-resolver-typescript"
