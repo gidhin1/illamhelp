@@ -70,6 +70,9 @@ class DiscoverCandidatesHttpTest extends MemberHttpContract {
 
   @Test void comparesTheShortlistWithExhaustiveEligibleMarkets() {
     market();
+    // Autovacuum may still have statistics from the preceding high-degree graph.
+    // Plan the recall queries against the freshly loaded market.
+    database.execute("ANALYZE jobs, job_discover_postings, connections, job_applications");
     recall("dense named area",filter(null,null,"पुणे"),"j.location_label='Poona'");
     recall("transliterated trade",filter(null,"plambar","Pune"),"j.category='plumber' AND j.location_label='Poona'");
     recall("Malayalam sparse area",filter(null,null,"കൊച്ചി"),"j.location_label='Cochin'");
