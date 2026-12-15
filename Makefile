@@ -24,7 +24,7 @@ K8S_IMAGE_TAG ?= local
 K8S_API_TARGET ?= standard
 K8S_API_TAG := $(K8S_IMAGE_TAG)$(if $(filter-out standard,$(K8S_API_TARGET)),-$(K8S_API_TARGET))
 K8S_API_IMAGE ?= illamhelp/api:$(K8S_API_TAG)
-K8S_CLAMAV_HOST ?= $(if $(filter speech visual,$(K8S_API_TARGET)),$(K8S_INFRA_RELEASE)-clamav)
+K8S_CLAMAV_HOST ?= $(K8S_INFRA_RELEASE)-clamav
 K8S_WEB_IMAGE ?= illamhelp/web:$(K8S_IMAGE_TAG)
 K8S_ADMIN_IMAGE ?= illamhelp/admin:$(K8S_IMAGE_TAG)
 K8S_PUBLIC_API_URL ?= http://localhost:4000/api
@@ -82,6 +82,7 @@ up-full:
 
 up-core:
 	$(COMPOSE) up -d postgres redis minio minio-init nats opa keycloak media-grpc-web
+	@$(COMPOSE) up -d clamav || echo "ClamAV did not start. Media stays private until the scanner is available." >&2
 	bash ./scripts/keycloak-dev-bootstrap.sh
 
 up-auth:

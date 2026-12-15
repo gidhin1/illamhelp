@@ -61,9 +61,13 @@ class ClamAvMediaScannerTest {
   }
 
   @Test
-  void skipsVerificationDocuments() throws IOException {
-    var scanner = new ClamAvMediaScanner(mock(StorageService.class), "unused", 3310, new PhotoContentScanner("", new VisualContentScanner("")), mock(VideoContentScanner.class));
-    assertThat(scanner.scan(Map.of("purpose", "verification_document")).malware()).isEqualTo(ClamAvMediaScanner.Result.DISABLED);
+  void verifiesDocumentsWithoutPublicPolicyAnalysis() throws Exception {
+    var photos = mock(PhotoContentScanner.class);
+    assertThat(scan("stream: OK\0", checksum(), CONTENT.length, photos, "document").malware())
+        .isEqualTo(ClamAvMediaScanner.Result.CLEAN);
+    assertThat(scan("stream: Test FOUND\0", checksum(), CONTENT.length, photos, "document").malware())
+        .isEqualTo(ClamAvMediaScanner.Result.INFECTED);
+    org.mockito.Mockito.verifyNoInteractions(photos);
   }
 
   @Test
@@ -164,7 +168,7 @@ class ClamAvMediaScannerTest {
       var scanner = new ClamAvMediaScanner(storage, server.getInetAddress().getHostAddress(), server.getLocalPort(), photos, videos);
       try {
         return scanner.scan(Map.of("bucketName", "quarantine", "objectKey", "object", "fileSizeBytes", size,
-            "checksumSha256", checksum, "kind", kind, "contentType", "image/png"));
+            "checksumSha256", checksum, "kind", "document".equals(kind) ? "image" : kind, "purpose", "document".equals(kind) ? "verification_document" : "profile", "contentType", "image/png"));
       } finally {
         result.get(10, TimeUnit.SECONDS);
       }

@@ -2,7 +2,7 @@
 
 import { formatUiError } from "@illamhelp/shared-types";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 
 import { PageShell } from "@/components/PageShell";
@@ -10,6 +10,7 @@ import { RequireAdminSession } from "@/components/session/RequireAdminSession";
 import { useSession } from "@/components/session/SessionProvider";
 import {
   Banner,
+  Button,
   Card,
   EmptyState,
 } from "@/components/ui/primitives";
@@ -29,7 +30,14 @@ function formatQueuedDate(value: string): string {
 
 function DashboardContent(): React.JSX.Element {
   const { accessToken } = useSession();
-  const [queue, setQueue] = useState<ModerationQueueItem[]>([]);
+  const [summary, setSummary] = useState<{
+    items: ModerationQueueItem[];
+    pending: number;
+    approved: number;
+    rejected: number;
+    total: number;
+  } | null>(null);
+  const [revision, setRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -38,14 +46,25 @@ function DashboardContent(): React.JSX.Element {
     let cancelled = false;
     void (async () => {
       try {
-        const items = await listModerationQueue(accessToken, { limit: 100 });
+        const [pending, approved, rejected, all] = await Promise.all([
+          listModerationQueue(accessToken, { status: "pending", limit: 5, newestFirst: false }),
+          listModerationQueue(accessToken, { status: "approved", limit: 1 }),
+          listModerationQueue(accessToken, { status: "rejected", limit: 1 }),
+          listModerationQueue(accessToken, { limit: 1 })
+        ]);
         if (!cancelled) {
-          setQueue(items);
+          setSummary({
+            items: pending.items,
+            pending: pending.total,
+            approved: approved.total,
+            rejected: rejected.total,
+            total: all.total
+          });
           setError(null);
         }
       } catch (requestError) {
         if (!cancelled) {
-          setQueue([]);
+          setSummary(null);
           setError(formatUiError(requestError, "Couldn’t load uploads. Refresh the queue to try again."));
         }
       }
@@ -54,18 +73,10 @@ function DashboardContent(): React.JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [accessToken]);
+  }, [accessToken, revision]);
 
-  const kpis = useMemo(() => {
-    const pending = queue.filter((item) => item.status === "pending").length;
-    const rejected = queue.filter((item) => item.status === "rejected").length;
-    const approved = queue.filter((item) => item.status === "approved").length;
-    return { pending, rejected, approved, total: queue.length };
-  }, [queue]);
-  const pendingItems = useMemo(
-    () => queue.filter((item) => item.status === "pending").slice(0, 5),
-    [queue]
-  );
+  const pendingItems = summary?.items ?? [];
+  const unavailable = error ? "Unavailable" : "Loading…";
   const nextItem = pendingItems[0] ?? null;
 
   return (
@@ -79,7 +90,15 @@ function DashboardContent(): React.JSX.Element {
       </div>
 
       <div className="admin-workbench-shell">
-        {error ? <Banner tone="error">{error}</Banner> : null}
+        {error ? (
+          <div className="admin-review-panel-header">
+            <Banner tone="error">{error}</Banner>
+            <Button type="button" variant="secondary" onClick={() => {
+              setError(null);
+              setRevision((current) => current + 1);
+            }}>Retry dashboard</Button>
+          </div>
+        ) : null}
 
         <div className="stack" style={{ gap: "var(--spacing-2xl)" }}>
           <div className="admin-workbench-grid">
@@ -93,7 +112,7 @@ function DashboardContent(): React.JSX.Element {
                 <Link className="button" href="/moderation">Open moderation queue</Link>
               </div>
 
-              {nextItem ? (
+              {!summary ? <p role="status" className="muted-text">{unavailable}</p> : nextItem ? (
                 <div className="admin-next-review-card">
                   <div>
                     <div className="admin-next-title">{nextItem.kind} media awaiting review</div>
@@ -117,19 +136,19 @@ function DashboardContent(): React.JSX.Element {
               <h3>Media queue</h3>
               <div className="admin-queue-health">
                 <div>
-                  <strong>{kpis.total}</strong>
+                  <strong>{summary?.total ?? unavailable}</strong>
                   <span>Total items</span>
                 </div>
                 <div>
-                  <strong>{kpis.pending}</strong>
+                  <strong data-testid="dashboard-pending-count">{summary?.pending ?? unavailable}</strong>
                   <span>Pending</span>
                 </div>
                 <div>
-                  <strong>{kpis.approved}</strong>
+                  <strong>{summary?.approved ?? unavailable}</strong>
                   <span>Approved</span>
                 </div>
                 <div>
-                  <strong>{kpis.rejected}</strong>
+                  <strong>{summary?.rejected ?? unavailable}</strong>
                   <span>Rejected</span>
                 </div>
               </div>
@@ -143,13 +162,16 @@ function DashboardContent(): React.JSX.Element {
               <div>
                  <h3 style={{ fontFamily: "var(--font-display)" }}>Pending review queue</h3>
                  <p className="muted-text" style={{ fontSize: "0.95rem" }}>
-                   {kpis.pending > 0 ? `${kpis.pending} item${kpis.pending === 1 ? "" : "s"} need a human decision.` : "No uploads are waiting for a staff decision."}
+                   {!summary ? unavailable : summary.pending > 0 ? `${summary.pending} item${summary.pending === 1 ? " needs" : "s need"} a human decision.` : "No uploads are waiting for a staff decision."}
                  </p>
               </div>
-              <div className="admin-pending-list">
+              <div className="admin-pending-list" data-testid="dashboard-pending-list">
                 {pendingItems.map((item) => (
                   <div key={item.mediaId} className="admin-pending-item">
-                    <strong>{item.kind} · {item.purpose.replaceAll("_", " ")}</strong>
+                    <div>
+                      <strong>{item.kind === "image" ? "Photo" : "Video"} · {item.purpose}</strong>
+                      <div className="admin-review-id">Media ID: {item.mediaId}</div>
+                    </div>
                     <span className="muted-text">Queued {formatQueuedDate(item.moderationCreatedAt)}</span>
                   </div>
                 ))}
@@ -168,12 +190,6 @@ function DashboardContent(): React.JSX.Element {
             </Card>
           </div>
 
-          {queue.length === 0 && !error ? (
-            <EmptyState
-              title="No uploads to review"
-              body="Uploads appear here after automated checks."
-            />
-          ) : null}
         </div>
       </div>
     </div>

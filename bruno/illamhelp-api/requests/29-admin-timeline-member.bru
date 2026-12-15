@@ -24,6 +24,11 @@ tests {
 
   test("admin timeline resolves requested member", function () {
     expect(res.body.member).to.be.an("object");
+    expect(res.body.limit).to.equal(50);
+    for (const section of ["AccessRequests", "ConsentGrants", "AuditEvents"]) {
+      const next = res.body["next" + section + "Cursor"];
+      expect(next === null || (typeof next === "string" && next.length > 0)).to.equal(true);
+    }
     expect(res.body.member.publicUserId).to.equal(bru.getEnvVar("seekerPublicUserId"));
   });
 

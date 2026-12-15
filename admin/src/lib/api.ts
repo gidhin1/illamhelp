@@ -1,4 +1,4 @@
-import { createMediaClient } from "@illamhelp/media-client";
+import { createMediaClient, type ModerationDetails, type ModerationProcessResult, type ModerationQueuePage } from "@illamhelp/media-client";
 
 export type AppRole = "both" | "seeker" | "provider" | "admin" | "support";
 
@@ -71,87 +71,15 @@ export interface MediaAssetRecord {
   updatedAt: string;
 }
 
-export interface ProfileRecord {
-  userId: string;
-  firstName: string;
-  lastName: string | null;
-  displayName: string;
-  city: string | null;
-  area: string | null;
-  serviceCategories: string[];
-  ratingAverage: number | null;
-  ratingCount: number;
-}
+export type { ModerationDetails, ModerationProcessResult, ModerationQueueItem } from "@illamhelp/media-client";
 
-export interface ModerationQueueItem {
-  moderationJobId: string;
-  mediaId: string;
-  stage: "technical_validation" | "ai_review" | "human_review";
-  status: "pending" | "running" | "approved" | "rejected" | "error";
-  reasonCode: string | null;
-  moderationCreatedAt: string;
-  mediaState:
-  | "uploaded"
-  | "scanning"
-  | "ai_reviewed"
-  | "human_review_pending"
-  | "approved"
-  | "rejected"
-  | "appeal_pending"
-  | "appeal_resolved";
-  ownerUserId: string;
-  kind: "image" | "video";
-  purpose: "profile" | "job" | "verification_document";
-  contentType: string;
-  fileSizeBytes: number;
-}
-
-export interface ModerationJobRecord {
-  id: string;
-  mediaAssetId: string;
-  stage: "technical_validation" | "ai_review" | "human_review";
-  status: "pending" | "running" | "approved" | "rejected" | "error";
-  assignedModeratorUserId: string | null;
-  reasonCode: string | null;
-  details: MetadataDto;
-  createdAt: string;
-  completedAt: string | null;
-}
-
-export interface ModerationDetails {
-  media: {
-    id: string;
-    ownerUserId: string;
-    profileUserId: string | null;
-    jobId: string | null;
-    kind: "image" | "video";
-    purpose: "profile" | "job" | "verification_document";
-    bucketName: string;
-    objectKey: string;
-    contentType: string;
-    fileSizeBytes: number;
-    checksumSha256: string;
-    state: string;
-    moderationReasonCodes: string[];
-    aiScores: MetadataDto | null;
-    previewUrl: string;
-    previewUrlExpiresAt: string;
-    createdAt: string;
-    updatedAt: string;
-  };
-  moderationJobs: ModerationJobRecord[];
-}
-
-export interface ModerationProcessResult {
-  selected: number;
-  processed: number;
-  technicalApproved: number;
-  technicalRejected: number;
-  aiCompleted: number;
-  errors: number;
-}
+export type TimelineSection = "accessRequests" | "consentGrants" | "auditEvents";
 
 export interface AdminTimelineResponse {
+  limit: number;
+  nextAccessRequestsCursor: string | null;
+  nextConsentGrantsCursor: string | null;
+  nextAuditEventsCursor: string | null;
   member: {
     userId: string;
     publicUserId: string;
@@ -278,29 +206,19 @@ export function authMe(accessToken: string): Promise<AuthenticatedUser> {
   return apiRequest<AuthenticatedUser>("/auth/me", {}, accessToken);
 }
 
-export function getProfileByUserId(
-  targetUserId: string,
-  accessToken: string
-): Promise<ProfileRecord> {
-  return apiRequest<ProfileRecord>(
-    `/profiles/${encodeURIComponent(targetUserId)}`,
-    {},
-    accessToken
-  );
-}
-
 export function listModerationQueue(
   accessToken: string,
   options?: Parameters<typeof mediaClient.listModerationQueue>[1]
-): Promise<ModerationQueueItem[]> {
+): Promise<ModerationQueuePage> {
   return mediaClient.listModerationQueue(accessToken, options);
 }
 
 export function getModerationDetails(
   mediaId: string,
-  accessToken: string
+  accessToken: string,
+  verificationRequestId?: string
 ): Promise<ModerationDetails> {
-  return mediaClient.getModerationDetails(mediaId, accessToken);
+  return mediaClient.getModerationDetails(mediaId, accessToken, verificationRequestId);
 }
 
 export function processModerationQueue(
@@ -312,11 +230,7 @@ export function processModerationQueue(
 
 export function reviewMedia(
   mediaId: string,
-  payload: {
-    decision: "approved" | "rejected";
-    reasonCode?: string;
-    notes?: string;
-  },
+  payload: Parameters<typeof mediaClient.reviewMedia>[1],
   accessToken: string
 ): Promise<MediaAssetRecord> {
   return mediaClient.reviewMedia(mediaId, payload, accessToken);
@@ -325,14 +239,19 @@ export function reviewMedia(
 export function fetchMemberTimeline(
   memberId: string,
   accessToken: string,
-  limit = 100
+  limit = 100,
+  continuation?: { section: TimelineSection; cursor: string }
 ): Promise<AdminTimelineResponse> {
   const params = new URLSearchParams();
   params.set("memberId", memberId.trim());
   params.set("limit", String(limit));
+  if (continuation) {
+    params.set("section", continuation.section);
+    params.set("cursor", continuation.cursor);
+  }
   return apiRequest<AdminTimelineResponse>(
     `/admin/oversight/timeline?${params.toString()}`,
-    {},
+    { cache: "no-store" },
     accessToken
   );
 }
@@ -370,20 +289,23 @@ export interface CursorPageResponse<T> {
   items: T[];
   limit: number;
   nextCursor: string | null;
+  total: number;
 }
 
 export function listVerifications(
-  params: { status?: string; limit?: number; cursor?: string },
+  params: { status?: string; limit?: number; cursor?: string; query?: string; newestFirst?: boolean },
   accessToken: string
 ): Promise<CursorPageResponse<VerificationRecord>> {
   const qs = new URLSearchParams();
   if (params.status) qs.set("status", params.status);
   if (params.limit != null) qs.set("limit", String(params.limit));
   if (params.cursor) qs.set("cursor", params.cursor);
+  if (params.query) qs.set("query", params.query);
+  if (params.newestFirst !== undefined) qs.set("newestFirst", String(params.newestFirst));
   const q = qs.toString();
   return apiRequest<CursorPageResponse<VerificationRecord>>(
     q ? `/admin/oversight/verifications?${q}` : "/admin/oversight/verifications",
-    {},
+    { cache: "no-store" },
     accessToken
   );
 }

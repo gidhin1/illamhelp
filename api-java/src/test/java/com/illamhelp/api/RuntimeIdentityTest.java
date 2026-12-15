@@ -65,9 +65,14 @@ class RuntimeIdentityTest {
     try {
       assertThat(store.headObject(bucket, key).contentLength()).isEqualTo(3);
       assertThat(store.<Integer>readForScreening(bucket, key, input -> input.readAllBytes().length)).isEqualTo(3);
-      var url = store.presignedGet(bucket, key);
+      var path = java.nio.file.Files.createTempFile("private", ".jpg");
+      java.nio.file.Files.write(path, new byte[3]);
+      var copy = store.storeReviewCopy(true, "review/" + java.util.UUID.randomUUID(), path, store.headObject(bucket, key).checksumSha256(), "image/jpeg", 3);
+      java.nio.file.Files.delete(path);
+      var url = store.presignedGet(copy.bucket(), copy.key(), copy.version());
       var request = HttpRequest.newBuilder(URI.create(url.downloadUrl())).header("Range","bytes=0-1").GET().build();
       assertThat(HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(206);
+      assertThat(store.eraseVersionPage(copy.bucket(), copy.key())).isTrue();
       assertThat(upload(store, "illamhelp-private", key)).isEqualTo(403);
       assertThat(upload(store, "outside-media", key)).isEqualTo(403);
     } finally {

@@ -30,6 +30,11 @@ export function useReviewWorkspace(queueHeadingId: string, reviewHeadingId: stri
       setOpen(true);
       setFocusRevision((current) => current + 1);
     },
+    dismiss() {
+      returnTarget.current = null;
+      setOpen(false);
+      setFocusRevision(0);
+    },
     close() {
       if (open) {
         setOpen(false);

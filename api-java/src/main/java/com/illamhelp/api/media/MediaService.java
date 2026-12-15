@@ -88,7 +88,8 @@ public class MediaService {
     List<Map<String, Object>> pageItems = (List<Map<String, Object>>) page.get("items");
     List<PublicMediaRecord> items = pageItems.stream().map(row -> {
       StorageService.PresignedGetTicket signed =
-          storageService.presignedGet(String.valueOf(row.get("bucketName")), String.valueOf(row.get("objectKey")));
+          storageService.presignedGet(String.valueOf(row.get("bucketName")), String.valueOf(row.get("objectKey")),
+              string(row, "reviewVersion"));
       return new PublicMediaRecord(
           string(row, "id"),
           string(row, "ownerUserId"),
@@ -142,6 +143,7 @@ public class MediaService {
     if (checksumSha256 == null || !checksumSha256.matches("[0-9a-fA-F]{64}")) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Could not verify this file. Select it again.");
     }
+    checksumSha256 = checksumSha256.toLowerCase(java.util.Locale.ROOT);
     StorageService.PresignedPutTicket signed = storageService.presignedPut(properties.minioQuarantineBucket(), objectKey, contentType,
         fileSizeBytes, checksumSha256);
     mediaMutationService.recordUploadTicket(userId, mediaId, profileUserId, jobId, purpose, kind, properties.minioQuarantineBucket(),
@@ -207,14 +209,24 @@ public class MediaService {
         string(row, "checksumSha256"),
         string(row, "state"),
         string(row, "createdAt"),
-        string(row, "updatedAt"), reason, rejectionMessage(reason), Boolean.TRUE.equals(row.get("appealEligible")));
+        string(row, "updatedAt"), reason, rejectionMessage(reason, string(row, "kind"), string(row, "contactSecond")), Boolean.TRUE.equals(row.get("appealEligible")));
   }
 
-  static String rejectionMessage(String reason) {
+  static String rejectionMessage(String reason, String kind, String second) {
+    boolean video = "video".equals(kind);
+    String medium = video ? "video" : "photo";
+    String moment = video && second != null && second.matches("[0-9]{1,5}")
+        ? " near " + Integer.parseInt(second) / 60 + String.format(java.util.Locale.ROOT, ":%02d", Integer.parseInt(second) % 60)
+        : "";
     if (reason == null) {
       return null;
     }
     return switch (reason) {
+      case "policy_contact_details" -> "This " + medium + " shows contact details" + moment
+          + ". Cover them and upload it again.";
+      case "policy_private_information" -> "This " + medium + " shows private information. Cover it and upload it again.";
+      case "policy_prohibited_content" -> "This " + medium + " contains prohibited content. Choose another " + medium + ".";
+      case "policy_unrelated_media" -> "This " + medium + " is unrelated to the work. Choose a " + medium + " that shows the work.";
       case "malware_detected" -> "This file failed the security scan. Upload a new copy from a trusted source.";
       case "technical_photo_format_mismatch" -> "The file does not match its photo format. Export it again as JPEG, PNG, or WebP and retry.";
       case "technical_size_out_of_bounds" -> "This file is outside the allowed size range. Choose a smaller file and try again.";
@@ -243,7 +255,7 @@ public class MediaService {
     }
   }
 
-  private String normalizeEtag(String etag) {
+  static String normalizeEtag(String etag) {
     return etag == null || etag.isBlank() ? null : etag.replace("\"", "").trim().toLowerCase();
   }
 

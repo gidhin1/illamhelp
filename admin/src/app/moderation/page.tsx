@@ -4,7 +4,9 @@ import { formatUiError } from "@illamhelp/shared-types";
 
 import { ActionControl } from "@illamhelp/ui-web";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useStaffQueue } from "@/components/ui/useStaffQueue";
+import { hasPreview } from "@/lib/review";
 
 import { PageShell } from "@/components/PageShell";
 import { BackToQueue, ReviewConfirmation, ReviewReceipt, useReviewWorkspace, type ReviewDecision } from "@/components/ui/ReviewWorkspace";
@@ -25,8 +27,6 @@ import {
   ModerationDetails,
   ModerationProcessResult,
   ModerationQueueItem,
-  ProfileRecord,
-  getProfileByUserId,
   getModerationDetails,
   listModerationQueue,
   processModerationQueue,
@@ -45,17 +45,19 @@ function formatDate(value: string): string {
   return new Intl.DateTimeFormat("en", {
     day: "numeric",
     month: "short",
-    year: "numeric"
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit"
   }).format(new Date(value));
 }
 
 function purposeLabel(purpose: ModerationQueueItem["purpose"]): string {
-  if (purpose === "verification_document") return "Private verification documents";
   return purpose === "profile" ? "Profile media" : "Job media";
 }
 
 const reviewReasons = [
-  { value: "policy_manual_review", label: "Manual review" },
+  { value: "policy_contact_details", label: "Contact details" },
+  { value: "policy_private_information", label: "Private information" },
   { value: "policy_prohibited_content", label: "Prohibited content" },
   { value: "policy_unrelated_media", label: "Unrelated media" }
 ];
@@ -82,6 +84,7 @@ function screeningLabel(value: string): string {
     not_run: "Check not run",
     disabled: "Check not run",
     unavailable: "Check unavailable",
+    scanner_unavailable: "Scanner unavailable",
     no_candidate_in_sample: "No contact details flagged in sampled frames",
     incomplete_frame_check: "Frame check incomplete",
     outside_screening_limits: "Video exceeds screening limits",
@@ -108,91 +111,37 @@ function screeningLabel(value: string): string {
   return labels[value] ?? stateLabel(value);
 }
 
-function profileName(profile: ProfileRecord | null | undefined, userId: string): string {
-  return profile?.displayName || `Member ${shortId(userId)}`;
-}
-
-function profileContext(profile: ProfileRecord | null | undefined, userId: string): string {
-  if (!profile) return `Owner ID: ${shortId(userId)}`;
-  return [
-    [profile.city, profile.area].filter(Boolean).join(", "),
-    profile.serviceCategories.slice(0, 2).join(", ")
-  ].filter(Boolean).join(" · ") || `Owner ID: ${shortId(userId)}`;
-}
+const mediaKey = (item: ModerationQueueItem) => item.mediaId;
 
 function ModerationContent(): React.JSX.Element {
   const { accessToken } = useSession();
-  const [statusFilter, setStatusFilter] = useState<string>("pending");
-  const [queue, setQueue] = useState<ModerationQueueItem[]>([]);
-  const [profilesByUserId, setProfilesByUserId] = useState<Record<string, ProfileRecord | null>>({});
+  const [statusFilter, setStatusFilter] = useState("pending");
+  const [purpose, setPurpose] = useState<"" | "job" | "profile">("");
   const [queueSearch, setQueueSearch] = useState("");
-  const [serverQuery, setServerQuery] = useState("");
+  const query = queueSearch.trim();
   const [queueSortOrder, setQueueSortOrder] = useState<QueueSortOrder>("oldest");
   const [details, setDetails] = useState<ModerationDetails | null>(null);
-  const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
+  const [selectedItem, setSelectedItem] = useState<ModerationQueueItem | null>(null);
+  const selectedMediaId = selectedItem?.mediaId;
+  const [reviewedSha256, setReviewedSha256] = useState("");
   const [notes, setNotes] = useState("");
   const [reasonCode, setReasonCode] = useState("");
   const [decision, setDecision] = useState<ReviewDecision | null>(null);
   const [decisionError, setDecisionError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ReviewDecision | null>(null);
   const [showPreview, setShowPreview] = useState(false);
-  const [queueRevision, setQueueRevision] = useState(0);
   const [detailRevision, setDetailRevision] = useState(0);
   const [detailError, setDetailError] = useState<string | null>(null);
   const workspace = useReviewWorkspace("moderation-queue-title", "moderation-review-title");
   const [banner, setBanner] = useState<{ tone: "success" | "error" | "info"; message: string } | null>(null);
   const [processingResult, setProcessingResult] = useState<ModerationProcessResult | null>(null);
-  const [loadingQueue, setLoadingQueue] = useState(true);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const visibleQueue = useMemo(() => {
-    return [...new Map(queue.map((item) => [item.mediaId, item])).values()];
-  }, [queue]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setServerQuery(queueSearch.trim()), 250);
-    return () => window.clearTimeout(timer);
-  }, [queueSearch]);
-
-  const queueGroups = useMemo(() => {
-    const labels: Array<ModerationQueueItem["purpose"]> = ["verification_document", "profile", "job"];
-    return labels
-      .map((purpose) => ({
-        purpose,
-        items: visibleQueue.filter((item) => item.purpose === purpose)
-      }))
-      .filter((group) => group.items.length > 0);
-  }, [visibleQueue]);
-
-  useEffect(() => {
-    if (!accessToken) return;
-
-    let cancelled = false;
-    void (async () => {
-      setLoadingQueue(true);
-      try {
-        const items = await listModerationQueue(accessToken, {
-          status: statusFilter, limit: 100, query: serverQuery, newestFirst: queueSortOrder === "newest"
-        });
-        if (!cancelled) {
-          setQueue(items);
-          setBanner((current) => current?.tone === "error" ? null : current);
-        }
-      } catch (requestError) {
-        if (!cancelled) {
-          setQueue([]);
-          setBanner({
-            tone: "error",
-            message: formatUiError(requestError, "Couldn’t load uploads. Refresh the queue to try again.")
-          });
-        }
-      } finally {
-        if (!cancelled) setLoadingQueue(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [accessToken, queueRevision, queueSortOrder, serverQuery, statusFilter]);
+  const load = useCallback((cursor?: string) => listModerationQueue(accessToken!, {
+    status: statusFilter, purpose: purpose || undefined, limit: 100, query, newestFirst: queueSortOrder === "newest", cursor
+  }), [accessToken, purpose, query, queueSortOrder, statusFilter]);
+  const queue = useStaffQueue(load, query, mediaKey);
 
   useEffect(() => {
     if (!accessToken || !selectedMediaId) return;
@@ -203,6 +152,9 @@ function ModerationContent(): React.JSX.Element {
       setDetailError(null);
       try {
         const result = await getModerationDetails(selectedMediaId, accessToken);
+        if (result.media.id !== selectedMediaId || result.media.purpose === "verification_document") {
+          throw new Error("The upload changed. Refresh the queue.");
+        }
         if (!cancelled) setDetails(result);
       } catch (requestError) {
         if (!cancelled) {
@@ -216,40 +168,13 @@ function ModerationContent(): React.JSX.Element {
     return () => { cancelled = true; };
   }, [accessToken, detailRevision, selectedMediaId]);
 
-  useEffect(() => {
-    if (!accessToken) return;
-    const userIds = Array.from(
-      new Set([
-        ...queue.map((item) => item.ownerUserId),
-        ...(details ? [details.media.ownerUserId] : [])
-      ])
-    ).filter((userId) => !(userId in profilesByUserId));
-    if (userIds.length === 0) return;
-
-    let cancelled = false;
-    void (async () => {
-      const entries = await Promise.all(
-        userIds.map(async (userId) => {
-          try {
-            return [userId, await getProfileByUserId(userId, accessToken)] as const;
-          } catch {
-            return [userId, null] as const;
-          }
-        })
-      );
-      if (!cancelled) {
-        setProfilesByUserId((previous) => ({
-          ...previous,
-          ...Object.fromEntries(entries)
-        }));
-      }
-    })();
-
-    return () => { cancelled = true; };
-  }, [accessToken, details, profilesByUserId, queue]);
-
   function clearReview() {
-    setSelectedMediaId(null);
+    setSelectedItem(null);
+    setReviewedSha256("");
+    setLoadingDetails(false);
+    setDecision(null);
+    setDecisionError(null);
+    workspace.dismiss();
     setDetails(null);
     setDetailError(null);
     setShowPreview(false);
@@ -267,13 +192,12 @@ function ModerationContent(): React.JSX.Element {
   function filterQueue(value: string) {
     setStatusFilter(value);
     clearReview();
-    workspace.close();
   }
 
-  function openReview(mediaId: string, trigger: HTMLButtonElement) {
-    if (selectedMediaId !== mediaId || receipt) {
+  function openReview(item: ModerationQueueItem, trigger: HTMLButtonElement) {
+    if (selectedMediaId !== item.mediaId || receipt) {
       clearReview();
-      setSelectedMediaId(mediaId);
+      setSelectedItem(item);
       setLoadingDetails(true);
       setDetailRevision((current) => current + 1);
     }
@@ -281,10 +205,13 @@ function ModerationContent(): React.JSX.Element {
   }
 
   function refreshQueue() {
-    setQueueRevision((current) => current + 1);
+    clearReview();
+    queue.refresh();
   }
 
   function refreshDetails() {
+    setReviewedSha256("");
+    setLoadingDetails(true);
     setDetailRevision((current) => current + 1);
   }
 
@@ -292,16 +219,12 @@ function ModerationContent(): React.JSX.Element {
     if (!accessToken) return;
 
     setBanner(null);
+    setProcessingResult(null);
     setSubmitting(true);
     try {
       const result = await processModerationQueue(accessToken, 20);
       setProcessingResult(result);
       refreshQueue();
-      if (selectedMediaId) refreshDetails();
-      setBanner({
-        tone: "success",
-        message: `Processed ${result.processed} jobs (${result.technicalApproved} technical approvals, ${result.aiCompleted} routed to review).`
-      });
     } catch (requestError) {
       setBanner({ tone: "error", message: formatUiError(requestError, "Couldn’t run automated checks. Try again.") });
     } finally {
@@ -310,14 +233,15 @@ function ModerationContent(): React.JSX.Element {
   }
 
   async function onReview(nextDecision: ReviewDecision): Promise<void> {
-    if (!accessToken || !selectedMediaId || submitting || !canReview) return;
+    if (!accessToken || !selectedMediaId || submitting || !canReview || !reviewedSha256) return;
+    if (nextDecision === "rejected" && !reviewReasons.some((reason) => reason.value === reasonCode)) return;
 
     setDecisionError(null);
     setSubmitting(true);
     try {
       const reviewed = await reviewMedia(
         selectedMediaId,
-        { decision: nextDecision, reasonCode: nextDecision === "rejected" ? reasonCode : undefined, notes: notes.trim() || undefined },
+        { decision: nextDecision, reviewedSha256, reasonCode: nextDecision === "rejected" ? reasonCode : undefined, notes: notes.trim() || undefined },
         accessToken
       );
       setDetails((current) => current?.media.id === reviewed.id ? {
@@ -328,11 +252,10 @@ function ModerationContent(): React.JSX.Element {
           details: { ...job.details, notes: notes.trim() }
         } : job)
       } : current);
-      setQueue((current) => current.filter((item) => item.mediaId !== reviewed.id));
       setReceipt(nextDecision);
       setShowPreview(false);
       setDecision(null);
-      refreshQueue();
+      queue.refresh();
     } catch (requestError) {
       setDecisionError(formatUiError(requestError, "Couldn’t save the decision. Try again or cancel and refresh the upload."));
     } finally {
@@ -356,7 +279,11 @@ function ModerationContent(): React.JSX.Element {
     ["Video audio", screening?.details.videoAudio]
   ] as const;
 
-  const canReview = details?.moderationJobs.some((job) => job.stage === "human_review" && job.status === "pending") ?? false;
+  const awaitingReview = selectedItem?.status === "pending" && details?.moderationJobs.some((job) =>
+    job.id === selectedItem.moderationJobId && job.stage === "human_review" && job.status === "pending"
+  );
+  const previewAvailable = selectedItem?.stage === "human_review" && !!details && !!selectedMediaId && hasPreview(details.media, selectedMediaId, false);
+  const canReview = awaitingReview && !loadingDetails && previewAvailable && reviewedSha256 === details.media.checksumSha256;
   const recordedReview = details?.moderationJobs.find((job) => job.stage === "human_review" && (job.status === "approved" || job.status === "rejected"));
   const recordedNote = recordedReview?.details?.notes;
 
@@ -377,7 +304,10 @@ function ModerationContent(): React.JSX.Element {
         {banner && <div className="review-queue-filters" style={{ marginBottom: "var(--spacing-md)" }}><Banner tone={banner.tone}>{banner.message}</Banner></div>}
         {processingResult && (
            <div className="review-queue-filters" style={{ marginBottom: "var(--spacing-md)" }}>
-             <Banner tone="info">Selected: {processingResult.selected}, Processed: {processingResult.processed}, Errors: {processingResult.errors}</Banner>
+             <Banner tone={processingResult.errors ? "error" : "success"}>
+               Selected: {processingResult.selected}, Processed: {processingResult.processed}, Errors: {processingResult.errors}.
+               {processingResult.errors ? " Some checks failed. Run automated checks again when the uploads are eligible for retry." : ""}
+             </Banner>
            </div>
         )}
 
@@ -386,23 +316,35 @@ function ModerationContent(): React.JSX.Element {
             <div className="admin-review-panel-header">
                <div>
                   <h2 id="moderation-queue-title" tabIndex={-1}>Media queue</h2>
-                  <p className="muted-text">{visibleQueue.length} {visibleQueue.length === 1 ? "upload" : "uploads"} shown</p>
-                  {queue.length === 100 ? <p className="muted-text">Showing the first 100 matches. Refine your search to find a specific upload.</p> : null}
+                  <p role="status" data-testid="moderation-queue-count" className="muted-text">
+                    {queue.total !== undefined ? `Showing ${queue.items.length} of ${queue.total} ${queue.total === 1 ? "upload" : "uploads"}` : null}
+                  </p>
                </div>
-               <Button type="button" variant="ghost" disabled={loadingQueue || submitting} onClick={refreshQueue}>Refresh queue</Button>
+               <Button type="button" variant="ghost" disabled={queue.loading || submitting} onClick={refreshQueue}>Refresh queue</Button>
             </div>
             <div className="admin-review-queue-tools">
                <Field label="Status">
-                   <SelectInput data-testid="moderation-status-filter" value={statusFilter} onChange={(e) => filterQueue(e.target.value)}>
+                   <SelectInput disabled={submitting} data-testid="moderation-status-filter" value={statusFilter} onChange={(e) => filterQueue(e.target.value)}>
                      {statusOptions.map((opt) => <option key={opt} value={opt}>{stateLabel(opt)}</option>)}
                    </SelectInput>
                </Field>
-              <Field label="Search uploads or members">
+              <Field label="Purpose">
+                <SelectInput data-testid="moderation-purpose-filter" disabled={submitting} value={purpose} onChange={(event) => {
+                  clearReview();
+                  setPurpose(event.target.value as typeof purpose);
+                }}>
+                  <option value="">All purposes</option>
+                  <option value="profile">Profile media</option>
+                  <option value="job">Job media</option>
+                </SelectInput>
+              </Field>
+              <Field label="Search queue">
                 <TextInput
                   data-testid="moderation-queue-search"
                   value={queueSearch}
-                  onChange={(event) => setQueueSearch(event.target.value)}
-                  placeholder="Member, media ID or purpose"
+                  disabled={submitting}
+                  onChange={(event) => { clearReview(); setQueueSearch(event.target.value); }}
+                  placeholder="Member or media ID"
                   maxLength={160}
                 />
               </Field>
@@ -410,7 +352,8 @@ function ModerationContent(): React.JSX.Element {
                 <SelectInput
                   data-testid="moderation-sort-order"
                   value={queueSortOrder}
-                  onChange={(event) => setQueueSortOrder(event.target.value as QueueSortOrder)}
+                  disabled={submitting}
+                  onChange={(event) => { clearReview(); setQueueSortOrder(event.target.value as QueueSortOrder); }}
                 >
                   <option value="oldest">Oldest first</option>
                   <option value="newest">Newest first</option>
@@ -419,42 +362,43 @@ function ModerationContent(): React.JSX.Element {
             </div>
 
             <div className="admin-review-list-wrap">
-               {(loadingQueue || queueSearch.trim() !== serverQuery) && (
-                  <div className="admin-review-loading">Loading queue...</div>
-               )}
-               {!loadingQueue && queueSearch.trim() === serverQuery && visibleQueue.length === 0 ? (
-                  <div style={{ padding: "var(--spacing-xl)" }}>
-                     <EmptyState title="No items found" body="Change the filter, clear your search, or run automated checks." />
-                  </div>
-               ) : (
-                  <div className="admin-review-list" role="region" aria-label="Moderation queue">
-                    {queueGroups.map((group) => (
-                      <div key={group.purpose} className="admin-review-list-group" role="group" aria-label={purposeLabel(group.purpose)}>
-                        <div className="admin-review-group-label">{purposeLabel(group.purpose)} · {group.items.length}</div>
-                        {group.items.map((item) => {
-                          const selected = selectedMediaId === item.mediaId;
-                          const ownerProfile = profilesByUserId[item.ownerUserId];
-                          return (
-                            <ActionControl
-                              key={item.mediaId}
-                              type="button"
-                              className={`admin-review-list-item ${selected ? "selected" : ""}`}
-                              aria-pressed={selected}
-                              onClick={(event) => openReview(item.mediaId, event.currentTarget)}
-                            >
-                              <span className="admin-review-list-row">
-                                <strong>{profileName(ownerProfile, item.ownerUserId)}</strong>
-                                <span className="pill">{stateLabel(item.mediaState)}</span>
-                              </span>
-                              <span className="admin-review-id">Media ID: {shortId(item.mediaId)}</span>
-                              <span className="muted-text">{item.kind === "image" ? "Photo" : "Video"} · {formatDate(item.moderationCreatedAt)}</span>
-                            </ActionControl>
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </div>
-               )}
+              {queue.loading ? (
+                <div role="status" className="admin-review-loading">Loading queue...</div>
+              ) : !queue.items.length && !queue.error ? (
+                <div className="admin-review-loading">
+                  <EmptyState title="No items found" body="Change the filter, clear your search, or run automated checks." />
+                </div>
+              ) : (
+                <div className="admin-review-list admin-review-list-group" role="region" aria-label="Moderation queue">
+                  {queue.items.map((item) => (
+                    <ActionControl
+                      key={item.mediaId}
+                      type="button"
+                      className={`admin-review-list-item ${selectedMediaId === item.mediaId ? "selected" : ""}`}
+                      aria-pressed={selectedMediaId === item.mediaId}
+                      disabled={submitting}
+                      data-testid={`moderation-review-${item.mediaId}`}
+                      onClick={(event) => openReview(item, event.currentTarget)}
+                    >
+                      <span className="admin-review-list-row">
+                        <strong>{item.ownerDisplayName || `Member ${shortId(item.ownerUserId)}`}</strong>
+                        <span className="pill">{stateLabel(item.mediaState)}</span>
+                      </span>
+                      {item.reasonCode ? <span className="muted-text">{screeningLabel(item.reasonCode)}</span> : null}
+                      <span className="admin-review-id">Media ID: {shortId(item.mediaId)}</span>
+                      <span className="muted-text">{purposeLabel(item.purpose)} · {item.kind === "image" ? "Photo" : "Video"} · {formatDate(item.moderationCreatedAt)}</span>
+                    </ActionControl>
+                  ))}
+                </div>
+              )}
+              {queue.error ? <Banner tone="error">{queue.error}</Banner> : null}
+              {queue.nextCursor ? (
+                <div className="queue-page-actions">
+                  <Button type="button" variant="secondary" onClick={queue.loadMore} disabled={queue.loadingMore || submitting}>
+                    {queue.loadingMore ? "Loading…" : "Load more uploads"}
+                  </Button>
+                </div>
+              ) : null}
             </div>
           </Card>
 
@@ -479,14 +423,13 @@ function ModerationContent(): React.JSX.Element {
                 <div className="admin-review-facts" data-testid="moderation-media-summary" aria-label="Media review details">
                   <div>
                     <span className="muted-text">Member details</span>
-                    <strong>{profileName(profilesByUserId[details.media.ownerUserId], details.media.ownerUserId)}</strong>
-                    <span>{profileContext(profilesByUserId[details.media.ownerUserId], details.media.ownerUserId)}</span>
+                    <strong>{selectedItem?.ownerDisplayName || `Member ${shortId(details.media.ownerUserId)}`}</strong>
                     <span>Owner ID: {details.media.ownerUserId}</span>
                   </div>
                   <div>
                     <span className="muted-text">File access</span>
                     <strong>{purposeLabel(details.media.purpose)}</strong>
-                    <span>{details.media.purpose === "verification_document" ? "Stays private" : "Approval follows existing access rules"}</span>
+                    <span>Approval follows existing access rules</span>
                   </div>
                   <div>
                     <span className="muted-text">Media file</span>
@@ -537,22 +480,30 @@ function ModerationContent(): React.JSX.Element {
 
                 <section className="stack" aria-labelledby="media-evidence-title" data-testid="moderation-media-preview">
                   <h3 id="media-evidence-title">Upload evidence</h3>
-                  {showPreview && loadingDetails ? <p role="status" className="muted-text">Loading preview…</p> : showPreview ? (
+                  {!previewAvailable && !loadingDetails ? (
+                    <Banner tone="info">No safe preview is available. Check the screening results and refresh when the file is ready.</Banner>
+                  ) : showPreview && loadingDetails ? <p role="status" className="muted-text">Loading preview…</p> : showPreview ? (
                     <div className="admin-review-preview">
-                      <ReviewMediaPreview key={detailRevision} media={details.media} alt="Upload preview" testIdPrefix="moderation-preview" />
+                      <ReviewMediaPreview
+                        key={detailRevision}
+                        media={details.media}
+                        alt="Upload preview"
+                        testIdPrefix="moderation-preview"
+                        onReady={() => setReviewedSha256(details.media.checksumSha256)}
+                        onFailure={() => setReviewedSha256("")}
+                      />
                     </div>
                   ) : <p className="muted-text">Open the file to inspect it before deciding.</p>}
                   <div className="review-preview-actions">
                     <Button type="button" variant="secondary" disabled={loadingDetails} onClick={() => {
-                      setShowPreview(true);
-                      setLoadingDetails(true);
+                      setShowPreview(previewAvailable);
                       refreshDetails();
-                    }}>{loadingDetails ? "Refreshing…" : showPreview ? "Refresh preview" : "Preview upload"}</Button>
+                    }}>{loadingDetails ? "Refreshing…" : !previewAvailable ? "Refresh details" : showPreview ? "Refresh preview" : "Preview upload"}</Button>
                     {showPreview ? <Button type="button" variant="ghost" onClick={() => setShowPreview(false)}>Close preview</Button> : null}
                   </div>
                 </section>
 
-                {canReview ? (
+                {awaitingReview ? (
                   <div className="stack admin-review-form">
                     <h3>{details.media.state === "appeal_pending" ? "Decide owner appeal" : "Record a decision"}</h3>
                     {details.media.state === "appeal_pending" ? (
@@ -568,10 +519,10 @@ function ModerationContent(): React.JSX.Element {
                       <TextArea data-testid="moderation-notes" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Add a review note" />
                     </Field>
                     <div className="admin-review-decision-actions">
-                      <Button type="button" data-testid="moderation-approve" disabled={submitting} onClick={() => { setDecisionError(null); setDecision("approved"); }}>
+                      <Button type="button" data-testid="moderation-approve" disabled={submitting || !canReview} onClick={() => { setDecisionError(null); setDecision("approved"); }}>
                         Approve upload
                       </Button>
-                      <Button type="button" variant="secondary" data-testid="moderation-reject" disabled={submitting || !reasonCode} onClick={() => { setDecisionError(null); setDecision("rejected"); }}>
+                      <Button type="button" variant="secondary" data-testid="moderation-reject" disabled={submitting || !canReview || !reasonCode} onClick={() => { setDecisionError(null); setDecision("rejected"); }}>
                         Reject upload
                       </Button>
                     </div>
@@ -611,9 +562,7 @@ function ModerationContent(): React.JSX.Element {
                 >
                   <p>{decision === "rejected"
                     ? "The upload will stay hidden and the owner will be notified."
-                    : details.media.purpose === "verification_document"
-                      ? "The document remains private and available for verification review."
-                      : "People who already have access will be able to view this upload."}</p>
+                    : "People who already have access will be able to view this upload."}</p>
                   {decision === "rejected" ? <p><strong>Reason</strong> {reviewReasons.find((reason) => reason.value === reasonCode)?.label}</p> : null}
                   {notes.trim() ? <p className="review-confirm-note">{notes.trim()}</p> : null}
                   {decisionError ? <Banner tone="error">{decisionError}</Banner> : null}

@@ -32,18 +32,18 @@ Verification documents have a separate purpose and stay out of member galleries.
 
 1. The API issues a 15-minute ticket for a file with a declared length and SHA-256. The member sends the bytes directly to private object storage. Completion checks the stored object and queues the work.
 2. The scanner claims a PostgreSQL job with a lease and reads the quarantined bytes outside the transaction. It checks the lease and object identity again before committing. A confirmed malware signature, disallowed type or size, or a confirmed photo-format mismatch can cause a technical rejection.
-3. Configured tools can inspect photo dimensions, read text with English and Malayalam OCR, sample video frames, transcribe audio locally and return explicit-imagery evidence. Incomplete or ambiguous coverage goes to staff. Transient scan failures are retried after 1, 5 and 30 minutes. Exhausted retries go to review with the file still private.
+3. Configured tools can inspect photo dimensions, read text with English and Malayalam OCR, sample video frames, transcribe audio locally and return explicit-imagery evidence. Incomplete or ambiguous policy coverage goes to staff only after safe file processing. Transient scan failures are retried after 1, 5 and 30 minutes. Exhausted safety checks remain private on operational hold and retry every 30 minutes.
 4. A reviewer checks the evidence and the applicable service-content rules. Member playback requires both approval and permission to see the job or profile. A detector pilot using synthetic media has begun. Held-out qualification is still required before expanding automatic decisions. [Detector qualification](SEARCH_MODERATION.md#detector-qualification)
 
 ## Media states
 
 A ticket begins in `uploaded`. Confirmation sends an eligible job or profile item to `scanning`. A technical rejection ends in `rejected`. Items requiring staff review enter `human_review_pending`. A successful review request on an eligible rejection enters `appeal_pending`. A staff decision records `approved` or `rejected`. The [schema](../infra/db/migrations/V0001__baseline.sql) also defines `ai_reviewed` and `appeal_resolved`. Neither permits member playback.
 
-**Open safety control.** Staff preview and publication must require a safe file independently of the content decision. A missing scan can currently reach human review. Close MOD-004 before treating a staff decision as proof of safety. See [scanner operation](SEARCH_MODERATION.md#queue-operations-and-access).
+**Safe files and private documents.** Require a clean malware result, complete digest check and sanitized copy before preview. Identity evidence skips public content rules. Only its matching active request can open the private copy. File clearance never verifies identity. A reviewer must check visible content, reject private identifiers, select an allowed reason and confirm the checksum of the copy reviewed. Missing evidence blocks publication. See [scanner operation](SEARCH_MODERATION.md#queue-operations-and-access).
 
 ## Download Policy
 
-- Issue member playback links only for approved media within the current viewer’s audience.
+- Issue member playback links only for approved media within the current viewer’s audience. Sign the reviewed storage version after checking the approval proof. Never sign the quarantine source.
 - For approved profile media, check ownership, accepted connection or authorized staff access. Contact-field grants are independent.
 - For approved job media, check the poster, assigned worker, authorized staff or current posted-job audience. After blocking or loss of media access, deny fresh links. **Open decision** under MED-012 and DEC-004 concerns the assigned worker, who can still qualify after a block. Preserve access to the assignment record while resolving file access.
 - Previously issued URLs permit new direct reads for up to 60 seconds. Expiry cannot recall downloaded bytes.

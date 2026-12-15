@@ -246,6 +246,27 @@ CREATE TABLE media_assets (
   checksum_sha256 TEXT NOT NULL,
   state media_state NOT NULL DEFAULT 'uploaded',
   completion_etag TEXT,
+  contact_second INTEGER CHECK (contact_second >= 0),
+  screened_sha256 TEXT,
+  screened_etag TEXT,
+  review_bucket TEXT,
+  review_key TEXT,
+  review_version TEXT,
+  review_sha256 TEXT,
+  review_content_type TEXT,
+  review_size_bytes BIGINT,
+  CONSTRAINT chk_review_copy CHECK (
+    num_nonnulls(screened_sha256, screened_etag, review_bucket, review_key, review_version,
+      review_sha256, review_content_type, review_size_bytes) = 0 OR (
+      num_nonnulls(screened_sha256, screened_etag, review_bucket, review_key, review_version,
+        review_sha256, review_content_type, review_size_bytes) = 8
+      AND completion_etag IS NOT NULL AND screened_etag = completion_etag AND screened_sha256 = checksum_sha256
+      AND screened_sha256 ~ '^[a-f0-9]{64}$' AND review_sha256 ~ '^[a-f0-9]{64}$'
+      AND review_bucket <> bucket_name AND review_key LIKE 'review/%'
+      AND review_version NOT IN ('', 'null') AND review_size_bytes > 0
+      AND review_content_type = CASE WHEN kind = 'image' THEN 'image/jpeg' ELSE 'video/mp4' END
+    )
+  ),
   upload_cleanup_after TIMESTAMPTZ NOT NULL DEFAULT now() + interval '24 hours',
   upload_cleanup_token UUID,
   ai_scores JSONB,
@@ -263,6 +284,15 @@ CREATE INDEX media_outstanding_by_owner ON media_assets (owner_user_id) WHERE st
 CREATE INDEX media_review_backlog_by_owner ON media_assets (owner_user_id, (purpose = 'verification_document'))
   WHERE state IN ('uploaded','scanning','ai_reviewed','human_review_pending','appeal_pending');
 CREATE INDEX media_abandoned_due ON media_assets (upload_cleanup_after, id) WHERE state = 'uploaded';
+
+-- Survives loss of the worker or deletion of the source before the copy is bound.
+CREATE TABLE media_copy_staging (
+  object_key TEXT PRIMARY KEY CHECK (object_key LIKE 'review/%'),
+  bucket_name TEXT NOT NULL,
+  cleanup_after TIMESTAMPTZ NOT NULL DEFAULT now() + interval '15 minutes',
+  abandoned BOOLEAN NOT NULL DEFAULT false
+);
+CREATE INDEX media_copy_staging_due ON media_copy_staging (cleanup_after, object_key);
 
 CREATE TABLE moderation_jobs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -581,13 +611,13 @@ CREATE INDEX idx_connections_users ON connections (user_a_id, user_b_id);
 CREATE INDEX idx_connections_user_a_requested_at_desc ON connections (user_a_id, requested_at DESC, id DESC);
 CREATE INDEX idx_connections_user_b_requested_at_desc ON connections (user_b_id, requested_at DESC, id DESC);
 CREATE INDEX idx_pii_access_requests_owner ON pii_access_requests (owner_user_id, status);
-CREATE INDEX idx_pii_access_requests_requester_created_at_desc ON pii_access_requests (requester_user_id, created_at DESC);
-CREATE INDEX idx_pii_access_requests_owner_created_at_desc ON pii_access_requests (owner_user_id, created_at DESC);
+CREATE INDEX idx_pii_access_requests_requester_created_at_desc ON pii_access_requests (requester_user_id, created_at DESC, id DESC);
+CREATE INDEX idx_pii_access_requests_owner_created_at_desc ON pii_access_requests (owner_user_id, created_at DESC, id DESC);
 CREATE INDEX idx_pii_access_requests_requested_fields_gin ON pii_access_requests USING GIN (requested_fields);
 CREATE INDEX idx_pii_consent_grants_owner_grantee ON pii_consent_grants (owner_user_id, grantee_user_id, status);
 CREATE INDEX idx_pii_consent_grants_access_request_id ON pii_consent_grants (access_request_id);
-CREATE INDEX idx_pii_consent_grants_owner_granted_at_desc ON pii_consent_grants (owner_user_id, granted_at DESC);
-CREATE INDEX idx_pii_consent_grants_grantee_granted_at_desc ON pii_consent_grants (grantee_user_id, granted_at DESC);
+CREATE INDEX idx_pii_consent_grants_owner_granted_at_desc ON pii_consent_grants (owner_user_id, granted_at DESC, id DESC);
+CREATE INDEX idx_pii_consent_grants_grantee_granted_at_desc ON pii_consent_grants (grantee_user_id, granted_at DESC, id DESC);
 CREATE INDEX idx_pii_consent_grants_active_owner_grantee_granted_at_desc
   ON pii_consent_grants (owner_user_id, grantee_user_id, granted_at DESC)
   WHERE status = 'active';
@@ -606,8 +636,8 @@ CREATE INDEX idx_media_assets_purpose_job_state_created
 CREATE INDEX idx_moderation_jobs_media_stage ON moderation_jobs (media_asset_id, stage, status);
 CREATE INDEX idx_moderation_jobs_pending_queue
   ON moderation_jobs (stage, created_at ASC, id) WHERE status = 'pending';
-CREATE INDEX idx_audit_events_actor_created_at ON audit_events (actor_user_id, created_at DESC);
-CREATE INDEX idx_audit_events_target_created_at ON audit_events (target_user_id, created_at DESC);
+CREATE INDEX idx_audit_events_actor_created_at ON audit_events (actor_user_id, created_at DESC, id DESC);
+CREATE INDEX idx_audit_events_target_created_at ON audit_events (target_user_id, created_at DESC, id DESC);
 CREATE INDEX idx_audit_events_event_type_created_at ON audit_events (event_type, created_at DESC);
 CREATE INDEX idx_outbox_due ON internal_event_outbox (available_at, delivery_order) WHERE status='pending';
 CREATE INDEX idx_outbox_aggregate ON internal_event_outbox (aggregate_key,delivery_order) WHERE status <> 'published';
@@ -616,7 +646,7 @@ CREATE INDEX idx_outbox_retention ON internal_event_outbox (published_at) WHERE 
 CREATE INDEX idx_internal_event_outbox_event_name_created_at ON internal_event_outbox (event_name, created_at DESC);
 CREATE INDEX idx_verification_requests_user_id ON verification_requests (user_id);
 CREATE INDEX idx_verification_requests_status ON verification_requests (status);
-CREATE INDEX idx_verification_requests_created_at ON verification_requests (created_at DESC);
+CREATE INDEX idx_verification_requests_created_at ON verification_requests (created_at DESC, id DESC);
 CREATE INDEX idx_verification_requests_status_created_at_desc
   ON verification_requests (status, created_at DESC, id DESC);
 CREATE UNIQUE INDEX idx_verification_requests_one_active_per_user
@@ -809,3 +839,10 @@ CREATE INDEX people_sent_page ON connections(requested_by_user_id,requested_at D
 CREATE INDEX people_incoming_page ON connections(
   (CASE WHEN requested_by_user_id=user_a_id THEN user_b_id ELSE user_a_id END),requested_at DESC,id DESC
 ) WHERE status='pending';
+
+CREATE INDEX idx_moderation_human_queue ON moderation_jobs (created_at DESC, id DESC)
+  WHERE stage = 'human_review';
+CREATE INDEX idx_moderation_human_status_queue ON moderation_jobs (status, created_at DESC, id DESC)
+  WHERE stage = 'human_review';
+CREATE INDEX idx_moderation_scanner_errors ON moderation_jobs (created_at DESC, id DESC)
+  WHERE status = 'error' AND reason_code = 'scanner_unavailable';

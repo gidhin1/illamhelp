@@ -18,18 +18,21 @@ export interface DataTableProps<TData, TValue> {
   ariaLabel: string;
   columns: ColumnDef<TData, TValue>[];
   data: TData[];
+  manualPagination?: boolean;
 }
 
 export function DataTable<TData, TValue>({
   ariaLabel,
   columns,
   data,
+  manualPagination = false,
 }: DataTableProps<TData, TValue>) {
   // TanStack Table manages internal callback state that React Compiler intentionally skips.
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data,
     columns,
+    manualPagination,
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
   });
@@ -104,20 +107,22 @@ export function DataTable<TData, TValue>({
           <div className="table-empty">No results.</div>
         )}
       </div>
-      <div className="table-pagination">
-        <Button variant="ghost"
-          onClick={() => table.previousPage()}
-          disabled={!table.getCanPreviousPage()}
-        >
-          Previous
-        </Button>
-        <Button variant="ghost"
-          onClick={() => table.nextPage()}
-          disabled={!table.getCanNextPage()}
-        >
-          Next
-        </Button>
-      </div>
+      {!manualPagination && (
+        <div className="table-pagination">
+          <Button variant="ghost"
+            onClick={() => table.previousPage()}
+            disabled={!table.getCanPreviousPage()}
+          >
+            Previous
+          </Button>
+          <Button variant="ghost"
+            onClick={() => table.nextPage()}
+            disabled={!table.getCanNextPage()}
+          >
+            Next
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

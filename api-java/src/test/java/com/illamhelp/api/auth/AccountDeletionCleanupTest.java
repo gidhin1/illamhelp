@@ -32,6 +32,9 @@ class AccountDeletionCleanupTest {
     var statement = mock(JdbcClient.StatementSpec.class);
     when(db.sql(anyString())).thenReturn(statement);
     when(statement.param(eq("userId"), eq(user))).thenReturn(statement);
+    @SuppressWarnings("unchecked")
+    JdbcClient.MappedQuerySpec<UUID> locked = mock(JdbcClient.MappedQuerySpec.class);
+    when(statement.query(UUID.class)).thenReturn(locked);
     AccountDeletionRepository repository = new AccountDeletionRepository(db);
 
     repository.enqueue(user);
@@ -39,7 +42,9 @@ class AccountDeletionCleanupTest {
 
     var operations = inOrder(db);
     operations.verify(db).sql(contains("INSERT INTO account_deletions"));
-    operations.verify(db).sql(contains("INSERT INTO account_deletion_targets"));
+    operations.verify(db).sql(contains("ORDER BY id FOR UPDATE"));
+    operations.verify(db).sql(contains("review_bucket, review_key"));
+    org.mockito.Mockito.verify(locked).list();
     operations.verify(db).sql(contains("DELETE FROM media_assets"));
     operations.verify(db).sql(contains("DELETE FROM verification_requests"));
     operations.verify(db).sql(contains("DELETE FROM notifications"));

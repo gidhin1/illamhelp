@@ -23,6 +23,7 @@ class AbandonedUploadCleanup {
 
   @Scheduled(fixedDelayString = "${illamhelp.upload-cleanup-delay-ms:5000}")
   void sweep() {
+    sweepUnboundCopies();
     for (int count = 0; count < 16; count++) {
       var work = db.sql("""
           WITH due AS (
@@ -45,6 +46,31 @@ class AbandonedUploadCleanup {
       }
     }
   }
+
+  private void sweepUnboundCopies() {
+    for (int count = 0; count < 16; count++) {
+      var copy = db.sql("""
+          WITH due AS (
+            SELECT object_key FROM media_copy_staging WHERE cleanup_after <= now()
+            ORDER BY cleanup_after, object_key LIMIT 1 FOR UPDATE SKIP LOCKED
+          )
+          UPDATE media_copy_staging s SET abandoned=true, cleanup_after=now()+interval '2 minutes'
+          FROM due WHERE s.object_key=due.object_key RETURNING s.bucket_name,s.object_key
+          """).query((r,n) -> new PendingCopy(r.getString(1),r.getString(2))).optional();
+      if (copy.isEmpty()) return;
+      var item = copy.get();
+      try {
+        if (storage.eraseVersionPage(item.bucket(), item.key())) {
+          db.sql("DELETE FROM media_copy_staging WHERE object_key=? AND abandoned").param(item.key()).update();
+        }
+      } catch (RuntimeException failure) {
+        LOG.warn("Unbound review cleanup will retry after {}", failure.getClass().getSimpleName());
+        return;
+      }
+    }
+  }
+
+  private record PendingCopy(String bucket, String key) {}
 
   private record Work(UUID id, String bucket, String key, UUID token) {}
 }

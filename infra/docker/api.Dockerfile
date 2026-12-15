@@ -117,12 +117,11 @@ RUN if [ "$INSTALL_PHOTO_OCR" = "true" ]; then \
       apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-mal && \
       rm -rf /var/lib/apt/lists/*; \
     fi
-ARG INSTALL_VIDEO_SCREENING=false
-RUN if [ "$INSTALL_VIDEO_SCREENING" = "true" ]; then \
-      apt-get update && \
-      apt-get install -y --no-install-recommends ffmpeg && \
-      rm -rf /var/lib/apt/lists/*; \
-    fi
+# Every video preview and download requires a bounded, metadata-free encode.
+RUN apt-get -o Acquire::Retries=2 update && \
+    apt-get -o Acquire::Retries=2 install -y --no-install-recommends ffmpeg && \
+    rm -rf /var/lib/apt/lists/*
+ENV VIDEO_FFMPEG_EXECUTABLE=/usr/bin/ffmpeg VIDEO_FFPROBE_EXECUTABLE=/usr/bin/ffprobe
 COPY --from=api-jar /api.jar /app/api.jar
 USER 10001
 ENTRYPOINT ["java", "-jar", "/app/api.jar"]

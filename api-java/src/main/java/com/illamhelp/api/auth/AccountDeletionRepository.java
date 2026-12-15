@@ -31,11 +31,21 @@ public class AccountDeletionRepository {
         INSERT INTO account_deletions (subject_hash, user_id)
         VALUES (encode(digest(cast(:userId AS text), 'sha256'), 'hex'), :userId)
         """, userId).update();
+    // Wait for in-flight bindings and fence new ones until deletion targets are captured.
+    member("""
+        SELECT id FROM media_assets WHERE owner_user_id=:userId
+          OR job_id IN (SELECT id FROM jobs WHERE seeker_user_id=:userId)
+        ORDER BY id FOR UPDATE
+        """, userId).query(UUID.class).list();
     member("""
         INSERT INTO account_deletion_targets (subject_hash, bucket, object_key)
         SELECT encode(digest(cast(:userId AS text), 'sha256'), 'hex'), bucket_name, object_key
         FROM media_assets
         WHERE owner_user_id = :userId OR job_id IN (SELECT id FROM jobs WHERE seeker_user_id = :userId)
+        UNION
+        SELECT encode(digest(cast(:userId AS text), 'sha256'), 'hex'), review_bucket, review_key
+        FROM media_assets WHERE review_key IS NOT NULL AND
+          (owner_user_id = :userId OR job_id IN (SELECT id FROM jobs WHERE seeker_user_id = :userId))
         UNION
         SELECT encode(digest(cast(:userId AS text), 'sha256'), 'hex'), '', cast(id AS text)
         FROM jobs WHERE seeker_user_id = :userId

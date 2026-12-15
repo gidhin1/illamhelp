@@ -1,5 +1,21 @@
 # Local verification record
 
+## Safe media and staff queues
+
+**15 December 2026 · Branch `codex/media-safety-staff-queues` based on `45579ed` · Synthetic local evidence**
+
+| Case or scope | Observed result | Remaining checks |
+|---|---|---|
+| [TC-MOD-004-A and TC-MED-017-A](cases/trust-operations.md) | A scanner outage left the item private after retries. Safe recovery unlocked review. The tests denied an unscanned or infected file, wrong checksum, changed source or copy, stale decision, unauthorized document request and missing approval proof. A real PNG became a JPEG. Staff and authorised members retrieved identical reviewed bytes. Cleanup removed a staged but unbound copy. | Lifecycle checks controlled malware responses and used a deterministic video encoder double. Confirm real scanner, storage and both phone clients together in a release environment. Visible identifiers still require staff rejection. |
+| [Encoder tests](../../api-java/src/test/java/com/illamhelp/api/media/MediaDerivativeEncoderTest.java) | 15 of 15 passed in an isolated run with FFmpeg 8.0.1. Fixtures included EXIF orientation, GPS and device markers, transparent content, tagged video, audio, silent WebM, chapters, subtitles and malformed or excessive inputs. | This proves file handling for these inputs. Content-policy accuracy requires separate qualification. |
+| TC-MOD-011-A and TC-MOD-011-P01 | Checked early technical notice, validation of rejection reasons, owner history with a single reliable video frame time, private verification feedback, and one notice after a repeated decision. Shared presentation tests passed. | Repeat owner reload and notifications on actual Android and iPhone builds and member web. The staff browser suite cancels decisions before submission. |
+| [TC-SCR-041-A, TC-SCR-042-A, TC-SCR-044-A and TC-SCR-047-A](cases/screens.md) | Four Chromium runs passed at 1366 × 844 and 390 × 844 in both themes using a local staff session and TOTP. Checked 106 pending uploads, five-item preview, search, purpose and order, 101 requests, safe, rejected and pending document states, and 101 rows per history section. A failed member lookup cleared the previous subject. API tests checked tied timestamps, cross-account, subject and section reuse and revocation. | Direct automated credit is limited to the named TC-SCR-042-A group. A failed dashboard dependency, all support entitlements and production load need independent acceptance. |
+| [TC-SCR-042-B](../../api-java/src/test/java/com/illamhelp/api/media/MediaLifecycleIntegrationTest.java) | For 23 queued checks and one induced transient failure, a request for 200 selected 20, processed 19 and reported one error. The next eligible batch finished four. A third selected zero. The 23 outcomes each produced one notice. | Repeat with concurrent scheduled workers in the target deployment. |
+
+The pinned ClamAV image ran with a read-only local signature snapshot on an ARM Mac using AMD64 emulation. The benign small stream and a synthetic 80.15 MiB MP4 returned clean. The MP4 reply took 8.58 seconds after streaming. Zero-filled 99 and 100 MiB stress streams exceeded a 24-second probe deadline. The app allows 15 seconds for the reply and keeps timeouts private. A separate CLI run took 120.24 seconds for 100 MiB. Recheck worst-case latency, current definitions and the upload ceiling on target hardware before closing GAT-006.
+
+The frozen API build passed Maven verification with 268 passes, four environment skips and 89.42% line coverage. Two video skips were covered in the separate encoder run. The combined live WebP, ClamAV and OCR check and the runtime identity rehearsal were skipped. Fresh PostgreSQL contracts, S3 version pinning and range expiry, workspace lint and type checks, 161 Vitest tests, the admin production build and 63 QA framework tests passed. No release gate was signed off.
+
 ## Applicant review and analytics
 
 **15 December 2026 · Branch `codex/applicant-paging` based on `364331e` · Local, synthetic data**

@@ -136,6 +136,8 @@ This table sets the intended minimum permissions. A cell describes only the name
 
 **Baseline.** Desktop and mobile member web, native Android and iPhone, responsive staff web, Spring API, media RPCs, private object transfer, data, policy checks, asynchronous work, observability, customer operations and recovery are in scope. Core password access must remain available. The current UI stack is MUI on the web and React Native Paper on mobile with shared design tokens. The [source inventory](docs/brd/contracts.md) maps code boundaries to business flows.
 
+**Staff review and file safety.** Require clean bytes and a traceable, metadata-free review copy for publication. Keep identity evidence private. Require full staff queue counts, searchable history beyond the first 100 results, and recoverable processing batches of at most 20. See [trust operations](docs/brd/trust-operations.md) and [local verification](docs/qa/local-results.md). Separate role assignments, detector qualification and response coverage remain launch requirements.
+
 **Conditional release.** Enable Google, Facebook, Apple, optional analytics, alternative search, Recommended ranking and automated content decisions only when each affected gate passes. A scanner may already make defined technical decisions. Unqualified policy automation cannot publish or reject. Staff-operated moderation and a working verification process remain necessary.
 
 **Future business capabilities.** The table captures product intent and conditions for reconsideration. No commercial obligation or delivery date follows from this list.

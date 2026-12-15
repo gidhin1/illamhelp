@@ -34,9 +34,12 @@ public class GrpcAdminMediaService extends com.illamhelp.api.proto.media.AdminMe
     try {
       AuthenticatedUser user = GrpcAuth.currentUser(onboarding);
       GrpcAuth.requireStaff(user);
+      var page = moderationService.listModerationQueue(user.userId(), blankToNull(request.getStage()), blankToNull(request.getStatus()),
+          request.getLimit() == 0 ? 50 : request.getLimit(), request.getQuery(), request.getNewestFirst(),
+          blankToNull(request.getCursor()), blankToNull(request.getPurpose()));
       responseObserver.onNext(ModerationQueuePage.newBuilder()
-          .addAllItems(moderationService.listModerationQueue(user.userId(), blankToNull(request.getStage()), blankToNull(request.getStatus()),
-              request.getLimit() == 0 ? 50 : request.getLimit(), request.getQuery(), request.getNewestFirst()).stream().map(this::queueItem).toList())
+          .addAllItems(page.items().stream().map(this::queueItem).toList())
+          .setLimit(page.limit()).setNextCursor(GrpcMediaMappers.value(page.nextCursor())).setTotal(page.total())
           .build());
       responseObserver.onCompleted();
     } catch (Throwable throwable) {
@@ -49,7 +52,8 @@ public class GrpcAdminMediaService extends com.illamhelp.api.proto.media.AdminMe
     try {
       AuthenticatedUser user = GrpcAuth.currentUser(onboarding);
       GrpcAuth.requireStaff(user);
-      MediaModerationService.ModerationDetails details = moderationService.getModerationDetails(user.userId(), request.getMediaId());
+      MediaModerationService.ModerationDetails details = moderationService.getModerationDetails(user.userId(), request.getMediaId(),
+          blankToNull(request.getVerificationRequestId()));
       responseObserver.onNext(ModerationDetails.newBuilder()
           .setMedia(moderationMedia(details.media()))
           .addAllModerationJobs(details.moderationJobs().stream().map(this::moderationJob).toList())
@@ -88,7 +92,7 @@ public class GrpcAdminMediaService extends com.illamhelp.api.proto.media.AdminMe
       GrpcAuth.requireStaff(user);
       responseObserver.onNext(GrpcMediaMappers.mediaAsset(moderationService.reviewMedia(user.userId(), request.getMediaId(),
           new MediaModerationService.ReviewMediaInput(request.getDecision(), blankToNull(request.getReasonCode()),
-              blankToNull(request.getNotes())))));
+              blankToNull(request.getNotes()), blankToNull(request.getReviewedSha256())))));
       responseObserver.onCompleted();
     } catch (Throwable throwable) {
       responseObserver.onError(GrpcMediaMappers.status(throwable));
@@ -105,6 +109,7 @@ public class GrpcAdminMediaService extends com.illamhelp.api.proto.media.AdminMe
         .setModerationCreatedAt(GrpcMediaMappers.value(item.moderationCreatedAt()))
         .setMediaState(GrpcMediaMappers.state(item.mediaState()))
         .setOwnerUserId(GrpcMediaMappers.value(item.ownerUserId()))
+        .setOwnerDisplayName(GrpcMediaMappers.value(item.ownerDisplayName()))
         .setKind(GrpcMediaMappers.kind(item.kind()))
         .setPurpose(GrpcMediaMappers.purpose(item.purpose()))
         .setContentType(GrpcMediaMappers.value(item.contentType()))

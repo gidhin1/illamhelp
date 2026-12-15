@@ -65,7 +65,7 @@ class MediaTests {
   }
 
   @Test
-  void createsUploadTicketAndEnqueuesModeration() {
+  void signsAndStoresTheSameCanonicalUploadChecksum() {
     MediaAssetRepository repository = mock(MediaAssetRepository.class);
     StorageService storage = mock(StorageService.class);
     MediaMutationService mutations = mock(MediaMutationService.class);
@@ -74,10 +74,11 @@ class MediaTests {
     MediaService service = new MediaService(repository, properties(), storage, mutations, mock(MediaAccessPolicy.class), mock(AuditService.class));
 
     MediaService.UploadTicketResponse response = service.uploadTicket("u",
-        new MediaService.UploadTicketInput("image", "image/jpeg", 512L, "a".repeat(64), "file.jpg", null, "profile"));
+        new MediaService.UploadTicketInput("image", "image/jpeg", 512L, "A".repeat(64), "file.jpg", null, "profile"));
 
     assertThat(response.uploadUrl()).isEqualTo("signed");
     assertThat(response.bucketName()).isEqualTo("quarantine");
+    verify(storage).presignedPut("quarantine", response.objectKey(), "image/jpeg", 512L, "a".repeat(64));
     verify(mutations).recordUploadTicket(org.mockito.ArgumentMatchers.eq("u"), anyString(),
         org.mockito.ArgumentMatchers.eq("u"), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq("profile"),
         org.mockito.ArgumentMatchers.eq("image"),
@@ -91,8 +92,8 @@ class MediaTests {
     StorageService storage = mock(StorageService.class);
     when(repository.findInternalUserIdByUsername("member")).thenReturn("owner");
     when(repository.listApprovedForProfile("owner", null, null, 51)).thenReturn(List.of(Map.of(
-        "id", "m", "createdAt", "2026-05-26T10:00:00Z", "bucketName", "approved", "objectKey", "key")));
-    when(storage.presignedGet("approved", "key")).thenReturn(new StorageService.PresignedGetTicket("url", "expires"));
+        "id", "m", "createdAt", "2026-05-26T10:00:00Z", "bucketName", "approved", "reviewVersion", "pinned", "objectKey", "key")));
+    when(storage.presignedGet("approved", "key", "pinned")).thenReturn(new StorageService.PresignedGetTicket("url", "expires"));
     MediaService service = new MediaService(repository, properties(), storage, mock(MediaMutationService.class),
         mock(MediaAccessPolicy.class), mock(AuditService.class));
 
@@ -108,9 +109,9 @@ class MediaTests {
     StorageService storage = mock(StorageService.class);
     when(repository.findInternalUserIdByUsername("member")).thenReturn("owner");
     when(repository.listApprovedForProfile("owner", null, null, 2)).thenReturn(List.of(
-        Map.of("id", "m1", "createdAt", "2026-05-26T10:00:00Z", "bucketName", "approved", "objectKey", "shown"),
-        Map.of("id", "m2", "createdAt", "2026-05-26T09:00:00Z", "bucketName", "approved", "objectKey", "lookahead")));
-    when(storage.presignedGet("approved", "shown")).thenReturn(new StorageService.PresignedGetTicket("url", "expires"));
+        Map.of("id", "m1", "createdAt", "2026-05-26T10:00:00Z", "bucketName", "approved", "reviewVersion", "pinned", "objectKey", "shown"),
+        Map.of("id", "m2", "createdAt", "2026-05-26T09:00:00Z", "bucketName", "approved", "reviewVersion", "pinned", "objectKey", "lookahead")));
+    when(storage.presignedGet("approved", "shown", "pinned")).thenReturn(new StorageService.PresignedGetTicket("url", "expires"));
     MediaService service = new MediaService(repository, properties(), storage, mock(MediaMutationService.class),
         mock(MediaAccessPolicy.class), mock(AuditService.class));
 
@@ -118,8 +119,8 @@ class MediaTests {
 
     assertThat(page.items()).hasSize(1);
     assertThat(page.nextCursor()).isNotNull();
-    verify(storage).presignedGet("approved", "shown");
-    verify(storage, never()).presignedGet("approved", "lookahead");
+    verify(storage).presignedGet("approved", "shown", "pinned");
+    verify(storage, never()).presignedGet("approved", "lookahead", "pinned");
   }
 
   @Test

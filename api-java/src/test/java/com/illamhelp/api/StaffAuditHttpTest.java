@@ -1,6 +1,7 @@
 package com.illamhelp.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doThrow;
 
@@ -36,6 +37,8 @@ class StaffAuditHttpTest extends MemberHttpContract {
   @LocalServerPort int port;
   @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
   com.illamhelp.api.audit.AuditService audit;
+  @org.springframework.test.context.bean.override.mockito.MockitoBean
+  com.illamhelp.api.storage.StorageService storage;
   private Jwt jwt;
 
   @BeforeEach void setup() {
@@ -84,6 +87,40 @@ class StaffAuditHttpTest extends MemberHttpContract {
     assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isFalse();
   }
 
+  @Test void reviewChecksStorageWithoutHoldingDatabaseTransactionAndDetectsReplacement() {
+    database.update("""
+        INSERT INTO media_assets(id,owner_user_id,profile_user_id,purpose,kind,bucket_name,object_key,content_type,
+          file_size_bytes,checksum_sha256,state,completion_etag,screened_etag,screened_sha256,review_bucket,review_key,
+          review_version,review_sha256,review_content_type,review_size_bytes)
+        VALUES (?,?,?,'profile','image','illamhelp-quarantine','original','image/png',3,repeat('a',64),
+          'human_review_pending','etag','etag',repeat('a',64),'approved','review/photo','first',repeat('b',64),'image/jpeg',3)
+        """, media, owner, owner);
+    database.update("INSERT INTO moderation_jobs(media_asset_id,stage,status) VALUES (?,'human_review','pending')", media);
+    when(storage.headObject("illamhelp-quarantine","original")).thenAnswer(call -> {
+      assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+      return new com.illamhelp.api.storage.StorageService.UploadedObject("image/png",3L,"a".repeat(64),"etag");
+    });
+    when(storage.matchesReviewCopy(org.mockito.ArgumentMatchers.eq(false),org.mockito.ArgumentMatchers.any()))
+        .thenAnswer(call -> {
+          assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+          // Simulate a concurrent replacement after the last HEAD has read the old object.
+          database.update("UPDATE media_assets SET review_version='second' WHERE id=?", media);
+          return true;
+        }).thenReturn(true);
+    var input = new MediaModerationService.ReviewMediaInput("approved", null, null, "b".repeat(64));
+    assertThatThrownBy(() -> moderation.reviewMedia(staff.toString(), media.toString(), input))
+        .hasMessageContaining("upload changed");
+    assertThat(database.queryForObject("SELECT status::text FROM moderation_jobs WHERE media_asset_id=?", String.class, media))
+        .isEqualTo("pending");
+    assertThat(database.queryForObject("SELECT count(*) FROM notifications WHERE user_id=?", Integer.class, owner)).isZero();
+    assertThat(moderation.reviewMedia(staff.toString(), media.toString(), input).state()).isEqualTo("approved");
+    assertThat(moderation.reviewMedia(staff.toString(), media.toString(), input).state()).isEqualTo("approved");
+    database.update("UPDATE media_assets SET review_version='third' WHERE id=?", media);
+    assertThatThrownBy(() -> moderation.reviewMedia(staff.toString(), media.toString(), input))
+        .hasMessageContaining("No matching review");
+    assertThat(database.queryForObject("SELECT count(*) FROM notifications WHERE user_id=?", Integer.class, owner)).isOne();
+  }
+
   @Test void reviewReadsAndDecisionsRecordOnlyPermittedFields() throws Exception {
     String queue = "/admin/oversight/verifications";
     assertThat(get("illamhelp-member-web",queue).statusCode()).isEqualTo(403);
@@ -96,15 +133,22 @@ class StaffAuditHttpTest extends MemberHttpContract {
     assertThat(send("staff",queue + "/" + review + "/review", json.writeValueAsString(Map.of("decision","rejected","notes",notes))).statusCode()).isEqualTo(201);
     database.update("""
         INSERT INTO media_assets(id,owner_user_id,profile_user_id,purpose,kind,bucket_name,object_key,content_type,
-          file_size_bytes,checksum_sha256,state) VALUES (?,?,?,'verification_document','image','illamhelp-quarantine',
-          'private-object-key','image/png',3,'fixture','human_review_pending')
+          file_size_bytes,checksum_sha256,state,completion_etag,screened_etag,screened_sha256,review_bucket,review_key,
+          review_version,review_sha256,review_content_type,review_size_bytes)
+        VALUES (?,?,?,'profile','image','illamhelp-quarantine','private-object-key','image/png',3,repeat('a',64),
+          'human_review_pending','etag','etag',repeat('a',64),'approved','review/key','pin',repeat('b',64),'image/jpeg',3)
         """,media,owner,owner);
     database.update("INSERT INTO moderation_jobs(media_asset_id,stage,status) VALUES (?,'human_review','pending')",media);
     memberMedia.listProfileMedia(CurrentUser.fromJwt(jwt), owner.toString(), 1, null);
     memberMedia.listJobMedia(CurrentUser.fromJwt(jwt), UUID.randomUUID().toString(), 1, null);
-    moderation.listModerationQueue(staff.toString(),"human_review","pending",1,notes,false);
-    moderation.getModerationDetails(staff.toString(),media.toString());
-    moderation.reviewMedia(staff.toString(),media.toString(),new MediaModerationService.ReviewMediaInput("rejected",null,notes));
+    moderation.listModerationQueue(staff.toString(),"human_review","pending",1,notes,false,null,null);
+    when(storage.headObject("illamhelp-quarantine","private-object-key")).thenReturn(
+        new com.illamhelp.api.storage.StorageService.UploadedObject("image/png",3L,"a".repeat(64),"etag"));
+    when(storage.matchesReviewCopy(org.mockito.ArgumentMatchers.eq(false),org.mockito.ArgumentMatchers.any())).thenReturn(true);
+    when(storage.presignedGet("approved","review/key","pin")).thenReturn(
+        new com.illamhelp.api.storage.StorageService.PresignedGetTicket("signed","expires"));
+    moderation.getModerationDetails(staff.toString(),media.toString(),null);
+    moderation.reviewMedia(staff.toString(),media.toString(),new MediaModerationService.ReviewMediaInput("rejected","policy_unrelated_media",notes,"b".repeat(64)));
     moderation.processPendingJobs(staff.toString(),new MediaModerationService.ProcessModerationInput(1));
 
     var events = database.queryForList("SELECT event_type FROM audit_events WHERE actor_user_id=?",String.class,staff);

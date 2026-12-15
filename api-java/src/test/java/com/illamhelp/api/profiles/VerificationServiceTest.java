@@ -22,7 +22,9 @@ class VerificationServiceTest {
   private final AuditService audit = mock(AuditService.class);
   private final ProfilesService profiles = mock(ProfilesService.class);
   private final NotificationService notifications = mock(NotificationService.class);
-  private final VerificationService service = new VerificationService(repository, audit, profiles, notifications);
+  private final VerificationService service = new VerificationService(repository, audit, profiles, notifications,
+        new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()),
+        mock(VerificationEvidence.class), org.springframework.transaction.support.TransactionOperations.withoutTransaction());
 
   @Test
   void rejectsMediaThatIsNotAnEligibleDocumentForTheApplicant() {
@@ -38,7 +40,7 @@ class VerificationServiceTest {
   @Test
   void losingAConcurrentReviewDoesNotVerifyTheApplicantOrPublishSideEffects() {
     stubPendingReview();
-    when(repository.reviewUpdate("request", "reviewer", "approved", "Checked evidence")).thenReturn(null);
+    when(repository.reviewUpdate("request", "reviewer", "approved", "Checked evidence", null)).thenReturn(null);
 
     assertThatExceptionOfType(ApiException.class).isThrownBy(() ->
         service.review("request", "reviewer", new VerificationService.ReviewVerificationInput("approved", "Checked evidence")))
@@ -53,7 +55,7 @@ class VerificationServiceTest {
     var updated = mock(VerificationRequestRepository.VerificationRecordRow.class);
     when(updated.getStatus()).thenReturn("rejected");
     when(updated.getReviewerNotes()).thenReturn("Upload a current certificate.");
-    when(repository.reviewUpdate("request", "reviewer", "rejected", "Upload a current certificate.")).thenReturn(updated);
+    when(repository.reviewUpdate("request", "reviewer", "rejected", "Upload a current certificate.", "[]")).thenReturn(updated);
 
     var result = service.review("request", "reviewer",
         new VerificationService.ReviewVerificationInput("rejected", "Upload a current certificate."));
@@ -72,7 +74,7 @@ class VerificationServiceTest {
     stubPendingReview();
     var updated = mock(VerificationRequestRepository.VerificationRecordRow.class);
     when(updated.getStatus()).thenReturn("approved");
-    when(repository.reviewUpdate("request", "reviewer", "approved", null)).thenReturn(updated);
+    when(repository.reviewUpdate("request", "reviewer", "approved", null, null)).thenReturn(updated);
 
     assertThat(service.review("request", "reviewer", new VerificationService.ReviewVerificationInput("approved", null)).status())
         .isEqualTo("approved");

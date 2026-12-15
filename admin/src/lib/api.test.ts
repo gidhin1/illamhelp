@@ -23,14 +23,14 @@ describe("admin API client", () => {
   });
 
   it("passes verification cursor filters using bearer authorization", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ items: [], limit: 100, nextCursor: null }));
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ items: [], limit: 100, nextCursor: null, total: 0 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await listVerifications({ status: "pending", limit: 100, cursor: "next/id" }, "admin-token");
+    await listVerifications({ status: "pending", limit: 100, cursor: "next/id", query: "Member 1", newestFirst: false }, "admin-token");
 
     const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(
-      "http://localhost:4000/api/admin/oversight/verifications?status=pending&limit=100&cursor=next%2Fid"
+      "http://localhost:4000/api/admin/oversight/verifications?status=pending&limit=100&cursor=next%2Fid&query=Member+1&newestFirst=false"
     );
     expect(new Headers(options.headers).get("Authorization")).toBe("Bearer admin-token");
   });
@@ -63,7 +63,7 @@ describe("admin API client", () => {
 
   it("builds moderation filters and member timeline lookups", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ items: [], limit: 25, total: 0, nextCursor: null }))
       .mockResolvedValueOnce(jsonResponse({ member: { userId: "member" }, accessRequests: [], consentGrants: [], auditEvents: [] }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -76,6 +76,14 @@ describe("admin API client", () => {
     expect(fetchMock.mock.calls[1][0]).toBe(
       "http://localhost:4000/api/admin/oversight/timeline?memberId=member%2Fname&limit=50"
     );
+  });
+
+  it("keeps each private timeline cursor scoped to its section", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ accessRequests: [], consentGrants: [], auditEvents: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchMemberTimeline("member", "admin-token", 25, { section: "auditEvents", cursor: "event/50" });
+    expect(fetchMock.mock.calls[0][0]).toContain("memberId=member&limit=25&section=auditEvents&cursor=event%2F50");
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ cache: "no-store" });
   });
 
   it("serializes media review decisions and dispatches auth-expired events", async () => {
@@ -93,7 +101,7 @@ describe("admin API client", () => {
       .mockResolvedValueOnce(jsonResponse({}, 401));
     vi.stubGlobal("fetch", fetchMock);
 
-    await reviewMedia("media-1", { decision: "rejected", reasonCode: "unsafe", notes: "Mismatch" }, "admin-token");
+    await reviewMedia("media-1", { decision: "rejected", reasonCode: "policy_unrelated_media", reviewedSha256: "c".repeat(64), notes: "Mismatch" }, "admin-token");
     await expect(listModerationQueue("expired")).rejects.toMatchObject({
       statusCode: 401,
       message: "Request failed with 401"

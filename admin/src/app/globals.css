@@ -1301,6 +1301,7 @@ input, textarea, select {
 }
 
 .admin-review-page .admin-review-queue-tools {
+  align-items: end;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
 }
 
@@ -1411,5 +1412,41 @@ input, textarea, select {
 
   .admin-review-page :is(.admin-review-decision-actions, .verification-decision-actions) {
     align-items: stretch;
+  }
+}
+
+.queue-page-actions {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm);
+}
+
+.audit-timeline {
+  min-width: 0;
+  padding: clamp(1rem, 3vw, var(--spacing-xl));
+  overflow-wrap: anywhere;
+}
+
+.audit-timeline .timeline-search-form {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--spacing-md);
+}
+
+.audit-timeline .data-table th {
+  white-space: nowrap;
+}
+
+.admin-queue-health strong {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .audit-timeline .timeline-search-form {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

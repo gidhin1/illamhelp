@@ -747,3 +747,175 @@ test("member requests review of an automatically rejected photo", async ({ brows
     await adminPage.close();
   }
 });
+
+// Optional read-only exercise of the disposable staff backlog. The test never
+// seeds data, posts decisions, or replaces a network response.
+if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
+  const fixtureId = (group: number, index: number) =>
+    `f0000${group}-0000-4000-8000-${String(index).padStart(12, "0")}`;
+
+  test.describe("staff review fixture", () => {
+    // A TOTP is single-use. Keep the real staff session across read-only
+    // viewport checks so another login cannot replay the same code.
+    let page: Page;
+    test.beforeAll(async ({ browser }) => {
+      page = await browser.newPage();
+      await loginAdminPortalByUi(page, readAdminPortalUser());
+    });
+    test.afterAll(async () => { await page?.close(); });
+
+    for (const width of [1366, 390]) {
+      for (const colorScheme of ["light", "dark"] as const) {
+        test("TC-SCR-042-A staff backlog, protected previews and timeline at " + width + "px in " + colorScheme + " mode", async ({}, testInfo) => {
+          test.setTimeout(90_000);
+          await page.setViewportSize({ width, height: 844 });
+          await page.emulateMedia({ colorScheme });
+          await gotoAdminHome(page);
+          const capture = async (name: string) => {
+            if (process.env.PW_CAPTURE_DISPLAY === "true") {
+              await page.screenshot({ path: testInfo.outputPath(name + ".png"), fullPage: false });
+            }
+          };
+          await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+          const fits = async () => expect(await page.evaluate(() =>
+            document.documentElement.scrollWidth - document.documentElement.clientWidth
+          )).toBeLessThanOrEqual(1);
+          const closeCompact = async () => {
+            if (width < 1024) await page.getByRole("button", { name: "Back to queue", exact: true }).click();
+          };
+
+          await expect(page.getByTestId("dashboard-pending-count")).toHaveText(/^\d+$/);
+          expect(Number(await page.getByTestId("dashboard-pending-count").textContent())).toBeGreaterThanOrEqual(106);
+          const dashboard = page.getByTestId("dashboard-pending-list");
+          await expect(dashboard.getByText(/^Media ID:/)).toHaveCount(5);
+          const firstIds = await dashboard.getByText(/^Media ID:/).allTextContents();
+          await fits();
+          await capture("dashboard");
+          await page.getByRole("link", { name: "Review pending media" }).click();
+          const uploads = page.getByRole("region", { name: "Moderation queue" });
+          for (const [index, id] of firstIds.entries()) {
+            await expect(uploads.getByRole("button").nth(index)).toHaveAttribute("data-testid",
+              `moderation-review-${id.replace(/^Media ID: /, "")}`);
+          }
+
+          const search = page.getByTestId("moderation-queue-search");
+          const count = page.getByTestId("moderation-queue-count");
+          const row = (index: number) => page.getByTestId(`moderation-review-${fixtureId(200, index)}`);
+          await search.fill("staffqa001");
+          await search.fill("staffqa002");
+          await search.fill("staffqa");
+          await expect(count).toHaveText("Showing 100 of 106 uploads");
+          await expect(row(1)).toBeVisible();
+          await expect(row(106)).toHaveCount(0);
+          await page.getByRole("button", { name: "Load more uploads" }).click();
+          await expect(count).toHaveText("Showing 106 of 106 uploads");
+          await expect(uploads.getByRole("button")).toHaveCount(106);
+          await expect(row(106)).toBeVisible();
+          await page.getByTestId("moderation-purpose-filter").selectOption("profile");
+          await expect(count).toHaveText("Showing 53 of 53 uploads");
+          await expect(row(106)).toHaveCount(0);
+          await page.getByTestId("moderation-purpose-filter").selectOption("");
+          await page.getByTestId("moderation-sort-order").selectOption("newest");
+          await expect(uploads.getByRole("button").first()).toHaveText(/Staff QA 106/);
+          await fits();
+          await capture("uploads");
+
+          await row(105).click();
+          await expect(page.getByTestId("moderation-media-preview")).toContainText("No safe preview");
+          await expect(page.getByTestId("moderation-approve")).toBeDisabled();
+          await expect(page.getByTestId("moderation-reject")).toBeDisabled();
+          await expect(page.getByTestId("moderation-media-preview").locator("img,video")).toHaveCount(0);
+          await closeCompact();
+          await row(106).click();
+          await expect(page.getByTestId("moderation-approve")).toBeDisabled();
+          await page.getByRole("button", { name: "Preview upload", exact: true }).click();
+          await expect(page.getByTestId("moderation-approve")).toBeEnabled();
+          await expect(page.getByTestId("moderation-reject")).toBeDisabled();
+          await capture("review");
+          await page.getByTestId("moderation-reason-code").selectOption("policy_private_information");
+          await page.getByTestId("moderation-reject").click();
+          const dialog = page.getByRole("dialog");
+          await expect(dialog).toContainText("Private information");
+          await dialog.getByRole("button", { name: "Cancel" }).click();
+          await fits();
+          await closeCompact();
+          await search.fill("staffqa001");
+          await expect(count).toHaveText("Showing 1 of 1 upload");
+          await expect(page.getByTestId("moderation-media-preview")).toHaveCount(0);
+          for (const state of ["running", "approved", "rejected", "error", "pending"]) {
+            await page.getByTestId("moderation-status-filter").selectOption(state);
+            await expect(count).toHaveText(state === "pending" ? "Showing 1 of 1 upload" : "Showing 0 of 0 uploads");
+          }
+
+          await clickAdminNav(page, "Verifications");
+          const find = page.getByTestId("verification-queue-search");
+          const verifications = page.getByTestId("verification-queue-count");
+          const first = page.getByTestId(`verification-review-${fixtureId(400, 1)}`);
+          await page.getByTestId("verification-sort-order").selectOption("newest");
+          await find.fill("staffqa");
+          await expect(verifications).toHaveText("Showing 100 of 101 requests");
+          await expect(first).toHaveCount(0);
+          await find.fill(fixtureId(500, 1));
+          await expect(verifications).toHaveText("Showing 1 of 1 request");
+          await expect(first).toBeVisible();
+          await find.fill("staffqa");
+          await page.getByRole("button", { name: "Load more requests" }).click();
+          await expect(verifications).toHaveText("Showing 101 of 101 requests");
+          const approve = page.getByRole("button", { name: "Approve verification", exact: true });
+          const reject = page.getByRole("button", { name: "Reject verification", exact: true });
+          const preview = page.getByRole("button", { name: "Preview document" });
+          const notes = page.getByLabel("Decision notes");
+          await page.getByTestId(`verification-review-${fixtureId(400, 3)}`).click();
+          await preview.click();
+          await expect(page.getByText(/no safe preview/i)).toBeVisible();
+          await notes.fill("Supply another document.");
+          await expect(approve).toBeDisabled();
+          await expect(reject).toBeDisabled();
+          await closeCompact();
+          await page.getByTestId(`verification-review-${fixtureId(400, 2)}`).click();
+          await preview.click();
+          await expect(page.getByText(/document failed screening/i)).toBeVisible();
+          await expect(approve).toBeDisabled();
+          await notes.fill(" 1234567 ");
+          await expect(reject).toBeDisabled();
+          await notes.fill("Supply a new copy of your passport.");
+          await expect(reject).toBeEnabled();
+          await expect(approve).toBeDisabled();
+          await closeCompact();
+          await first.click();
+          await expect(notes).toHaveValue("");
+          await expect(approve).toBeDisabled();
+          await page.getByRole("button", { name: "Preview document" }).click();
+          await expect(approve).toBeEnabled();
+          await fits();
+          await capture("private-document");
+          await closeCompact();
+          await page.getByRole("button", { name: "All statuses" }).click();
+          await expect(page.getByRole("img", { name: "Private verification document preview", includeHidden: true })).toHaveCount(0);
+
+          await clickAdminNav(page, "Audit contact sharing");
+          const member = page.getByTestId("timeline-member-id");
+          await member.fill("staffqa000");
+          await page.getByTestId("timeline-search").click();
+          await expect(page.getByTestId("timeline-member-summary")).toContainText("staffqa000");
+          for (const [id, name] of [["access-requests", "requests"], ["consent-grants", "grants"], ["audit-events", "events"]]) {
+            const section = page.getByTestId(`timeline-${id}`);
+            const older = section.getByRole("button", { name: `Load older ${name}` });
+            await expect(section.getByRole("status")).toHaveText("1–10 · 10 per page · 100 per request");
+            for (let i = 0; i < 10; i++) await older.click();
+            await expect(section.getByRole("status")).toHaveText(/^101–\d+ · 10 per page · 100 per request$/);
+            await section.getByRole("button", { name: `Newer ${name}` }).click();
+            await expect(section.getByRole("status")).toHaveText("91–100 · 10 per page · 100 per request");
+          }
+          await fits();
+          await capture("timeline");
+          await member.fill("staffqa_missing_member");
+          await expect(page.getByTestId("timeline-member-summary")).toHaveCount(0);
+          await page.getByTestId("timeline-search").click();
+          await expect(page.getByRole("alert")).toBeVisible();
+          await expect(page.getByTestId("timeline-audit-events")).toHaveCount(0);
+        });
+      }
+    }
+  });
+}

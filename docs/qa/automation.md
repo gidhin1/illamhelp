@@ -2,6 +2,12 @@
 
 [Master plan](../../TEST_PLAN.md) · [Fixture guardrails](fixtures.md) · [Execution](execution.md) · [Dated local results](local-results.md)
 
+## Staff backlog and media safety
+
+Follow the [isolated staff fixture](../../tests/playwright/README.md) for a dedicated fresh database and versioned storage. Use `PW_STAFF_REVIEW_FIXTURE=true` and the `staff backlog` filter only with this fixture. The [browser group](../../tests/playwright/admin/admin-e2e.spec.ts) checks totals, older requests and grants, late-page search, document previews and failed lookups in two themes at two widths. Its named result is TC-SCR-042-A. Evaluate the other screen cases against their own acceptance criteria before marking them passed.
+
+Run the same [disposable services as CI](../../.github/workflows/ci.yml) with `scripts/with-media-storage-fixture.sh` and `scripts/with-outbox-fixtures.sh` for the full API suite. [Lifecycle integration](../../api-java/src/test/java/com/illamhelp/api/media/MediaLifecycleIntegrationTest.java) covers private holds, recovery, real JPEG generation, pinned downloads, orphan cleanup, early notifications and the 23-check batch. [Paging](../../api-java/src/test/java/com/illamhelp/api/StaffPagingHttpTest.java) covers server scope and tied timestamps. [Audit and decision tests](../../api-java/src/test/java/com/illamhelp/api/StaffAuditHttpTest.java) check replacement in flight and exact replay. [Encoder tests](../../api-java/src/test/java/com/illamhelp/api/media/MediaDerivativeEncoderTest.java) need FFmpeg and ffprobe for the tagged and silent video cases. Check the skip count before claiming video coverage.
+
 ## Current automation
 
 Test files are entry points. Review their assertions, selected projects, environment and skips. The [matrix](traceability.csv) links case IDs in named shared-unit and Playwright tests. One case may have separate web and Expo assertions. Blank automation cells mean mapping to a particular assertion remains unverified. They do not imply absence of existing coverage.
@@ -96,6 +102,6 @@ The optional web build setting `NEXT_PUBLIC_ANALYTICS_CAMPAIGNS` defaults to emp
 
 ### Additional checks
 
-Use [Bruno](../../bruno/README.md) with `make bruno-e2e` only against the approved local test service. Verify the selected tags and fixture path. The [verification helper](../../scripts/create-bruno-verification-media.mjs) requests a ticket and completes the upload through gRPC on localhost port 9090. It sends the synthetic PNG directly to object storage with a signed PUT. This check covers private upload only.
+Use [Bruno](../../bruno/README.md) with `make bruno-e2e` only against the approved local test service. Verify the selected tags and fixture path. The [verification helper](../../scripts/create-bruno-verification-media.mjs) requests a ticket and completes the upload through gRPC on localhost port 9090. It sends the synthetic PNG directly to object storage with a signed PUT. The helper polls for a private screening result before the verification scenario proceeds. It stops on an unsafe result.
 
 Use the [mobile build guide](../../mobile/README.md) to build release artifacts using the current Expo and native process. Record Android AAB and installed APK identities, associated certificate, native library alignment, distribution track and emulator or hardware settings. For iPhone record archive, provisioning, entitlements, TestFlight or internal installation and device identity as an alias. Repeat actual sign-in, network and file flows on each platform. A simulator, the Expo Web runner and desktop WebKit are distinct test environments.

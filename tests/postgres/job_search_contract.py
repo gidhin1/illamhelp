@@ -123,14 +123,29 @@ eligible = re.search(r'String APPEAL_ELIGIBLE = """(.*?)"""', media_source, re.S
 appeal_parts = re.search(r'("""\s*WITH appealed AS .*?)int enqueueOwnerAppeal', media_source, re.S)[1].split('"""')
 appeal = appeal_parts[1] + eligible + appeal_parts[3]
 appeal = appeal.replace(":mediaId", "(SELECT id::text FROM media_assets WHERE object_key = 'photo')")
-resolve = next(sql for sql in media_source.split('"""') if "WITH changed AS" in sql
+proof = re.search(r'String REVIEW_PROOF = """(.*?)"""', media_source, re.S)[1]
+bound_sql = media_source.replace('""" + REVIEW_PROOF + """', proof)
+resolve = next(sql for sql in bound_sql.split('"""') if "WITH changed AS" in sql
                and "'appeal_pending'::media_state" in sql)
+resolve = resolve.replace(":proof", "(SELECT proof FROM preview_proof)")
 resolve = (resolve.replace(":mediaId", "(SELECT id::text FROM media_assets WHERE object_key = 'photo')")
-           .replace(":state", "'rejected'").replace(":reasonCode", "'human_rejected'"))
+           .replace(":state", "'rejected'").replace(":reasonCode", "'policy_unrelated_media'"))
 appeal_fixture = f"""
 UPDATE media_assets SET state = 'rejected',
   moderation_reason_codes = ARRAY['technical_photo_format_mismatch'];
 UPDATE moderation_jobs SET status = 'rejected', reason_code = 'technical_photo_format_mismatch';
+{appeal.replace(":userId", repr(owner))};
+DO $contract$
+BEGIN
+  IF (SELECT state FROM media_assets) <> 'rejected' OR
+      EXISTS (SELECT 1 FROM moderation_jobs WHERE stage = 'human_review') THEN
+    RAISE EXCEPTION 'An unscreened upload entered human review';
+  END IF;
+END $contract$;
+UPDATE media_assets SET checksum_sha256 = repeat('a', 64), completion_etag = 'source',
+  screened_sha256 = repeat('a', 64), screened_etag = 'source', review_bucket = 'approved',
+  review_key = 'review/photo', review_version = 'pinned', review_sha256 = repeat('b', 64),
+  review_content_type = 'image/jpeg', review_size_bytes = 128;
 {appeal.replace(":userId", repr(viewer))};
 DO $contract$
 BEGIN
@@ -162,6 +177,14 @@ BEGIN
     RAISE EXCEPTION 'Owner retries did not leave exactly one pending appeal';
   END IF;
 END $contract$;
+CREATE TEMP TABLE preview_proof AS SELECT {proof} AS proof FROM media_assets ma WHERE object_key = 'photo';
+UPDATE media_assets SET review_version='replacement';
+CREATE TEMP TABLE changed_copy AS {resolve};
+DO $contract$
+BEGIN
+  IF EXISTS (SELECT 1 FROM changed_copy) THEN RAISE EXCEPTION 'Replaced copy was accepted'; END IF;
+END $contract$;
+UPDATE media_assets SET review_version='pinned';
 CREATE TEMP TABLE resolved_appeal AS {resolve};
 DO $contract$
 BEGIN

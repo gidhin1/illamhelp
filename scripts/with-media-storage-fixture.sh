@@ -16,7 +16,6 @@ docker exec -i -e MEDIA_ACCESS_KEY -e MEDIA_SECRET_KEY -e MINIO_ENDPOINT=http://
 docker exec "$store" sh -ec '
   mc mb local/outside-media >/dev/null
   printf abc | mc pipe local/illamhelp-quarantine/revocation/sample >/dev/null
-  mc version enable local/illamhelp-private >/dev/null
   n=0
   while [ "$n" -lt 35 ]; do
     n=$((n + 1))
@@ -27,4 +26,5 @@ docker exec "$store" sh -ec '
 '
 endpoint=$(docker port "$store" 9000/tcp)
 export P12_S3="http://127.0.0.1:${endpoint##*:}"
+export P12_STORE="$store"
 "$@"

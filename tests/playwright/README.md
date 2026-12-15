@@ -52,6 +52,43 @@ Playwright Firefox server for local browser coverage. Set
 The smoke tests create their own members, job posts, and alerts. Authenticated
 browser checks use visible sign-in, sign-out, and consent controls.
 
+## Staff queue and preview checks
+
+The four opt-in `staff backlog` cases cover 1366 and 390 px in light and dark
+themes. They check tied timestamps, search and paging across 106 pending
+uploads and 101 verification requests, missing and valid protected previews,
+and independent history pages for `staffqa000`. The safe job photo and private
+document use synthetic JPEGs with distinct quarantine and review bytes.
+
+Use an isolated local test stack with Keycloak, Redis and the media gRPC-Web
+proxy pointing at the test API. Prepare a **fresh disposable PostgreSQL
+container** with database `staff_review_fixture`, user `postgres`, and an empty
+user table after Flyway runs. Export `STAFF_FIXTURE_DB_CONTAINER` with its
+container name or ID. Start a shell from the repository root with the temporary
+MFA staff account and disposable versioned store.
+
+```bash
+bash scripts/run-with-e2e-admin-env.sh bash scripts/with-media-storage-fixture.sh bash
+```
+
+In this shell, set `DATABASE_URL`, `POSTGRES_USER` and `POSTGRES_PASSWORD` for
+that database, plus explicit test origins from the table below. Export
+`MINIO_ENDPOINT="$P12_S3"` and retain the storage credentials supplied by the
+wrapper. Start the test API with these settings and let Flyway finish before
+anyone signs in. Keep the API and store running for the whole suite. Provision
+the data once outside Playwright, then run the UI-only cases.
+
+```bash
+python3 tests/fixtures/staff_review.py
+PW_STAFF_REVIEW_FIXTURE=true PW_HEADLESS=true PW_VIDEO=off \
+  corepack pnpm exec playwright test -c tests/playwright/playwright.admin.config.ts \
+  --grep 'staff backlog' --retries=0
+```
+
+Stop the test API before exiting the shell. The wrappers remove the temporary
+account and stop the disposable store. Dispose of the test database container
+separately. Keep credentials and traces private.
+
 ## Environment overrides
 
 The [server selector](server-targets.ts) probes the API on port 4000. It checks member web on 3000, admin on 3003 and Expo Web on 3002. To reuse the member server from `make dev-web`, set `PW_WEB_BASE_URL` to the printed URL, normally `http://127.0.0.1:3001`.

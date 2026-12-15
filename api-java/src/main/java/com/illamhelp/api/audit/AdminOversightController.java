@@ -2,7 +2,11 @@ package com.illamhelp.api.audit;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.illamhelp.api.common.ApiException;
 import com.illamhelp.api.common.CurrentUser;
+import com.illamhelp.api.common.JsonMaps;
+import com.illamhelp.api.common.ScopedListCursor;
+import com.illamhelp.api.common.StaffWindow;
 import com.illamhelp.api.profiles.ProfilesService;
 import com.illamhelp.api.profiles.VerificationService;
 import jakarta.validation.Valid;
@@ -15,6 +19,7 @@ import jakarta.validation.constraints.Size;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -40,14 +45,16 @@ public class AdminOversightController {
   private final VerificationService verificationService;
   private final ObjectMapper objectMapper;
   private final AuditService audit;
+  private final ScopedListCursor cursors;
 
   public AdminOversightController(AuditEventRepository auditEventRepository, ProfilesService profilesService,
-      VerificationService verificationService, ObjectMapper objectMapper, AuditService audit) {
+      VerificationService verificationService, ObjectMapper objectMapper, AuditService audit, ScopedListCursor cursors) {
     this.auditEventRepository = auditEventRepository;
     this.profilesService = profilesService;
     this.verificationService = verificationService;
     this.objectMapper = objectMapper;
     this.audit = audit;
+    this.cursors = cursors;
   }
 
   private Map<String, Object> member(String memberId) {
@@ -58,20 +65,43 @@ public class AdminOversightController {
 
   @GetMapping("/admin/oversight/timeline")
   public TimelineResponse timeline(@Valid @ModelAttribute TimelineRequest request, @AuthenticationPrincipal Jwt jwt) {
-    String memberId = request.memberId();
-    int safeLimit = request.limit() == null ? 50 : request.limit();
-    Map<String, Object> member = member(memberId);
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    int limit = request.limit() == null ? 50 : request.limit();
+    Map<String, Object> member = member(request.memberId().strip());
+    if (member == null || member.get("userId") == null) {
+      audit.logEvent(actor, null, "member_timeline_not_found", null, Map.of());
+      throw new ApiException(HttpStatus.NOT_FOUND, "Member not found. Check the member ID and try again.");
+    }
     String userId = String.valueOf(member.get("userId"));
-    List<AccessRequestRecord> accessRequests = auditEventRepository.accessRequests(userId, safeLimit).stream()
-        .map(AdminOversightController::accessRequestRecord).toList();
-    List<ConsentGrantRecord> consentGrants = auditEventRepository.consentGrants(userId, safeLimit).stream()
-        .map(AdminOversightController::consentGrantRecord).toList();
-    List<AuditTimelineEvent> auditEvents = auditEventRepository.timelineEvents(userId, safeLimit).stream()
-        .map(this::normalizeMetadata)
-        .map(AdminOversightController::auditTimelineEvent)
-        .toList();
-    audit.logEvent(CurrentUser.fromJwt(jwt).userId(), userId, "member_timeline_viewed", null, Map.of());
-    return new TimelineResponse(memberRecord(member), accessRequests, consentGrants, auditEvents);
+    String scope = actor + "/timeline/" + userId + "/";
+    try {
+      if ((request.section() == null) != (request.cursor() == null)) throw ScopedListCursor.invalid();
+      var requests = timelinePage(request, scope, "accessRequests", limit,
+          w -> auditEventRepository.accessRequests(userId, w.afterTime(), w.afterId(), limit + 1).stream()
+              .map(AdminOversightController::accessRequestRecord).toList(),
+          AccessRequestRecord::createdAt, AccessRequestRecord::id);
+      var grants = timelinePage(request, scope, "consentGrants", limit,
+          w -> auditEventRepository.consentGrants(userId, w.afterTime(), w.afterId(), limit + 1).stream()
+              .map(AdminOversightController::consentGrantRecord).toList(),
+          ConsentGrantRecord::grantedAt, ConsentGrantRecord::id);
+      var events = timelinePage(request, scope, "auditEvents", limit,
+          w -> auditEventRepository.timelineEvents(userId, w.afterTime(), w.afterId(), limit + 1).stream()
+              .map(this::normalizeMetadata).map(AdminOversightController::auditTimelineEvent).toList(),
+          AuditTimelineEvent::createdAt, AuditTimelineEvent::id);
+      audit.logEvent(actor, userId, "member_timeline_viewed", null, Map.of());
+      return new TimelineResponse(memberRecord(member), requests.items(), grants.items(), events.items(),
+          limit, requests.nextCursor(), grants.nextCursor(), events.nextCursor());
+    } catch (ApiException invalidPage) {
+      audit.logEvent(actor, userId, "member_timeline_denied", null, Map.of());
+      throw invalidPage;
+    }
+  }
+
+  private <T> StaffWindow.Slice<T> timelinePage(TimelineRequest request, String scope, String section, int limit,
+      Function<StaffWindow, List<T>> fetch, Function<T, String> timestamp, Function<T, String> id) {
+    if (request.section() != null && !section.equals(request.section())) return new StaffWindow.Slice<>(List.of(), null);
+    var window = new StaffWindow(cursors, scope + section, request.cursor());
+    return window.slice(fetch.apply(window), limit, timestamp, id);
   }
 
   @Transactional
@@ -86,8 +116,10 @@ public class AdminOversightController {
 
   @GetMapping("/admin/oversight/verifications")
   public VerificationService.VerificationPage verifications(@Valid @ModelAttribute VerificationListRequest request, @AuthenticationPrincipal Jwt jwt) {
-    var page = verificationService.listForAdmin(request.status(), request.limit(), request.cursor());
-    audit.logEvent(CurrentUser.fromJwt(jwt).userId(), null, "verification_queue_viewed", null, Map.of("count", page.items().size()));
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    var page = verificationService.listForAdmin(actor, request.status(), request.limit(), request.cursor(), request.query(),
+        !Boolean.FALSE.equals(request.newestFirst()));
+    audit.logEvent(actor, null, "verification_queue_viewed", null, Map.of("count", page.items().size()));
     return page;
   }
 
@@ -101,11 +133,13 @@ public class AdminOversightController {
         new VerificationService.ReviewVerificationInput(request.decision(), request.notes()));
   }
 
-  public record TimelineRequest(@NotBlank String memberId, @Min(1) @Max(200) Integer limit) {
+  public record TimelineRequest(@NotBlank String memberId, @Min(1) @Max(200) Integer limit,
+      @Pattern(regexp = "accessRequests|consentGrants|auditEvents") String section, String cursor) {
   }
 
   public record TimelineResponse(MemberRecord member, List<AccessRequestRecord> accessRequests,
-      List<ConsentGrantRecord> consentGrants, List<AuditTimelineEvent> auditEvents) {
+      List<ConsentGrantRecord> consentGrants, List<AuditTimelineEvent> auditEvents, int limit,
+      String nextAccessRequestsCursor, String nextConsentGrantsCursor, String nextAuditEventsCursor) {
   }
 
   public record MemberRecord(String userId, String publicUserId, String role, String createdAt, String updatedAt) {
@@ -129,7 +163,7 @@ public class AdminOversightController {
   public record VerificationListRequest(
       @Pattern(regexp = "pending|under_review|approved|rejected") String status,
       @Min(1) @Max(100) Integer limit,
-      String cursor) {
+      String cursor, @Size(max = 100) String query, Boolean newestFirst) {
   }
 
   public record VerificationReviewRequest(
@@ -152,24 +186,24 @@ public class AdminOversightController {
 
   private static MemberRecord memberRecord(Map<String, Object> row) {
     return new MemberRecord(string(row, "userId"), string(row, "publicUserId"), string(row, "role"),
-        string(row, "createdAt"), string(row, "updatedAt"));
+        JsonMaps.instant(row, "createdAt"), JsonMaps.instant(row, "updatedAt"));
   }
 
   private static AccessRequestRecord accessRequestRecord(Map<String, Object> row) {
     return new AccessRequestRecord(string(row, "id"), string(row, "requesterUserId"), string(row, "ownerUserId"),
-        row.get("requestedFields"), string(row, "purpose"), string(row, "status"), string(row, "createdAt"),
-        string(row, "resolvedAt"));
+        row.get("requestedFields"), string(row, "purpose"), string(row, "status"), JsonMaps.instant(row, "createdAt"),
+        JsonMaps.instant(row, "resolvedAt"));
   }
 
   private static ConsentGrantRecord consentGrantRecord(Map<String, Object> row) {
     return new ConsentGrantRecord(string(row, "id"), string(row, "ownerUserId"), string(row, "granteeUserId"),
-        row.get("grantedFields"), string(row, "purpose"), string(row, "status"), string(row, "grantedAt"),
-        string(row, "expiresAt"), string(row, "revokedAt"), string(row, "revokeReason"));
+        row.get("grantedFields"), string(row, "purpose"), string(row, "status"), JsonMaps.instant(row, "grantedAt"),
+        JsonMaps.instant(row, "expiresAt"), JsonMaps.instant(row, "revokedAt"), string(row, "revokeReason"));
   }
 
   private static AuditTimelineEvent auditTimelineEvent(Map<String, Object> row) {
     return new AuditTimelineEvent(string(row, "id"), string(row, "eventType"), string(row, "purpose"),
-        string(row, "actorUserId"), string(row, "targetUserId"), row.get("metadata"), string(row, "createdAt"));
+        string(row, "actorUserId"), string(row, "targetUserId"), row.get("metadata"), JsonMaps.instant(row, "createdAt"));
   }
 
   private static String string(Map<String, Object> row, String key) {

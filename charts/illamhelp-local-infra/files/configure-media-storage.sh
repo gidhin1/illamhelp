@@ -10,6 +10,9 @@ for bucket in "$quarantine" "$approved" "$private"; do
   case "$bucket" in ''|*[!a-z0-9.-]*) echo "Invalid media bucket name." >&2; exit 1;; esac
   mc mb --ignore-existing "local/$bucket" >/dev/null
 done
+for bucket in "$approved" "$private"; do
+  mc version enable "local/$bucket" >/dev/null
+done
 # A PUT begun before ticket expiry can finish after its database record is swept.
 # Expire those unconfirmed bytes using a storage-side rule on the signed tag.
 rules=$(mc ilm rule list --json "local/$quarantine" || true)
@@ -37,6 +40,7 @@ cat >"$policy" <<POLICY
 {"Version":"2012-10-17","Statement":[
   {"Effect":"Allow","Action":["s3:PutObject","s3:PutObjectTagging","s3:DeleteObjectTagging"],"Resource":["arn:aws:s3:::$quarantine/*"]},
   {"Effect":"Allow","Action":["s3:GetObject","s3:DeleteObject","s3:DeleteObjectVersion"],"Resource":["arn:aws:s3:::$quarantine/*","arn:aws:s3:::$approved/*","arn:aws:s3:::$private/*"]},
+  {"Effect":"Allow","Action":["s3:PutObject","s3:GetObjectVersion"],"Resource":["arn:aws:s3:::$approved/review/*","arn:aws:s3:::$private/review/*"]},
   {"Effect":"Allow","Action":["s3:ListBucketVersions"],"Resource":["arn:aws:s3:::$quarantine","arn:aws:s3:::$approved","arn:aws:s3:::$private"]}
 ]}
 POLICY
