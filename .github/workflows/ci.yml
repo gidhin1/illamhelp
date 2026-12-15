@@ -376,11 +376,10 @@ jobs:
           exit-code: "1"
           timeout: 10m
       - name: Publish image to GHCR
-        # A non-default branch can request a fully tested build without publishing containers.
+        # Honor an explicit opt-out on any push, including the merge commit on main.
         if: >-
-          github.event_name == 'push' &&
-          (github.ref_name == github.event.repository.default_branch ||
-           (github.event.head_commit.message && !contains(github.event.head_commit.message, '[no-publish]')))
+          github.event_name == 'push' && github.event.head_commit.message &&
+          !contains(github.event.head_commit.message, '[no-publish]')
         env:
           GHCR_IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.app.name }}:${{ github.sha }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
