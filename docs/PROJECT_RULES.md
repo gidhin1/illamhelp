@@ -4,10 +4,12 @@
 
 Until the project owner announces launch, keep one current contract across the API, web, admin, Android and iPhone. Update affected clients, tests, fixtures and docs together. Use unnumbered first-party routes, RPCs, events and UI labels. Edit the fresh-install schema directly and test it through existing provisioning on an isolated database. Existing databases require separate authorization for deletion. [Repository instructions](../AGENTS.md)
 
+These rules define the required outcome. See the [business requirements](../BUSINESS_REQUIREMENTS.md) for implementation status and the [release register](brd/acceptance.md#release-register) for unresolved controls.
+
 ## 1) Product Rules
 
-- A provider cannot accept jobs until identity and required documents are verified.
-- A seeker can only review a provider after a completed booking.
+- A job owner may assign a worker and the worker may start work only after the required identity and document checks pass. Both enforcement points remain open under [APP-008](brd/marketplace.md#applications-and-assignments).
+- If member reviews are enabled, only the poster of a completed booking may review its assigned worker. [Review requirements](brd/marketplace.md#reviews-and-reputation)
 - Every booking state change must create an immutable audit event.
 - Admin moderation actions must include actor ID, reason, and timestamp.
 - Platform content must be reviewed by admin before publishing.
@@ -77,7 +79,7 @@ Until the project owner announces launch, keep one current contract across the A
   - Passing checks
   - At least one reviewer approval
   - No unresolved security alerts
-- Use semantic versioning and release notes for each production deployment.
+- After launch, use semantic versioning and release notes for production deployments. Keep pre-production application contracts unnumbered.
 
 ## 7) Compliance and Trust Rules
 

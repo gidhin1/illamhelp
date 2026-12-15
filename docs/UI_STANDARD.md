@@ -2,7 +2,7 @@
 
 Member web and admin use MUI through the shared web package. Android and iPhone use React Native Paper. All four surfaces share IllamHelp design tokens. The member-facing interaction and language rules below apply to desktop and mobile. [Shared web components](../packages/ui-web/README.md) · [Design tokens](../packages/ui-tokens/README.md)
 
-This standard uses `PRODUCT.md` for product intent and `DESIGN.md` for the existing visual identity. When older design guidance conflicts with this document, this document is stricter for customer-facing web and mobile UI. The goal is a calm service-desk product interface: trusted, clear, practical, readable, and free of generic AI-generated UI patterns.
+Use [product intent](../PRODUCT.md) and [visual identity](../DESIGN.md) alongside this standard. For member interactions and release checks, follow the rules here. Keep screens practical, readable and focused on the next action.
 
 ## Product Direction
 
@@ -116,7 +116,7 @@ Rules:
 
 ### Cards and Containers
 
-- Variants: `default`, `soft`.
+- Use the shared `record`, `summary`, `action` and `review` variants on web and native. The [web card](../packages/ui-web/src/Card.tsx) also supports a plain container and a separate `soft` tone.
 - Repeated cards/list rows: radius `sm` or `md`, `line` border, no decorative shadow.
 - Large single-purpose panels: radius `md` or `lg`.
 - Dense tables, queues, feeds, drawers, and bottom tabs use borders and tonal backgrounds before shadows.
@@ -246,6 +246,7 @@ Before shipping web or mobile UI, verify:
 
 ### Outstanding verification
 
+- Current [web and native buttons](../DESIGN.md#buttons) still use the pill radius. Check the shared controls against the `md` requirement before signing off this item.
 - Staging HTTPS and physical-device validation remain open. Repeat the Firefox release smoke for the updated staff review queues in an environment that can run Firefox headlessly.
 - Screen-reader follow-up and Android clipping when changing the live font scale to 200% are deferred.
 - The admin Dashboard and Audit redesigns remain open.

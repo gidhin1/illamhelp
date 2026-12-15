@@ -1,17 +1,10 @@
 # Media Moderation Policy
 
-## Purpose
-
-Define strict controls for image/video uploads so IllamHelp shows only professional, service-related media to the public.
-
 ## Scope
 
-Applies to:
+This policy covers service photos and videos attached to jobs and member profiles, including portfolios, work evidence and before-and-after examples. [Trust operations](brd/trust-operations.md) tracks which controls are implemented and which still need release evidence.
 
-- Provider portfolio media
-- Job-related proof media
-- Service completion evidence
-- Any user-generated image/video displayed in public or shared views
+Verification documents have a separate purpose and stay out of member galleries. They need file safety and restricted staff access. Public contact-overlay rules do not apply to identity evidence. The generic staff queue and preview path still require purpose-specific access checks under VER-004.
 
 ## Policy Principles
 
@@ -40,31 +33,25 @@ Applies to:
 1. The API issues a 15-minute ticket for a file with a declared length and SHA-256. The member sends the bytes directly to private object storage. Completion checks the stored object and queues the work.
 2. The scanner claims a PostgreSQL job with a lease and reads the quarantined bytes outside the transaction. It checks the lease and object identity again before committing. A confirmed malware signature, disallowed type or size, or a confirmed photo-format mismatch can cause a technical rejection.
 3. Configured tools can inspect photo dimensions, read text with English and Malayalam OCR, sample video frames, transcribe audio locally and return explicit-imagery evidence. Incomplete or ambiguous coverage goes to staff. Transient scan failures are retried after 1, 5 and 30 minutes. Exhausted retries go to review with the file still private.
-4. A reviewer checks the evidence and the applicable service-content rules. Member playback requires both approval and permission to see the job or profile. A detector pilot using synthetic media has begun. Held-out qualification is still required before expanding automatic decisions. [Qualification plan](../BACKEND_SEARCH_MODERATION_PLAN.md#visual-detector-qualification-protocol)
+4. A reviewer checks the evidence and the applicable service-content rules. Member playback requires both approval and permission to see the job or profile. A detector pilot using synthetic media has begun. Held-out qualification is still required before expanding automatic decisions. [Detector qualification](SEARCH_MODERATION.md#detector-qualification)
 
-## Media States
+## Media states
 
-- `uploaded`
-- `scanning`
-- `ai_reviewed`
-- `human_review_pending`
-- `approved`
-- `rejected`
-- `appeal_pending`
-- `appeal_resolved`
+A ticket begins in `uploaded`. Confirmation sends an eligible job or profile item to `scanning`. A technical rejection ends in `rejected`. Items requiring staff review enter `human_review_pending`. A successful review request on an eligible rejection enters `appeal_pending`. A staff decision records `approved` or `rejected`. The [schema](../infra/db/migrations/V0001__baseline.sql) also defines `ai_reviewed` and `appeal_resolved`. Neither permits member playback.
+
+**Open safety control.** Staff preview and publication must require a safe file independently of the content decision. A missing scan can currently reach human review. Close MOD-004 before treating a staff decision as proof of safety. See [scanner operation](SEARCH_MODERATION.md#queue-operations-and-access).
 
 ## Download Policy
 
 - Issue member playback links only for approved media within the current viewer’s audience.
-- Previously issued URLs allow direct object reads for up to 60 seconds. Blocking or revoking access prevents issuance of a new URL.
+- For approved profile media, check ownership, accepted connection or authorized staff access. Contact-field grants are independent.
+- For approved job media, check the poster, assigned worker, authorized staff or current posted-job audience. After blocking or loss of media access, deny fresh links. **Open decision** under MED-012 and DEC-004 concerns the assigned worker, who can still qualify after a block. Preserve access to the assignment record while resolving file access.
+- Previously issued URLs permit new direct reads for up to 60 seconds. Expiry cannot recall downloaded bytes.
 - Staff preview issuance is separately authorized and audited. A direct byte-range read goes to storage. Keep raw media, extracted contact values and signed URLs out of application logs.
 
-## SLA and Operations
+## Operating targets
 
-- Standard moderation SLA target: `< 30 minutes` P95
-- Escalation queue for high-risk media
-- Daily moderation quality audit with random sampling
-- Weekly AI threshold tuning with moderator feedback
+Measure the 95th percentile from upload confirmation to decision against a target below 30 minutes. Track overdue work and missing scans. Assign high-risk escalations, sample random decisions daily and review detector performance with moderators weekly. Requalify threshold changes before granting automatic authority.
 
 ## Audit and Compliance
 
@@ -78,5 +65,4 @@ Applies to:
 ## Appeals
 
 - Owners can request review of an eligible automated photo-format rejection. Repeated requests for the same decision create a single review item. Malware rejections and private verification documents use separate handling.
-- Appeal must be reviewed by a different moderator.
-- Appeal decision is final and auditable.
+- Any expanded appeal process requires an independent moderator, an auditable outcome and a defined escalation policy. See [MOD-012 and MOD-013](brd/trust-operations.md#screening-review-and-appeals).

@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const grpc = require("../.tools/bruno/node_modules/@grpc/grpc-js");
@@ -10,8 +12,7 @@ if (!accessToken) {
   throw new Error("SEEKER_ACCESS_TOKEN is required");
 }
 
-const rootDir = resolve(new URL("..", import.meta.url).pathname);
-const protoPath = resolve(rootDir, "api-java/src/main/protobuf/media/media.proto");
+const protoPath = fileURLToPath(new URL("../api-java/src/main/protobuf/media/media.proto", import.meta.url));
 const packageDefinition = protoLoader.loadSync(protoPath, {
   keepCase: true,
   longs: String,
@@ -41,13 +42,13 @@ function unary(method, payload) {
   });
 }
 
-const body = "Bruno E2E verification document fixture";
+const body = await readFile(new URL("../tests/playwright/fixtures/verification-document.png", import.meta.url));
 const ticket = await unary("CreateUploadTicket", {
   kind: "MEDIA_KIND_IMAGE",
-  content_type: "image/jpeg",
+  content_type: "image/png",
   file_size_bytes: body.length,
-  checksum_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  original_file_name: "e2e-id-proof.jpg",
+  checksum_sha256: createHash("sha256").update(body).digest("hex"),
+  original_file_name: "verification-document.png",
   purpose: "MEDIA_PURPOSE_VERIFICATION_DOCUMENT"
 });
 
@@ -61,10 +62,10 @@ if (!uploadResponse.ok) {
   throw new Error(`Media fixture upload failed with HTTP ${uploadResponse.status}`);
 }
 
-const etag = uploadResponse.headers.get("etag")?.replaceAll("\"", "") || "bruno-e2e";
+const etag = uploadResponse.headers.get("etag")?.replaceAll("\"", "");
 await unary("CompleteUpload", {
   media_id: ticket.media_id,
-  etag
+  ...(etag ? { etag } : {})
 });
 
 const page = await unary("ListVerificationDocuments", {

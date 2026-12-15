@@ -1,6 +1,6 @@
 # Local Kubernetes Workflow
 
-Use Compose for source development and kind with the existing Helm charts for local deployment verification. For a fresh fixture that must keep its Keycloak realm across pod replacement, set `K8S_KEYCLOAK_PERSISTENCE=true` on `make k8s-up`. [Repeat the capacity rehearsal](../docs/PRODUCTION_SCALE_PLAN.md#p16-mixed-member-workload)
+Use Compose for source development and kind with the existing Helm charts for local deployment verification. For a fresh fixture that must keep its Keycloak realm across pod replacement, set `K8S_KEYCLOAK_PERSISTENCE=true` on `make k8s-up`. [Repeat the capacity rehearsal](../docs/SCALING.md#p16-mixed-member-workload)
 
 ## Prerequisites
 
@@ -21,21 +21,26 @@ After changing the two secrets in the protected environment file, use `make k8s-
 
 ## Commands
 
+Confirm the selected Kubernetes context targets the intended local cluster before installing releases. Use a fresh build tag when changing images in an existing cluster. Pass the same `K8S_IMAGE_TAG` to build and deploy.
+
 ```bash
+make k8s-template
 make k8s-create
+kubectl config current-context
+export K8S_IMAGE_TAG="$(git rev-parse --short HEAD)-$(date +%s)"
 make k8s-build-load
 make k8s-up
 make k8s-status
 make k8s-smoke
 make k8s-port-forward
-make k8s-logs
-make k8s-down
 ```
+
+Port forwarding stays in the foreground. Use `make k8s-logs` in another terminal to inspect workloads. **Destructive teardown** with `make k8s-down` uninstalls both releases and deletes the kind cluster and its data. Reserve it for a disposable cluster approved for removal.
 
 `make k8s-up` installs two Helm releases into the `illamhelp` namespace:
 
 - `illamhelp`: local-only infrastructure, including PostgreSQL, Redis, Silo (S3-compatible storage), NATS, Keycloak, OPA, and ClamAV. OpenSearch is disabled by default in chart values because it is memory-heavy.
-- `illamhelp-app`: API, web, admin, Envoy gRPC-Web, services, and ingress.
+- `illamhelp-app`: API, scanner, cleanup, web, admin, Envoy gRPC-Web, services and ingress.
 
 Default ingress hosts are:
 
@@ -55,15 +60,16 @@ The default kind cluster does not install an ingress controller. `make k8s-port-
 
 The web and admin `NEXT_PUBLIC_*` URLs are compiled into their Next.js images. Local images use the localhost ports above. A hosted environment must pass its public API and gRPC-Web URLs as Docker build arguments rather than expecting pod environment variables to rewrite browser bundles at runtime.
 
-## Validation And Rollback
+## Validation and rollback
 
 ```bash
 make k8s-template
 make k8s-smoke
 helm test illamhelp-app -n illamhelp --logs
 helm history illamhelp-app -n illamhelp
-helm rollback illamhelp-app <revision> -n illamhelp --wait
 ```
+
+For an authorized rollback, select the last known good application revision from that history and run `helm rollback illamhelp-app "$REVISION" -n illamhelp --wait` with `REVISION` set to that number. Repeat the smoke and Helm tests. Rolling back an application release does not restore database contents or secret values.
 
 Application pods run as explicit non-root users with read-only root filesystems, dropped Linux capabilities, seccomp `RuntimeDefault`, and disabled service-account token mounts. Set `networkPolicy.enabled=true` when an ingress controller is installed; update `networkPolicy.ingressNamespaceLabels` if its namespace is not `ingress-nginx`.
 
@@ -74,6 +80,8 @@ GitHub Actions builds API, web, and admin images from:
 - `infra/docker/api.Dockerfile`
 - `infra/docker/web.Dockerfile`
 - `infra/docker/admin.Dockerfile`
+
+The quality job shares the tested API JAR within the workflow run for seven days. The standard, speech and visual builds verify its SHA-256 before building and again inside each image. To rebuild after the artifact expires, rerun the full workflow. Local builds still compile the API from source.
 
 Images are scanned with Trivy. On branch pushes, CI publishes to GHCR as:
 

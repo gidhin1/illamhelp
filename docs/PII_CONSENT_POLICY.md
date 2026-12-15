@@ -1,79 +1,37 @@
-# PII Consent and Contact Sharing Policy
+# Contact sharing and privacy
 
-## Purpose
+This policy covers both directions of member sharing, including people who hire and offer work. The [contact requirements](brd/marketplace.md#private-contact-decisions) distinguish implemented actions from open enforcement and interface work.
 
-Protect user privacy by ensuring PII/contact data is shared only through explicit, revocable owner consent.
+## What members can see
 
-## Scope
+| Data class | Rule |
+| --- | --- |
+| Public profile fields | Share only the permitted display identity, services, rating summary and city or area labels within the authorized audience. Resolve name and free-text location exposure under DEC-004. |
+| Masked contact details | A permitted profile may show masked primary phone or email. A mask grants no right to the full value. |
+| Owner-controlled fields | Phone, alternate phone, email and full address require individual authorization for another member. |
+| Never shared with other members | Government IDs, verification documents and internal moderation or risk notes stay outside contact sharing. |
 
-Applies to all seeker-provider and provider-seeker interactions on IllamHelp.
+## Two-step approval
 
-## Default Privacy Posture
+1. One member sends a connection invitation. The other accepts. An accepted connection allows the parties to request access.
+2. The requester selects fields and states a purpose. Only the owner can approve a nonempty subset of those fields. The decision binds the specific owner, recipient, connection and purpose. Include the booking or dispute context where applicable. Enforce an expiry when required.
 
-- PII/contact is hidden by default.
-- Public profile data is limited to non-sensitive fields.
-- Sensitive data access requires policy checks on every read.
+Only one active grant is allowed per direction on a connection. A grant without an expiry continues until revoked or invalidated. Authorization is field-based. A subsequent edit can change the value returned on the next permitted read. The client must explain this behavior.
 
-## Two-Step Sharing Requirement (Mandatory)
+The owner must be able to refuse a pending request. Owner refusal, requester withdrawal and an atomic recheck of the connection during approval are open under CON-003 and CON-007. Test a block while a request is pending.
 
-1. Mutual Acquaintance Approval
-   - User A sends acquaintance request to User B.
-   - User B accepts request.
-   - Only then can PII access be requested.
-2. Owner Consent Approval
-   - Requester selects needed PII types.
-   - Data owner approves or rejects requested types.
-   - Only approved types become visible.
+## Revocation model
 
-## Data Types and Visibility
+The owner can stop sharing the entire grant at any time without the recipient's approval. A block withdraws active permissions in both directions. On the next read the API must check the relationship, grant, field, expiry and policy decision. Withhold the value on any failure. A permission check returns a boolean. Never rely on UI masking alone.
 
-- `public`: first name, service categories, rating summary, city/area
-- `masked`: partially hidden phone/email (example `98XXXXXX12`)
-- `consent_required`: full phone, alternate phone, email, full address
-- `never_share`: KYC documents, government IDs, internal moderation/risk notes
+Contact permission and media access have different rules. Stopping contact sharing leaves an accepted connection in place. See the [download policy](MEDIA_MODERATION_POLICY.md#download-policy) for blocks, assigned jobs and existing signed links, and [local checks](SCALING.md#p12-identity-and-revocation-verification) for observed coverage.
 
-## Consent Grant Model
+## Audit and abuse controls
 
-- Consent must be:
-  - Field-scoped (specific data types)
-  - Counterparty-scoped (specific user only)
-  - Context-aware (job/booking/dispute reference when applicable)
-  - Time-bounded when configured
-- The system must store reason/purpose for each grant.
+Record immutable events for connection requests, acceptance, decline and blocking, plus field requests, approval, refusal, reads and revocation. Record actor, target, fields, purpose, time, decision and the relevant request or grant reference. Keep raw contact values out of these records. CON-010 and CON-011 cover outstanding audit and abuse controls.
 
-## Revocation Model
+Require scoped lookup limits, alerts for abnormal access and suspension controls for repeated abuse. Prohibit bulk export except for explicitly authorized legal or compliance work. Staff audit access gives no general right to read private contact values.
 
-- Owner can revoke at any time.
-- The next authorized API read must withhold revoked contact fields. A block also prevents new media links for that viewer. A media link already issued goes directly to storage and can serve bytes until its 60-second expiry. [Local revocation checks](PRODUCTION_SCALE_PLAN.md#p12-identity-and-revocation-verification)
-- Revocation does not require other party approval.
+## Break-glass exception
 
-## Access Controls
-
-- All PII reads must pass server-side policy evaluation.
-- UI-only masking without backend enforcement is not allowed.
-- Block bulk export of end-user PII unless explicitly authorized for compliance/legal operations.
-- Rate-limit high-frequency profile lookups to reduce scraping risk.
-
-## Audit Requirements
-
-Log immutable events for:
-
-- Acquaintance request/accept/decline/block
-- PII access request
-- PII grant/reject
-- PII read
-- PII revoke
-
-Each event must include actor ID, target ID, data types, purpose, and timestamp.
-
-## Abuse and Safety Controls
-
-- Trigger alerts for unusual PII access patterns.
-- Auto-suspend repeated suspicious access attempts.
-- Support can view audit trails but cannot bypass owner consent without break-glass workflow.
-
-## Break-Glass Exception
-
-- Allowed only for legal obligation, fraud investigation, or user safety emergency.
-- Requires dual authorization and mandatory incident ticket linkage.
-- Every break-glass action must be reviewed post-incident.
+Any exceptional access must be limited to a legal obligation, fraud investigation or safety emergency. Require two authorizers, an incident ticket and a subsequent review of every action. This is a policy requirement. Ordinary staff have no supported override workflow.

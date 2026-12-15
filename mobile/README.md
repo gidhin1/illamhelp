@@ -1,128 +1,49 @@
-# Mobile App
+# IllamHelp for Android and iPhone
 
-React Native + Expo mobile application for IllamHelp.
+The Expo app uses React Native Paper with [shared design tokens](../packages/ui-tokens/README.md). [App.tsx](App.tsx) manages authentication, renewal and the current screen. [MobileShell](src/navigation/MobileShell.tsx) renders the header, drawer and bottom tabs from the [navigation registry](src/navigation/registry.ts). See the [screen matrix](../docs/brd/screens.md) for member journeys and platform differences.
 
-## Tech Stack
+## Run locally
 
-- **Framework**: React Native + Expo (managed workflow)
-- **Navigation**: `@react-navigation/native` + `@react-navigation/bottom-tabs`
-- **Styling**: React Native Paper with shared `@illamhelp/ui-tokens` and layout styles
-- **Theme**: Purple-Blue brand (`#6A5ACD`)
+Complete [workspace setup](../README.md) first. Run `make backend-start` in a separate terminal if the local API is down. From the repository root, choose the command for your target.
 
-## Project Structure
+| Command | Result |
+|---|---|
+| `make dev-mobile` | Start Metro in localhost mode for an existing client |
+| `make dev-mobile-android` | Run Expo’s native Android build with an Android SDK and emulator or device |
+| `make dev-mobile-ios` | Run Expo’s native iOS build on macOS with Xcode and CocoaPods |
+| `make dev-mobile-web` | Run the React Native screens in a browser through Expo Web |
+| `make dev-mobile-clear` | Restart Metro with a cleared cache |
+| `make dev-mobile-reset` | Remove local `mobile/.expo` state and restart with a cleared cache |
 
-```
-mobile/
-├── App.tsx                    # Root: auth gate + React Navigation tabs
-├── src/
-│   ├── api.ts                # API client functions
-│   ├── theme.ts              # Design tokens consumed from ui-tokens
-│   ├── styles.ts             # Extracted StyleSheet definitions
-│   ├── components.tsx         # Shared components (Button, TabBar, Banner, etc.)
-│   ├── constants.ts          # App constants and labels
-│   ├── utils.ts              # Utility functions
-│   └── screens/
-│       ├── AuthScreen.tsx     # Login / Register
-│       ├── HomeScreen.tsx     # Member home and job actions
-│       ├── JobsScreen.tsx     # Discover, posted jobs, applications and assigned work
-│       ├── ConnectionsScreen.tsx  # People search + connections
-│       ├── ConsentScreen.tsx  # Privacy controls
-│       ├── NotificationsScreen.tsx  # Alerts feed
-│       ├── ProfileScreen.tsx  # Profile management
-│       └── VerificationScreen.tsx   # Identity verification
-```
+## API, media and sign-in
 
-Native clients share paged job and People flows and the media client. Job-video upload and approved playback were exercised with the native file picker on a Pixel emulator and an iPhone simulator. Real-provider staging checks and store-release checks are tracked separately. [Native media evidence](../BACKEND_SEARCH_MODERATION_PLAN.md#account-deletion-and-native-job-video-verification) · [Sign-in and deletion gates](../docs/SOCIAL_LOGIN_PLAN.md)
+The [API client](src/api.ts) reads both public settings when bundled.
+
+| Setting | Android emulator | iPhone simulator and Expo Web |
+|---|---|---|
+| `EXPO_PUBLIC_API_BASE_URL` | `http://10.0.2.2:4000/api` | `http://localhost:4000/api` |
+| `EXPO_PUBLIC_MEDIA_GRPC_WEB_URL` | `http://10.0.2.2:9091` | `http://localhost:9091` |
+
+For a physical device, set both URLs to reachable services. Check that the object storage URLs used for upload and playback are also reachable. `make dev-mobile EXPO_HOST_MODE=lan` changes Metro connectivity only. Use the debug build with local HTTP on the Android emulator. Bundle release builds with approved HTTPS endpoints. Never put secrets in public Expo variables.
+
+Username or email and password are available on both phones. [Hosted sign-in](src/hosted-auth.ts) is Android-specific. Configure `EXPO_PUBLIC_ANDROID_AUTH_ISSUER` and `EXPO_PUBLIC_ANDROID_AUTH_REDIRECT_URI` before building. The verified HTTPS App Link must end at `/auth/android/callback`. Configure Google, Facebook and password reset separately through the [identity guide](../docs/IDENTITY.md). The hosted session stores refresh credentials in SecureStore.
 
 ## Native build compatibility
 
-Use the versions supported by Expo SDK 53 and React Native 0.79. The Metro
-configuration resolves React from this app so workspace packages load the
-same React version as React Native. Regenerate the local iOS and Android
-projects after dependency upgrades.
+Use the dependency set in [package.json](package.json) and the workspace lockfile. [Metro](metro.config.js) resolves React and its JSX runtimes through this app. Native projects are generated locally. Apply changes to [Expo configuration](app.json), [App Links](app.config.js) or [plugins](plugins/) through Expo prebuild before rebuilding. Review local native edits before regenerating.
 
-`plugins/withFmtAppleClangFix.js` persists an iOS fmt 11 compatibility change
-through Expo prebuild. Apple Clang 21+ otherwise fails to compile this React
-Native dependency's consteval formatting code. The Podfile hook is idempotent
-and fails if the expected header changes, requiring review instead of silently
-patching an unknown version. See [the upstream report](https://github.com/fmtlib/fmt/issues/4740).
-The same Podfile hook gives the SVG filters resource bundle the app's minimum
-iOS version. The separate UIKit scene plugin binds the React Native window to
-its scene on iOS, including iOS 27.
+- The [Podfile hook](plugins/withFmtAppleClangFix.js) handles the Apple Clang workaround for fmt and the SVG resource bundle’s deployment target. It fails on unexpected header changes. The [UIKit plugin](plugins/withUIKitScenes.js) attaches the window to its scene.
+- For Android release checks, build both Gradle targets `:app:assembleRelease` and `:app:bundleRelease`. Verify the APK with `zipalign -c -P 16 -v 4`, inspect packaged arm64-v8a and x86_64 library alignment, confirm `PAGE_ALIGNMENT_16K` in the AAB configuration and test a 16 KiB runtime. See the [release cases](../docs/qa/cases/service-quality.md).
+- Confirm final application identifiers, signing and device associations before distribution. The package’s `build` script prints guidance only.
 
-For native release checks, including staging sign-in and physical-device
-coverage, see the [UI standard](../docs/UI_STANDARD.md#release-validation).
-
-## Start
+## Check changes
 
 ```bash
-make dev-mobile
-```
-
-### Platform-Specific
-
-```bash
-make dev-mobile-android    # Android emulator
-make dev-mobile-ios        # iOS simulator
-```
-
-### API Base URL
-
-- iOS simulator: `http://localhost:4000/api`
-- Android emulator: `http://10.0.2.2:4000/api`
-
-Use the Android debug build (`make dev-mobile-android`) with the local HTTP
-API. For Android release builds, set the HTTPS API and media proxy URLs before
-bundling. Expo embeds these public values in the bundle.
-
-For a 16 KB release check, regenerate the Android project with Expo prebuild
-and build both artifacts with `:app:assembleRelease :app:bundleRelease`.
-Run `zipalign -c -P 16 -v 4` on the release APK, check the load segments of
-the packaged arm64-v8a and x86_64 libraries, and check for
-`PAGE_ALIGNMENT_16K` in `bundletool dump config` for the AAB. The local
-build needed 5 GB of Gradle heap to collect release dependency metadata.
-[Android 16 KB verification guide](https://developer.android.com/guide/practices/page-sizes).
-
-Override for LAN/device in development:
-
-```bash
-EXPO_PUBLIC_API_BASE_URL=http://<lan-ip>:4000/api make dev-mobile
-```
-
-### Cache Reset
-
-```bash
-make dev-mobile-clear     # Clear Metro cache
-make dev-mobile-reset     # Full Expo state + cache reset
-```
-
-## Typecheck
-
-```bash
-pnpm --filter @illamhelp/mobile typecheck
-```
-
-## Lint
-
-```bash
-pnpm --filter @illamhelp/mobile lint
-```
-
-## Tests
-
-Fast unit tests run with Vitest:
-
-```bash
-pnpm --filter @illamhelp/mobile test
-```
-
-Fast UI E2E automation uses **Playwright against Expo Web** with a phone viewport:
-
-```bash
+corepack pnpm --filter @illamhelp/mobile lint
+corepack pnpm --filter @illamhelp/mobile typecheck
+corepack pnpm --filter @illamhelp/mobile test
+make ui-install
 make ui-test-mobile
 ```
 
-This runs the actual mobile React Native screens through `react-native-web`, using the same
-UI-only rules as the web/admin Playwright suites. It avoids native build and emulator startup
-cost for day-to-day regression coverage. Use short manual simulator/device smoke checks before
-release for platform-only behavior such as permissions and native keyboard/layout details.
+Vitest exercises the client and helpers. Install Chromium once. [Playwright](../tests/playwright/README.md) runs Expo Web at a phone viewport. Review the [recorded media checks](../docs/SEARCH_MODERATION.md#media-evidence) and check [native release behavior](../docs/UI_STANDARD.md#release-validation) separately on signed devices, including sign-in, keyboard and text scaling, permissions, upload, playback and recovery.

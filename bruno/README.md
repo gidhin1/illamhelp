@@ -1,146 +1,30 @@
-# Bruno Collection
+# Bruno API collection
 
-Collection path:
+Run the [collection](illamhelp-api) against a disposable local test environment. It creates members, jobs, relationships, private media and verification records. It can block the test relationship. Use fresh test users when repeating the full journey.
 
-- `bruno/illamhelp-api`
+## Run the E2E collection
 
-## Automated E2E Run (Recommended)
+1. Complete [local setup](../README.md#start-locally). Run `make backend-start` in a separate terminal. Check `make health`. The API defaults to `http://localhost:4000/api`. The [verification helper](../scripts/create-bruno-verification-media.mjs) connects to gRPC on `localhost:9090` and needs working object storage.
+2. Install the Bruno CLI and its gRPC helpers under the local tools directory if missing. A global `bru` command alone does not supply the helper's local imports.
+3. Run the suite from the repository root.
 
-The collection is now scripted for full automation:
-
-- CLI run executes the full `requests/` folder recursively.
-- The run is filtered by `e2e` tag by default.
-- Runtime IDs (`seekerUserId`, `providerUserId`, `connectionId`, `requestId`, `grantId`) are captured automatically.
-- Assertions are embedded in each request using Bruno `tests`.
-
-### Prerequisites
-
-1. API is running.
-2. Bruno CLI is installed:
-   `make bruno-cli-install`
-
-### Run
-
-From project root:
-
-```bash
+```sh
+npm install --prefix .tools/bruno @usebruno/cli @grpc/grpc-js @grpc/proto-loader
 make bruno-e2e
 ```
 
-`make bruno-e2e` now provisions a temporary admin account for the run, executes all `e2e` requests (including admin endpoints), and cleans up the admin account/credentials even when the run fails.
+The [wrapper](../scripts/run-with-e2e-admin-env.sh) provisions temporary staff credentials and attempts cleanup on exit. Confirm cleanup after an interruption. The [runner](../scripts/run-bruno-e2e.sh) selects `BRUNO_ENV=local` and `BRUNO_TAGS=e2e` by default. It registers a seeker and provider when no identities are supplied. Member records and uploaded files can remain after the staff fixture is removed.
 
-By default, the script generates random seeker/provider users and tokens each run.
+## What the run covers
 
-If you want fixed users, provide credentials:
+- Health, member identity, job posting, filtered search, application, assignment, booking, payment acknowledgements and close.
+- Connections, profile visibility, field requests, approval, permission checks before and after revocation and blocking.
+- Verification submission, staff review, member alerts and the staff timeline. With the `e2e` tag and no `MEDIA_ID`, the helper requests a ticket, uploads the [synthetic PNG](../tests/playwright/fixtures/verification-document.png) and verifies the private document list. Supplying an existing eligible fixture ID skips this setup.
 
-```bash
-SEEKER_USERNAME='<seeker-username>' \
-SEEKER_PASSWORD='<seeker-password>' \
-PROVIDER_USERNAME='<provider-username>' \
-PROVIDER_PASSWORD='<provider-password>' \
-make bruno-e2e
-```
+Requests 16–18 carry the `manual` tag. They exercise the gRPC ticket, signed PUT, completion and document list separately. The ticket length and SHA-256 must match the embedded PNG. Use [media tests](../docs/qa/automation.md#browser-rpc-and-device-runs) for job video, playback permissions and moderation.
 
-Or:
+## Optional test identities
 
-```bash
-make bruno-e2e
-```
+Supply both members' username and password pairs through a private test environment (`SEEKER_USERNAME`, `SEEKER_PASSWORD`, `PROVIDER_USERNAME`, `PROVIDER_PASSWORD`) or provide `SEEKER_ACCESS_TOKEN` and `PROVIDER_ACCESS_TOKEN`. The runner caches credentials in the ignored `.cache/bruno-e2e-users.env`. Keep the file local. Leave `BRUNO_PRINT_EXPORTS` disabled to avoid printing credentials. `BRUNO_LOGIN_ONLY` exits before the collection runs, after fixture preparation.
 
-If you already have tokens, you can pass them directly:
-
-```bash
-SEEKER_ACCESS_TOKEN='<seeker-jwt>' \
-PROVIDER_ACCESS_TOKEN='<provider-jwt>' \
-BRUNO_PREFER_GENERATED_USERS=false make bruno-e2e
-```
-
-Optional overrides:
-
-```bash
-BRUNO_ENV=local BRUNO_TAGS=e2e make bruno-e2e
-```
-
-To print export commands for the generated tokens:
-
-```bash
-BRUNO_PRINT_EXPORTS=true make bruno-e2e
-```
-
-To only login and print token export commands (without running tests):
-
-```bash
-BRUNO_LOGIN_ONLY=true BRUNO_PRINT_EXPORTS=true make bruno-e2e
-```
-
-## Assertions Covered
-
-The automated flow validates:
-
-1. Health endpoint is reachable.
-2. Seeker and provider tokens are valid (`/auth/me` subject checks).
-3. Job creation succeeds.
-4. Job application submit/list/accept succeeds.
-5. Booking start and complete transitions succeed.
-6. Connection request and accept succeed.
-7. Connection list contains the created/accepted connection.
-8. Consent access request is created and listed.
-9. Consent grant is created and listed.
-10. `can-view` is `true` before revoke.
-11. Consent revoke succeeds.
-12. `can-view` is `false` after revoke.
-13. Media upload ticket creation succeeds.
-14. Media list includes the newly created media record.
-15. Provider `jobs/mine/applications` includes the tracked application.
-16. Connection block transition succeeds and is visible in list.
-17. Verification request submit/read flows succeed.
-18. Admin verification list/review approval succeeds.
-19. User receives verification approval notification.
-20. User `notifications/read-all` succeeds.
-21. Admin timeline endpoint includes verification-related audit activity.
-
-Note:
-- The default E2E chain validates `upload-ticket` + `list`.
-- `Media Complete Upload` is included as a manual request because it requires uploading bytes to the signed URL before completion.
-
-## Manual Bruno App Run (Optional)
-
-1. Open Bruno.
-2. `Open Collection`.
-3. Select `/Users/gidhin1/Documents/claude_proj/illamhelp/bruno/illamhelp-api`.
-4. Choose environment `local`.
-5. Set:
-   - `seekerAccessToken`
-   - `providerAccessToken`
-6. Run request: `01-health`
-
-The scripted chain will execute the remaining flow automatically.
-
-## Register/Login APIs
-
-New auth endpoints are available:
-
-- `POST /api/auth/register`
-- `POST /api/auth/login`
-
-Bruno requests:
-
-- `Auth Register`
-- `Auth Login`
-
-No usernames/passwords are stored in the collection files.  
-Set login/registration values at runtime in your local environment only.
-
-Required runtime vars for `Auth Register`:
-
-- `registerUsername`
-- `registerEmail`
-- `registerPassword`
-- `registerFirstName`
-- `registerLastName` (optional)
-- `registerPhone` (optional)
-
-Required runtime vars for `Auth Login`:
-
-- `loginUsername`
-- `loginPassword`
+For interactive use, open `bruno/illamhelp-api`, select `local` and set the environment's private test values. The separate registration and login requests use the `auth` tag. Registration needs `registerUsername`, `registerEmail`, `registerPassword` and `registerFirstName`. Set `registerLastName` and `registerPhone` if used. Login reads `loginUsername` and `loginPassword`. Do not save secrets to the collection.

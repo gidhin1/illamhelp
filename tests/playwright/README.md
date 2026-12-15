@@ -12,7 +12,7 @@
 - Register / Login
 - Jobs create + list
 - Job apply + accept + booking start + complete
-- Job application withdrawal + reapplication and pre-assignment cancellation
+- Final withdrawal, prevention of reapplication on the same job, and pre-assignment cancellation
 - Connection request + accept
 - Consent request + grant + revoke + can-view checks
 - Admin moderation queue review
@@ -22,7 +22,7 @@
 
 ## Commands
 
-From repo root:
+Run from the repository root against isolated test services. The Make targets start core infrastructure and provision a temporary staff fixture. They can create or change accounts, connections, jobs, uploads and verification decisions.
 
 ```bash
 make ui-install
@@ -31,8 +31,7 @@ make ui-test-admin
 make ui-test-mobile
 ```
 
-Build the web and admin apps before running the browser and viewport suite.
-Signed-in cases require the local backend and their fixture credentials.
+The separate browser and viewport suite starts production builds on 3200 and 3203. Build both apps first. Signed-in cases require the local backend and fixture credentials.
 
 ```bash
 corepack pnpm --filter @illamhelp/web build
@@ -44,7 +43,7 @@ corepack pnpm run test:ui:migration
 Set `PW_MIGRATION_AUTH=true` to include member workflows with real UI
 registration. Set `PW_MIGRATION_ADMIN=true` and supply the temporary staff
 fixture credentials to include the authenticated admin display sweep. The
-browser suite can also use existing production servers with
+browser suite can also use existing test deployments of production builds with
 `PW_AUDIT_EXTERNAL=true`, `PW_AUDIT_MEMBER_ORIGIN`, and
 `PW_AUDIT_ADMIN_ORIGIN`. Set `PW_FIREFOX_WS_ENDPOINT` when using a matching
 Playwright Firefox server for local browser coverage. Set
@@ -55,17 +54,16 @@ browser checks use visible sign-in, sign-out, and consent controls.
 
 ## Environment overrides
 
-- `PW_API_BASE_URL` (default: `http://localhost:4010/api`)
-- `PW_API_BASE_ORIGIN` (default: `http://localhost:4010`)
-- `PW_WEB_BASE_URL` (default: `http://localhost:3100`)
-- `PW_ADMIN_BASE_URL` (default: `http://localhost:3103`)
-- `PW_ADMIN_API_BASE_ORIGIN` (default: `http://localhost:4011`)
-- `PW_ADMIN_API_BASE_URL` (default: `http://localhost:4011/api`)
-- `PW_MOBILE_BASE_URL` (default: `http://localhost:3102`)
-- `PW_MOBILE_API_BASE_ORIGIN` (default: `http://localhost:4012`)
-- `PW_MOBILE_API_BASE_URL` (default: `http://localhost:4012/api`)
-- `PW_REUSE_EXISTING_SERVERS` (`true` by default outside CI; set `false` to force Playwright-started servers)
-- If a local dev server is already reachable, Playwright auto-detects it and reuses it. The default dev ports are `4000` for the API, `3000` for web, `3003` for admin, and `3002` for mobile.
+The [server selector](server-targets.ts) probes the API on port 4000. It checks member web on 3000, admin on 3003 and Expo Web on 3002. To reuse the member server from `make dev-web`, set `PW_WEB_BASE_URL` to the printed URL, normally `http://127.0.0.1:3001`.
+
+| Suite | API origin override and fallback port | Client overrides and fallback ports |
+| --- | --- | --- |
+| [Web](playwright.web.config.ts) | `PW_API_BASE_ORIGIN` 4010 | `PW_WEB_BASE_URL` 3100 and `PW_ADMIN_BASE_URL` 3103 |
+| [Admin](playwright.admin.config.ts) | `PW_ADMIN_API_BASE_ORIGIN` 4011 | `PW_ADMIN_BASE_URL` 3103 and `PW_WEB_BASE_URL` 3100 |
+| [Expo Web](playwright.mobile.config.ts) | `PW_MOBILE_API_BASE_ORIGIN` 4012 | `PW_MOBILE_BASE_URL` 3102 |
+
+The API URL defaults to the selected origin plus `/api`. Override it with `PW_API_BASE_URL`, `PW_ADMIN_API_BASE_URL` or `PW_MOBILE_API_BASE_URL`. A reachable API can select development ports even if the client has yet to start. `PW_REUSE_EXISTING_SERVERS=false` alone cannot isolate a run because each configuration also honors a reachable selected target. Set explicit unused origins for isolated servers and verify the database and test realm separately.
+
 - `PW_AUTH_RATE_LIMIT_MAX` (default: `2000` for Playwright-started API server)
 - `PW_HEADLESS` (`false` by default so tests are visible; set `true` for headless)
 - `PW_BROWSER_CHANNEL` (optional installed browser channel, such as `chrome`)

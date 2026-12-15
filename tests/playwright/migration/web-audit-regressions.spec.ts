@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { staffCode } from "../../../scripts/e2e-staff-otp.cjs";
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
@@ -242,7 +243,7 @@ for (const hasTouch of [false, true]) {
           expect(chooser.isMultiple()).toBe(true);
           await chooser.setFiles({
             name: "picker-test.png", mimeType: "image/png",
-            buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/dmcAAAAASUVORK5CYII=", "base64"),
+            buffer: await readFile("tests/playwright/fixtures/verification-document.png"),
           });
           await expect(uploadPanel.getByText("picker-test.png")).toBeVisible();
           await expect(uploadPanel.getByRole("button", { name: "Upload for review" })).toBeEnabled();

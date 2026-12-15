@@ -1,6 +1,8 @@
 # Playwright Media Fixtures
 
-These files are used only as local E2E upload fixtures.
+These files are synthetic or public test inputs for local upload, browser and capacity checks. They contain no real member documents.
+
+- [verification-document.png](verification-document.png) is a 68-byte, single-pixel PNG for the file picker, private verification and [Bruno](../../../bruno/README.md). Keep the embedded manual request and ticket checksum in sync. It tests file transfer, not identity authenticity.
 
 - `service-proof-sink.png`
   - Source: Generated with Codex image generation for this project.
@@ -26,4 +28,4 @@ These files are used only as local E2E upload fixtures.
 - `sample-video-640x360.mp4`
   - Source: FileSamples public sample MP4.
   - URL: https://filesamples.com/samples/video/mp4/sample_640x360.mp4
-  - Use: local upload parser and thumbnail selection coverage only.
+  - Used for upload parsing, thumbnail selection and the [local capacity workload](../../capacity/marketplace.py).
