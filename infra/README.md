@@ -1,92 +1,47 @@
-# Local Infrastructure
+# Local infrastructure
 
-Docker services provisioned via `infra/docker-compose.yml`.
+Use [Docker Compose](docker-compose.yml) for source development and [kind and Helm](kubernetes.md) for deployment checks. Run commands from the repository root. See the [quick start](../README.md#start-locally) for application commands.
 
-## Services
+## Configure local services
 
-| Service | Port | Purpose |
-|---------|------|---------|
-| PostgreSQL | 5432 | Primary database |
-| Redis | 6379 | Caching and sessions |
-| Silo | 9000 (API), 9001 (Console) | MinIO-compatible object storage |
-| NATS | 4222 | Event streaming (JetStream) |
-| Keycloak | 8080 | Identity and access management |
-| OPA | 8181 | Policy enforcement (consent decisions) |
-| OpenSearch | 9200 | Search (full stack only) |
-| ClamAV | 3310 | Virus scanning (full stack only) |
+Run `make init-env` once. Complete the ignored `.env` with the names from [.env.example](../.env.example). Keep independent secrets for each service and for bootstrap and application access.
 
-## Start
+| Area | Settings and checks |
+| --- | --- |
+| Database and private fields | Set `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB`. For Compose, set `DATABASE_URL` to a JDBC address such as `jdbc:postgresql://localhost:5432/illamhelp` using the selected database name. Keep `PROFILE_PII_ENCRYPTION_KEY` stable for the same data. |
+| Redis and NATS | Set `REDIS_PASSWORD`, `NATS_USER` and `NATS_PASSWORD`. Check that the API URLs reach these services. Use a dedicated Redis for tests. |
+| Storage | The Compose service named `minio` runs Silo. The initializer provisions the buckets and the API account. Set `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `MEDIA_ACCESS_KEY` and `MEDIA_SECRET_KEY`. Keep the last two distinct from the root credentials. |
+| Keycloak | Set `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD` and an independent `KEYCLOAK_SERVICE_SECRET`. Local bootstrap configures the realm, API roles, staff client and scoped identity client. See [identity setup](../docs/IDENTITY.md) for hosted flows. |
+| Search | Set `OPENSEARCH_INITIAL_ADMIN_PASSWORD` to a strong password with upper and lower case, digits and a special character. Match `OPENSEARCH_USERNAME` and `OPENSEARCH_PASSWORD` to the account. Preflight and Compose require these settings even for core startup. Set `OPENSEARCH_ENABLED=false` for core-only development. |
+| Media safety | Full Compose starts ClamAV. To use it from the host API set `CLAMAV_HOST=127.0.0.1` and check service readiness. See [screening tools and image targets](../docs/SEARCH_MODERATION.md#scanner-configuration) for additional checks. |
 
-```bash
-make init-env     # Create .env from template (first time)
-make doctor       # Environment diagnostics
-make up           # Start all services
-make up-core      # Start core services only (lower memory)
-make up-auth      # Start Keycloak only
+Run `make backend-preflight` before starting. The [API launcher](../scripts/run-api.py) reads settings declared in [application.yml](../api-java/src/main/resources/application.yml) and excludes bootstrap credentials. Existing process values take precedence over the local file. Test the [single schema baseline](db/README.md) on a fresh, isolated database.
+
+`make init-env` preserves an existing file. If preflight reports missing names, compare the key names with the template. Restore the intended credentials for an existing environment. For a new environment use the template's media account name and generate independent secrets for the media and identity clients. Avoid copying bootstrap passwords into either field.
+
+## Service sets
+
+| Command | Services and default host ports |
+| --- | --- |
+| `make up-core` | PostgreSQL 5432, Redis 6379, Silo 9000 and 9001, storage initializer, NATS 4222 and monitoring 8222, Keycloak 8080, OPA 8181 and Envoy gRPC-Web 9091 |
+| `make up` | Core plus OpenSearch 9200 and 9600, and ClamAV 3310 |
+| `make api-dev` | Spring Boot in the foreground on 4000 after infrastructure is ready |
+
+Compose publishes these ports on loopback. Changing the storage port requires matching `MINIO_HOST_PORT` and `MINIO_ENDPOINT`. The database, object store and message broker have named volumes. Compose Keycloak has **no persistent realm volume**. Avoid `make up-auth` for a routine restart because it force-recreates that container. Local Keycloak bootstrap relaxes HTTPS requirements for development only.
+
+## Diagnose and restart
+
+- For a port conflict, check `make health` and inspect the listener first. On macOS use `lsof -nP -iTCP:4000 -sTCP:LISTEN`. Reuse a healthy instance of the intended API. Starting a second copy on that port will fail.
+- Inspect container status with the command below. A successful one-shot storage initializer exits with status zero. Use `make logs` for service errors. Keep raw logs and environment values private.
+- For a local realm or client mismatch, verify the configured URL, realm and credentials, then run `make keycloak-bootstrap` against the intended local container. Hosted identity configuration has [separate checks](../docs/IDENTITY.md#release-checks).
+- If Docker is short on memory, use core services. Compose exposes `OPENSEARCH_JAVA_OPTS` for the full stack. The current manifest sets no fixed ClamAV architecture.
+
+```sh
+docker compose --project-name illamhelp --env-file .env -f infra/docker-compose.yml ps -a
 ```
 
-Before starting, set credentials in `.env` (do not commit):
+For a routine shutdown use [Compose stop](../README.md#stop-without-deleting-data). Start the same service set again with `make up-core` or `make up`. Volume removal needs separate authorization.
 
-- `POSTGRES_USER`, `POSTGRES_PASSWORD`, `DATABASE_URL`
-- `REDIS_PASSWORD`
-- `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` for storage bootstrap
-- `MEDIA_ACCESS_KEY`, `MEDIA_SECRET_KEY` for API object operations and `KEYCLOAK_SERVICE_SECRET` for realm user operations. Generate each secret independently, for example with `openssl rand -hex 32`.
-- `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD`
-- `NATS_USER`, `NATS_PASSWORD`
-- `OPENSEARCH_USERNAME`, `OPENSEARCH_PASSWORD`, `OPENSEARCH_INITIAL_ADMIN_PASSWORD`
+## Release checks
 
-All published development ports bind to `127.0.0.1` only. Redis and NATS
-require credentials, and OpenSearch runs with its security plugin enabled.
-
-## Keycloak Bootstrap
-
-`make up` and `make up-core` automatically run `scripts/keycloak-dev-bootstrap.sh`, which:
-
-1. Ensures the `illamhelp` realm exists with SSL disabled for local dev
-2. Creates the `illamhelp-api` public client
-3. Creates client-scoped roles on `illamhelp-api`: `both`, `seeker`, `provider`, `admin`, `support`
-
-If auth endpoints return `HTTPS required` or `Invalid client credentials`:
-
-```bash
-make keycloak-bootstrap
-```
-
-## DB Migrations
-
-Schema creation runs inside the Spring Boot API through Flyway at
-startup. The current pre-production schema is a single baseline in
-`infra/db/migrations/V0001__baseline.sql`, embedded into the Maven-built API jar.
-Edit this baseline directly during pre-production and test against a fresh database.
-
-## Stop / Reset
-
-```bash
-make down           # Stop all services and remove volumes
-make reset-backend  # Full wipe: containers + volumes (all project name variants)
-```
-
-After a reset, restart with:
-
-```bash
-make up-core
-make api-dev
-```
-
-## macOS Notes
-
-- Compose uses a pinned Silo image for the S3 server and its bucket initializer. If another service occupies port 9000, set `MINIO_HOST_PORT` to a free port and point `MINIO_ENDPOINT` at that port when using Compose storage.
-- Docker Desktop (or Colima) with ≥6 GB memory for full stack
-- OpenSearch memory tuned via `OPENSEARCH_JAVA_OPTS` in `.env`
-- ClamAV runs `linux/amd64` on Apple Silicon via `CLAMAV_PLATFORM` env
-
-## Production Launch Gate
-
-Swagger/OpenAPI remains intentionally accessible while this application is
-pre-production. Before any public production deployment, protect `/api/docs`
-and `/api/openapi` with credentials or disable them, and verify this in the
-release security checklist.
-
-## Image Security Exceptions
-
-The repository records temporary exceptions for pinned infrastructure images. Review them against the image scan for the build being released. Any remaining exception blocks production release. [Image exception list](trivy-image-exceptions.txt)
+Before public deployment, restrict or disable `/api/docs` and `/api/openapi`. Check the [pinned image exceptions](trivy-image-exceptions.txt) against the exact build. Resolve all outstanding image exceptions before production. Record evidence in the [release register](../docs/brd/acceptance.md#release-register).

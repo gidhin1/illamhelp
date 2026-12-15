@@ -1,36 +1,27 @@
 # IllamHelp Spring Boot API
 
-Spring Boot + Maven backend for IllamHelp.
+The Spring Boot service owns member, staff and media transactions. Use JDK 21 and Maven. See [local setup](../README.md#start-locally) and the [API and RPC inventory](../docs/brd/contracts.md).
 
-## Local Commands
+## Local commands
 
-```bash
-mvn test
-mvn package
-```
+From `api-java/`, run `mvn test` for the test phase or `mvn verify` for the coverage gate. Integration fixtures can require Docker.
 
-From the repo root, the Make targets load the API settings from the local environment. Set separate values for `KEYCLOAK_SERVICE_SECRET`, `MEDIA_ACCESS_KEY` and `MEDIA_SECRET_KEY` in `.env` before starting the backend.
-
-```bash
-make api-dev
-make api-build
-make api-start
-```
+From the repository root, use `make backend-start` to provision core services and run the API. With the services already available, use `make api-dev` for source development or `make api-build` followed by `make api-start` for the packaged jar. Both launchers use the [scoped runtime credentials](../infra/README.md#configure-local-services).
 
 ## HTTP authentication
 
-Send access tokens in the `Authorization: Bearer` header on protected API routes. The member web server owns its browser session cookie and forwards the access token to the API. Native clients send their access token directly.
+Send access tokens in the `Authorization: Bearer` header on protected API routes. Hosted web sign-in keeps session state in Redis and forwards access tokens from the server. Direct member sign-in and native clients have different credential storage. See [sign-in paths](../docs/IDENTITY.md#sign-in-paths).
 
 The four public POST endpoints under `/api/auth` for registration, login, refresh and logout accept `application/json`. They read credentials from the request body. Cross-origin browser calls must pass the configured CORS allowlist. Spring Security enforces CSRF protection on other unsafe requests that lack a bearer token.
 
 ## Persistence Notes
 
 - Spring Boot runs Flyway migrations embedded from `../infra/db/migrations` at application startup.
-- Hibernate is configured with `ddl-auto=validate`; it validates the Flyway-managed schema rather than mutating it.
+- Hibernate is configured with `ddl-auto=validate` to check the Flyway-managed schema.
 - Edit the canonical pre-production baseline directly. Verify fresh installation using the existing Flyway startup path.
 - Repositories use Spring Data JPA and JDBC, including PostgreSQL queries for bounded discovery, conditional writes and leased work. Collection queries join public identifiers, and list endpoints use scoped cursors or keyset pages. [Request and data paths](../docs/ARCHITECTURE.md#request-and-data-paths)
 
-Lifecycle and consent mutations use conditional writes. PostgreSQL enforces one active grant per owner, recipient and connection. Audit writes for committed transitions join the caller transaction. The scale plan tracks the remaining measurements for query cost, concurrency and geographic retrieval. Retention horizons for historical media and consent lists, and the policy for recording failed attempts alongside committed changes, still require explicit decisions. [Scale tasks](../docs/PRODUCTION_SCALE_TASKS.md)
+Lifecycle and consent mutations use conditional writes. PostgreSQL enforces one active grant per owner, recipient and connection. Audit writes for committed transitions join the caller transaction. The scaling guide tracks the remaining measurements for query cost, concurrency and geographic retrieval. Retention horizons for historical media and consent lists, and the policy for recording failed attempts alongside committed changes, still require explicit decisions. [Open qualification work](../docs/SCALING.md#open-qualification-work)
 
 ## Overload controls
 
@@ -42,4 +33,4 @@ Send `Idempotency-Key` on every authenticated POST to the jobs and connections e
 
 Keys are scoped to the signed-in member and operation and expire after 24 hours. A successful replay returns HTTP 201 with the current authorized resource. A missing or malformed header returns 400. HTTP 409 with `COMMAND_KEY_CONFLICT` means the input changed, `COMMAND_EXPIRED` means the key is outside its time window, and `COMMAND_SUPERSEDED` means the application decision has since changed. Refresh the resource before submitting another action. An unavailable resource or replaced invitation can return 404.
 
-Use the connection response's `invitationId` when accepting, declining or withdrawing an invitation. Use its stable `id` to block the relationship or refer to a consent grant. A member may receive 30 new or renewed invitations per UTC clock hour. A 429 response leaves the invitation uncreated and permits retry with the same key. [Actors, states and concurrent outcomes](../docs/PRODUCTION_SCALE_PLAN.md#p11-command-verification)
+Use the connection response's `invitationId` when accepting, declining or withdrawing an invitation. Use its stable `id` to block the relationship or refer to a consent grant. A member may receive 30 new or renewed invitations per UTC clock hour. A 429 response leaves the invitation uncreated and permits retry with the same key. [Actors, states and concurrent outcomes](../docs/SCALING.md#p11-command-verification)

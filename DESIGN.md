@@ -10,6 +10,7 @@ colors:
   ink-deep-plum: "#1A1625"
   muted-plum: "#6B6580"
   trust-indigo: "#6A5ACD"
+  trust-indigo-hover: "#7461DB"
   trust-indigo-bright: "#8B7CF7"
   soft-violet: "#A78BFA"
   success-green: "#22C55E"
@@ -109,12 +110,13 @@ The customer-facing web and mobile experience must use household-service languag
 
 ## 2. Colors
 
-The palette is a light product surface with a purple-indigo trust accent and clear semantic colors for success, warning, and error.
+The palette above describes the light surfaces and brand accents. Both themes use the [shared tokens](packages/ui-tokens/tokens.json). In dark mode the page background is `#0F0F14`, the surface is `#1A1A24` and primary text is `#E8E6F0`. Use the active theme's semantic text colors for readable status labels.
 
 ### Primary
 
 - **Trust Indigo** (`#6A5ACD`): primary actions, active navigation, important status, and trusted confirmation moments.
-- **Bright Trust Indigo** (`#8B7CF7`): hover accents, gradients already present in primary buttons, and lighter emphasis where contrast remains AA.
+- **Indigo hover** (`#7461DB`) is the `brandAlt` background on primary web buttons.
+- **Bright Trust Indigo** (`#8B7CF7`) is the dark theme's `brandAltText` token.
 
 ### Secondary
 
@@ -176,9 +178,8 @@ IllamHelp uses a hybrid of tonal layering, borders, and one ambient shadow token
 
 ### Buttons
 
-- **Shape:** full pill (`999px`) in the current web and admin CSS; use consistently for primary actions.
-- **Primary:** trust indigo to bright indigo treatment with white text and `12px 24px` padding.
-- **Hover / Focus:** hover may reduce opacity or use the bright indigo token. Focus must show a 3px visible outline offset by 2px.
+- The shared [MUI theme](packages/ui-web/src/theme.tsx) and [Paper controls](mobile/src/components.tsx) currently use `pill` corners. The [UI standard](docs/UI_STANDARD.md#buttons) specifies `md` for buttons. Track the difference in the shared components.
+- Primary buttons use a solid `brand` background and `onStrong` text. Web hover uses `brandAlt`. Visible keyboard focus uses a 3px outline with a 2px offset.
 - **Secondary / Ghost:** secondary uses `surface-lilac` with ink text and a token border. Ghost stays transparent and gains `surface-hover-lilac` on hover.
 
 ### Chips
@@ -188,11 +189,7 @@ IllamHelp uses a hybrid of tonal layering, borders, and one ambient shadow token
 
 ### Cards / Containers
 
-- **Corner Style:** gently curved cards (`18px`), not oversized rounded panels.
-- **Background:** default cards use `surface-white`; soft cards use `surface-lilac`.
-- **Shadow Strategy:** default cards may use the ambient shadow; soft cards do not.
-- **Border:** use the shared `line` token. Avoid colored side stripes as the primary status mechanism.
-- **Internal Padding:** default cards use `24px`; soft cards use `16px`.
+Use `record` for a job or person, `summary` for a compact overview, `action` for a next step and `review` for a decision. Named [web cards](packages/ui-web/src/Card.tsx) have a 12px radius, a `line` border and no shadow. Records and summaries use 16px padding. Actions and reviews use 24px. The independent `soft` setting changes the background. A plain web card uses the 18px radius. [Native cards](mobile/src/components.tsx) use Paper surfaces at zero elevation.
 
 ### Inputs / Fields
 

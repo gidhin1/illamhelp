@@ -1,0 +1,65 @@
+# Identity and account recovery
+
+Keep **username or email and password** available to members on every platform. Google and Facebook are optional. The Keycloak realm subject identifies the account. Email, public username and analytics ID have different purposes. A provider login grants no identity badge, contact permission or staff role.
+
+## Sign-in paths
+
+| Surface | Current behavior | Outstanding work |
+|---|---|---|
+| Desktop and mobile web | Configured hosted login uses the confidential `illamhelp-member-web` client. The sign-in form otherwise calls the Java API. Password registration calls the API even on a hosted deployment. | Verify real provider accounts and external email delivery. Move all entry points to protected server sessions. Direct sessions still use script-readable cookies. |
+| Android | Password access plus optional system-browser login, password reset, Google and Facebook on `illamhelp-member-android`. Hosted refresh credentials use issuer-bound SecureStore. | Verify the signed release and public App Link on physical devices. |
+| iPhone | First-party password access. The API recognises `illamhelp-member-ios`, but the app has no hosted iPhone flow. | Keep social options off on the app and any iPhone-specific hosted entry until equivalent login and recovery are qualified. The chosen option is native Sign in with Apple. Apple web login is deferred. |
+| Staff web | `illamhelp-staff` requires a password and six-digit OTP. Access also requires a current admin or support role. | Test privilege withdrawal, recovery and staff/member collisions on the deployed realm. Preserve MFA when replacing direct grants. |
+
+Current direct password exchanges, including staff authentication, use a password grant. Before release, replace it with authorization code and PKCE while retaining password access. Resolve the registration and onboarding differences below. See [membership requirements](brd/membership.md), [identity controls](brd/governance.md) and [staff provisioning](../charts/illamhelp-local-infra/files/configure-staff.sh).
+
+## Configure the existing deployment
+
+Use [Compose for source development](../infra/README.md) and the [existing kind and Helm process](../infra/kubernetes.md) for isolated verification. Configure each environment separately. The local identity server and private test inbox do not establish hosted readiness. Keep secrets in the existing provisioning system and exclude authorization codes, callback query strings, tokens and personal details from logs and analytics.
+
+1. **Provision the realm.** Enable username and email login, password recovery and an authenticated SMTP sender. For a fresh local installation set `K8S_KEYCLOAK_PERSISTENCE=true` on `make k8s-up`. In the [infrastructure chart](../charts/illamhelp-local-infra/values.yaml), set `keycloak.publicUrl`, `keycloak.persistence.enabled` and `keycloak.memberWebSecretName`. The [bootstrap hook](../charts/illamhelp-local-infra/templates/keycloak-bootstrap.yaml) reads `WEB_AUTH_ORIGIN` and `WEB_AUTH_CLIENT_SECRET` together to configure web. Optional `KEYCLOAK_SMTP_CONFIG` is Keycloak SMTP JSON consumed inside that same block. `ANDROID_AUTH_REDIRECT_URI` provisions Android separately. The hook does not register external providers. Use persistent hosted identity storage and a real mail relay for hosted tests.
+2. **Check the clients.** For web and Android use authorization code, S256 PKCE, exact redirects and the `illamhelp-api` audience on access tokens. Disable direct and implicit grants for these clients. Web expects an RS256 ID token. Pass the public realm URI through `config.keycloakIssuerUri` and the trusted signing-key endpoint through `config.keycloakJwkSetUri` in the [application chart](../charts/illamhelp-app/values.yaml). Verify the public issuer even when the server reaches Keycloak internally.
+3. **Configure member web.** Point `web.memberAuthSecretName` to the web runtime Secret. Supply `WEB_AUTH_ORIGIN`, `WEB_AUTH_ISSUER` including `/realms/illamhelp`, `WEB_AUTH_CLIENT_SECRET` and `WEB_AUTH_REDIS_URL` together. Omitting any disables hosted login. `WEB_AUTH_INTERNAL_ISSUER` may address the same realm internally. Set `WEB_AUTH_API_URL` including `/api` and `WEB_AUTH_MEDIA_URL` to the reachable gRPC-Web origin. Register `<member-origin>/auth/oidc/callback` exactly.
+4. **Verify HTTPS and recovery.** Use the existing ingress with `ingress.tls` and `ingress.keycloakHost` for public hosts. For local kind without ingress, set `envoy.memberHttps.tlsSecretName` and forward loopback port 3443 to the app Envoy Service port 9443. Use `mailpit.enabled=true` and the private SMTP Service on port 1025 for local tests only. Keep the inbox on loopback. Confirm that reset links contain the correct public origin before setting `WEB_AUTH_PASSWORD_RESET=true`. Verify both old-password rejection and new-password success.
+
+Retain custom values and Secret references on subsequent Helm runs. The stock local Make target does not supply all hosted identity settings. Validate the rendered resources and exact deployed build, including web routes under `/api/member/` and the externally reachable callback.
+
+### External providers
+
+Use the [Keycloak broker configuration](https://www.keycloak.org/docs/latest/server_admin/) and register the exact callback on the **public Keycloak origin**. Keycloak then redirects to the member client. Keep providers hidden on the generic sign-in page where choices are restricted. Never grant application roles from external profile fields.
+
+| Provider | Broker path | Enable only for the intended client |
+|---|---|---|
+| [Google](https://developers.google.com/identity/openid-connect/openid-connect) | `/realms/illamhelp/broker/google/endpoint` | Use alias `google`, scopes `openid email profile` and approved [branding](https://developers.google.com/identity/branding-guidelines). Confirm consent audience and verified-email handling. Set `WEB_AUTH_GOOGLE=true` for the web pilot. |
+| [Facebook](https://developers.facebook.com/docs/facebook-login/) | `/realms/illamhelp/broker/facebook/endpoint` | Use alias `facebook`, basic profile and email. Keep Trust Email off. Collect and verify missing email. Supply privacy and deletion details to Meta. Set `WEB_AUTH_FACEBOOK=true` for the web pilot. Test a non-tester account in public mode before general activation. |
+
+Do not link by email match alone. Require proof of control of the existing account in the broker flow. Before activation, implement and test authenticated linking and unlinking with reauthentication, prevent removal of the final sign-in method and provide verified independent recovery. For an outage, disable the affected broker and web option, preserve identity links and test the recovery route. Android flags are compiled into the app, so hiding a button in a later build cannot protect existing installations.
+
+### Android App Links
+
+Register `https://<member-host>/auth/android/callback` without a port, query or fragment. Build with `EXPO_PUBLIC_ANDROID_AUTH_ISSUER` and `EXPO_PUBLIC_ANDROID_AUTH_REDIRECT_URI`. Enable `EXPO_PUBLIC_ANDROID_AUTH_GOOGLE`, `EXPO_PUBLIC_ANDROID_AUTH_FACEBOOK` or `EXPO_PUBLIC_ANDROID_AUTH_RESET` individually with `true` after broker or mail setup.
+
+Set `ANDROID_APP_LINK_SHA256_CERT_FINGERPRINTS` on member web to comma-separated, colon-delimited SHA-256 signing fingerprints. Use the Play App Signing certificate for Play builds. Verify `/.well-known/assetlinks.json` returns the exact package and fingerprints. Missing or invalid fingerprints return 404. Replace the temporary identifier in both [app metadata](../mobile/app.json) and the [association route](../web/src/app/.well-known/assetlinks.json/route.ts) before distribution. Check the [Expo intent filter](../mobile/app.config.js) and [Android flow](../mobile/src/hosted-auth.ts) on a signed installation.
+
+## Onboarding and session recovery
+
+- The [web handler](../web/src/lib/server/member-auth.ts) binds state, nonce and verifier to a single-use ten-minute Redis transaction. It validates identity, audience and subject. A successful callback opens Discover, onboarding or the explicit `/delete-account` return. The opaque HTTPS cookie is Secure, HttpOnly and SameSite=Lax. Session lifetime is capped at eight hours and can end earlier. Tokens stay server-side for hosted [REST and gRPC-Web requests](../web/src/app/api/member/[...path]/route.ts).
+- For hosted member clients use `GET` and `POST /api/auth/member-onboarding`. A new profile requires verified email, a public username, first name and current Terms and Privacy acceptance. [Completion](../api-java/src/main/java/com/illamhelp/api/auth/MemberOnboarding.java) locks the identity, preserves an existing profile and records missing receipts in one transaction. Before completion, normal member REST and media access must remain blocked. Test stale receipts, simultaneous completion, duplicate username and a deleted subject.
+- [Direct registration](../api-java/src/main/java/com/illamhelp/api/auth/AuthController.java) accepts usernames of 3–64 characters and creates a session before email verification. Hosted setup accepts 3–40. Align identifier, email verification, password and recovery rules across all clients before launch.
+- For a failed callback, check the configured origins, single-use state lifetime, Redis availability, clock, signing keys, issuer, audience and profile status. Restart sign-in with a fresh transaction. Verify refresh across tabs and app suspension, logout during renewal, expired credentials, account switching, Redis interruption and lost provider connectivity. A late response must never restore a signed-out account. Monitor aggregate errors by stage and rehearse signing-key rotation.
+
+## Account deletion
+
+Members can start deletion from Settings on web and native or the public [deletion page](../web/src/app/(mui)/delete-account/page.tsx). `POST /api/auth/account-deletion` requires the exact confirmation `{"text":"DELETE"}` and sign-in less than 15 minutes ago. When `auth_time` is absent the [service](../api-java/src/main/java/com/illamhelp/api/auth/AccountDeletionService.java) checks the matching Keycloak session start. Refresh alone cannot prove recent sign-in. Missing or stale proof returns 403. If Keycloak cannot answer the session lookup, retry after the 503. Resolve assigned, in-progress, completed or payment-acknowledged bookings through closure or permitted cancellation first.
+
+The [transaction](../api-java/src/main/java/com/illamhelp/api/auth/AccountDeletionRepository.java) records a hashed subject marker, queues external targets and removes member data. Repeating the request is safe. HTTP 202 confirms acceptance. Monitor [cleanup](../api-java/src/main/java/com/illamhelp/api/auth/AccountDeletionWorker.java) separately. It deletes the Keycloak identity, refreshes search projections, removes stored versions and repeats the sweep no earlier than 16 minutes after the request. Check oldest pending work, expired ten-minute leases, one-minute error retries and removal of temporary targets. Test stale sessions, later sign-up, erasure after restore and linked-provider revocation. Settle retention and legal holds before launch because current deletion removes associated audit rows.
+
+## Release checks
+
+Local checks covered Chromium and WebKit hosted password access, disposable Google and Facebook broker handoffs, missing email, onboarding, session renewal and logout. Chromium completed HTTPS reset through private Mailpit. Password-account deletion passed on web and an Android emulator. These results cover controlled fixtures only.
+
+Before enabling a surface, record the build, realm configuration, test account class and outcome against [release gates](brd/acceptance.md) and [identity cases](qa/cases/membership.md).
+
+1. With providers off, exercise registration, username and email login, a real mailbox reset, protected media and logout on desktop and phone web, signed Android and iPhone. Test staff MFA independently.
+2. On hosted HTTPS verify real Google and Facebook accounts separately, including cancellation, missing email, an existing account, a second method preserving jobs and grants, expiry, provider outage and linked deletion. Repeat in both themes, including Safari and Android Chrome. Physical-device evidence and current iPhone deletion remain outstanding.
+3. Recheck [Apple review](https://developer.apple.com/app-store/review/guidelines/#login-services), [Apple deletion](https://developer.apple.com/support/offering-account-deletion-in-your-app/), [Play deletion](https://support.google.com/googleplay/android-developer/answer/13327111) and [Play reviewer access](https://support.google.com/googleplay/android-developer/answer/15748846) for the submitting account. Verify reviewer password access from outside India, external deletion URL, in-app deletion, accurate SDK and privacy disclosures and service availability. If Apple login is added, test private relay email and authorization revocation.

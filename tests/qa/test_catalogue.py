@@ -1,0 +1,107 @@
+"""Regressions for test-design integrity. No services or member data required."""
+import csv
+import io
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from scripts import qa_catalogue as qa
+
+
+class DesignTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.requirements = qa.read_rows([qa.ROOT / "BUSINESS_REQUIREMENTS.md", *qa.BRD.glob("*.md")])
+        cls.cases = qa.read_rows((qa.QA / "cases").glob("*.md"), cases=True)
+
+    def test_complete_mapping(self):
+        qa.validate(self.requirements, self.cases)
+        rows = list(qa.trace(self.requirements, self.cases))[1:]
+        self.assertEqual({r[0] for r in rows}, self.requirements.keys())
+        self.assertEqual({r[4] for r in rows}, self.cases.keys())
+        for name, data in [("traceability.csv", qa.trace(self.requirements, self.cases)),
+                           ("standards.csv", qa.reverse(self.requirements, self.cases))]:
+            self.assertEqual((qa.QA / name).read_text(encoding="utf-8"), qa.as_csv(data))
+
+    def test_reverse_sets(self):
+        for ref, _, _, reqs, gates, count, ids in list(qa.reverse(self.requirements, self.cases))[1:]:
+            selected = {k for k, row in self.cases.items() if ref in row.cells[6].split()}
+            self.assertEqual(set(ids.split()), selected)
+            self.assertEqual(count, len(selected))
+            self.assertEqual(set(reqs.split()), {key[3:10] for key in selected})
+            self.assertEqual(set(gates.split()), {self.cases[key].cells[7] for key in selected})
+
+    def test_reject_missing_direct_case(self):
+        subset = {k: v for k, v in self.cases.items() if not k.startswith("TC-IDN-001-")}
+        with self.assertRaisesRegex(ValueError, "No direct case.*IDN-001"):
+            qa.validate(self.requirements, subset)
+
+    def test_reject_reference_typos(self):
+        for column, value in [(1, "Unchecked"), (6, "STD-995"), (7, "GAT-000")]:
+            with self.subTest(value=value):
+                cases = self.cases.copy()
+                row = cases["TC-IDN-001-A"]
+                cells = list(row.cells)
+                cells[column] = value
+                cases[cells[0]] = qa.Row(row.source, tuple(cells))
+                with self.assertRaises(ValueError):
+                    qa.validate(self.requirements, cases)
+
+    def test_detect_disappeared_http_case(self):
+        with self.assertRaisesRegex(ValueError, "target drift"):
+            qa.check_contract({k: v for k, v in self.cases.items() if not k.endswith("-H01")})
+
+    def test_summary_and_cell_safety(self):
+        self.assertEqual(qa.plain("Read [account](../web/(mui)/page.tsx)."), "Read account.")
+        with self.assertRaises(ValueError):
+            qa.as_csv([["example", "  =1+2"]])
+
+
+class RunSheetTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "sample.csv"
+        self.cases = {"TC-ALT-001-A": qa.Row("test", (
+            "TC-ALT-001-A", "Component", "Fixture", "Synthetic subject",
+            "Open", "Visible", "STD-001", "GAT-009"))}
+        self.header, self.record = list(qa.run_sheet(self.cases))
+
+    def validate(self, records):
+        with self.path.open("w", newline="", encoding="utf-8") as stream:
+            csv.writer(stream).writerows([self.header, *records])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            qa.report(self.path, self.cases)
+        return out.getvalue()
+
+    def result(self, **changes):
+        data = dict(zip(self.header, self.record))
+        data.update(Variant="dark", Build="build-test", Environment="fixture", Tester="tester",
+                    UTC="2026-12-15T00:00:00Z", Result="Pass", Actual="Visible", Evidence="internal-proof")
+        data.update(changes)
+        return list(data.values())
+
+    def test_not_run_is_distinct(self):
+        self.assertIn("'Not run': 1", self.validate([self.record]))
+
+    def test_independent_variants(self):
+        self.assertIn("'Pass': 2", self.validate([self.result(), self.result(Variant="light")]))
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            self.validate([self.result(), self.result()])
+
+    def test_incomplete_unsupported_or_edited_results(self):
+        for fields in [{"UTC": "local"}, {"Evidence": ""}, {"Result": "Skipped"}, {"Expected": "Different"},
+                       {"Result": "Excluded", "Issue or approval": "authority"}, {"Result": "Fail"},
+                       {"Result": "Blocked", "Actual": ""}]:
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                self.validate([self.result(**fields)])
+
+    def test_missing_record(self):
+        with self.assertRaisesRegex(ValueError, "Missing run rows"):
+            self.validate([])
+
+
+if __name__ == "__main__":
+    unittest.main()

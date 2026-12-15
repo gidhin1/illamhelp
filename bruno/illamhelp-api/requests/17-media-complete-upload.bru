@@ -23,8 +23,7 @@ body:grpc {
   name: message 1
   content: '''
     {
-      "media_id": "{{mediaId}}",
-      "etag": "bruno-e2e"
+      "media_id": "{{mediaId}}"
     }
   '''
 }
@@ -44,14 +43,15 @@ tests {
 script:pre-request {
   const uploadUrl = bru.getEnvVar("mediaUploadUrl");
   const rawHeaders = bru.getEnvVar("mediaUploadHeaders") || "{}";
-  if (uploadUrl) {
-    const headers = JSON.parse(rawHeaders);
-    await fetch(uploadUrl, {
-      method: "PUT",
-      headers,
-      body: "Bruno E2E verification document fixture"
-    });
-  }
+  if (!uploadUrl) throw new Error("Run Media Upload Ticket first.");
+  // Same bytes as tests/playwright/fixtures/verification-document.png, without filesystem access.
+  const png = atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=");
+  const response = await fetch(uploadUrl, {
+    method: "PUT",
+    headers: JSON.parse(rawHeaders),
+    body: Uint8Array.from(png, c => c.charCodeAt(0))
+  });
+  if (!response.ok) throw new Error("Verification fixture upload failed with HTTP " + response.status);
 }
 
 script:post-response {

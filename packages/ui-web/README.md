@@ -1,34 +1,24 @@
-# Illamhelp platform UI
+# Shared web components
 
-Web and admin import the shared MUI adapters through their existing local
-`components/ui/primitives` modules. Native imports Paper-backed adapters from
-`mobile/src/components.tsx`. Keep business logic and API calls in applications.
+Member web and admin consume these MUI adapters as TypeScript source. Both apps re-export the [primitives](src/primitives.tsx) through their local `components/ui/primitives` modules. Keep application rules, routes and requests in the consuming app. Native screens use [Paper components](../../mobile/src/components.tsx) with the same [design tokens](../ui-tokens/README.md).
 
-- Tokens: edit `packages/ui-tokens/tokens.json`, then run
-  `corepack pnpm --filter @illamhelp/ui-tokens generate`.
-- Theme: MUI and legacy CSS share `data-theme`. Web preference uses
-  `illamhelp.theme.preference`; admin follows the system. Do not introduce
-  another theme store or a global CssBaseline.
-- Navigation: use each app's client `LinkButton` for button-shaped Next links.
-  Never nest Button inside Link. Use ActionControl for custom button layouts.
-- Forms: Field associates labels, hints and errors with TextInput, TextArea,
-  SelectInput, or a direct native file input. Native props, refs and test IDs
-  belong to the actual input. Button retains the original submit default;
-  explicitly use `type="button"` for non-submit actions inside forms.
-- Tables: TanStack owns state, MUI renders the desktop table; existing compact
-  cards remain on narrow screens. Paginate large datasets.
-- Custom media, gestures, drawers, platform file inputs, full-screen native
-  modals and selection rows retain their domain behavior. Layout CSS is still
-  part of the design system; these are intentional exceptions.
-- Validation: root `test:ui:migration` expects web/admin production builds.
-  Select `--project=chromium`, `--project=firefox`, or `--project=webkit`.
-  Authenticated workflow suites additionally need the existing local backend.
-- Shared source is typechecked by both consuming applications, covered by web
-  adapter tests, and linted by this package's lint script using web's config.
+## Using the components
 
-Optional web components use explicit entry points: import Dialog from
-`@illamhelp/ui-web/dialog` and DataTable from `@illamhelp/ui-web/data-table`.
-Keep these out of the basic primitive barrel to avoid unnecessary shared code.
+- [Card](src/Card.tsx) supports `record`, `summary`, `action` and `review` variants. Use `as` to select a div, article or section.
+- [Button](src/Button.tsx) defaults to submit. Inside a form set `type="button"` for other actions. Use the app’s `LinkButton` for Next.js navigation and `ActionControl` for custom button layouts.
+- [Field](src/Field.tsx) associates labels, hints and errors with `TextInput`, `TextArea`, `SelectInput` or a direct input, including file inputs. Keep refs and test IDs on the interactive control.
+- Import `Dialog` from `@illamhelp/ui-web/dialog` and `DataTable` from `@illamhelp/ui-web/data-table` using named exports. The table uses TanStack pagination over supplied rows and renders compact cards at narrow widths. The caller handles server continuation.
+- The [theme](src/theme.tsx) and CSS share `data-theme`. [Member web](../../web/src/components/MuiRouteProvider.tsx) syncs MUI with the local `illamhelp.theme.preference` setting. [Admin](../../admin/src/app/layout.tsx) follows the system. Reuse these providers so controls and layout share the same appearance.
 
-See the [UI release checks](../../docs/UI_STANDARD.md#release-validation) and
-[native build notes](../../mobile/README.md#native-build-compatibility).
+## Check changes
+
+Run from the repository root after [workspace setup](../../README.md).
+
+```bash
+corepack pnpm --filter @illamhelp/ui-web lint
+corepack pnpm --filter @illamhelp/web typecheck
+corepack pnpm --filter @illamhelp/admin typecheck
+corepack pnpm --filter @illamhelp/web test
+```
+
+Both consumers typecheck shared source. The web package includes [adapter tests](../../web/src/components/ui/primitives.test.tsx). For cross-browser display checks, build both applications and follow the [Playwright guide](../../tests/playwright/README.md).

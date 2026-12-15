@@ -445,14 +445,7 @@ for (const outcome of verificationOutcomes) {
       await clickWebNav(memberPage, "Verify");
       await memberPage
         .getByLabel("Choose private verification document")
-        .setInputFiles({
-          name: "verification-document.png",
-          mimeType: "image/png",
-          buffer: Buffer.from(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9sAAAAASUVORK5CYII=",
-            "base64"
-          )
-        });
+        .setInputFiles("tests/playwright/fixtures/verification-document.png");
       await memberPage.getByRole("button", { name: "Upload private document" }).click();
       await expect(memberPage.getByText("1 private document ready to submit.")).toBeVisible();
       await memberPage.getByLabel("Notes for the reviewer (optional)").fill(submissionNote);
