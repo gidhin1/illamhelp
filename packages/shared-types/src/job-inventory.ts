@@ -30,6 +30,24 @@ interface Page<T> {
   nextCursor: string | null;
   limit: number;
 }
+export type ApplicantPage<T = JobApplicationDto> = Pick<Page<T>, "items" | "nextCursor" | "limit"> & {
+  total: number;
+};
+
+export function readApplicants<T = JobApplicationDto>(
+  jobId: string, cursor: string | undefined, request: <R>(path: string) => Promise<R>
+): Promise<ApplicantPage<T>> {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+  return request<ApplicantPage<T>>(`/jobs/${encodeURIComponent(jobId)}/applications${query}`);
+}
+
+// Replaying a page refreshes the status in place without inflating the loaded count.
+export function appendApplicants<T extends { id: string }>(current: T[], page: ApplicantPage<T>): T[] {
+  const rows = new Map(current.map(row => [row.id, row]));
+  for (const row of page.items) rows.set(row.id, row);
+  return Array.from(rows.values());
+}
+
 export async function readJobInventory(
   section: JobListSection, filters: JobFilters, cursor: string | undefined,
   request: <T>(path: string) => Promise<T>

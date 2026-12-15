@@ -23,9 +23,12 @@ tests {
   });
 
   test("jobs applications list contains the latest application", function () {
-    expect(res.body).to.be.an("array");
+    expect(res.body.items).to.be.an("array");
+    expect(res.body.limit).to.equal(20);
+    expect(res.body.total).to.equal(1);
+    expect(res.body.nextCursor).to.equal(null);
     const applicationId = bru.getEnvVar("applicationId");
-    const found = res.body.find((item) => item.id === applicationId);
+    const found = res.body.items.find((item) => item.id === applicationId);
     expect(found).to.not.equal(undefined);
     expect(found.status).to.equal("applied");
   });

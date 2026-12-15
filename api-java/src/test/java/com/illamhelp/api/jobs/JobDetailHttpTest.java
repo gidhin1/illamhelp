@@ -133,7 +133,7 @@ class JobDetailHttpTest extends MemberHttpContract {
         assertThat(get(actor, "/jobs/discover").body()).doesNotContain(job.toString());
         assertThat(get(owner, "/jobs/mine/posted").body()).contains(job.toString());
         assertThat(get(actor, path).statusCode()).isEqualTo(200);
-        assertThat(json.readTree(get(actor, path + "/applications").body()).get(0).path("status").asText()).isEqualTo(terminal);
+        assertThat(json.readTree(get(actor, path + "/applications").body()).at("/items/0/status").asText()).isEqualTo(terminal);
         assertThat(database.queryForObject("""
             SELECT count(*) FROM notifications WHERE type='job_application_received' AND data->>'jobId'=?
             """, Integer.class, job.toString())).isEqualTo(1);

@@ -9,14 +9,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.illamhelp.api.analytics.AnalyticsEventPublisher;
 import com.illamhelp.api.audit.AuditService;
-import com.illamhelp.api.auth.AuthUserService;
 import com.illamhelp.api.common.ApiException;
 import com.illamhelp.api.notifications.NotificationService;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
@@ -25,9 +22,7 @@ class VerificationServiceTest {
   private final AuditService audit = mock(AuditService.class);
   private final ProfilesService profiles = mock(ProfilesService.class);
   private final NotificationService notifications = mock(NotificationService.class);
-  private final AuthUserService users = mock(AuthUserService.class);
-  private final AnalyticsEventPublisher analytics = mock(AnalyticsEventPublisher.class);
-  private final VerificationService service = new VerificationService(repository, audit, profiles, notifications, users, analytics);
+  private final VerificationService service = new VerificationService(repository, audit, profiles, notifications);
 
   @Test
   void rejectsMediaThatIsNotAnEligibleDocumentForTheApplicant() {
@@ -37,7 +32,7 @@ class VerificationServiceTest {
         service.submit("applicant", new VerificationService.SubmitVerificationInput("identity", List.of("other-media"), null)))
         .satisfies(error -> assertThat(error.status()).isEqualTo(HttpStatus.BAD_REQUEST));
 
-    verifyNoInteractions(audit, profiles, notifications, analytics);
+    verifyNoInteractions(audit, profiles, notifications);
   }
 
   @Test
@@ -49,7 +44,7 @@ class VerificationServiceTest {
         service.review("request", "reviewer", new VerificationService.ReviewVerificationInput("approved", "Checked evidence")))
         .satisfies(error -> assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT));
 
-    verifyNoInteractions(audit, profiles, notifications, users, analytics);
+    verifyNoInteractions(audit, profiles, notifications);
   }
 
   @Test
@@ -69,22 +64,20 @@ class VerificationServiceTest {
         Map.of("verificationRequestId", "request"));
     verify(notifications).create(eq("applicant"), eq("verification_rejected"), eq("Verification not approved"),
         any(String.class), eq(Map.of("verificationRequestId", "request", "decision", "rejected")));
-    verifyNoInteractions(profiles, users, analytics);
+    verifyNoInteractions(profiles);
   }
 
   @Test
-  void approvalVerifiesTheApplicantAndPublishesTheirAnalyticsIdentifier() {
+  void approvalVerifiesTheApplicantAndRecordsTheOperationalDecision() {
     stubPendingReview();
     var updated = mock(VerificationRequestRepository.VerificationRecordRow.class);
     when(updated.getStatus()).thenReturn("approved");
     when(repository.reviewUpdate("request", "reviewer", "approved", null)).thenReturn(updated);
-    when(users.getAnalyticsUserIdByUserId("applicant")).thenReturn(Optional.of("analytics-applicant"));
 
     assertThat(service.review("request", "reviewer", new VerificationService.ReviewVerificationInput("approved", null)).status())
         .isEqualTo("approved");
 
     verify(profiles).setVerified("applicant", true);
-    verify(analytics).publishProviderVerified("analytics-applicant", "request");
     verify(notifications).create(eq("applicant"), eq("verification_approved"), eq("Your profile is verified"),
         any(String.class), eq(Map.of("verificationRequestId", "request", "decision", "approved")));
   }

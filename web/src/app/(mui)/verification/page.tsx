@@ -76,11 +76,8 @@ export default function VerificationPage(): JSX.Element {
 
     useEffect(() => {
         trackEvent("verification_started", {
-            surface: "web",
-            document_type: documentType
+            surface: "web"
         });
-        // Track once when the user lands in the verification flow; document changes are not separate starts.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     useEffect(() => {

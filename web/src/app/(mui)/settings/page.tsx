@@ -38,7 +38,7 @@ export default function SettingsPage(): JSX.Element {
     try {
       const choice = setAnalyticsConsent({ analytics: enabled ? "granted" : "denied", ads: "denied" });
       setAnalytics(choice.analytics === "granted");
-      setAnalyticsError("");
+      setAnalyticsError(choice.updatedAt ? "" : "Couldn’t save your choice. Analytics are off in this tab.");
     } catch {
       setAnalyticsError("Couldn’t save your analytics choice. Check browser storage and try again.");
     }

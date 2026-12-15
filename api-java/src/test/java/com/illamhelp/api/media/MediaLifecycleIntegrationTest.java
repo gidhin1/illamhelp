@@ -82,7 +82,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
   private int count(String sql, Object... args) { return database.queryForObject(sql,Integer.class,args); }
 
   private AuthenticatedUser viewer(UUID id) {
-    return new AuthenticatedUser(id.toString(),"fixture",null,List.of("both"),"both",id.toString());
+    return new AuthenticatedUser(id.toString(),"fixture",List.of("both"),"both",id.toString());
   }
 
   @Test void quotaAndExpiryRecoverBytesWithoutStartingModeration() throws Exception {

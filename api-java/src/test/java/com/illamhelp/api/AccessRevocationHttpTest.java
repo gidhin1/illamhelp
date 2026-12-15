@@ -64,6 +64,20 @@ class AccessRevocationHttpTest extends MemberHttpContract {
     database.update("DELETE FROM account_deletions WHERE subject_hash=encode(digest(cast(? AS text),'sha256'),'hex')",owner);
   }
 
+  @Test void identityResponsesAndMemberStorageHaveNoAnalyticsIdentifier() throws Exception {
+    assertThat(database.queryForObject("""
+        SELECT count(*) FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'analytics_user_id'
+        """, Integer.class)).isZero();
+    for (String platform : List.of(WEB, ANDROID, IOS)) {
+      var response = get(platform, "/auth/me");
+      assertThat(response.statusCode()).isEqualTo(200);
+      var identity = json.readTree(response.body());
+      assertThat(identity.path("userId").asText()).isEqualTo((platform.equals(WEB) ? owner : viewer).toString());
+      assertThat(identity.has("analyticsUserId")).isFalse();
+    }
+  }
+
   @Test void laterProfileReadsAndNotificationLinksRecheckTheGrantAndBlock() throws Exception {
     profiles.upsertFromRegistration(owner.toString(), "Owner", "Member", "private@example.test", null);
     String request = send(ANDROID,"/consent/request-access", """
@@ -104,7 +118,7 @@ class AccessRevocationHttpTest extends MemberHttpContract {
         INSERT INTO media_assets(owner_user_id,profile_user_id,purpose,kind,bucket_name,object_key,content_type,
           file_size_bytes,checksum_sha256,state) VALUES (?,?,'profile','image','illamhelp-quarantine','revocation/sample','image/png',3,'fixture','approved')
         """,owner,owner);
-    var member = new AuthenticatedUser(viewer.toString(),"p12_viewer",null,List.of("both"),"both",viewer.toString());
+    var member = new AuthenticatedUser(viewer.toString(),"p12_viewer",List.of("both"),"both",viewer.toString());
     var item = media.listProfileMedia(member,owner.toString(),1,null).items().getFirst();
     assertThat(URI.create(item.downloadUrl()).getQuery()).contains("X-Amz-Expires=60");
     var request = HttpRequest.newBuilder(URI.create(item.downloadUrl())).header("Range","bytes=0-1").GET().build();

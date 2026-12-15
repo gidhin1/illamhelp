@@ -40,7 +40,7 @@ class AuthTests {
     ProfilesService profiles = mock(ProfilesService.class);
     PolicyAcceptanceService policy = mock(PolicyAcceptanceService.class);
     AuthUserService users = mock(AuthUserService.class);
-    when(users.getAnalyticsUserIdByUserId("u1")).thenReturn(Optional.of("analytics-u1"));
+    when(users.getUsernameByUserId("u1")).thenReturn(Optional.of("member"));
     AuthController controller = new AuthController(auth, profiles, policy, users, properties());
     var register = registerRequest("member", "password", "First", "Last", "m@test.io", "12345678");
     when(auth.login("u", "p", null)).thenReturn(authSession("u", "member", "both", List.of("both"), "token"));
@@ -49,7 +49,7 @@ class AuthTests {
     assertThat(controller.login(new AuthController.LoginRequest("u", "p", null)).accessToken()).isEqualTo("token");
     assertThat(controller.register(register).userId()).isEqualTo("u1");
     assertThat(controller.logout(new AuthController.RefreshRequest("refresh", false)).success()).isTrue();
-    assertThat(controller.me(jwt("u1")).analyticsUserId()).isEqualTo("analytics-u1");
+    assertThat(controller.me(jwt("u1")).publicUserId()).isEqualTo("member");
     verify(auth).login("u", "p", null);
     verify(policy).validateRegistrationAcceptance(register);
     verify(policy).recordRegistrationAcceptance("u1", register);
@@ -106,15 +106,6 @@ class AuthTests {
   }
 
   @Test
-  void readsAnalyticsUserIdFromRepository() {
-    UserRepository repository = mock(UserRepository.class);
-    UUID id = UUID.randomUUID();
-    when(repository.findAnalyticsUserIdByUserId(id.toString())).thenReturn(Optional.of("analytics-id"));
-
-    assertThat(new AuthUserService(repository).getAnalyticsUserIdByUserId(id.toString())).contains("analytics-id");
-  }
-
-  @Test
   void keycloakLoginReportsIdentityServiceOutage() {
     RestClient.Builder builder = mock(RestClient.Builder.class);
     RestClient client = mock(RestClient.class);
@@ -132,7 +123,6 @@ class AuthTests {
     MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
     AuthUserService users = mock(AuthUserService.class);
     when(users.getUsernameByUserId("user-1")).thenReturn(Optional.of("provider.name"));
-    when(users.getAnalyticsUserIdByUserId("user-1")).thenReturn(Optional.of("analytics-user-1"));
     KeycloakAuthService service = new KeycloakAuthService(properties(), users, builder, new ObjectMapper());
     String payload = Base64.getUrlEncoder().withoutPadding().encodeToString("""
         {"sub":"user-1","resource_access":{"account":{"roles":["admin"]},"illamhelp-api":{"roles":["provider"]}}}
@@ -147,7 +137,7 @@ class AuthTests {
     KeycloakAuthService.AuthSession session = service.login("provider@example.test", "secret", null);
 
     assertThat(session.userId()).isEqualTo("user-1");
-    assertThat(session.analyticsUserId()).isEqualTo("analytics-user-1");
+    assertNoTrackingIdentity(session);
     assertThat(session.publicUserId()).isEqualTo("provider.name");
     assertThat(session.userType()).isEqualTo("provider");
     assertThat(session.roles()).isEqualTo(List.of("provider"));
@@ -160,7 +150,6 @@ class AuthTests {
     RestClient.Builder builder = RestClient.builder();
     MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
     AuthUserService users = mock(AuthUserService.class);
-    when(users.getAnalyticsUserIdByUserId("created-user")).thenReturn(Optional.of("analytics-created"));
     KeycloakAuthService service = new KeycloakAuthService(properties(), users, builder, new ObjectMapper());
     String payload = Base64.getUrlEncoder().withoutPadding().encodeToString("""
         {"sub":"created-user","resource_access":{"illamhelp-api":{"roles":["both","ignored"]}}}
@@ -185,7 +174,7 @@ class AuthTests {
     KeycloakAuthService.AuthSession session = service.register(request);
 
     assertThat(session.userId()).isEqualTo("created-user");
-    assertThat(session.analyticsUserId()).isEqualTo("analytics-created");
+    assertNoTrackingIdentity(session);
     assertThat(session.username()).isEqualTo("new.member");
     assertThat(session.userType()).isEqualTo("both");
     assertThat(session.roles()).isEqualTo(List.of("both"));
@@ -224,7 +213,6 @@ class AuthTests {
     MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
     AuthUserService users = mock(AuthUserService.class);
     when(users.getUsernameByUserId("refreshed-user")).thenReturn(Optional.of("public_name"));
-    when(users.getAnalyticsUserIdByUserId("refreshed-user")).thenReturn(Optional.of("analytics-refreshed"));
     KeycloakAuthService service = new KeycloakAuthService(properties(), users, builder, new ObjectMapper());
     String payload = Base64.getUrlEncoder().withoutPadding().encodeToString("""
         {"sub":"refreshed-user","resource_access":{"illamhelp-api":{"roles":["seeker"]}}}
@@ -238,7 +226,7 @@ class AuthTests {
 
     KeycloakAuthService.AuthSession refreshed = service.refresh("refresh-token", false);
     assertThat(refreshed.username()).isEqualTo("public_name");
-    assertThat(refreshed.analyticsUserId()).isEqualTo("analytics-refreshed");
+    assertNoTrackingIdentity(refreshed);
     assertThat(refreshed.userType()).isEqualTo("seeker");
     service.logout("refresh-token", false);
 
@@ -322,10 +310,16 @@ class AuthTests {
     assertThat(roles).containsExactly("support");
   }
 
+  private static void assertNoTrackingIdentity(KeycloakAuthService.AuthSession session) {
+    var serialized = new tools.jackson.databind.json.JsonMapper().valueToTree(session);
+    assertThat(serialized.has("userId")).isTrue();
+    assertThat(serialized.has("analyticsUserId")).isFalse();
+  }
+
   private KeycloakAuthService.AuthSession authSession(
       String userId, String username, String userType, List<String> roles, String accessToken) {
     return new KeycloakAuthService.AuthSession(
-        userId, username, "analytics-" + userId, username, userType, roles, accessToken, 300L, "refresh", 600L,
+        userId, username, username, userType, roles, accessToken, 300L, "refresh", 600L,
         "Bearer", null);
   }
 

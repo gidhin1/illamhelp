@@ -57,7 +57,6 @@ CREATE TABLE users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   role user_role NOT NULL,
   username TEXT NOT NULL,
-  analytics_user_id UUID NOT NULL DEFAULT gen_random_uuid(),
   email_masked TEXT,
   phone_masked TEXT,
   verified BOOLEAN NOT NULL DEFAULT FALSE,
@@ -146,6 +145,8 @@ CREATE TABLE jobs (
 
 CREATE TABLE job_applications (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  -- Freeze roster intake independently of tied or backdated creation timestamps.
+  intake_order BIGINT GENERATED ALWAYS AS IDENTITY,
   job_id UUID NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
   provider_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   status application_status NOT NULL DEFAULT 'applied',
@@ -430,7 +431,6 @@ CREATE TRIGGER trg_connection_search_profiles
 
 CREATE UNIQUE INDEX users_username_unique_idx ON users (LOWER(username));
 CREATE INDEX idx_users_verified ON users (verified) WHERE verified = TRUE;
-CREATE UNIQUE INDEX idx_users_analytics_user_id ON users (analytics_user_id);
 CREATE INDEX idx_policy_acceptances_user_accepted_at_desc ON policy_acceptances (user_id, accepted_at DESC);
 CREATE INDEX idx_jobs_search_vector ON jobs USING GIN (search_vector);
 -- The same catalog resolves member input and public job labels. Qualified entries
@@ -574,7 +574,8 @@ CREATE INDEX idx_jobs_title_trgm ON jobs USING GIN (lower(title) gin_trgm_ops);
 CREATE INDEX idx_jobs_description_trgm ON jobs USING GIN (lower(description) gin_trgm_ops);
 CREATE INDEX idx_jobs_category_trgm ON jobs USING GIN (lower(category) gin_trgm_ops);
 CREATE INDEX idx_jobs_location_text_trgm ON jobs USING GIN (lower(location_text) gin_trgm_ops);
-CREATE INDEX idx_job_applications_job_id ON job_applications (job_id);
+CREATE INDEX idx_job_applications_job_newest ON job_applications (job_id, created_at DESC, id DESC);
+CREATE INDEX idx_job_applications_job_intake ON job_applications (job_id, intake_order DESC);
 CREATE INDEX idx_job_applications_job_status_created_at_desc ON job_applications (job_id, status, created_at DESC);
 CREATE INDEX idx_connections_users ON connections (user_a_id, user_b_id);
 CREATE INDEX idx_connections_user_a_requested_at_desc ON connections (user_a_id, requested_at DESC, id DESC);

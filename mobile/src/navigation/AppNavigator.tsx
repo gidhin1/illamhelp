@@ -17,7 +17,7 @@ import { ProfileScreen } from "../screens/ProfileScreen";
 import { PublicProfileScreen } from "../screens/PublicProfileScreen";
 import { LegalHelpScreen } from "../screens/LegalHelpScreen";
 import { SettingsScreen } from "../screens/SettingsScreen";
-import { identifyAnalyticsUser, trackPageView } from "../analytics";
+import { trackPageView } from "../analytics";
 
 export function AppNavigator({
   accessToken,
@@ -48,9 +48,6 @@ export function AppNavigator({
     setDrawerOpen(false);
   }, [currentRoute]);
 
-  useEffect(() => {
-    identifyAnalyticsUser(user.analyticsUserId);
-  }, [user.analyticsUserId]);
 
   useEffect(() => {
     trackPageView(currentRoute);

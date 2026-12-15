@@ -21,7 +21,7 @@ import {
   TextInput
 } from "@/components/ui/primitives";
 import { register } from "@/lib/api";
-import { trackEvent, utmParams } from "@/lib/analytics";
+import { trackEvent } from "@/lib/analytics";
 import { FacebookSignInLink } from "../../../auth/FacebookSignInLink";
 import { GoogleSignInLink } from "../../../auth/GoogleSignInLink";
 
@@ -43,8 +43,7 @@ export default function RegisterForm({ google, facebook }: { google: boolean; fa
   useEffect(() => {
     trackEvent("signup_started", {
       surface: "web",
-      source: "register_page",
-      ...utmParams()
+      source: "register_page"
     });
   }, []);
 

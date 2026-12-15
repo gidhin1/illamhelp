@@ -1,6 +1,6 @@
 import type { AnalyticsConsentChoice } from "@illamhelp/shared-types";
 import { useEffect, useSyncExternalStore } from "react";
-import { readAnalyticsConsent, restoreAnalyticsConsent, setAnalyticsConsent } from "./analytics";
+import { restoreAnalyticsConsent, setAnalyticsConsent } from "./analytics";
 import { readDevicePreference, writeDevicePreference } from "./device-preferences";
 
 const key = "illamhelp.analyticsConsent";
@@ -26,7 +26,7 @@ function subscribe(listener: () => void): () => void {
 
 function initialize(): Promise<void> {
   load ??= readDevicePreference(key).then((stored) => {
-    const parsed = stored ? JSON.parse(stored) as Partial<AnalyticsConsentChoice> : readAnalyticsConsent();
+    const parsed = stored ? JSON.parse(stored) as Partial<AnalyticsConsentChoice> : defaultSnapshot.choice;
     const choice: AnalyticsConsentChoice = {
       analytics: parsed.analytics === "granted" ? "granted" : "denied",
       ads: "denied",
@@ -35,6 +35,7 @@ function initialize(): Promise<void> {
     restoreAnalyticsConsent(choice);
     publish({ ready: true, choice });
   }).catch(() => {
+    restoreAnalyticsConsent(defaultSnapshot.choice);
     publish({ ready: true, error: "Couldn’t read your analytics choice. You can set it again below." });
   });
   return load;
@@ -48,6 +49,10 @@ export async function saveAnalyticsPreference(enabled: boolean): Promise<void> {
     ads: "denied",
     updatedAt: new Date().toISOString()
   };
+  if (!enabled) {
+    restoreAnalyticsConsent(choice);
+    publish({ choice });
+  }
   try {
     await writeDevicePreference(key, JSON.stringify(choice));
     const saved = setAnalyticsConsent(choice);

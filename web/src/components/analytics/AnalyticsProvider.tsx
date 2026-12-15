@@ -1,49 +1,39 @@
 "use client";
 
-import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, type ReactNode } from "react";
-
+import { usePathname } from "next/navigation";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useSession } from "@/components/session/SessionProvider";
 import {
-  applyAnalyticsConsent,
   captureUtmFromLocation,
   identifyAnalyticsUser,
-  readAnalyticsConsent,
+  resetAnalytics,
+  watchAnalyticsBoundaries,
   trackPageView
 } from "@/lib/analytics";
 
 export function AnalyticsProvider({ children }: { children: ReactNode }): JSX.Element {
-  return (
-    <>
-      {children}
-      <Suspense fallback={null}>
-        <AnalyticsEffects />
-      </Suspense>
-    </>
-  );
-}
-
-function AnalyticsEffects(): null {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const { user } = useSession();
+  const { user, loading } = useSession();
+  const initialized = useRef(false);
+  const previous = useRef<string | null>(null);
+
+  useEffect(watchAnalyticsBoundaries, []);
 
   useEffect(() => {
-    captureUtmFromLocation();
-  }, []);
+    if (loading) return;
+    if (user) identifyAnalyticsUser(user.userId);
+    else if (initialized.current) resetAnalytics();
+    if (!initialized.current) {
+      captureUtmFromLocation();
+      initialized.current = true;
+    }
+  }, [loading, user]);
 
   useEffect(() => {
-    applyAnalyticsConsent(readAnalyticsConsent());
-  }, []);
+    if (loading || !pathname || pathname === previous.current) return;
+    previous.current = pathname;
+    trackPageView(pathname);
+  }, [pathname, loading]);
 
-  useEffect(() => {
-    identifyAnalyticsUser(user?.analyticsUserId);
-  }, [user?.analyticsUserId]);
-
-  useEffect(() => {
-    const query = searchParams.toString();
-    trackPageView(query ? `${pathname}?${query}` : pathname);
-  }, [pathname, searchParams]);
-
-  return null;
+  return <>{children}</>;
 }

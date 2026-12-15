@@ -22,6 +22,7 @@ import {
   logoutSession
 } from "@/lib/api";
 
+import { resetAnalytics } from "@/lib/analytics";
 import { renewSession } from "./renew-session";
 import { WEB_SESSION, WEB_SESSION_MARKER } from "@/lib/member-session";
 
@@ -45,6 +46,7 @@ interface SessionContextValue {
   applyAuthSession: (session: AuthSessionResponse) => Promise<void>;
   refreshUser: () => Promise<void>;
   signOut: () => void;
+  finishAccountDeletion: (token: string) => void;
 }
 
 const SessionContext = createContext<SessionContextValue | undefined>(undefined);
@@ -64,6 +66,7 @@ export function SessionProvider({
   useEffect(() => { if (pathname) leaveListJourney(pathname); }, [pathname]);
 
   const clearSession = useCallback(() => {
+    resetAnalytics();
     memberCommands.clear();
     clearListReturn();
     clearAccessToken();
@@ -163,7 +166,10 @@ export function SessionProvider({
   useEffect(() => {
     void refreshUser();
     const onStorage = (event: StorageEvent) => {
-      if (event.key === SESSION_CHANGE) void refreshUser();
+      if (event.key === SESSION_CHANGE) {
+        resetAnalytics();
+        void refreshUser();
+      }
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") void refreshUser();
@@ -215,6 +221,20 @@ export function SessionProvider({
     }
   }, [accessToken, clearSession]);
 
+  const finishAccountDeletion = useCallback((token: string) => {
+    // The server has already accepted deletion. End local and cross-tab state even if
+    // the separate request to expire the hosted session cookie cannot complete.
+    const refresh = readRefreshToken();
+    clearSession();
+    announceSessionChange();
+    setError(null);
+    if (token === WEB_SESSION) {
+      void fetch("/api/member/logout", { method: "POST", keepalive: true }).catch(() => {});
+    } else if (refresh) {
+      void logoutSession(refresh).catch(() => {});
+    }
+  }, [clearSession]);
+
   useEffect(() => {
     if (typeof window === "undefined") {
       return;
@@ -262,9 +282,10 @@ export function SessionProvider({
       error,
       applyAuthSession,
       refreshUser,
-      signOut
+      signOut,
+      finishAccountDeletion
     }),
-    [accessToken, user, loading, error, applyAuthSession, refreshUser, signOut]
+    [accessToken, user, loading, error, applyAuthSession, refreshUser, signOut, finishAccountDeletion]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

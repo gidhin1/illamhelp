@@ -9,7 +9,7 @@ import { Card, SectionHeader } from "@/components/ui/primitives";
 export default function HelpPage(): JSX.Element {
   return (
     <PageShell>
-      <AnalyticsViewTracker event="help_topic_viewed" params={{ surface: "web", topic_name: "help_center" }} />
+      <AnalyticsViewTracker event="help_topic_viewed" params={{ surface: "web" }} />
       <section className="section">
         <div className="container stack legal-document">
           <SectionHeader title={legalPages.help.title} subtitle={legalPages.help.description} />

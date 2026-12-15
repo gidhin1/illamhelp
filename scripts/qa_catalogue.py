@@ -162,6 +162,16 @@ def named_assertions(cases):
             assertions[key] = f"{tests.relative_to(ROOT).as_posix()}#L{number}"
     expected = {k for k, v in cases.items() if "engineering.md#" in v.source and v.cells[1] == "Unit"}
     require(assertions.keys() == expected, f"Unit test links drifted: {sorted(expected ^ assertions.keys())}")
+    # One system case can have distinct screen, platform and account-boundary checks.
+    for spec in sorted((ROOT / "tests/playwright").rglob("*.spec.ts")):
+        for number, line in enumerate(spec.read_text(encoding="utf-8").splitlines(), 1):
+            match = re.match(r"""\s*test\(["'](TC-[A-Z0-9-]+) """, line)
+            if not match:
+                continue
+            key = match.group(1)
+            require(key in cases, f"Unknown browser case {key}")
+            target = f"{spec.relative_to(ROOT).as_posix()}#L{number}"
+            assertions[key] = " ".join(filter(None, [assertions.get(key), target]))
     return assertions
 
 

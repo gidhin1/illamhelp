@@ -2,9 +2,9 @@
 
 **India · Pre-production · 15 December 2026 · Test design for review**
 
-The baseline is the [business requirements](BUSINESS_REQUIREMENTS.md) and eight annexes in this checkout, including the BRD changes outside source commit [075c6b5](https://github.com/gidhin1/illamhelp/commit/075c6b5). The objective is to establish whether an eligible person can find work, hire, share private information, obtain help and leave safely on every supported client. A second objective is to prove that staff can operate, contain failures and recover the service at the agreed cost and load.
+The baseline is the [business requirements](BUSINESS_REQUIREMENTS.md) and eight annexes in this checkout, including the [applicant review and analytics checks](docs/qa/local-results.md#applicant-review-and-analytics). The objective is to establish whether an eligible person can find work, hire, share private information, obtain help and leave safely on every supported client. A second objective is to prove that staff can operate, contain failures and recover the service at the agreed cost and load.
 
-**Release assessment remains on hold.** The catalogue maps 673 test designs to 449 BRD identifiers, including 381 detailed rows, nine outcomes, twelve decisions, eight future opportunities, sixteen gates and 23 integrated scenarios. One row can have several execution variants. A mapped requirement establishes design coverage. It does not prove that the software meets it. See the [dated run record](docs/qa/local-results.md) for the limited checks actually performed.
+**Release assessment remains on hold.** The catalogue maps 674 test designs to 449 BRD identifiers, including 381 detailed rows, nine outcomes, twelve decisions, eight future opportunities, sixteen gates and 23 integrated scenarios. One row can have several execution variants. A mapped requirement establishes design coverage. It does not prove that the software meets it. See the [dated run record](docs/qa/local-results.md) for the limited checks actually performed.
 
 ## Start here
 
@@ -25,7 +25,7 @@ Each case gives setup, data, procedure, observable outcome, stage, technique, ap
 | Register | Designs | Scope |
 |---|---:|---|
 | [Business](docs/qa/cases/business.md) | 29 | Outcome arithmetic, owner decisions, boundaries of eight unapproved capabilities |
-| [Membership](docs/qa/cases/membership.md) | 83 | Identity, signup, recovery, profile, alerts, analytics, help and erasure |
+| [Membership](docs/qa/cases/membership.md) | 84 | Identity, signup, recovery, profile, alerts, analytics, help and erasure |
 | [Marketplace](docs/qa/cases/marketplace.md) | 90 | Jobs, search, ranking, service availability, bookings, relationships and consent |
 | [Trust and staff](docs/qa/cases/trust-operations.md) | 85 | Quarantine, signed transfer, moderation, identity evidence, appeals, admin and safety |
 | [Screens](docs/qa/cases/screens.md) | 94 | Every member and staff web page, both missing-page handlers, native destinations, dialogs and shared controls |

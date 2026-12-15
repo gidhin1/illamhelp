@@ -1,5 +1,23 @@
 # Local verification record
 
+## Applicant review and analytics
+
+**15 December 2026 · Branch `codex/applicant-paging` based on `364331e` · Local, synthetic data**
+
+The [focused setup](automation.md#applicant-and-telemetry-fixtures) used a fresh PostgreSQL 18.7 database, local Keycloak, the member API, Next.js and Expo Web. Each poster had a separate open job with 101 submissions tied on time. The isolated analytics sink loaded no third-party tag. These results support review of APP-003, ANA-003 and ANA-005. GAT-005, GAT-008 and GAT-013 remain open.
+
+| Scope | Observed result | Evidence still needed |
+|---|---|---|
+| [TC-APP-003-A](cases/marketplace.md) and [TC-INT-006-H20](cases/contracts.md) | Desktop Chromium and mobile WebKit passed in light and dark. The owner reached 20, 40, 60, 80, 100 and 101 distinct rows. A failed page kept previous rows. Retry worked, opening the last profile made the first profile request, and returning preserved focus and position. Assignment to the last applicant survived reload. The first-visit test now waits for consent controls to mount before signing in. | Signed clients, high fan-in and the separate eligibility decision in APP-008. |
+| [Expo applicant review](../../tests/playwright/mobile/applicant-review.spec.ts) | Pixel 7 Chromium and iPhone 14 WebKit emulation passed both themes with the second poster. Retry, lazy profile reads, return and assignment to worker 101 passed. Android and iOS production Hermes bundle exports succeeded. | Actual native interaction, scrolling and device performance. Browser emulation and exports establish no signed-device pass. |
+| [Roster API](../../api-java/src/test/java/com/illamhelp/api/jobs/ApplicantRosterHttpTest.java) | Passed scoped continuations, fixed ten-minute expiry, tamper rejection, ownership loss, an overlapping uncommitted Apply and tied or backdated arrivals. In the 10,000-row tie fixture, a deep seek used `idx_job_applications_job_newest` for 21 rows with no sort. | The first page counts the matching roster once. Measure that cost under representative concurrent load before sizing. |
+| [TC-ANA-003-A](cases/membership.md) | No optional campaign storage before consent. Browser event fields and frame referrer excluded the synthetic URL and form markers. No external analytics request was observed. Sampled local web, API and Expo logs contained none of the selected markers. Unit checks covered templated routes, unknown events and duplicate or unapproved campaign values. | Repeat against approved destinations, deployed access logs, native SDKs and signed builds. |
+| TC-ANA-005-A and TC-ANA-005-B | A to B sign-in, sign-out, cross-tab withdrawal and deletion of a newly registered test account retired the old collectors. After fixing an early frame lookup in the test, three consecutive Chromium runs each passed five checks. The live GA4 check was skipped. Unit tests covered unchanged campaign URLs and missing, delayed or rejected mobile resets. | Hosted onboarding and failed logout, physical devices, queue inspection and independent privacy review. |
+| Service and client suites | 83 focused Java tests passed. The broader Maven verify run passed 246 tests with two conditional skips and met JaCoCo thresholds. PostgreSQL job search, People search and concurrency checks passed. All 148 workspace tests passed with Redis (49 web, 45 mobile, 39 shared types, eight admin, seven media client). Workspace lint and type checking passed. | The broader count includes focused tests. Runtime-identity and live ClamAV fixtures were absent. No real analytics publisher was enabled. |
+| Catalogue | 63 QA framework tests passed. The current matrix has 449 BRD IDs, 674 designs and 26 controls. Named Playwright assertions link to the corresponding cases including both applicant variants. | Test design and local observations do not close release gates. |
+
+## Earlier baseline checks
+
 **15 December 2026 · Local working tree based on 075c6b5 · Pre-production**
 
 This record concerns the [master test plan](../../TEST_PLAN.md), the accompanying shared-client tests and a focused sample of existing automation. The release gates remain open. These results are separate from the evidence required for a particular signed or deployed release.

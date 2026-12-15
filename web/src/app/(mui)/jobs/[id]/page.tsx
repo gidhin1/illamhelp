@@ -1,8 +1,10 @@
 "use client";
 
 import { backToList } from "@/lib/list-return";
+import { useJobApplications } from "@/lib/use-job-applications";
 
 import { applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, formatUiError, validateApplicationMessage, type BookingAction } from "@illamhelp/shared-types";
+import { Dialog } from "@illamhelp/ui-web/dialog";
 
 import { LinkButton } from "@/components/ui/LinkButton";
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -30,7 +32,6 @@ import {
   getProfileByUserId,
   JobApplicationRecord,
   JobRecord,
-  listJobApplications,
   listJobMediaPage,
   listOwnJobMedia,
   getJob,
@@ -61,6 +62,42 @@ function isPendingApplication(status: JobApplicationRecord["status"]): boolean {
   return status === "applied" || status === "shortlisted";
 }
 
+function ApplicantPreview({ request, onClose }: {
+  request: Promise<ProfileRecord | null>;
+  onClose: () => void;
+}) {
+  const [profile, setProfile] = useState<ProfileRecord | null>();
+  useEffect(() => {
+    let active = true;
+    void request.then(result => {
+      if (active) setProfile(result);
+    });
+    return () => { active = false; };
+  }, [request]);
+
+  return (
+    <Dialog open onClose={onClose} titleId="applicant-profile-title">
+      <h2 id="applicant-profile-title">Applicant profile</h2>
+      {profile === null ? (
+        <Banner tone="error">Couldn’t open this profile. Return to the list and try again.</Banner>
+      ) : profile ? (
+        <>
+          <PersonSummary userId={profile.userId} profile={profile} />
+          <div className="data-meta">
+            Services: {profile.serviceCategories.join(", ") || "Not provided"}
+          </div>
+          <div className="data-meta">
+            Phone: {profile.visibility.phone
+              ? profile.contact.phone ?? "Not provided"
+              : profile.contact.phoneMasked ?? "Hidden"}
+          </div>
+        </>
+      ) : <p role="status">Loading profile…</p>}
+      <Button type="button" variant="secondary" onClick={onClose}>Back to applicants</Button>
+    </Dialog>
+  );
+}
+
 function inferMediaKind(contentType: string): MediaKind | null {
   if (contentType.startsWith("image/")) return "image";
   if (contentType.startsWith("video/")) return "video";
@@ -86,16 +123,19 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
   const { accessToken, user } = useSession();
 
   const [job, setJob] = useState<JobRecord | null>(null);
-  const [applications, setApplications] = useState<JobApplicationRecord[]>([]);
-  const [applicationsUnavailable, setApplicationsUnavailable] = useState(false);
+  const {
+    page: applicationPage, error: applicantError, loading: applicantsLoading,
+    load: loadApplicants, reset: resetApplicants, record: recordApplication
+  } = useJobApplications(jobId, accessToken);
+  const applications = applicationPage?.items ?? [];
+  const applicantsList = useRef<HTMLDivElement>(null);
+  const firstNewIndex = useRef<number | null>(null);
   const [ownJobMedia, setOwnJobMedia] = useState<MediaAssetRecord[]>([]);
   const [mediaLoading, setMediaLoading] = useState(false);
   const [mediaLoadError, setMediaLoadError] = useState<string | null>(null);
   const [jobMedia, setJobMedia] = useState<PublicMediaAssetRecord[]>([]);
   const [profilesByUserId, setProfilesByUserId] = useState<Record<string, ProfileRecord>>({});
-  const [selectedApplicantProfile, setSelectedApplicantProfile] = useState<ProfileRecord | null>(
-    null
-  );
+  const [previewRequest, setPreviewRequest] = useState<Promise<ProfileRecord | null> | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -145,6 +185,10 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     }
     setLoading(true);
     setError(null);
+    resetApplicants();
+    setPreviewRequest(null);
+    setAssigningId(null);
+    firstNewIndex.current = null;
     const generation = ++loadGeneration.current;
     const pending = reusePending && pendingDetail.current?.token === accessToken
       ? pendingDetail.current
@@ -156,20 +200,10 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       const owner = foundJob.seekerUserId === user?.publicUserId;
       setJob(foundJob);
       void refreshJobMedia(jobId, owner);
-      try {
-        const rows = owner || foundJob.status === "posted" ? await listJobApplications(jobId, accessToken) : [];
-        if (generation !== loadGeneration.current) return;
-        setApplications(rows.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()));
-        setApplicationsUnavailable(false);
-      } catch {
-        if (generation !== loadGeneration.current) return;
-        setApplications([]);
-        setApplicationsUnavailable(true);
-      }
+      if (owner || foundJob.status === "posted") await loadApplicants();
     } catch (requestError) {
       if (generation !== loadGeneration.current) return;
       setJob(null);
-      setApplications([]);
       if (!(requestError instanceof ApiRequestError && requestError.statusCode === 404)) {
         setError(formatUiError(requestError, "Couldn’t load this job. Try again."));
       }
@@ -177,7 +211,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       if (pendingDetail.current === pending) pendingDetail.current = null;
       if (generation === loadGeneration.current) setLoading(false);
     }
-  }, [accessToken, jobId, refreshJobMedia, user?.publicUserId]);
+  }, [accessToken, jobId, loadApplicants, refreshJobMedia, resetApplicants, user?.publicUserId]);
 
   useEffect(() => {
     const generation = loadGeneration;
@@ -191,8 +225,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       new Set(
         [
           job.seekerUserId,
-          job.assignedProviderUserId,
-          ...applications.map((application) => application.providerUserId)
+          job.assignedProviderUserId
         ].filter((userId): userId is string => Boolean(userId))
       )
     ).filter((userId) => !profilesByUserId[userId]);
@@ -219,7 +252,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [accessToken, applications, job, profilesByUserId]);
+  }, [accessToken, job, profilesByUserId]);
 
   const isOwner = useMemo(() => {
     if (!job || !user?.publicUserId) {
@@ -235,14 +268,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     return job.assignedProviderUserId === user.publicUserId;
   }, [job, user?.publicUserId]);
 
-  const myApplication = useMemo(() => {
-    if (!user?.publicUserId) {
-      return null;
-    }
-    return (
-      applications.find((application) => application.providerUserId === user.publicUserId) ?? null
-    );
-  }, [applications, user?.publicUserId]);
+  const myApplication = applications.find(application => application.providerUserId === user?.publicUserId);
 
   const backToJobsHref = useMemo(() => {
     if (isOwner) {
@@ -257,10 +283,17 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
   }, [isAssignedProvider, isOwner]);
 
   useEffect(() => {
-    if (isOwner && window.location.hash === "#job-applicants") {
+    if (!loading && isOwner && window.location.hash === "#job-applicants") {
       document.getElementById("job-applicants")?.scrollIntoView();
     }
-  }, [isOwner]);
+  }, [isOwner, loading]);
+
+  useEffect(() => {
+    if (applicantsLoading || firstNewIndex.current === null) return;
+    const next = applicantsList.current?.children[firstNewIndex.current];
+    firstNewIndex.current = null;
+    if (next instanceof HTMLElement) next.focus();
+  }, [applicationPage, applicantsLoading]);
 
   const runAction = async (
     actionKey: string,
@@ -294,7 +327,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
         setApplicationError(formatUiError(requestError, "Couldn’t send your application. Check that the job is still open and try again."));
         return;
       }
-      setApplications((previous) => [created, ...previous.filter((item) => item.id !== created.id)]);
+      recordApplication(created);
       setApplyMessage("");
       setActionSuccess("Application submitted.");
     });
@@ -306,9 +339,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     }
     await runAction("withdraw", async () => {
       const updated = await withdrawJobApplication(application.id, accessToken);
-      setApplications((previous) =>
-        previous.map((item) => (item.id === updated.id ? updated : item))
-      );
+      recordApplication(updated);
       setActionSuccess("Application withdrawn.");
     });
   };
@@ -322,7 +353,6 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       setJob((previous) => previous?.id === job.id
         ? { ...previous, status: "accepted", assignedProviderUserId: accepted.providerUserId }
         : previous);
-      setApplications((previous) => previous.map((item) => item.id === accepted.id ? accepted : item));
       setAssigningId(null);
       await loadJobContext();
       setActionSuccess("Job assigned.");
@@ -334,25 +364,14 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       return;
     }
     await runAction(`reject-${applicationId}`, async () => {
-      await rejectJobApplication(
+      const updated = await rejectJobApplication(
         applicationId,
         { reason: decisionReason.trim() || undefined },
         accessToken
       );
-      await loadJobContext();
+      recordApplication(updated);
       setDecisionReason("");
       setActionSuccess("Applicant rejected.");
-    });
-  };
-
-  const onViewApplicantProfile = async (providerUserId: string): Promise<void> => {
-    if (!accessToken) {
-      return;
-    }
-    await runAction(`profile-${providerUserId}`, async () => {
-      const profile = await getProfileByUserId(providerUserId, accessToken);
-      setSelectedApplicantProfile(profile);
-      setActionSuccess(`Loaded profile for ${profile.displayName}.`);
     });
   };
 
@@ -377,8 +396,8 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       setBookingReason("");
       setBookingSuccess(bookingActions[action].success);
       if (action === "revoke" || action === "cancel") {
-        const refreshed = await listJobApplications(job.id, accessToken).catch(() => null);
-        if (refreshed) setApplications(refreshed);
+        setAssigningId(null);
+        await loadApplicants();
       }
     }, setBookingError);
   };
@@ -547,13 +566,15 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                   </Card>
 
                   <div className="stack">
-                    {applicationsUnavailable ? (
-                      <Card variant="action" className="stack">
-                        <Banner tone="error">Couldn’t load application details.</Banner>
-                        <Button variant="secondary" onClick={() => void loadJobContext()}>Retry application details</Button>
+                    {applicantError && !applicationPage ? (
+                      <Card id={isOwner ? "job-applicants" : "job-application"} variant="action" className="stack">
+                        <Banner tone="error">{applicantError}</Banner>
+                        <Button variant="secondary" onClick={() => void loadJobContext()}>
+                          {isOwner ? "Refresh applicants" : "Retry application details"}
+                        </Button>
                       </Card>
                     ) : null}
-                    {!loading && !applicationsUnavailable && !isOwner && job.status === "posted" ? (
+                    {!loading && applicationPage && !isOwner && job.status === "posted" ? (
                       <Card variant="action" className="stack" id="job-application">
                         <h2>{myApplication ? "Your application" : "Apply for this job"}</h2>
                         {myApplication && isPendingApplication(myApplication.status) ? (
@@ -592,9 +613,14 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                       </Card>
                     ) : null}
 
-                    {!loading && !applicationsUnavailable && isOwner ? (
+                    {!loading && applicationPage && isOwner ? (
                       <Card variant="review" className="stack" id="job-applicants">
-                        <h2>Applicants</h2>
+                        <div className="job-mobile-title-row">
+                          <h2>Applicants</h2>
+                          <span className="data-meta" role="status">
+                            Showing {applications.length} of {applicationPage.total} {applicationPage.total === 1 ? "applicant" : "applicants"}
+                          </span>
+                        </div>
                         {job.assignedProviderUserId ? <p>Assigned to {profilesByUserId[job.assignedProviderUserId]?.displayName || job.assignedProviderUserId}</p> : null}
                         {applications.length === 0 ? (
                           <EmptyState
@@ -602,27 +628,30 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                             body="When people apply, review their profiles and messages here."
                           />
                         ) : (
-                          <div className="card-row-list">
+                          <div className="card-row-list" ref={applicantsList}>
                             {applications.map((application) => (
-                              <article key={application.id} className="card-list-row stack">
-                                <StatusLabel tone="info">{application.status.replaceAll("_", " ")}</StatusLabel>
-                                <PersonSummary
-                                  userId={application.providerUserId}
-                                  profile={profilesByUserId[application.providerUserId]}
-                                  compact
-                                />
-                                <div className="data-meta">
-                                  Applied: {formatDate(application.createdAt)}
+                              <article key={application.id} className="card-list-row stack"
+                                aria-label={application.providerUserId} tabIndex={-1}>
+                                <div className="card-record-heading">
+                                  <div>
+                                    <h3>{application.providerUserId}</h3>
+                                    <div className="data-meta">Applied {formatDate(application.createdAt)}</div>
+                                  </div>
+                                  <StatusLabel tone="info">{application.status.replaceAll("_", " ")}</StatusLabel>
                                 </div>
                                 {application.message ? (
-                                  <div className="data-meta">Message: {application.message}</div>
+                                  <p>{application.message}</p>
                                 ) : null}
-                                <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                                <div className="job-action-row">
                                   <Button
                                     type="button"
                                     variant="ghost"
-                                    disabled={actionLoading === `profile-${application.providerUserId}`}
-                                    onClick={() => void onViewApplicantProfile(application.providerUserId)}
+                                    disabled={!!actionLoading || applicantsLoading}
+                                    onClick={event => {
+                                      if (!accessToken) return;
+                                      event.currentTarget.focus({ preventScroll: true });
+                                      setPreviewRequest(getProfileByUserId(application.providerUserId, accessToken).catch(() => null));
+                                    }}
                                   >
                                     View profile
                                   </Button>
@@ -630,7 +659,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                                     <>
                                       <Button
                                         type="button"
-                                        disabled={!!actionLoading}
+                                        disabled={!!actionLoading || applicantsLoading}
                                         onClick={() => { setAssigningId(application.id); setAssignmentError(null); }}
                                       >
                                         Review assignment
@@ -638,7 +667,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                                       <Button
                                         type="button"
                                         variant="secondary"
-                                        disabled={actionLoading === `reject-${application.id}`}
+                                        disabled={!!actionLoading || applicantsLoading}
                                         onClick={() => void onRejectApplicant(application.id)}
                                       >
                                         Reject applicant
@@ -646,36 +675,12 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                                     </>
                                   ) : null}
                                 </div>
-                                {selectedApplicantProfile?.userId === application.providerUserId ? (
-                                  <div className="stack job-review-panel">
-                                    <h3 style={{ fontFamily: "var(--font-display)" }}>Applicant profile preview</h3>
-                                    <PersonSummary userId={selectedApplicantProfile.userId} profile={selectedApplicantProfile} />
-                                    <div className="data-meta">
-                                      Location:{" "}
-                                      {[selectedApplicantProfile.city, selectedApplicantProfile.area]
-                                        .filter(Boolean)
-                                        .join(", ") || "Not provided"}
-                                    </div>
-                                    <div className="data-meta">
-                                      Services:{" "}
-                                      {selectedApplicantProfile.serviceCategories.length > 0
-                                        ? selectedApplicantProfile.serviceCategories.join(", ")
-                                        : "Not provided"}
-                                    </div>
-                                    <div className="data-meta">
-                                      Phone:{" "}
-                                      {selectedApplicantProfile.visibility.phone
-                                        ? selectedApplicantProfile.contact.phone ?? "Not provided"
-                                        : selectedApplicantProfile.contact.phoneMasked ?? "Hidden"}
-                                    </div>
-                                  </div>
-                                ) : null}
                                 {job.status === "posted" && isPendingApplication(application.status) && assigningId === application.id ? (
                                   <div className="stack job-review-panel">
-                                    <p>Assign this job to {profilesByUserId[application.providerUserId]?.displayName || application.providerUserId}? Other pending applications for this job will close.</p>
+                                    <p>Assign this job to {application.providerUserId}? Other pending applications for this job will close.</p>
                                     {assignmentError ? <Banner tone="error">{assignmentError}</Banner> : null}
                                     <div className="job-mobile-actions">
-                                      <Button type="button" disabled={!!actionLoading} onClick={() => void onAcceptApplicant(application)}>
+                                      <Button type="button" disabled={!!actionLoading || applicantsLoading} onClick={() => void onAcceptApplicant(application)}>
                                         {actionLoading === `accept-${application.id}` ? "Assigning..." : "Assign job"}
                                       </Button>
                                       <Button type="button" variant="ghost" disabled={!!actionLoading} onClick={() => setAssigningId(null)}>Keep reviewing</Button>
@@ -686,6 +691,24 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                             ))}
                           </div>
                         )}
+                        {applicantError ? <Banner tone="error">{applicantError}</Banner> : null}
+                        {applicationPage.nextCursor ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={applicantsLoading || !!actionLoading}
+                            onClick={() => {
+                              if (!applicationPage.nextCursor) return;
+                              firstNewIndex.current = applications.length;
+                              void loadApplicants(applicationPage.nextCursor);
+                            }}
+                          >
+                            {applicantsLoading ? "Loading applicants…" : applicantError ? "Retry loading more applicants" : "Load more applicants"}
+                          </Button>
+                        ) : null}
+                        {previewRequest ? (
+                          <ApplicantPreview request={previewRequest} onClose={() => setPreviewRequest(null)} />
+                        ) : null}
                         {job.status === "posted" && applications.some((application) => isPendingApplication(application.status)) ? (
                         <Field label="Decision reason (optional)" hint="Used when you reject an application.">
                           <TextArea
