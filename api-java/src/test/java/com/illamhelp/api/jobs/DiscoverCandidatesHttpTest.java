@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,6 +39,12 @@ class DiscoverCandidatesHttpTest extends MemberHttpContract {
     // Spring rolls back the plan fixture, including @BeforeEach, without thousands of FK cascades.
     if (TestTransaction.isActive()) return;
     database.update("DELETE FROM users WHERE id IN (?,?)",viewer,poster);
+  }
+
+  @AfterTransaction void reclaimPlanFixture() {
+    // Rollback leaves dead tuples. Reclaim them before later searches check the
+    // audience of each job against what should be an empty connections table.
+    database.execute("VACUUM (ANALYZE) connections, jobs, job_discover_postings, job_applications");
   }
 
   private JobLists.Filters filter(String q, String trade, String area) {
@@ -74,7 +81,6 @@ class DiscoverCandidatesHttpTest extends MemberHttpContract {
 
   @Test void comparesTheShortlistWithExhaustiveEligibleMarkets() {
     market();
-    // Autovacuum may still have statistics from the preceding high-degree graph.
     // Plan the recall queries against the freshly loaded market.
     database.execute("ANALYZE jobs, job_discover_postings, connections, job_applications");
     recall("dense named area",filter(null,null,"पुणे"),"j.location_label='Poona'");
