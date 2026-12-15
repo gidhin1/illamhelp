@@ -15,6 +15,7 @@ The baseline is the [business requirements](BUSINESS_REQUIREMENTS.md) and eight 
 | Select test environments, roles, synthetic data and device variants | [Fixture and environment handbook](docs/qa/fixtures.md) |
 | Identify the working automation, CLI commands, CI scope and gaps | [Automation inventory](docs/qa/automation.md) |
 | Start a run, file defects, review evidence or record a release decision | [Execution procedure and templates](docs/qa/execution.md) and [validation tool](scripts/qa_catalogue.py) |
+| Manage a private cycle, import runner results and retest a defect | [QA workspace guide](docs/qa/workspace.md) and [local CLI](scripts/qa.py) |
 | Decide whether to release | [BRD gate register](docs/brd/acceptance.md#release-register) and [acceptance challenges](docs/qa/cases/acceptance.md) |
 
 ### Case catalogue

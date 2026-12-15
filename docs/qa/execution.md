@@ -2,6 +2,8 @@
 
 [Master plan](../../TEST_PLAN.md) · [Data and variants](fixtures.md) · [Existing test commands](automation.md)
 
+Use the [private QA workspace](workspace.md) for append-only cycle history, runner imports, independent retests and the offline dashboard. The underlying sheet format and recording rules below apply to both paths.
+
 ## Establish the baseline
 
 Use Python 3.10 or later from the repository root. The catalogue commands read the local checkout and use the standard library. They never start the application or contact a provider.

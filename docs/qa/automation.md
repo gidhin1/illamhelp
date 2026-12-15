@@ -37,6 +37,8 @@ The last line is a focused backend sample. The Redis renewal case requires `REDI
 
 ## Integration and delivery
 
+The private same-repository quality job also collects Surefire XML and an explicit, no-retry shared journey run into a sanitized seven-day QA artifact. Follow the [workspace guide](workspace.md) for local history, interpretation and publication. Tests that lack a unique case ID contribute runner counts only. Native and browser reports require a separate run on the specified platform.
+
 Use the [CI workflow](../../.github/workflows/ci.yml) as the exact runnable source for ephemeral container images, invocation order and required environment. Use sized and isolated runners with disposable volumes. Do not aim CI fixture scripts at any persistent database. [Storage](../../scripts/with-media-storage-fixture.sh) and [outbox fixtures](../../scripts/with-outbox-fixtures.sh) provision separate resources around workspace verification. The latter uses the dedicated PostgreSQL test container and real broker and search processes.
 
 | Current job | Evidence | Review before promotion |
