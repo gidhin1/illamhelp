@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en" data-type="software">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Release checks · IllamHelp QA</title>
+  <style>
+    /* Self-contained equivalents of the IllamHelp UI tokens for offline review. */
+    :root {
+      color-scheme:light;
+      --bg:#fafafe;--surface:#fff;--soft:#f5f3fc;--hover:#edebf7;--line:#dfdbea;
+      --ink:#1a1625;--quiet:#655e79;--brand:#6050bc;--good:#15713c;--bad:#b91c1c;
+      --warn:#92400e;--idle:#d4cfe6;--field:#a59cbf;
+    }
+    :root[data-theme="dark"] {
+      color-scheme:dark;
+      --bg:#0f0f14;--surface:#1a1a24;--soft:#22222e;--hover:#302d43;--line:#393648;
+      --ink:#e8e6f0;--quiet:#b5afc9;--brand:#baa5ff;--good:#72df9d;--bad:#ff9797;
+      --warn:#f6c674;--idle:#504a67;--field:#827993;
+    }
+    * { box-sizing:border-box; min-width:0 }
+    body { margin:0; font:1rem/1.5 Inter,system-ui,sans-serif; font-variant-numeric:tabular-nums;
+      color:var(--ink); background:var(--bg); overflow-wrap:anywhere }
+    [hidden] { display:none!important }
+    h1,h2,p { margin:0 }
+    h1,h2,.wordmark,.figure { font-family:"Space Grotesk",system-ui,sans-serif; line-height:1.2 }
+    h1 { font-size:2.25rem; margin-bottom:8px }
+    h2,.wordmark { font-size:1.375rem }
+    h2 { margin-bottom:4px }
+    .wordmark { font-weight:700 }
+    small,.muted,.caption,td small { color:var(--quiet); font-size:.875rem }
+    small { display:block }
+    header { border-bottom:1px solid var(--line); background:var(--surface) }
+    .wrap { width:min(1240px,92%); margin:auto }
+    .row,.spread,.actions,nav,.filters,.numbers { display:flex; align-items:center; flex-wrap:wrap; gap:12px }
+    .spread { justify-content:space-between }
+    header .wrap { padding:12px 0 }
+    .mark { border-radius:12px; display:grid; place-items:center; width:36px; height:36px;
+      font-weight:700; background:#6a5acd; color:white; font-size:1.125rem }
+    .actions { gap:8px }
+    button,a,input,select { font:inherit; font-size:.875rem; color:inherit; min-height:44px; max-width:100% }
+    input,select,.border { border:1px solid var(--field); border-radius:12px; background:var(--surface); padding:8px 12px }
+    select,input { width:100%; text-overflow:ellipsis; display:block; margin-top:4px }
+    input::placeholder { color:var(--quiet) }
+    label { color:var(--quiet); font-size:.875rem; font-weight:600 }
+    label :is(input,select) { font-weight:400; color:var(--ink) }
+    button,a { font-weight:600; border:0; cursor:pointer; padding:8px 12px; background:none;
+      color:var(--brand); transition:background-color .18s ease,transform .14s ease }
+    a { display:inline-flex; align-items:center; text-underline-offset:4px; padding-inline:0 }
+    button { border-radius:8px }
+    button:disabled { cursor:default; color:var(--quiet); background:var(--soft); border-color:var(--line) }
+    button:enabled:hover { background:var(--hover) }
+    button:enabled:active { transform:translateY(1px) }
+    a:hover,.link:hover { text-decoration:underline; text-underline-offset:3px }
+    :focus-visible { outline:3px solid var(--brand); outline-offset:3px }
+    .link { padding-inline:0; text-align:left }
+    .intro { align-items:flex-end; margin:32px 0 24px }
+    .intro label { width:min(100%,360px) }
+    .report { background:var(--surface); border:1px solid var(--line); border-radius:18px }
+    .compact { padding:16px 24px; background:var(--soft); border-radius:17px 17px 0 0 }
+    .summary { display:grid; padding:24px; gap:24px; grid-template-columns:1fr 2fr; align-items:center }
+    .figure { font-size:2.25rem; font-weight:700 }
+    .bar { position:relative; display:flex; height:12px; gap:0; background:var(--idle); overflow:hidden;
+      border-radius:8px; margin:0 0 12px }
+    .bar span { background:var(--tone); transform-origin:left }
+    .pass { --tone:var(--good) }
+    .fail { --tone:var(--bad) }
+    .blocked { --tone:var(--warn) }
+    .excluded { --tone:var(--quiet) }
+    .not-run { --tone:var(--idle) }
+    .dot::before { content:""; display:inline-block; width:9px; height:9px; background:var(--tone);
+      border-radius:50%; margin-right:8px; vertical-align:1px }
+    .dot { color:var(--ink) }
+    .numbers { gap:4px; justify-content:space-between }
+    .numbers button { color:var(--quiet); font-weight:400; padding:4px 8px; text-align:left }
+    .numbers strong { display:block; color:var(--ink); font-size:1.375rem; line-height:1.3 }
+    .totals { border-top:1px solid var(--line); padding:8px 24px; gap:16px }
+    .totals .row { gap:16px }
+    .totals button { padding-inline:0 }
+    .state { display:inline-block; font-weight:600; border-radius:8px; padding:4px 8px; font-size:.875rem;
+      background:var(--soft); color:var(--tone,var(--quiet)) }
+    .state.not-run { color:var(--quiet) }
+    .state.blocked,.state.fail,.state.pass { background:color-mix(in srgb,var(--tone) 10%,var(--surface)) }
+    nav { margin:24px 0; gap:4px; border-bottom:1px solid var(--line) }
+    nav button { padding-inline:16px; border-bottom:3px solid transparent; border-radius:8px 8px 0 0; color:var(--quiet) }
+    nav button[aria-current] { color:var(--brand); border-color:var(--brand) }
+    #context { margin-bottom:16px }
+    .filters { align-items:flex-end; margin:16px 0; gap:12px }
+    .filters label { flex:1 1 112px }
+    .filters label:first-child { flex:2 1 204px }
+    .filters input { padding-left:12px }
+    #count { margin-bottom:8px; color:var(--quiet); font-size:.875rem }
+    .list { border:1px solid var(--line); border-radius:12px; background:var(--surface) }
+    table { width:100%; border-spacing:0; text-align:left; font-size:.875rem; table-layout:fixed }
+    td,th { padding:12px; vertical-align:middle }
+    th { font-weight:600; background:var(--soft); color:var(--quiet) }
+    th:first-child { border-top-left-radius:11px; width:22% }
+    th:last-child { border-top-right-radius:11px }
+    td { border-top:1px solid var(--line) }
+    td :is(button,a) { min-height:44px; padding-block:4px }
+    td .link { font:600 .875rem/1.4 ui-monospace,monospace }
+    td small { font-size:.8125rem }
+    tbody tr:hover { background:var(--soft) }
+    .empty { padding:32px 16px; text-align:center; color:var(--quiet) }
+    .pager { margin-top:16px }
+    .pager .caption { padding:0 8px }
+    footer { border-top:1px solid var(--line); padding:16px 0 32px; margin:32px 0 0; font-size:.875rem; color:var(--quiet) }
+    .facts { display:flex; flex-wrap:wrap; gap:8px 24px; margin:16px 0 }
+    .facts span { color:var(--quiet); font-size:.875rem }
+    .facts strong { color:var(--ink); font-size:1.125rem; margin-right:4px }
+    @media (prefers-reduced-motion:no-preference) {
+      [data-enter] { animation:appear .24s ease-out both }
+      .bar span { animation:grow .24s ease-out }
+      @keyframes appear { from { opacity:.3; transform:translateY(4px) } }
+      @keyframes grow { from { transform:scaleX(.2) } }
+    }
+    @media (prefers-reduced-motion:reduce) {
+      * { transition:none!important; transform:none!important }
+    }
+    @media(max-width:1050px) {
+      .summary { grid-template-columns:1fr; gap:16px }
+      .totals { gap:0 16px }
+      .numbers { justify-content:start; gap:4px 24px }
+      .intro label { width:100% }
+      nav button { padding-inline:12px }
+      .filters label:first-child { flex-basis:100% }
+    }
+    @media(max-width:900px) {
+      table,tbody,tr,td { display:block }
+      thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+      tbody tr { padding:8px 16px }
+      tbody tr+tr { border-top:1px solid var(--line) }
+      td { display:grid; grid-template-columns: minmax(84px,30%) 1fr; gap:12px; padding:4px 0;
+        align-items:center; border:0 }
+      td::before { content:attr(data-label); color:var(--quiet); font-size:.8125rem }
+      td>:is(a,button,span) { justify-self:start }
+    }
+    @media(max-width:650px) {
+      body { font-size:.9375rem }
+      .intro { margin:20px 0 16px }
+      h1,.figure { font-size:1.75rem }
+      .wordmark { font-size:1.125rem }
+      .compact,.summary { padding:16px }
+      .totals { padding:8px 16px }
+      .totals .row { gap:0 12px }
+      .filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+      .filters label:first-child { grid-column:1 / -1 }
+      .numbers { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px }
+      .numbers button { padding-inline:0 }
+      .numbers strong { font-size:1.125rem }
+      nav { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; margin:16px 0 24px; border:none }
+      nav button { border-radius:8px; border:0; padding:8px 2px; font-size:.8125rem }
+      nav button[aria-current] { background:var(--hover) }
+      .pager { gap:8px }
+      .pager .caption { padding:0 }
+      header .wrap,.compact { gap:4px }
+      #project { order:2 }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap spread">
+      <div class="row"><span class="mark" aria-hidden="true">I</span><span class="wordmark">IllamHelp</span><span class="muted">QA</span></div>
+      <div class="actions"><span id="project"></span><button id="theme" class="border" type="button">Theme</button></div>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="intro spread" data-enter>
+      <div><h1>Release checks</h1><p class="muted" id="generated">Private QA report</p></div>
+      <label>Test run<select id="run"></select></label>
+    </div>
+    <noscript>Enable JavaScript locally to inspect the test report.</noscript>
+    <p id="problem" role="alert" hidden>Report data unavailable. Regenerate this report from validated QA records.</p>
+    <div id="workspace" hidden>
+      <section class="report" aria-label="Selected run and project decisions" data-enter>
+        <div class="compact spread">
+          <strong id="build"></strong>
+          <span class="muted" id="scope"></span>
+        </div>
+        <div class="summary">
+          <div>
+            <div class="row"><span class="figure" id="percent"></span><strong>Execution coverage</strong></div>
+            <small id="fraction"></small>
+          </div>
+          <div>
+            <div id="coverage" class="bar" aria-hidden="true"></div>
+            <div id="results" class="numbers"></div>
+          </div>
+        </div>
+        <div class="totals spread">
+          <div class="row"><span id="readiness"></span><button id="gate-count"></button><button id="defect-count"></button></div>
+          <button id="auto-count"></button>
+        </div>
+      </section>
+      <nav id="views" aria-label="QA views"></nav>
+      <section aria-labelledby="title">
+        <h2 tabindex="-1" id="title"></h2>
+        <p id="context" class="muted"></p>
+        <div id="facts" class="facts" hidden></div>
+        <div id="filters" class="filters" role="search" aria-label="Filter records"></div>
+        <p id="count" role="status" aria-live="polite"></p>
+        <div id="list" class="list"></div>
+        <div class="pager row" id="pager">
+          <button class="border" id="prev">Previous</button><span id="page" class="caption"></span><button class="border" id="next">Next</button>
+        </div>
+      </section>
+      <footer>Private snapshot. Execution coverage divides passed and failed variants by all applicable variants in the selected run. Excluded variants are left out. Only an independent decision can close a release gate.</footer>
+    </div>
+  </main>
+  <script type="application/json" id="qa-data">__QA_DATA__</script>
+  <script>
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+  function setTheme(dark) {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    $("theme").textContent = dark ? "Light theme" : "Dark theme";
+  }
+  setTheme(systemTheme.matches);
+  $("theme").onclick = () => setTheme(document.documentElement.dataset.theme !== "dark");
+  function element(tag, text, css) {
+    const el = document.createElement(tag);
+    if (text != null) el.textContent = text;
+    if (css) el.className = css;
+    return el;
+  }
+  function button(label, action, css = "link") {
+    const b = element("button", label, css);
+    b.type = "button";
+    b.onclick = action;
+    return b;
+  }
+  function github(text, url, project = false) {
+    const issuePath = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+\/?$/;
+    const projectPath = /^https:\/\/github\.com\/(users|orgs)\/[\w.-]+\/projects\/\d+\/?$/;
+    if (!(project ? projectPath : issuePath).test(url)) return element("span", project ? "" : text);
+    const a = element("a", text);
+    a.href = url;
+    a.rel = "noreferrer noopener";
+    a.target = "_blank";
+    return a;
+  }
+  const outcomes = ["Pass", "Fail", "Blocked", "Not run", "Excluded"];
+  const severity = ["S1", "S2", "S3", "S4"];
+  const tones = new Map([["Pass","pass"],["Fail","fail"],["Blocked","blocked"],["Not run","not-run"],
+    ["Excluded","excluded"],["S1","fail"],["S2","blocked"],["Closed","pass"],["Open","blocked"]]);
+  const state = name => element("span", name, "state " + (tones.get(name) || ""));
+  const distinct = (rows, key) => [...new Set(rows.map(r => r[key]).filter(Boolean))].sort();
+  const label = (n, noun) => n.toLocaleString("en") + " " + noun + (n === 1 ? "" : "s");
+  function summarize(rows) {
+    const counts = Object.fromEntries(outcomes.map(s => [s, 0]));
+    for (const row of rows) counts[row.result]++;
+    const applicable = rows.length - counts.Excluded;
+    const executed = counts.Pass + counts.Fail;
+    const percent = applicable && 100 * executed / applicable;
+    return {
+      counts, applicable, executed,
+      fraction: applicable ? executed + " / " + applicable : "No applicable variants",
+      percent: !applicable ? "—" : percent > 99.9 && percent < 100 ? ">99.9%" :
+        percent > 0 && percent < .1 ? "<0.1%" : Number(percent.toFixed(1)) + "%"
+    };
+  }
+  function note(main, detail) {
+    const container = element("div");
+    container.append(main instanceof Node ? main : element("strong", main), element("small", detail));
+    return container;
+  }
+  function details(rows) {
+    const sum = summarize(rows);
+    return note(sum.percent, sum.fraction);
+  }
+  function dashboard(data) {
+    const history = [...data.runs].reverse();
+    const defects = [...data.defects].sort((a,b) => a.severity.localeCompare(b.severity));
+    const unresolved = defects.filter(d => d.status !== "Closed");
+    const open = data.gates.filter(g => g.status !== "Closed");
+    const automated = rows => rows.filter(row => row.automated);
+    const cases = rows => distinct(rows, "case").length;
+    const runById = new Map(history.map(r => [r.id, r]));
+    const pageSize = 15;
+    let run, page, view, filters, render;
+
+    $("generated").textContent = "Private snapshot · " + new Date(data.generated).toLocaleString("en-GB",
+      {dateStyle:"medium", timeStyle:"short", timeZone:"UTC"}) + " UTC";
+    $("project").append(github("GitHub project", data.project, true));
+    $("workspace").hidden = false;
+    for (const item of history) $("run").add(new Option(item.id, item.id));
+    if (!history.length) {
+      $("run").add(new Option("No runs recorded", ""));
+      $("run").disabled = true;
+    }
+    $("run").onchange = () => selectRun($("run").value, view);
+    $("gate-count").textContent = open.length + " / " + data.gates.length + " gates open";
+    $("gate-count").onclick = () => show("Gates");
+    $("defect-count").textContent = label(unresolved.length, "unresolved defect");
+    $("defect-count").onclick = () => show("Defects");
+    $("auto-count").onclick = () => show("Automation");
+    function selectRun(id, next = "Cases", initial = {}) {
+      run = runById.get(id) || {rows:[], automation:{}};
+      $("run").value = id || "";
+      const sum = summarize(run.rows);
+      $("build").textContent = id ? [run.build, run.environment, run.platform, run.variant].join(" · ") : "No run selected";
+      $("scope").textContent = [label(cases(run.rows), "case"), label(distinct(run.rows,"requirement").length,
+        "requirement"), label(run.rows.length, "variant")].join(" · ");
+      $("percent").textContent = sum.percent;
+      $("fraction").textContent = sum.applicable ? sum.fraction + " applicable variants executed" : "Insufficient evidence";
+      $("auto-count").textContent = cases(automated(run.rows)) + " / " + cases(run.rows) + " cases automated";
+      $("coverage").replaceChildren();
+      $("results").replaceChildren();
+      for (const result of outcomes) {
+        const count = sum.counts[result];
+        if (count) {
+          const segment = element("span", null, tones.get(result));
+          segment.style.width = 100 * count / run.rows.length + "%";
+          $("coverage").append(segment);
+        }
+        const action = button(null, () => show("Cases", {result}), "");
+        action.append(element("span", result, "dot " + tones.get(result)), element("strong", count));
+        $("results").append(action);
+      }
+      const incomplete = !sum.applicable || sum.counts.Pass !== sum.applicable;
+      const pending = incomplete || open.length || unresolved.length || !data.gates.length;
+      $("readiness").replaceChildren(element("span", pending ? "Review pending" : "Gates closed",
+        "state " + (pending ? "blocked" : "pass")));
+      show(next, initial, false);
+    }
+
+    function fact(name, value) {
+      const block = element("span");
+      block.append(element("strong", value), name);
+      $("facts").append(block);
+      $("facts").hidden = false;
+    }
+    function field(name, key, options) {
+      const wrap = element("label", name);
+      const control = element(options ? "select" : "input");
+      control.id = "filter-" + key;
+      if (options) {
+        control.add(new Option("All", ""));
+        for (const value of options) control.add(new Option(value, value));
+      } else {
+        control.type = "search";
+        control.placeholder = "Search records";
+        control.autocomplete = "off";
+      }
+      control.value = filters[key] || "";
+      control.oninput = () => {
+        filters[key] = control.value;
+        page = 0;
+        render();
+      };
+      wrap.append(control);
+      $("filters").append(wrap);
+    }
+    const match = (key, value) => !filters[key] || filters[key] === value;
+    const search = (...values) => values.join(" ").toLowerCase().includes((filters.query || "").trim().toLowerCase());
+    function table(headings, records, noun, columns) {
+      $("count").textContent = label(records.length, noun);
+      const pages = Math.ceil(records.length / pageSize);
+      $("pager").hidden = pages <= 1;
+      $("prev").disabled = page === 0;
+      $("next").disabled = page + 1 >= pages;
+      $("page").textContent = "Page " + (page + 1) + " of " + pages;
+      if (!records.length) {
+        $("list").replaceChildren(element("p", "No matching records. Check the filters or select another run.", "empty"));
+        return;
+      }
+      const grid = element("table");
+      grid.setAttribute("aria-labelledby", "title");
+      const header = grid.createTHead().insertRow();
+      for (const name of headings) {
+        const th = element("th", name);
+        th.scope = "col";
+        header.append(th);
+      }
+      const body = grid.createTBody();
+      for (const row of records.slice(page * pageSize, (page + 1) * pageSize)) {
+        const tr = body.insertRow();
+        columns(row).forEach((cell,i) => {
+          const td = tr.insertCell();
+          td.dataset.label = headings[i];
+          td.append(cell ?? "—");
+        });
+      }
+      $("list").replaceChildren(grid);
+    }
+    function turn(delta) {
+      page += delta;
+      render();
+      $("title").focus();
+    }
+    $("prev").onclick = () => turn(-1);
+    $("next").onclick = () => turn(1);
+    const gateLink = id => button(id, () => show("Cases", {gate:id}));
+    const caseLink = id => button(id, () => show("History", {case:id}));
+    const runLink = (id, query = "") => runById.has(id) ?
+      button(id, () => { selectRun(id, "Cases", {query}); $("title").focus(); }) : id;
+    const result = row => note(state(row.result), label(row.attempts, "attempt") +
+      (row.everFailed && row.result !== "Fail" ? " · Failed earlier" : ""));
+    const mode = row => row.automated ? "Automated" : row.attempts ? "Manual" : "Unrecorded";
+    const attempts = row => row.everFailed && row.result !== "Fail" ? "Failed earlier" :
+      row.attempts > 1 ? "Repeated" : row.attempts ? "Single" : "None";
+    const runDetails = (r, query) => note(runLink(r.id,query),
+      r.created ? r.created.slice(0,10) + " · " + r.build : r.build);
+    function caseView(automation) {
+      const rows = automation ? automated(run.rows) : run.rows;
+      if (automation) {
+        const a = run.automation;
+        fact("reported attempts", a.total ?? 0);
+        fact("unmapped attempts", a.unmapped ?? 0);
+        fact("failed", a.failed ?? 0);
+        fact("skipped", a.skipped ?? 0);
+        fact("blocked", a.blocked ?? 0);
+        fact("cases with automated results", cases(rows));
+      }
+      field("Case, requirement or technique", "query");
+      field("Result", "result", outcomes);
+      field("Gate", "gate", distinct(run.rows,"gate"));
+      field("Stage", "stage", distinct(rows,"stage"));
+      if (distinct(rows,"variant").length > 1) field("Variant", "variant", distinct(rows,"variant"));
+      if (!automation) field("Source", "mode", ["Automated","Manual","Unrecorded"]);
+      field("Attempts", "attempts", ["Failed earlier","Repeated","Single","None"]);
+      return () => {
+        const matches = rows.filter(r => search(r.case,r.requirement,r.technique,r.stage,r.variant,r.gate) &&
+          match("result",r.result) && match("gate",r.gate) && match("stage",r.stage) &&
+          match("variant",r.variant) && match("mode",mode(r)) &&
+          (filters.attempts === "Repeated" ? r.attempts > 1 : match("attempts",attempts(r))));
+        table(["Case","Stage","Variant","Gate","Result","Source"], matches, "variant", r =>
+          [note(caseLink(r.case),r.requirement), note(r.stage,r.technique), r.variant, gateLink(r.gate), result(r), mode(r)]);
+        const summary = summarize(matches);
+        $("count").append(" across " + label(cases(matches),"case") + " · " + summary.fraction +
+          (summary.applicable ? " executed" : ""));
+      };
+    }
+    function requirements() {
+      const groups = new Map();
+      for (const row of run.rows) {
+        if (!groups.has(row.requirement)) groups.set(row.requirement, []);
+        groups.get(row.requirement).push(row);
+      }
+      field("Requirement or case", "query");
+      field("Includes result", "result", outcomes);
+      field("Includes gate", "gate", distinct(run.rows,"gate"));
+      return () => {
+        const matches = [...groups].filter(([,rows]) => rows.some(r => search(r.requirement,r.case) &&
+          match("result",r.result) && match("gate",r.gate)));
+        table(["Requirement","Gates","Execution","Pass / Fail","Blocked / Not run","Excluded"], matches,
+          "requirement", ([id,rows]) => {
+            const c = summarize(rows).counts;
+            return [note(button(id, () => show("Cases", {query:id})),label(cases(rows),"case")),
+              distinct(rows,"gate").join(", "), details(rows), c.Pass+" / "+c.Fail, c.Blocked+" / "+c["Not run"], c.Excluded];
+          });
+      };
+    }
+    function runs() {
+      const id = filters.case;
+      field("Run, build or environment", "query");
+      field("Platform", "platform", distinct(history,"platform"));
+      const visible = r => search(r.id,r.build,r.environment,r.platform,r.variant) && match("platform",r.platform);
+      if (id) {
+        $("title").textContent = "History · " + id;
+        field("Result", "result", outcomes);
+        return () => {
+          const matches = history.filter(visible).flatMap(r =>
+            r.rows.filter(row => row.case === id && match("result",row.result)).map(row => ({r,row})));
+          table(["Run","Platform","Environment","Variant","Result","Source"], matches, "variant",
+            ({r,row}) => [runDetails(r,id),r.platform,r.environment,row.variant,result(row),mode(row)]);
+        };
+      }
+      return () => table(["Run","Platform","Environment","Execution","Pass / Fail","Blocked / Not run"],
+        history.filter(visible), "run", r => {
+          const c = summarize(r.rows).counts;
+          return [runDetails(r),note(r.platform,r.variant),r.environment,details(r.rows),
+            c.Pass+" / "+c.Fail,c.Blocked+" / "+c["Not run"]];
+        });
+    }
+    function issues() {
+      for (const s of severity) fact(s + " unresolved", unresolved.filter(d => d.severity === s).length);
+      field("Defect, case, status or run", "query");
+      field("Resolution", "resolution", ["Unresolved","Closed"]);
+      field("Severity", "severity", severity);
+      field("Priority", "priority", distinct(defects,"priority"));
+      field("Platform", "platform", distinct(defects,"platform"));
+      return () => {
+        const matches = defects.filter(d => search(d.key,d.case,d.run,d.status,d.platform) &&
+          match("resolution",d.status === "Closed" ? "Closed" : "Unresolved") &&
+          match("severity",d.severity) && match("priority",d.priority) && match("platform",d.platform));
+        table(["Defect","Severity","Priority","Status","Platform","Run"], matches,"defect", d =>
+          [note(github(d.key,d.url),d.case),state(d.severity),d.priority,state(d.status),d.platform,runLink(d.run,d.case)]);
+      };
+    }
+    function gates() {
+      fact("design controls in catalogue", data.controls);
+      fact("open gates", open.length);
+      field("Gate or owner", "query");
+      field("Status", "status", distinct(data.gates,"status"));
+      field("Priority", "priority", distinct(data.gates,"priority"));
+      return () => {
+        const matches = data.gates.filter(g => search(g.id,g.owner) && match("status",g.status) && match("priority",g.priority));
+        table(["Gate","Owner","Priority","Decision","Execution","Failed / Blocked"], matches,"gate", g => {
+          const rows = run.rows.filter(r => r.gate === g.id);
+          const c = summarize(rows).counts;
+          return [note(gateLink(g.id),label(cases(rows),"case")),g.owner,g.priority,state(g.status),details(rows),
+            c.Fail+" / "+c.Blocked];
+        });
+      };
+    }
+    const views = {
+      Cases: [() => caseView(false), "Select a case to compare runs. Filters narrow the list. The summary above covers the full run."],
+      Requirements: [requirements, "Filters find requirements. Counts include all their variants in this run. Select an ID to inspect its cases."],
+      History: [runs, "Compare coverage by platform and build. Each run stands alone. Select a run to inspect its cases."],
+      Automation: [() => caseView(true), "Totals include all imported attempts for this run. The list shows variants whose latest recorded result came from automation. Skips provide no pass evidence."],
+      Defects: [issues, "Across all runs. Totals include every unresolved defect, even after verification, until closure."],
+      Gates: [gates, "Project decisions are independent of test results. Select a gate to see its cases in the selected run."]
+    };
+    for (const name of Object.keys(views)) $("views").append(button(name, () => show(name, {}, false), ""));
+    function show(name, initial = {}, focus = true) {
+      view = name;
+      filters = name === "Defects" ? {resolution:"Unresolved", ...initial} : initial;
+      page = 0;
+      for (const b of $("views").children) {
+        if (b.textContent === name) b.setAttribute("aria-current","page");
+        else b.removeAttribute("aria-current");
+      }
+      $("title").textContent = name === "History" ? "Runs by platform" : name;
+      $("context").textContent = views[name][1];
+      $("filters").replaceChildren();
+      $("facts").hidden = true;
+      $("facts").replaceChildren();
+      render = views[name][0]();
+      $("filters").append(button("Reset", () => show(name), "border"));
+      render();
+      if (focus) $("title").focus();
+    }
+    selectRun(history[0]?.id);
+  }
+  try {
+    dashboard(JSON.parse($("qa-data").textContent));
+  } catch {
+    $("workspace").hidden = true;
+    $("problem").hidden = false;
+  }
+  </script>
+</body>
+</html>

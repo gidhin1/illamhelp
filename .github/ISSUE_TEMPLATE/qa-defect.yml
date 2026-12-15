@@ -1,0 +1,110 @@
+name: Report a QA defect
+description: Record one observed failure and link it to the test run and requirement.
+title: "[QA] "
+labels: ["qa-defect"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use synthetic examples and a short, redacted title. Keep names, contact details, credentials, raw logs, screenshots, media, documents and signed URLs out of this issue and its attachments.
+
+        For a suspected disclosure or safety incident, stop the affected test and use the incident response channel immediately. Record only the restricted reference here.
+  - type: input
+    id: case
+    attributes:
+      label: Case ID
+      placeholder: TC-DSC-002-A
+    validations:
+      required: true
+  - type: input
+    id: run
+    attributes:
+      label: Run reference
+      description: Copy the restricted run reference from the QA workspace.
+      placeholder: RUN-0123456789abcdef
+    validations:
+      required: true
+  - type: input
+    id: requirement
+    attributes:
+      label: Requirement ID
+      placeholder: DSC-002
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options: [Web, Admin, Android, iPhone, API, Shared, Cross-platform]
+    validations:
+      required: true
+  - type: input
+    id: variant
+    attributes:
+      label: Test variant
+      description: Use the exact variant label from the run.
+      placeholder: android-dark-large-worker
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How to reproduce
+      description: Give the starting state, synthetic fixture reference, numbered actions and frequency.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+      description: Summarize the approved behavior without private data.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Describe what you observed in redacted terms. Include the UTC time and any change that persisted after retry.
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: Choose the level of harm to users, data or operations.
+      options:
+        - S1 Critical
+        - S2 Major
+        - S3 Moderate
+        - S4 Minor
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: Propose how urgently the team should act, with P0 most urgent.
+      options: [P0, P1, P2, P3]
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact
+      description: Which roles and tasks are affected? Describe the scope and any safe workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: containment
+    attributes:
+      label: Containment
+      description: State what was stopped or protected and what remains exposed. If no action was needed, explain why.
+    validations:
+      required: true
+  - type: input
+    id: evidence
+    attributes:
+      label: Restricted evidence reference
+      description: Enter an opaque evidence ID or digest only. Keep attachments and access links in the restricted evidence store.
+    validations:
+      required: true

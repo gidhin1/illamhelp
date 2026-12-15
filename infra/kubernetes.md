@@ -91,7 +91,7 @@ Images are scanned with Trivy. On branch pushes, CI publishes to GHCR as:
 - `ghcr.io/gidhin1/illamhelp/web:<sha>`
 - `ghcr.io/gidhin1/illamhelp/admin:<sha>`
 
-Pull requests build and scan images without requiring live cluster credentials.
+Pull requests build and scan images without publishing them. To skip only GHCR publication on a push, include `[no-publish]` in the head commit message. This also applies to `main`. For a merge or squash, include the marker in the final commit message even if the feature branch already used it. All builds, tests and scans still run.
 
 ## Video speech screening
 
