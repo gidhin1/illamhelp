@@ -306,6 +306,14 @@ jobs:
         with:
           name: verified-api-${{ github.sha }}
           path: ${{ runner.temp }}/verified-api
+      - name: Reserve disk for the visual image and Trivy Java database
+        if: matrix.app.target == 'visual' && runner.environment == 'github-hosted'
+        run: |
+          # Only this disposable Linux image job can discard the preinstalled Android SDK.
+          if [[ "${ACT:-}" != true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${ANDROID_HOME:-}" == /usr/local/lib/android/sdk ]]; then
+            sudo rm -rf -- /usr/local/lib/android/sdk
+          fi
+          df -h / "$RUNNER_TEMP"
       - name: Build image
         env:
           BUILD_TARGET: ${{ matrix.app.target }}
