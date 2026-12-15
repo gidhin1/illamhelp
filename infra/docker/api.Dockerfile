@@ -1,3 +1,6 @@
+# CI supplies a named BuildKit context with the JAR from the quality job.
+# Local builds still compile from the checkout.
+ARG API_JAR_SOURCE=build
 FROM maven:3.9.11-eclipse-temurin-21 AS build
 WORKDIR /workspace
 
@@ -7,14 +10,15 @@ COPY proto proto
 RUN mvn -B -f api-java/pom.xml -DskipTests dependency:go-offline
 
 COPY api-java api-java
-RUN mvn -B -f api-java/pom.xml -DskipTests package
+RUN mvn -B -f api-java/pom.xml -DskipTests package && mv api-java/target/*.jar /api.jar
+
+FROM ${API_JAR_SOURCE} AS api-jar
 
 FROM eclipse-temurin:21-jre AS api-runtime
 WORKDIR /app
 RUN useradd --system --uid 10001 --home-dir /app illamhelp && rm -f /usr/bin/pebble
 EXPOSE 4000 9090
 
-FROM api-runtime AS speech-base
 ARG TARGETARCH
 RUN set -e; if [ "$TARGETARCH" = "arm64" ]; then \
       sed -i -E 's#http://(archive|security)\.ubuntu\.com/ubuntu/#https://ports.ubuntu.com/ubuntu-ports/#' \
@@ -29,9 +33,14 @@ RUN set -e; if [ "$TARGETARCH" = "arm64" ]; then \
     else \
       sed -i 's|http://|https://|' /etc/apt/sources.list.d/ubuntu.sources; \
     fi; \
-    printf 'Acquire::https::Timeout "20";\nAPT::Update::Error-Mode "any";\n' > /etc/apt/apt.conf.d/80-scanner-mirrors
+    printf 'Acquire::https::Timeout "20";\nAPT::Update::Error-Mode "any";\n' > /etc/apt/apt.conf.d/80-api-mirrors
+# Pick up Ubuntu security fixes between Temurin image rebuilds in every runtime.
+RUN apt-get -o Acquire::Retries=3 update && \
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --only-upgrade \
+      --no-install-recommends libc6 libc-bin libc-gconv-modules-extra locales && \
+    rm -rf /var/lib/apt/lists/*
 
-FROM speech-base AS whisper-build
+FROM api-runtime AS whisper-build
 RUN apt-get -o Acquire::Retries=2 update && \
     apt-get -o Acquire::Retries=2 install -y --no-install-recommends cmake curl g++ make && \
     rm -rf /var/lib/apt/lists/*
@@ -52,7 +61,7 @@ RUN curl -fsSL --retry 2 --max-time 180 \
       'b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d  MODEL-LICENSE' \
       | sha256sum -c -
 
-FROM speech-base AS speech-runtime
+FROM api-runtime AS speech-runtime
 RUN apt-get -o Acquire::Retries=2 update && \
     apt-get -o Acquire::Retries=2 install -y --no-install-recommends \
       ffmpeg tesseract-ocr tesseract-ocr-eng tesseract-ocr-mal && \
@@ -69,7 +78,7 @@ ENV VIDEO_WHISPER_EXECUTABLE=/usr/local/bin/whisper-cli \
     PHOTO_OCR_EXECUTABLE=/usr/bin/tesseract
 
 FROM speech-runtime AS speech
-COPY --from=build /workspace/api-java/target/api-0.1.0.jar /app/api.jar
+COPY --from=api-jar /api.jar /app/api.jar
 USER 10001
 ENTRYPOINT ["java", "-jar", "/app/api.jar"]
 
@@ -97,7 +106,7 @@ ENV PATH=/opt/illamhelp/visual-env/bin:$PATH \
     MEDIA_VISUAL_EXECUTABLE=/usr/local/bin/screen-explicit-image \
     MEDIA_VISUAL_MODEL_DIRECTORY=/opt/illamhelp/visual-model
 LABEL com.illamhelp.visual-model="Falconsai/nsfw_image_detection@96cb0d0342c7afb80cab76ecc58b265fa44da256"
-COPY --from=build /workspace/api-java/target/api-0.1.0.jar /app/api.jar
+COPY --from=api-jar /api.jar /app/api.jar
 USER 10001
 ENTRYPOINT ["java", "-jar", "/app/api.jar"]
 
@@ -114,6 +123,6 @@ RUN if [ "$INSTALL_VIDEO_SCREENING" = "true" ]; then \
       apt-get install -y --no-install-recommends ffmpeg && \
       rm -rf /var/lib/apt/lists/*; \
     fi
-COPY --from=build /workspace/api-java/target/api-0.1.0.jar /app/api.jar
+COPY --from=api-jar /api.jar /app/api.jar
 USER 10001
 ENTRYPOINT ["java", "-jar", "/app/api.jar"]

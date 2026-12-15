@@ -17,6 +17,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.transaction.TestTransaction;
+import org.springframework.transaction.annotation.Transactional;
 
 @EnabledIfEnvironmentVariable(named="PEOPLE_TEST_DB_PORT",matches="[0-9]+")
 class DiscoverCandidatesHttpTest extends MemberHttpContract {
@@ -33,7 +35,9 @@ class DiscoverCandidatesHttpTest extends MemberHttpContract {
   }
 
   @AfterEach void cleanup() {
-    database.update("DELETE FROM users WHERE id IN (?,?) OR username LIKE 'candidate-neighbor-%'",viewer,poster);
+    // Spring rolls back the plan fixture, including @BeforeEach, without thousands of FK cascades.
+    if (TestTransaction.isActive()) return;
+    database.update("DELETE FROM users WHERE id IN (?,?)",viewer,poster);
   }
 
   private JobLists.Filters filter(String q, String trade, String area) {
@@ -168,20 +172,23 @@ class DiscoverCandidatesHttpTest extends MemberHttpContract {
     assertThat(json.readTree(get(TOKEN,"/jobs/discover?q=tap").body()).path("partial").asBoolean()).isFalse();
   }
 
+  // This test runs entirely on the test thread. HTTP tests need committed fixtures.
+  @Transactional
   @Test void sourcePlansOnAHighDegreeGraph() throws Exception {
     market();
     // Preserve the 2,048-neighbor fixture under the API's per-statement timeout.
     for (int start = 1; start <= 2048; start += 256) {
       database.update("""
-          INSERT INTO users(id,username,role)
-          SELECT md5('candidate-neighbor-'||n)::uuid,'candidate-neighbor-'||n,'both' FROM generate_series(?,?) n
-          """, start, start + 255);
+          WITH neighbors AS (
+            INSERT INTO users(id,username,role)
+            SELECT md5('candidate-neighbor-'||n)::uuid,'candidate-neighbor-'||n,'both' FROM generate_series(?,?) n
+            RETURNING id
+          )
+          INSERT INTO connections(user_a_id,user_b_id,requested_by_user_id,status,decided_at)
+          SELECT least(id,?::uuid),greatest(id,?::uuid),?,'accepted',timestamptz '2026-01-01'
+          FROM neighbors
+          """, start, start + 255, viewer, viewer, viewer);
     }
-    database.update("""
-        INSERT INTO connections(user_a_id,user_b_id,requested_by_user_id,status,decided_at)
-        SELECT least(id,?::uuid),greatest(id,?::uuid),?,'accepted',timestamptz '2026-01-01'
-        FROM users WHERE username LIKE 'candidate-neighbor-%'
-        """,viewer,viewer,viewer);
     database.update("""
         INSERT INTO connections(user_a_id,user_b_id,requested_by_user_id,status,decided_at)
         VALUES(least(?::uuid,?::uuid),greatest(?::uuid,?::uuid),?,'accepted','2026-02-01')

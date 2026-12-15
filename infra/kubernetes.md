@@ -81,6 +81,8 @@ GitHub Actions builds API, web, and admin images from:
 - `infra/docker/web.Dockerfile`
 - `infra/docker/admin.Dockerfile`
 
+The quality job shares the tested API JAR within the workflow run for seven days. The standard, speech and visual builds verify its SHA-256 before building and again inside each image. To rebuild after the artifact expires, rerun the full workflow. Local builds still compile the API from source.
+
 Images are scanned with Trivy. On branch pushes, CI publishes to GHCR as:
 
 - `ghcr.io/gidhin1/illamhelp/api:<sha>`
