@@ -242,7 +242,7 @@ CREATE TABLE pii_consent_grants (
   granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   expires_at TIMESTAMPTZ,
   revoked_at TIMESTAMPTZ,
-  revoke_reason TEXT,
+  revoke_reason TEXT, -- Owner-entered note only. Automatic revocations have no member note.
   CONSTRAINT pii_consent_grants_distinct_users CHECK (owner_user_id <> grantee_user_id),
   CONSTRAINT pii_consent_grants_non_empty_fields_chk CHECK (cardinality(granted_fields) > 0),
   CONSTRAINT pii_consent_grants_expiry_after_granted_chk
@@ -252,7 +252,7 @@ CREATE TABLE pii_consent_grants (
   CONSTRAINT pii_consent_grants_revocation_consistency_chk
     CHECK (
       (status = 'active' AND revoked_at IS NULL AND revoke_reason IS NULL)
-      OR (status = 'revoked' AND revoked_at IS NOT NULL AND revoke_reason IS NOT NULL)
+      OR (status = 'revoked' AND revoked_at IS NOT NULL)
     )
 );
 

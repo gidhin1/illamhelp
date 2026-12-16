@@ -187,7 +187,7 @@ public class ConsentService {
   public int revokeAllForConnection(String connectionId, String reason) {
     // Neither party chose to decline or withdraw. Do not send a notice that reveals the block.
     consentRepository.closePendingForConnection(connectionId);
-    List<ConsentRepository.RevokedGrantRow> revoked = consentRepository.revokeActiveForConnection(connectionId, reason);
+    List<ConsentRepository.RevokedGrantRow> revoked = consentRepository.revokeActiveForConnection(connectionId);
     for (ConsentRepository.RevokedGrantRow grant : revoked) {
       String ownerUserId = grant.getOwnerUserId();
       String granteeUserId = grant.getGranteeUserId();

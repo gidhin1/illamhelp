@@ -170,6 +170,10 @@ class ConsentCommandHttpTest extends MemberHttpContract {
     assertThat(send(OWNER, revokePath, replacement).statusCode()).isEqualTo(409);
     assertThat(result(send(OWNER, revokePath, STOP, revokeKey), 201)).isEqualTo(revoked);
     assertThat(result(get(OWNER, "/consent/grants"), 200).at("/items/0")).isEqualTo(revoked);
+    var peerHistory = result(get(REQUESTER, "/consent/grants"), 200).at("/items/0");
+    assertThat(peerHistory.get("revokedAt")).isEqualTo(revoked.get("revokedAt"));
+    assertThat(peerHistory.get("revokeReason").isNull()).isTrue();
+    assertThat(peerHistory.toString()).doesNotContain("Fixture visit finished");
     assertThat(count("SELECT count(*) FROM pii_access_requests WHERE connection_id=?", edge)).isOne();
     assertThat(count("SELECT count(*) FROM pii_consent_grants WHERE connection_id=?", edge)).isOne();
     assertThat(count("SELECT count(*) FROM command_receipts WHERE actor_id IN (?,?)", owner, requester)).isEqualTo(3);
@@ -234,6 +238,28 @@ class ConsentCommandHttpTest extends MemberHttpContract {
     assertThat(count("SELECT count(*) FROM pii_consent_grants WHERE connection_id=? AND status='revoked'", edge)).isEqualTo(2);
     assertThat(count("SELECT count(*) FROM pii_access_requests WHERE connection_id=? AND status='approved'", edge)).isEqualTo(2);
     assertThat(count("SELECT count(*) FROM pii_access_requests WHERE connection_id=? AND status='closed'", edge)).isOne();
+  }
+
+  @Test void blockReasonStaysInAuditAndOutOfGrantHistoryAndReplay() throws Exception {
+    String path = "/consent/" + requestId() + "/grant", key = newCommandKey();
+    var grant = result(send(OWNER, path, APPROVE, key), 201);
+    result(post(REQUESTER, "/connections/" + edge + "/block"), 201);
+    var replay = result(send(OWNER, path, APPROVE, key), 201);
+    assertThat(replay.get("id")).isEqualTo(grant.get("id"));
+    assertThat(replay.get("status").asText()).isEqualTo("revoked");
+    assertThat(replay.get("revokedAt").isTextual()).isTrue();
+    assertThat(replay.get("revokeReason").isNull()).isTrue();
+    for (String actor : List.of(OWNER, REQUESTER)) {
+      assertThat(result(get(actor, "/consent/grants"), 200).at("/items/0")).isEqualTo(replay);
+    }
+    assertThat(count("""
+        SELECT count(*) FROM audit_events WHERE event_type='pii_access_revoked'
+          AND purpose='connection_blocked' AND metadata->>'grantId'=?
+          AND metadata->>'reason'='Connection blocked by participant'
+        """, grant.get("id").asText())).isOne();
+    assertThat(count("""
+        SELECT count(*) FROM notifications WHERE user_id IN (?,?) AND type='consent_grant_revoked'
+        """, owner, requester)).isZero();
   }
 
   @Test void blockClosesBothDirectionsWithoutAttributingAMemberDecision() throws Exception {

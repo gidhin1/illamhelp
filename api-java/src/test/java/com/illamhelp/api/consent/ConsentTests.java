@@ -91,7 +91,7 @@ class ConsentTests {
   void connectionBlockRevokesAndAuditsEveryActiveGrant() {
     ConsentRepository repository = mock(ConsentRepository.class);
     AuditService audit = mock(AuditService.class);
-    when(repository.revokeActiveForConnection("c", "blocked")).thenReturn(List.of(
+    when(repository.revokeActiveForConnection("c")).thenReturn(List.of(
         revokedGrant("g", "owner", "viewer")));
     ConsentService service = new ConsentService(repository, mock(OpaService.class), audit, mock(NotificationService.class));
 

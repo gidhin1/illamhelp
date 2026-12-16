@@ -1,4 +1,4 @@
-import { formatUiError } from "@illamhelp/shared-types";
+import { alertPageChanged, formatUiError } from "@illamhelp/shared-types";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   getUnreadNotificationCount, listNotifications, markAllNotificationsRead, markNotificationRead,
@@ -96,7 +96,7 @@ export function useAlerts(owner: string | undefined, accessToken: string | null)
     setError("Your account changed. Refresh alerts.");
   }, []);
 
-  const load = useCallback(async (cursor?: string, background = false) => {
+  const load = useCallback(async (cursor?: string, background = false, expectedRows = notifications, expectedCount = unreadCount) => {
     if (!owner || !accessToken) return;
     if (pending.current) {
       if (background) return;
@@ -107,22 +107,18 @@ export function useAlerts(owner: string | undefined, accessToken: string | null)
     const timeout = window.setTimeout(() => controller.abort(), requestTimeout);
     if (!background) setLoading(true);
     try {
-      // A quiet check never throws away several pages while someone is reading them.
+      const page = await listNotifications({ unreadOnly: showUnreadOnly, limit: 50, cursor }, accessToken, controller.signal);
+      if (pending.current !== controller) return;
+      if (page.items.some(item => item.userId !== owner)) {
+        clearForAccountChange();
+        return;
+      }
+      setUnreadCount(page.unreadCount);
       if (background && moreLoaded) {
-        const count = await getUnreadNotificationCount(accessToken, controller.signal);
-        if (pending.current !== controller) return;
-        if (count.unreadCount !== unreadCount) setStale(true);
-        setUnreadCount(count.unreadCount);
+        if (alertPageChanged(expectedRows, expectedCount, page)) setStale(true);
       } else {
-        const page = await listNotifications({ unreadOnly: showUnreadOnly, limit: 50, cursor }, accessToken, controller.signal);
-        if (pending.current !== controller) return;
-        if (page.items.some(item => item.userId !== owner)) {
-          clearForAccountChange();
-          return;
-        }
         setNotifications(previous => cursor ? [...previous, ...page.items] : page.items);
         setNextCursor(page.nextCursor);
-        setUnreadCount(page.unreadCount);
         setMoreLoaded(!!cursor);
         if (!cursor) setStale(false);
       }
@@ -138,7 +134,7 @@ export function useAlerts(owner: string | undefined, accessToken: string | null)
         setLoading(false);
       }
     }
-  }, [owner, accessToken, showUnreadOnly, moreLoaded, unreadCount, clearForAccountChange]);
+  }, [owner, accessToken, showUnreadOnly, moreLoaded, notifications, unreadCount, clearForAccountChange]);
 
   const firstPage = useEffectEvent(() => void load());
   useEffect(() => {
@@ -163,6 +159,7 @@ export function useAlerts(owner: string | undefined, accessToken: string | null)
     setUpdating(item?.id ?? "all");
     setError(null);
     try {
+      let expectedRows = notifications;
       if (item) {
         const updated = await markNotificationRead(item.id, accessToken, operation.signal);
         if (pending.current !== operation) return;
@@ -170,16 +167,17 @@ export function useAlerts(owner: string | undefined, accessToken: string | null)
           clearForAccountChange();
           return;
         }
-        setNotifications(previous => showUnreadOnly
-          ? previous.filter(row => row.id !== updated.id)
-          : previous.map(row => row.id === updated.id ? updated : row));
+        expectedRows = showUnreadOnly
+          ? notifications.filter(row => row.id !== updated.id)
+          : notifications.map(row => row.id === updated.id ? updated : row);
+        setNotifications(expectedRows);
       } else {
         await markAllNotificationsRead(accessToken, operation.signal);
         if (pending.current !== operation) return;
       }
       // A second session can mark the same alert or receive a new one during this request.
       pending.current = null;
-      await load(undefined, !!item && moreLoaded);
+      await load(undefined, !!item && moreLoaded, expectedRows, item && unreadCount ? unreadCount - 1 : 0);
     } catch (err) {
       if (pending.current === operation) {
         setUnreadCount(null);

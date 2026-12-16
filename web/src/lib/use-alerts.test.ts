@@ -114,7 +114,7 @@ it("keeps the inbox on read failure, retries and clears another account's data",
 it("retains older pages on resume, signals a change, then refreshes the unread filter", async () => {
   const next = { ...alert, id: "b" };
   const request = vi.fn().mockResolvedValueOnce(page([alert], 2, "page2")).mockResolvedValueOnce(page([next], 2))
-    .mockResolvedValueOnce(total(1)).mockResolvedValueOnce(page([next]));
+    .mockResolvedValueOnce(page([{ ...alert, read: true }], 1, "page2")).mockResolvedValueOnce(page([next]));
   vi.stubGlobal("fetch", request);
   const { result } = renderHook(() => useAlerts("owner", WEB_SESSION));
   await waitFor(() => expect(result.current.unreadCount).toBe(2));
@@ -127,6 +127,29 @@ it("retains older pages on resume, signals a change, then refreshes the unread f
   expect(result.current.stale).toBe(false);
   expect(result.current.notifications).toEqual([next]);
   expect(request.mock.calls[3][0]).toContain("unreadOnly=true");
+});
+
+it("reconciles a replacement with an unchanged total and preserves a loaded second page", async () => {
+  const replacement = { ...alert, id: "new" };
+  const older = { ...alert, id: "older", read: true };
+  const request = vi.fn().mockResolvedValueOnce(page()).mockResolvedValueOnce(page([replacement], 1, "older"))
+    .mockResolvedValueOnce(page([older], 1)).mockResolvedValueOnce(page([replacement], 1, "older"))
+    .mockResolvedValueOnce(page([alert], 1, "changed")).mockResolvedValueOnce(page([alert]));
+  vi.stubGlobal("fetch", request);
+  const { result } = renderHook(() => useAlerts("owner", WEB_SESSION));
+  await waitFor(() => expect(result.current.unreadCount).toBe(1));
+  const resume = () => act(async () => { window.dispatchEvent(new Event("focus")); });
+  await resume();
+  expect(result.current.notifications).toEqual([replacement]);
+  await act(() => result.current.load("older"));
+  await resume();
+  expect(result.current.stale).toBe(false);
+  await resume();
+  expect(result.current.stale).toBe(true);
+  expect(result.current.notifications).toEqual([replacement, older]);
+  await act(() => result.current.load());
+  expect(result.current.stale).toBe(false);
+  expect(result.current.notifications).toEqual([alert]);
 });
 
 it("allows retry when a read confirmation times out", async () => {

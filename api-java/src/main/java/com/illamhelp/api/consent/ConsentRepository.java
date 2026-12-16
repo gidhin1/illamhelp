@@ -41,7 +41,8 @@ public interface ConsentRepository extends JpaRepository<ConsentGrantEntity, UUI
   String GRANT_HISTORY = """
       SELECT g.id::text AS id, g.access_request_id::text AS "accessRequestId", g.owner_user_id::text AS "ownerUserId", g.grantee_user_id::text AS "granteeUserId",
              g.connection_id::text AS "connectionId", g.granted_fields AS "grantedFields", g.purpose, g.status::text,
-             g.granted_at::text AS "grantedAt", g.expires_at::text AS "expiresAt", g.revoked_at::text AS "revokedAt", g.revoke_reason AS "revokeReason",
+             g.granted_at::text AS "grantedAt", g.expires_at::text AS "expiresAt", g.revoked_at::text AS "revokedAt",
+             CASE WHEN g.owner_user_id = cast(:userId as uuid) THEN g.revoke_reason END AS "revokeReason",
              owner.username AS "ownerPublicUserId", grantee.username AS "granteePublicUserId"
       FROM pii_consent_grants g JOIN users owner ON owner.id = g.owner_user_id
       JOIN users grantee ON grantee.id = g.grantee_user_id
@@ -97,7 +98,7 @@ public interface ConsentRepository extends JpaRepository<ConsentGrantEntity, UUI
   // Retire a previous grant before the unique active-grant check, under the connection lock.
   @Modifying
   @Query(value = """
-      UPDATE pii_consent_grants SET status = 'revoked', revoked_at = clock_timestamp(), revoke_reason = 'expired'
+      UPDATE pii_consent_grants SET status = 'revoked', revoked_at = clock_timestamp()
       WHERE connection_id = cast(:connectionId as uuid) AND owner_user_id = cast(:ownerId as uuid)
         AND grantee_user_id = cast(:recipientId as uuid) AND status = 'active' AND expires_at <= clock_timestamp()
       """, nativeQuery = true)
@@ -153,14 +154,13 @@ public interface ConsentRepository extends JpaRepository<ConsentGrantEntity, UUI
 
   @Query(value = """
       WITH revoked AS (
-        UPDATE pii_consent_grants SET status = 'revoked', revoked_at = clock_timestamp(), revoke_reason = :reason
+        UPDATE pii_consent_grants SET status = 'revoked', revoked_at = clock_timestamp()
         WHERE connection_id = cast(:connectionId as uuid) AND status = 'active'::pii_grant_status
         RETURNING id, owner_user_id, grantee_user_id
       )
       SELECT id::text AS id, owner_user_id::text AS "ownerUserId", grantee_user_id::text AS "granteeUserId" FROM revoked
       """, nativeQuery = true)
-  List<RevokedGrantRow> revokeActiveForConnection(@Param("connectionId") String connectionId,
-      @Param("reason") String reason);
+  List<RevokedGrantRow> revokeActiveForConnection(@Param("connectionId") String connectionId);
 
   @Query(value = """
       SELECT g.id::text AS "grantId", g.status::text AS "grantStatus", g.granted_fields AS "grantedFields",

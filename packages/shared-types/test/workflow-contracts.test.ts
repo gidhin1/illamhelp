@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alertCategory, alertDestination } from "../src/alerts-ui";
+import { alertCategory, alertDestination, alertPageChanged } from "../src/alerts-ui";
 import { bookingControls, revokeRemainingMs } from "../src/booking-ui";
 import { contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, validateStopSharingReason } from "../src/contact-sharing";
 import { validateApplicationMessage } from "../src/job-application";
@@ -9,6 +9,16 @@ import { readyVerificationDocuments, verificationStatus } from "../src/verificat
 import type { JobDto } from "../src/index";
 
 describe("member workflow contracts", () => {
+  it("detects changed IDs, read flags and expired rows without invalidating unchanged pages", () => {
+    const first = { id: "a", read: false };
+    const rows = [first, { id: "b", read: true }];
+    const page = { items: [first], unreadCount: 1, nextCursor: "next" };
+    expect(alertPageChanged(rows, 1, page)).toBe(false);
+    expect(alertPageChanged(rows, 1, { ...page, items: [{ id: "c", read: false }] })).toBe(true);
+    expect(alertPageChanged(rows, 1, { ...page, items: [{ ...first, read: true }] })).toBe(true);
+    expect(alertPageChanged(rows, 1, { ...page, nextCursor: null })).toBe(true);
+  });
+
   it.each([
     ["posted", undefined, undefined, true, false],
     ["accepted", undefined, "start", true, true],

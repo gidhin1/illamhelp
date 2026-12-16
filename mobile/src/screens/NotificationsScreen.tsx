@@ -1,10 +1,10 @@
 import type { JSX } from "react";
-import { alertCategory, alertDestination, type AlertDestination } from "@illamhelp/shared-types";
+import { alertCategory, alertDestination, alertPageChanged, type AlertDestination } from "@illamhelp/shared-types";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 
-import { watchUnreadCount } from "../alert-refresh";
-import { ApiRequestError, formatDate, getUnreadNotificationCount, listNotifications, markAllNotificationsRead, markNotificationRead, type NotificationRecord } from "../api";
+import { watchInbox } from "../alert-refresh";
+import { ApiRequestError, formatDate, listNotifications, markAllNotificationsRead, markNotificationRead, type NotificationRecord } from "../api";
 import { AppButton, Banner, StatusLabel } from "../components";
 import { useAppStyles } from "../theme-context";
 import { asError, shouldForceSignOut } from "../utils";
@@ -27,6 +27,8 @@ export function NotificationsScreen({
   const pending = useRef<AbortController | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [showUnreadOnly, setShowUnreadOnly] = useState(false);
+  const [moreLoaded, setMoreLoaded] = useState(false);
+  const [stale, setStale] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [updating, setUpdating] = useState<string | null>(null);
@@ -34,7 +36,7 @@ export function NotificationsScreen({
 
   const load = useCallback(async (
     cursor?: string,
-    mark?: { id: string; previousCount: number | null | undefined } | "all"
+    mark?: { id: string; previousCount: number | null | undefined; loaded?: NotificationRecord[] } | "all"
   ): Promise<void> => {
     if (pending.current) return;
     const controller = new AbortController();
@@ -50,23 +52,23 @@ export function NotificationsScreen({
       } else if (mark) {
         const updated = await markNotificationRead(mark.id, accessToken);
         if (signal.aborted) return;
-        if (updated?.id === mark.id && updated.read) {
-          const current = await getUnreadNotificationCount(accessToken, signal);
+        if (updated?.id === mark.id && updated.read && mark.loaded) {
+          const expected = showUnreadOnly
+            ? mark.loaded.filter(item => item.id !== updated.id)
+            : mark.loaded.map(item => item.id === updated.id ? updated : item);
+          setNotifications(expected);
+          const latest = await listNotifications({ unreadOnly: showUnreadOnly, limit: 50 }, accessToken, signal);
           if (signal.aborted) return;
-          // Keep the current page only when this read fully explains the change.
-          // Otherwise refresh the rows another device may have marked as read.
-          if (mark.previousCount != null && current.unreadCount === mark.previousCount - 1) {
-            setNotifications(previous => showUnreadOnly
-              ? previous.filter(item => item.id !== updated.id)
-              : previous.map(item => item.id === updated.id ? updated : item));
-            onUnreadCountChange(current.unreadCount);
-            return;
-          }
+          if (alertPageChanged(expected, mark.previousCount ? mark.previousCount - 1 : 0, latest)) setStale(true);
+          onUnreadCountChange(latest.unreadCount);
+          return;
         }
       }
       const response = await listNotifications({ unreadOnly: showUnreadOnly, limit: 50, cursor }, accessToken, signal);
       if (signal.aborted) return;
       setNotifications(previous => cursor ? [...previous, ...response.items] : response.items);
+      setMoreLoaded(!!cursor);
+      if (!cursor) setStale(false);
       setNextCursor(response.nextCursor);
       onUnreadCountChange(response.unreadCount);
     } catch (requestError) {
@@ -96,12 +98,22 @@ export function NotificationsScreen({
 
   useEffect(() => {
     if (busy) return;
-    return watchUnreadCount(accessToken, count => {
+    return watchInbox(accessToken, showUnreadOnly, page => {
       if (pending.current) return;
-      if (count === null) onUnreadCountChange(null);
-      else if (count !== unreadCount) void load();
-    }, false);
-  }, [accessToken, busy, load, unreadCount, onUnreadCountChange]);
+      if (!page) {
+        onUnreadCountChange(null);
+        return;
+      }
+      if (moreLoaded) {
+        if (alertPageChanged(notifications, unreadCount, page)) setStale(true);
+      } else {
+        setNotifications(page.items);
+        setNextCursor(page.nextCursor);
+        setError(null);
+      }
+      onUnreadCountChange(page.unreadCount);
+    });
+  }, [accessToken, busy, moreLoaded, notifications, showUnreadOnly, unreadCount, onUnreadCountChange]);
 
   const chooseFilter = (unread: boolean): void => {
     if (busy || unread === showUnreadOnly) return;
@@ -138,6 +150,9 @@ export function NotificationsScreen({
         </View>
       </View>
       {error ? <Banner tone="error" message={error} testID="notifications-error-banner" /> : null}
+      {stale && !error ? (
+        <Text style={styles.dataMeta} accessibilityLiveRegion="polite">Alerts changed. Refresh to see the latest updates.</Text>
+      ) : null}
       {loading && !notifications.length ? <Text style={styles.cardBodyMuted}>Loading alerts…</Text> : null}
       {!loading && !error && unreadCount !== null && !notifications.length ? (
         <View style={styles.alertRow} testID="notifications-empty">
@@ -159,7 +174,9 @@ export function NotificationsScreen({
               {action ? <AppButton label={action.label} variant="secondary" onPress={() => onOpen(action.route, action.jobId)} testID={`notifications-open-${item.id}`} /> : null}
               {!item.read ? (
                 <AppButton label={updating === item.id ? "Marking alert…" : "Mark as read"} variant="ghost"
-                  disabled={busy} onPress={() => void load(undefined, { id: item.id, previousCount: unreadCount })}
+                  disabled={busy} onPress={() => void load(undefined, {
+                    id: item.id, previousCount: unreadCount, loaded: moreLoaded ? notifications : undefined
+                  })}
                   testID={`notifications-mark-read-${item.id}`} />
               ) : null}
             </View>

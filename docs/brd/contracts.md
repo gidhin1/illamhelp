@@ -92,7 +92,7 @@ Fetch the next page on demand. A null `nextCursor` marks the end. The signed cur
 | `POST /api/connections/{id}/decline` | Recipient declines or sender withdraws, invitation ID | 201 declined record. |
 | `POST /api/connections/{id}/block` | Participant, relationship ID | 201 blocked relationship. Recheck sharing, jobs and media. |
 | `GET /api/consent/requests` | Participant, limit and cursor | Access request history. `resolvedAt` is null while pending and records the decision time for either participant. A block closes pending requests as `closed` without exposing the reason or triggering an alert. |
-| `GET /api/consent/grants` | Participant, limit and cursor | Disclosure permissions and lifecycle. |
+| `GET /api/consent/grants` | Participant, limit and cursor | Disclosure permissions and lifecycle. Only the grant owner sees the note they entered on revocation. Automated revocations expose no reason in member history or replays. |
 | `POST /api/consent/request-access` | Requester in an accepted connection, RequestAccessRequest, command key | 201 pending request. Notify the contact owner once. |
 | `POST /api/consent/{requestId}/decline` | Contact owner, command key, no body | 200 AccessRequestRecord with `rejected` and a decision time. Notify the requester once. Malformed ID returns 400, an absent or unrelated request returns 404, the wrong participant returns 403 and a stale decision returns 409. |
 | `POST /api/consent/{requestId}/withdraw` | Requester, command key, no body | 200 AccessRequestRecord with `cancelled` and a decision time. Notify the owner once. Malformed ID returns 400, an absent or unrelated request returns 404, the wrong participant returns 403 and a stale decision returns 409. |

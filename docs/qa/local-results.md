@@ -16,6 +16,8 @@ The owner selected **Job cancelled** for active applications when an open post i
 | API and database | The job-only Bruno sequence passed 20 assertions in ten requests. The [point lookup](../../tests/postgres/profile_job_detail.py) used the job primary key on PostgreSQL 18 with 1,000 and 100,000 jobs. Warm medians were 0.0775 ms and 0.0445 ms on these local fixtures. These timings do not predict production capacity. |
 | Repository checks | The full suite passed 307 Java tests with four conditional skips, plus 206 JavaScript and TypeScript tests across five packages. The temporary Keycloak identity check passed separately. The two FFmpeg tests and one live ClamAV and OCR check lacked local prerequisites. Production web build, workspace lint and type checks passed. All 95 QA tooling tests passed. The catalogue covers 449 requirement IDs, 678 test designs and 26 controls. The privacy register covers 716 fields. |
 
+PR review added separate checks for a private revocation note, a block during sharing and a replacement alert arriving while the unread total stays constant. All 68 focused Java tests passed on a fresh database. The alert follow-up passed 67 mobile, 43 shared and 8 focused web tests.
+
 The [private readiness project](https://github.com/users/gidhin1/projects/1) tracks review separately. Remote CI, real Android and iPhone runs, and approval of the [inbox rules](../brd/alert-delivery.md) remain outstanding. This evidence does not close GAT-004, GAT-005, GAT-006 or GAT-009.
 
 ## Private applicant shortlist

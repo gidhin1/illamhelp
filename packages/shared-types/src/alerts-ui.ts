@@ -5,6 +5,20 @@ export type AlertDestination = {
   label: string;
 };
 
+type InboxRow = { id: string; read: boolean };
+
+// An incoming alert and a read on a second device can cancel out in the total.
+// Compare the first page without dropping older pages the member is reading.
+export function alertPageChanged(
+  loaded: readonly InboxRow[],
+  unreadCount: number | null | undefined,
+  latest: { items: readonly InboxRow[]; unreadCount: number; nextCursor: string | null }
+): boolean {
+  return latest.unreadCount !== unreadCount ||
+    (!latest.nextCursor && latest.items.length !== loaded.length) ||
+    latest.items.some((row, i) => row.id !== loaded[i]?.id || row.read !== loaded[i]?.read);
+}
+
 export function alertCategory(type: string): string {
   if (type.startsWith("job_")) return "Jobs";
   if (type.startsWith("connection_")) return "People";
