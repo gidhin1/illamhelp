@@ -540,16 +540,16 @@ SCR-037,Partial,Terms · /terms,docs/brd/screens.md#L61,TC-SCR-037-A,docs/qa/cas
 SCR-038,Partial,Privacy Policy · /privacy-policy,docs/brd/screens.md#L62,TC-SCR-038-A,docs/qa/cases/screens.md#L77,Acceptance,Privacy notice,STD-002 STD-006 IND-002 IND-003,GAT-008,P0 · Data protection,
 SCR-039,Built,Staff navigation and access gate,docs/brd/screens.md#L70,TC-SCR-039-A,docs/qa/cases/screens.md#L85,System,Staff boundaries,STD-002 STD-003,GAT-002,P0 · Identity and security,
 SCR-040,Built,Staff sign-in · /auth/login,docs/brd/screens.md#L71,TC-SCR-040-A,docs/qa/cases/screens.md#L86,System,Authentication failures,STD-002 STD-004 STD-005,GAT-002,P0 · Identity and security,
-SCR-041,Built,Dashboard · /,docs/brd/screens.md#L72,TC-SCR-041-A,docs/qa/cases/screens.md#L87,System,Dashboard reconciliation,STD-001 STD-002,GAT-007,P0 · Safety and support,
-SCR-042,Built,Moderation · /moderation,docs/brd/screens.md#L73,TC-SCR-042-A,docs/qa/cases/screens.md#L88,System,Debounce and backlog,STD-001 STD-002,GAT-007,P0 · Safety and support,tests/playwright/admin/admin-e2e.spec.ts#L769
+SCR-041,Built,Dashboard · /,docs/brd/screens.md#L72,TC-SCR-041-A,docs/qa/cases/screens.md#L87,System,Dashboard reconciliation,STD-001 STD-002,GAT-007,P0 · Safety and support,tests/playwright/admin/admin-e2e.spec.ts#L789
+SCR-042,Built,Moderation · /moderation,docs/brd/screens.md#L73,TC-SCR-042-A,docs/qa/cases/screens.md#L88,System,Debounce and backlog,STD-001 STD-002,GAT-007,P0 · Safety and support,tests/playwright/admin/admin-e2e.spec.ts#L843
 SCR-042,Built,Moderation · /moderation,docs/brd/screens.md#L73,TC-SCR-042-B,docs/qa/cases/screens.md#L89,Integration,Partial batch,STD-001 STD-008,GAT-006,P0 · Media and operations,
 SCR-043,Built,Upload review,docs/brd/screens.md#L74,TC-SCR-043-A,docs/qa/cases/screens.md#L90,System,Evidence binding,STD-003 STD-008,GAT-006,P0 · Media and operations,
 SCR-043,Built,Upload review,docs/brd/screens.md#L74,TC-SCR-043-B,docs/qa/cases/screens.md#L91,System,Human decision,STD-003 STD-008 IND-012,GAT-003,P0 · Trust and security,
-SCR-044,Built,Verification queue · /verifications,docs/brd/screens.md#L75,TC-SCR-044-A,docs/qa/cases/screens.md#L92,System,Server search scope,STD-001 STD-003 IND-012,GAT-007,P0 · Safety and support,
+SCR-044,Built,Verification queue · /verifications,docs/brd/screens.md#L75,TC-SCR-044-A,docs/qa/cases/screens.md#L92,System,Server search scope,STD-001 STD-003 IND-012,GAT-007,P0 · Safety and support,tests/playwright/admin/admin-e2e.spec.ts#L900
 SCR-045,Built,Verification review,docs/brd/screens.md#L76,TC-SCR-045-A,docs/qa/cases/screens.md#L93,System,Evidence prerequisite,STD-003 IND-012,GAT-003,P0 · Trust and security,
 SCR-045,Built,Verification review,docs/brd/screens.md#L76,TC-SCR-045-B,docs/qa/cases/screens.md#L94,System,Notes and concurrency,STD-002 STD-003 IND-012,GAT-003,P0 · Trust and security,
 SCR-046,Built,Review dialog and receipt,docs/brd/screens.md#L77,TC-SCR-046-A,docs/qa/cases/screens.md#L95,System,Decision focus,STD-002 STD-003,GAT-009,P0 · QA and experience,
-SCR-047,Built,Audit contact sharing · /audit,docs/brd/screens.md#L78,TC-SCR-047-A,docs/qa/cases/screens.md#L96,System,Audit scope,STD-003 STD-006 IND-003,GAT-008,P0 · Data protection,
+SCR-047,Built,Audit contact sharing · /audit,docs/brd/screens.md#L78,TC-SCR-047-A,docs/qa/cases/screens.md#L96,System,Audit scope,STD-003 STD-006 IND-003,GAT-008,P0 · Data protection,tests/playwright/admin/admin-e2e.spec.ts#L905
 SCR-048,Built,Missing staff page,docs/brd/screens.md#L79,TC-SCR-048-A,docs/qa/cases/screens.md#L97,System,Unknown staff URL,STD-002 STD-003,GAT-009,P0 · QA and experience,
 SCR-049,Partial,Signed-out entry and sign-in · provider actions,docs/brd/screens.md#L87,TC-SCR-049-A,docs/qa/cases/screens.md#L105,Device,Cold start and recovery,STD-002 STD-004 STD-009,GAT-012,P0 for distribution · Mobile release lead,
 SCR-050,Built,Registration and legal modal,docs/brd/screens.md#L88,TC-SCR-050-A,docs/qa/cases/screens.md#L106,Device,Draft in modal,STD-002 STD-004 IND-003,GAT-009,P0 · QA and experience,

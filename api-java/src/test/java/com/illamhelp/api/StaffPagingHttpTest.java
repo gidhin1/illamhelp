@@ -142,7 +142,7 @@ class StaffPagingHttpTest extends MemberHttpContract {
           SELECT ? || i, 'both' FROM generate_series(1, 101) i RETURNING id
         )
         INSERT INTO verification_requests(user_id,document_media_ids,document_type,notes)
-        SELECT id, ARRAY[gen_random_uuid()], 'licence', 'hiddenNote' FROM applicants
+        SELECT id, ARRAY[gen_random_uuid()], 'utility_bill', 'hiddenNote' FROM applicants
         """, group);
     String path = VERIFICATIONS + "?status=pending&limit=100&query=" + group;
     var first = read(path);
@@ -162,7 +162,11 @@ class StaffPagingHttpTest extends MemberHttpContract {
       assertThat(search.path("total").asInt()).isEqualTo(1);
       assertThat(search.path("items").get(0)).isEqualTo(last);
     }
-    assertThat(read(VERIFICATIONS + "?query=LICENCE").path("total").asInt()).isGreaterThanOrEqualTo(101);
+    var byType = read(VERIFICATIONS + "?query=utility_bill");
+    assertThat(byType.path("total").asInt()).isGreaterThanOrEqualTo(101);
+    var byLabel = read(VERIFICATIONS + "?query=Utility%20Bill");
+    assertThat(byLabel.path("total")).isEqualTo(byType.path("total"));
+    assertThat(byLabel.path("items")).isEqualTo(byType.path("items"));
     assertThat(read(VERIFICATIONS + "?query=pending").path("total").asInt()).isGreaterThanOrEqualTo(101);
     assertThat(read(VERIFICATIONS + "?query=hiddenNote").path("total").asInt()).isZero();
     assertThat(get("first", path + "&newestFirst=false&cursor=" + cursor).statusCode()).isEqualTo(400);
