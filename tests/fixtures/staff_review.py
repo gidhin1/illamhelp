@@ -141,9 +141,10 @@ SELECT pg_temp.fixture_id(600,n), member, pg_temp.fixture_id(100,0), pg_temp.fix
        'Confirm appointment '||label, 'approved', stamp, stamp
 FROM members WHERE n BETWEEN 1 AND 101;
 INSERT INTO pii_consent_grants (id, access_request_id, owner_user_id, grantee_user_id,
-                                connection_id, granted_fields, purpose, granted_at)
+                                connection_id, granted_fields, purpose, granted_at, expires_at)
 SELECT pg_temp.fixture_id(700,n), pg_temp.fixture_id(600,n), pg_temp.fixture_id(100,0), member,
-       pg_temp.fixture_id(901,n), ARRAY['phone'], 'Confirm appointment '||label, stamp
+       pg_temp.fixture_id(901,n), ARRAY['phone'], 'Confirm appointment '||label, stamp,
+       CASE WHEN n=1 THEN stamp + interval '15 minutes' END
 FROM members WHERE n BETWEEN 1 AND 101;
 INSERT INTO audit_events (id, actor_user_id, target_user_id, event_type, purpose, created_at)
 SELECT pg_temp.fixture_id(800,n), pg_temp.fixture_id(100,0), member, 'consent_grant_created',

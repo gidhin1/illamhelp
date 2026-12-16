@@ -163,6 +163,26 @@ class DiscoverCandidatesHttpTest extends MemberHttpContract {
         .extracting(JobLists.Card::title).containsExactlyInAnyOrder("Nearby in B","Far in B","Unknown in B");
   }
 
+  @Test void radiusTradeSourceKeepsFiftyPerBandIncludingTheOuterBoundary() {
+    database.update("""
+        INSERT INTO jobs(seeker_user_id,title,category,description,location_text,location_label,
+          location_latitude,location_longitude)
+        SELECT ?, band, 'plumber', 'repair', 'private', 'Pune',
+          18.52 + degrees(km / 6371.0), 73.86
+        FROM (VALUES ('Near', 0.1), ('Middle', 0.5), ('At limit', 1.0)) AS positions(band,km)
+        CROSS JOIN generate_series(1,51)
+        """, poster);
+    var filters = new JobLists.Filters(null, "plumber", null, 18.52, 73.86, 1d);
+    var intent = candidates.resolve(viewer, filters);
+    var ids = candidates.fetch(DiscoverCandidates.Source.TRADE, viewer, filters, intent, null)
+        .stream().map(ScopedListCursor.Position::id).toList();
+    assertThat(ids).hasSize(150).doesNotHaveDuplicates();
+    var cards = candidates.authorize(ids, viewer, filters, intent, null, null, 150);
+    for (String band : new String[]{"Near", "Middle", "At limit"}) {
+      assertThat(cards).filteredOn(card -> card.title().equals(band)).hasSize(50);
+    }
+  }
+
   @Test void finalBatchRemovesJobsChangedAfterRetrieval() {
     market();
     var filters=filter("tap",null,"Pune");

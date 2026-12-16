@@ -1,3 +1,5 @@
+import { PeoplePager } from "@illamhelp/shared-types";
+import { contactPeople } from "./member-details";
 import directoryCards from "../../tests/postgres/fixtures/people-search-response.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -27,6 +29,7 @@ import {
   logoutSession,
   refreshSession,
   register,
+  relationshipPage,
   requestConsentAccess,
   resolveConsentRequest,
   revokeConsent,
@@ -46,6 +49,36 @@ describe("mobile API client", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+  });
+
+  it("reaches the 101st accepted contact after a retry without bulk profile lookups", async () => {
+    const first = { id: "a", userAId: "me", userBId: "first", status: "accepted", displayName: "Mira" };
+    const last = { ...first, id: "b", userAId: "last", userBId: "me" };
+    const rows = Array.from({ length: 99 }, (_, index) => ({ ...first, id: `id${index}`, userBId: `peer${index}` }));
+    const send = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ items: [first, ...rows.slice(0, 49)], nextCursor: "next" }))
+      .mockResolvedValueOnce(jsonResponse({ items: rows.slice(49), nextCursor: "after" }))
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce(jsonResponse({ items: [first, last, { ...first, id: "c", status: "blocked" },
+        { ...first, id: "d", userAId: "other" }], nextCursor: null }));
+    vi.stubGlobal("fetch", send);
+    const pager = new PeoplePager((cursor, signal) => relationshipPage("accepted", "token", cursor, signal), row => row.id);
+    await pager.load();
+    await pager.load(true);
+    await pager.load(true);
+    expect(pager.snapshot().nextCursor).toBe("after");
+    expect(pager.snapshot().error).toBeTruthy();
+    await pager.load(true);
+    const choices = contactPeople(pager.snapshot().items, "me");
+    expect(choices).toHaveLength(101);
+    expect([choices[0], choices[100]]).toEqual([
+      { connectionId: "a", memberId: "first", label: "Mira (@first)" },
+      { connectionId: "b", memberId: "last", label: "Mira (@last)" }
+    ]);
+    expect(send).toHaveBeenCalledTimes(4);
+    for (const [url] of send.mock.calls) expect(url).toContain("/people/accepted");
+    expect(send.mock.calls[2][0]).toContain("cursor=after");
+    expect(send.mock.calls[3][0]).toBe(send.mock.calls[2][0]);
   });
 
   it("reuses the posting key after a lost reply with the current member token", async () => {

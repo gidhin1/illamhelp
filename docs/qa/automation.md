@@ -96,6 +96,17 @@ The [populated list suite](../../tests/playwright/web/list-journeys.spec.ts) ski
 
 For the last command, use an isolated local API and Keycloak realm. The [browser configuration](../../tests/playwright/playwright.migration.config.ts) starts only the two built Next.js servers. Include `http://127.0.0.1:3200` and `http://127.0.0.1:3203` in the test API’s allowed origins before starting it. The [staff fixture wrapper](../../scripts/run-with-e2e-admin-env.sh) creates a temporary account, loads its username, password and authenticator secret from the local environment file, and runs cleanup on exit. Confirm cleanup succeeded. The [review-row checks](../../tests/playwright/migration/web-audit-regressions.spec.ts) also need at least one pending upload and one pending verification. Prepare both through the member UI. Verify test counts per project and distinguish authenticated skips.
 
+### Contact history and recent jobs
+
+Use the disposable integration fixtures for [DashboardContactHttpTest](../../api-java/src/test/java/com/illamhelp/api/DashboardContactHttpTest.java), ConsentCommandHttpTest, MediaLifecycleIntegrationTest, JobListsHttpTest and DiscoverCandidatesHttpTest. Run the PostgreSQL search contract against the same fresh schema. The shared recent-jobs tests check filter semantics without accessing device location. For member journeys, start the isolated services described below.
+
+```sh
+corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts tests/playwright/web/full-flow.spec.ts --grep 'TC-CON-006-A|TC-PRF-003-A' --retries=0 --trace off
+corepack pnpm exec playwright test -c tests/playwright/playwright.mobile.config.ts tests/playwright/mobile/mobile-full-flow.spec.ts --grep 'TC-CON-006-A|TC-PRF-003-A' --retries=0 --trace off
+```
+
+The mobile target uses Expo Web. Repeat TC-PRF-003-A and TC-DSC-003-B on signed phones for device evidence.
+
 ### Applicant and telemetry fixtures
 
 Run `ApplicantRosterHttpTest`, `JobDetailHttpTest`, `MemberCommandHttpTest`, `NotificationTests`, `ConsentCommandHttpTest` and `AccessRevocationHttpTest` with the contract fixtures. Include `StaffPagingHttpTest`, `MediaModerationServiceTest` and `MediaLifecycleIntegrationTest` for [producer coverage](../brd/alert-delivery.md). Use the isolated local environment for the following UI-only journeys. They create disposable members and records through the app. The mobile suite exercises Expo Web. Keep real Android and iPhone runs separate.

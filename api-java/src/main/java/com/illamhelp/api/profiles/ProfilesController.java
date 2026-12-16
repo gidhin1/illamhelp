@@ -68,7 +68,7 @@ public class ProfilesController {
     var viewer = CurrentUser.fromJwt(jwt);
     var profile = profilesService.getProfileForViewer(userId, viewer.userId());
     if (viewer.roles().contains("admin") || viewer.roles().contains("support")) {
-      audit.logEvent(viewer.userId(), profilesService.resolveInternalUserId(userId), "staff_profile_viewed", null, Map.of());
+      audit.logEvent(viewer.userId(), profilesService.userIdForUsername(userId), "staff_profile_viewed", null, Map.of());
     }
     return profile;
   }

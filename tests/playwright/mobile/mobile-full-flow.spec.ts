@@ -84,7 +84,7 @@ async function jobWithApplicant(owner: Page, worker: Page) {
 
   await owner.getByTestId("jobs-posted-review").click();
   await expect(owner.getByText("Only you can see your shortlist. Applicants won’t be notified.")).toBeVisible();
-  return { ownerId, password };
+  return { ownerId, password, title };
 }
 
 async function assignApplicant(owner: Page) {
@@ -367,9 +367,17 @@ test("mobile verification route supports doc-type switching and refresh interact
 });
 
 
-async function inviteMember(sender: Page, recipient: Page): Promise<string> {
+async function inviteMember(sender: Page, recipient: Page, customId?: string): Promise<string> {
   await registerAccount(sender);
-  const handle = await registerAccount(recipient);
+  const handle = customId ?? await registerAccount(recipient);
+  if (customId) {
+    await openRegister(recipient);
+    await fillRegister(recipient);
+    await recipient.getByLabel("Member ID").fill(handle);
+    await recipient.getByTestId("auth-register-legal-acceptance").click();
+    await recipient.getByRole("button", { name: "Create account" }).click();
+    await expect(recipient.getByText("Your jobs and updates")).toBeVisible();
+  }
   await openDrawer(sender);
   await sender.getByTestId("drawer-nav-people").click();
   await sender.getByTestId("connections-target-user-id").fill(handle);
@@ -472,5 +480,134 @@ test("TC-CON-003-A both members see a final contact decision and cannot approve 
     }
   } finally {
     await Promise.all([requester.close(), owner.close()]);
+  }
+});
+
+test("TC-CON-006-A TC-PRF-006-A mobile shows only granted details, with both parties and expiry in history", async ({ browser, baseURL }) => {
+  test.setTimeout(90_000);
+  const requester = await browser.newPage({ baseURL, colorScheme: "light" });
+  const owner = await browser.newPage({ baseURL, colorScheme: "dark" });
+  try {
+    const handle = await inviteMember(requester, owner, makeUser("both").username.padStart(40, "w"));
+    await owner.getByTestId("tab-home").click();
+    await expect(owner.getByTestId("home-count-incoming")).toHaveText("1");
+    await expect(owner.getByTestId("home-count-accepted")).toHaveText("0");
+    await owner.getByRole("button", { name: "Review connections" }).click();
+    await acceptInvitation(owner);
+    await owner.getByTestId("tab-home").click();
+    await expect(owner.getByTestId("home-count-accepted")).toHaveText("1");
+    await expect(owner.getByTestId("home-count-incoming")).toHaveText("0");
+    await owner.getByTestId("tab-profile").click();
+    await owner.getByRole("button", { name: "Edit profile", exact: true }).click();
+    await owner.getByLabel("City").fill("Pune");
+    await owner.getByLabel("Area").fill("Hadapsar");
+    await owner.getByLabel("Services you offer (separated by commas)").fill("plumber");
+    await owner.getByLabel("Phone", { exact: true }).fill("+919812345678");
+    await owner.getByLabel("Alternate phone", { exact: true }).fill("+919800000012");
+    await owner.getByRole("button", { name: "Save profile" }).click();
+    await expect(owner.getByText("Profile updated.")).toBeVisible();
+
+    const checkProfile = async (alternate: string) => {
+      await requester.getByTestId("tab-home").click();
+      await requester.getByRole("button", { name: "Review connections" }).click();
+      await requester.getByTestId(`connections-profile-${handle}`).click();
+      await expect(requester.getByTestId("member-alternate-phone")).toContainText(alternate);
+      await expect(requester.getByTestId("member-phone")).not.toContainText("+919812345678");
+      await expect(requester.getByTestId("member-rating")).toContainText("No rating yet");
+    };
+    await checkProfile("Not shared");
+    await requester.setViewportSize({ width: 320, height: 720 });
+    await requester.getByTestId("tab-privacy").click();
+    await requester.getByTestId("consent-view-ask").click();
+    const choice = requester.getByTestId(`consent-request-owner-${handle}`);
+    await expect(choice).toContainText(handle);
+    expect(await choice.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    await choice.click();
+    await requester.getByRole("checkbox", { name: "Request Alternate phone" }).click();
+    await requester.getByLabel("Why you need this", { exact: true }).fill("Arrange a visit");
+    await requester.getByTestId("consent-request-submit").click();
+    await expect(requester.getByTestId("consent-success-banner")).toHaveText("Contact request sent.");
+    await owner.getByTestId("tab-privacy").click();
+    await owner.getByTestId("consent-view-requests").click();
+    await owner.getByRole("button", { name: /^Review request from / }).click();
+    await owner.getByRole("checkbox", { name: "Share Phone number" }).click();
+    await expect(owner.getByRole("checkbox", { name: "Share Alternate phone" })).toBeChecked();
+    await owner.getByLabel("Why are you sharing?", { exact: true }).fill("Use only my spare phone");
+    await owner.getByLabel("End date and time (optional)", { exact: true }).fill("2090-10-02 10:00");
+    await owner.getByTestId("consent-grant-submit").click();
+    await expect(owner.getByTestId("consent-success-banner")).toHaveText("Contact details shared.");
+    await checkProfile("+919800000012");
+    await requester.getByTestId("tab-privacy").click();
+    await requester.getByTestId("consent-view-history").click();
+    const grant = requester.getByTestId(/^consent-history-grant-/);
+    const checkAlternate = async () => {
+      await requester.getByTestId(`consent-can-view-owner-${handle}`).click();
+      await requester.getByTestId("consent-can-view-field-alternate_phone").click();
+      await requester.getByTestId("consent-can-view-submit").click();
+    };
+    await checkAlternate();
+    await expect(requester.getByTestId("consent-can-view-allowed-banner")).toContainText(/Shared when checked · .*\d{1,2}:\d{2}/);
+    for (const value of [handle, "Use only my spare phone", "Alternate phone", "2090"]) {
+      await expect(grant).toContainText(value);
+    }
+    expect(await grant.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    await expect(grant).not.toContainText("Phone number");
+    await owner.getByTestId("consent-view-sharing").click();
+    await owner.getByRole("button", { name: "Review and stop sharing" }).click();
+    await owner.getByLabel("Reason for stopping", { exact: true }).fill("The visit is over");
+    await owner.getByTestId("consent-revoke-submit").click();
+    await expect(owner.getByTestId("consent-success-banner")).toHaveText("Contact sharing stopped.");
+    await owner.getByTestId("consent-view-history").click();
+    await expect(owner.getByTestId(/^consent-history-grant-/)).toContainText("Your reason for stopping · The visit is over");
+    await checkProfile("Not shared");
+    await requester.getByTestId("tab-privacy").click();
+    await requester.getByTestId("consent-view-history").click();
+    await expect(grant).toContainText("Stopped");
+    await expect(grant).not.toContainText("The visit is over");
+    await checkAlternate();
+    await expect(requester.getByTestId("consent-can-view-denied-banner")).toContainText(/Not shared when checked · .*\d{1,2}:\d{2}/);
+  } finally {
+    await Promise.all([requester.close(), owner.close()]);
+  }
+});
+
+test("TC-PRF-003-A TC-PRF-002-A mobile Home filters recent posts and reopens the exact cancelled job", async ({ page: owner, browser, baseURL }) => {
+  test.setTimeout(90_000);
+  const worker = await browser.newPage({ baseURL });
+  try {
+    const { title } = await jobWithApplicant(owner, worker);
+    await owner.getByTestId("tab-home").click();
+    await expect(owner.getByTestId("home-count-posted")).toHaveText("1");
+    await expect(owner.getByTestId("home-filter-city")).toBeDisabled();
+    await owner.getByTestId("home-filter-active").click();
+    await expect(owner.getByTestId("home-recent-count")).toContainText("0 of 1");
+    await owner.getByTestId("tab-profile").click();
+    await owner.getByRole("button", { name: "Edit profile", exact: true }).click();
+    await owner.getByLabel("City").fill("Pune");
+    await owner.getByRole("button", { name: "Save profile" }).click();
+    await expect(owner.getByText("Profile updated.")).toBeVisible();
+    await owner.getByTestId("tab-home").click();
+    await owner.getByTestId("home-filter-city").click();
+    await expect(owner.getByTestId("home-recent-count")).toContainText("1 of 1");
+    const openJob = owner.getByRole("button", { name: `View job details for ${title}`, exact: true });
+    await openJob.click();
+    await expect(owner.getByText(`Manage job: ${title}`, { exact: true })).toBeVisible();
+    await assignApplicant(owner);
+    await owner.getByTestId("jobs-manage-back").click();
+    await owner.getByTestId("home-filter-active").click();
+    await expect(owner.getByTestId("home-recent-count")).toContainText("1 of 1");
+    await openJob.click();
+    await owner.getByRole("button", { name: "Review cancellation" }).click();
+    await owner.getByRole("button", { name: "Cancel booking", exact: true }).click();
+    await expect(owner.getByText("Status: cancelled", { exact: true })).toBeVisible();
+    await owner.getByTestId("jobs-manage-back").click();
+    await expect(owner.getByTestId("home-recent-count")).toContainText("0 of 1");
+    await owner.getByTestId("home-filter-all").click();
+    await openJob.click();
+    await expect(owner.getByText(`Manage job: ${title}`, { exact: true })).toBeVisible();
+    await expect(owner.getByText("Status: cancelled", { exact: true })).toBeVisible();
+    await expect(owner.getByRole("button", { name: "Review cancellation" })).toHaveCount(0);
+  } finally {
+    await worker.close();
   }
 });

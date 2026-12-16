@@ -207,6 +207,7 @@ class StaffPagingHttpTest extends MemberHttpContract {
     assertThat(first.path("member").path("userId").asText()).isEqualTo(owner.toString());
     assertThat(first.path("accessRequests").get(0).path("requestedFields").get(0).asText()).isEqualTo("phone");
     assertThat(first.path("consentGrants").get(0).path("grantedFields").get(0).asText()).isEqualTo("phone");
+    assertThat(first.at("/consentGrants/0/status").asText()).isEqualTo("revoked");
     var sections = List.of("accessRequests", "consentGrants", "auditEvents");
     for (String name : sections) {
       String key = "next" + Character.toUpperCase(name.charAt(0)) + name.substring(1) + "Cursor";
@@ -220,8 +221,14 @@ class StaffPagingHttpTest extends MemberHttpContract {
     String token = first.path("nextAuditEventsCursor").asText();
     assertThat(get("first", url + "&section=accessRequests&cursor=" + token).statusCode()).isEqualTo(400);
     assertThat(get("first", url + "&cursor=" + token).statusCode()).isEqualTo(400);
+    assertThat(get("first", TIMELINE + group + "second&section=auditEvents&cursor=" + token).statusCode()).isEqualTo(400);
     assertThat(get("first", TIMELINE + other + "&section=auditEvents&cursor=" + token).statusCode()).isEqualTo(400);
     assertThat(get("second", url + "&section=auditEvents&cursor=" + token).statusCode()).isEqualTo(400);
+    database.update("""
+        UPDATE pii_consent_grants SET granted_at=now()-interval '2 days', expires_at=now()-interval '1 day'
+        WHERE connection_id=?
+        """, link);
+    assertThat(read(url).at("/consentGrants/0/status").asText()).isEqualTo("expired");
     assertThat(get("first", TIMELINE + "missing" + group).statusCode()).isEqualTo(404);
     assertThat(get("illamhelp-member-web", url).statusCode()).isEqualTo(403);
     assertThat(database.queryForList("SELECT event_type FROM audit_events WHERE actor_user_id=?", String.class, staff))

@@ -13,13 +13,14 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.illamhelp.api.audit.AuditService;
-import com.illamhelp.api.audit.AuditService;
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.AuthenticatedUser;
 import com.illamhelp.api.events.InternalEventsService;
 import com.illamhelp.api.storage.StorageService;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 
 class MediaTests {
   @Test
@@ -84,6 +85,29 @@ class MediaTests {
         org.mockito.ArgumentMatchers.eq("image"),
         org.mockito.ArgumentMatchers.eq("quarantine"), anyString(), org.mockito.ArgumentMatchers.eq("image/jpeg"),
         org.mockito.ArgumentMatchers.eq(512L), org.mockito.ArgumentMatchers.eq("a".repeat(64)));
+  }
+
+  @Test
+  void profileGalleryResolvesUuidShapedUsernamesBeforeCheckingTheConnection() {
+    var repository = mock(MediaAssetRepository.class);
+    var storage = mock(StorageService.class);
+    var service = new MediaService(repository, properties(), storage, mock(MediaMutationService.class),
+        new MediaAccessPolicy(repository), mock(AuditService.class));
+    String viewerId = "10000000-0000-4000-8000-000000000001";
+    String ownerId = "10000000-0000-4000-8000-000000000002";
+    var viewer = new AuthenticatedUser(viewerId, "viewer", List.of("both"), "both", viewerId);
+    // A member chose a username that happens to equal the viewer's internal subject.
+    when(repository.findInternalUserIdByUsername(viewerId)).thenReturn(ownerId);
+    when(repository.isAcceptedConnection(viewerId, ownerId)).thenReturn(true, false);
+
+    service.listProfileMedia(viewer, viewerId, 1, null);
+    verify(repository).listApprovedForProfile(ownerId, null, null, 2);
+    assertThatThrownBy(() -> service.listProfileMedia(viewer, viewerId, 1, null))
+        .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.FORBIDDEN));
+    assertThatThrownBy(() -> service.listProfileMedia(viewer, ownerId, 1, null))
+        .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.NOT_FOUND));
+    verify(repository, never()).listApprovedForProfile(viewerId, null, null, 2);
+    verifyNoInteractions(storage);
   }
 
   @Test

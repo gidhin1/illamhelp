@@ -1,5 +1,23 @@
 import type { JobApplicationDto, JobDto } from "./index";
 
+export type RecentJobFilter = "all" | "active" | "city";
+const ongoingBookings = new Set(["accepted", "in_progress", "completed", "payment_done", "payment_received"]);
+
+// Job locations are free text. Compare whole words without requesting coordinates.
+function locationWords(value: string | null | undefined): string {
+  return (value ?? "").normalize("NFC").toLowerCase().replace(/[\s,.;:()\/|–—-]+/g, " ").trim();
+}
+
+export function filterRecentJobs<T extends { status: string; locationText?: string | null }>(
+  jobs: readonly T[], filter: RecentJobFilter, city: string | null | undefined
+): T[] {
+  if (filter === "all") return [...jobs];
+  if (filter === "active") return jobs.filter(job => ongoingBookings.has(job.status));
+  const phrase = locationWords(city);
+  if (!phrase) return [];
+  return jobs.filter(job => (` ${locationWords(job.locationText)} `).includes(` ${phrase} `));
+}
+
 export type JobListSection = "discover" | "posted" | "assigned" | "applications";
 export type JobCard = Pick<JobDto, "id" | "title" | "category" | "status" | "visibility" | "createdAt"> & {
   locationLabel: string | null;

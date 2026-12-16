@@ -1,6 +1,6 @@
 "use client";
 
-import { formatUiError } from "@illamhelp/shared-types";
+import { filterRecentJobs, formatUiError, type RecentJobFilter } from "@illamhelp/shared-types";
 
 import { useCallback, useEffect, useState } from "react";
 import { LinkButton } from "@/components/ui/LinkButton";
@@ -13,10 +13,16 @@ import { useSession } from "@/components/session/SessionProvider";
 import { Banner, Button, Card, EmptyState, Skeleton, StatusLabel } from "@/components/ui/primitives";
 import { getMyDashboard, DashboardResponse, formatDate } from "@/lib/api";
 
-export default function HomePage(): JSX.Element {
-  const { user, loading, accessToken } = useSession();
+const recentFilters = [
+  { key: "all", label: "All" },
+  { key: "active", label: "Active" },
+  { key: "city", label: "City match" }
+] as const;
+
+function MemberHome({ accessToken }: { accessToken: string }): JSX.Element {
+  const [filter, setFilter] = useState<RecentJobFilter>("all");
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
-  const [dashLoading, setDashLoading] = useState(false);
+  const [dashLoading, setDashLoading] = useState(true);
   const [dashError, setDashError] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async (): Promise<void> => {
@@ -36,6 +42,100 @@ export default function HomePage(): JSX.Element {
     void loadDashboard();
   }, [loadDashboard]);
 
+  const city = dashboard?.profile.city?.trim();
+  const selection = filter === "city" && !city ? "all" : filter;
+  const jobs = filterRecentJobs(dashboard?.recentJobs ?? [], selection, city);
+
+  return (
+    <PageShell>
+      <div className="home-dashboard-header">
+        <div>
+          <h1>Your jobs and updates</h1>
+          <p className="muted-text">See recent jobs, connections, and contact requests.</p>
+        </div>
+        <LinkButton href="/jobs/posted#post-new-job" className="button-link">Post a job</LinkButton>
+      </div>
+
+      {dashLoading ? (
+        <div style={{ padding: "var(--spacing-xl)" }} aria-live="polite">
+          <Skeleton lines={5} />
+        </div>
+      ) : dashError && !dashboard ? (
+        <div className="stack" style={{ padding: "var(--spacing-xl)" }}>
+          <Banner tone="error">{dashError}</Banner>
+          <Button variant="secondary" onClick={() => void loadDashboard()}>Try again</Button>
+        </div>
+      ) : (
+        <div className="card-workspace">
+          <section className="stack" aria-labelledby="recent-jobs">
+            <h2 id="recent-jobs">Recent jobs</h2>
+            {dashError ? <Banner tone="error">{dashError}</Banner> : null}
+            {dashboard?.recentJobs.length ? (
+              <>
+                <div className="recent-job-filters" role="group" aria-label="Filter recent jobs">
+                  {recentFilters.map(({ key, label }) => (
+                    <Button key={key} variant={selection === key ? "primary" : "secondary"}
+                      aria-pressed={selection === key} disabled={key === "city" && !city}
+                      onClick={() => setFilter(key)}>{label}</Button>
+                  ))}
+                </div>
+                <p className="muted-text" aria-live="polite">
+                  {selection === "active" ? "Ongoing bookings among your three latest posts." :
+                    selection === "city" ? `Recent posts with “${city}” in the location.` : "Up to three of your latest job posts."}
+                  {!city && <> <Link href="/profile">Add a city to your profile</Link> to use City match.</>}
+                </p>
+              </>
+            ) : null}
+            {jobs.length ? jobs.map((job) => (
+              <Card as="article" key={job.id} variant="record" className="stack">
+                <div className="card-record-heading">
+                  <h3>{job.title}</h3>
+                  <StatusLabel tone="info">{job.status.replaceAll("_", " ")}</StatusLabel>
+                </div>
+                <p className="muted-text">{job.category} · {job.locationText}</p>
+                <p className="muted-text">Posted {formatDate(job.createdAt)}</p>
+                <div>
+                  <LinkButton href={`/jobs/${job.id}`} variant="ghost">View details</LinkButton>
+                </div>
+              </Card>
+            )) : dashboard?.recentJobs.length ? (
+              <EmptyState
+                title={selection === "city" ? "No city matches in recent jobs" : "No active bookings in recent jobs"}
+                body="Check all your posts for older jobs."
+                action={<LinkButton href="/jobs/posted">View posted jobs</LinkButton>}
+              />
+            ) : (
+              <EmptyState
+                title="No recent jobs"
+                body="Post a job to get started."
+                action={<LinkButton href="/jobs/posted#post-new-job">Post job</LinkButton>}
+              />
+            )}
+          </section>
+          <div className="stack">
+            <Card variant="summary" className="stack">
+              <h2>Account activity</h2>
+              <dl className="card-summary-list">
+                <div><dt>Jobs you posted</dt><dd>{dashboard?.metrics.totalJobs ?? 0}</dd></div>
+                <div><dt>Accepted connections</dt><dd>{dashboard?.metrics.totalConnections ?? 0}</dd></div>
+                <div><dt>Incoming requests</dt><dd>{dashboard?.metrics.pendingConnections ?? 0}</dd></div>
+              </dl>
+              <div><LinkButton href="/connections" variant="ghost">Review connections</LinkButton></div>
+            </Card>
+            <Card variant="action" className="stack">
+              <h2>Contact sharing</h2>
+              <p className="muted-text">Choose who can see your contact details.</p>
+              <div><LinkButton href="/consent" variant="ghost">Manage contact sharing</LinkButton></div>
+            </Card>
+          </div>
+        </div>
+      )}
+    </PageShell>
+  );
+}
+
+export default function HomePage(): JSX.Element {
+  const { user, loading, accessToken } = useSession();
   if (loading) {
     return (
       <PageShell>
@@ -46,72 +146,7 @@ export default function HomePage(): JSX.Element {
     );
   }
 
-  if (user) {
-    return (
-      <PageShell>
-        <div className="home-dashboard-header">
-          <div>
-            <h1>Your jobs and updates</h1>
-            <p className="muted-text">See recent jobs, connections, and contact requests.</p>
-          </div>
-          <LinkButton href="/jobs/posted#post-new-job" className="button-link">Post a job</LinkButton>
-        </div>
-        
-        {dashLoading ? (
-          <div style={{ padding: "var(--spacing-xl)" }} aria-live="polite">
-            <Skeleton lines={5} />
-          </div>
-        ) : dashError && !dashboard ? (
-          <div className="stack" style={{ padding: "var(--spacing-xl)" }}>
-            <Banner tone="error">{dashError}</Banner>
-            <Button variant="secondary" onClick={() => void loadDashboard()}>Try again</Button>
-          </div>
-        ) : (
-          <div className="card-workspace">
-            <section className="stack" aria-labelledby="recent-jobs">
-              <h2 id="recent-jobs">Recent jobs</h2>
-              {dashError ? <Banner tone="error">{dashError}</Banner> : null}
-              {dashboard?.recentJobs.length ? dashboard.recentJobs.map((job) => (
-                <Card as="article" key={job.id} variant="record" className="stack">
-                  <div className="card-record-heading">
-                    <h3>{job.title}</h3>
-                    <StatusLabel tone="info">{job.status.replaceAll("_", " ")}</StatusLabel>
-                  </div>
-                  <p className="muted-text">{job.category} · {job.locationText}</p>
-                  <p className="muted-text">Posted {formatDate(job.createdAt)}</p>
-                  <div>
-                    <LinkButton href={`/jobs/${job.id}`} variant="ghost">View details</LinkButton>
-                  </div>
-                </Card>
-              )) : (
-                <EmptyState
-                  title="No recent jobs"
-                  body="Post a job to get started."
-                  action={<LinkButton href="/jobs/posted#post-new-job">Post job</LinkButton>}
-                />
-              )}
-            </section>
-            <div className="stack">
-              <Card variant="summary" className="stack">
-                <h2>Account activity</h2>
-                <dl className="card-summary-list">
-                  <div><dt>Jobs</dt><dd>{dashboard?.metrics.totalJobs ?? 0}</dd></div>
-                  <div><dt>Connections</dt><dd>{dashboard?.metrics.totalConnections ?? 0}</dd></div>
-                  <div><dt>Pending connections</dt><dd>{dashboard?.metrics.pendingConnections ?? 0}</dd></div>
-                </dl>
-                <div><LinkButton href="/connections" variant="ghost">Review connections</LinkButton></div>
-              </Card>
-              <Card variant="action" className="stack">
-                <h2>Contact sharing</h2>
-                <p className="muted-text">Choose who can see your contact details.</p>
-                <div><LinkButton href="/consent" variant="ghost">Manage contact sharing</LinkButton></div>
-              </Card>
-            </div>
-          </div>
-        )}
-      </PageShell>
-    );
-  }
+  if (user && accessToken) return <MemberHome key={user.userId} accessToken={accessToken} />;
 
   return (
     <PageShell>

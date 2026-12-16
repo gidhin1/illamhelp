@@ -49,6 +49,10 @@ export async function checkAuditScope(
     await expect(oldest).toContainText("staffqa001");
     await expect(oldest).toContainText("staffqa000");
     await expect(oldest).toContainText(label === "events" ? "consent_grant_created" : "phone");
+    if (label === "grants") {
+      await expect(oldest).toContainText("Shared with:");
+      await expect(oldest).toContainText("expired");
+    }
     await expect(oldest).toContainText(dateTime);
     for (; start > 91; start -= 10) await newer.click();
     await expect(range).toHaveText("91–100 · 10 per page · 100 per request");

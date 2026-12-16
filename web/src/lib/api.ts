@@ -114,6 +114,7 @@ export interface ProfileRecord {
   serviceCategories: string[];
   ratingAverage: number | null;
   ratingCount: number;
+  verified: boolean;
   contact: {
     email: string | null;
     phone: string | null;
@@ -150,7 +151,7 @@ export interface ConsentGrantRecord {
   connectionId: string;
   grantedFields: ConsentField[];
   purpose: string;
-  status: "active" | "revoked";
+  status: "active" | "revoked" | "expired";
   grantedAt: string;
   expiresAt: string | null;
   revokedAt: string | null;

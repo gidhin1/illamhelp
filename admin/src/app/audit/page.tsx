@@ -156,7 +156,7 @@ function AuditContent(): React.JSX.Element {
       cell: ({ row }) => (
         <div>
           <div style={{ color: "var(--ink)", fontWeight: 600 }}>Shared by: {row.original.ownerUserId}</div>
-          <div className="muted-text">Can view: {row.original.granteeUserId}</div>
+          <div className="muted-text">Shared with: {row.original.granteeUserId}</div>
         </div>
       )
     },

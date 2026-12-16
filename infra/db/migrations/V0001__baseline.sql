@@ -144,10 +144,10 @@ CREATE TABLE jobs (
   shortlist_changed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT jobs_location_latitude_range
-    CHECK (location_latitude IS NULL OR location_latitude BETWEEN -90 AND 90),
-  CONSTRAINT jobs_location_longitude_range
-    CHECK (location_longitude IS NULL OR location_longitude BETWEEN -180 AND 180),
+  CONSTRAINT jobs_location_pair
+    CHECK ((location_latitude IS NULL) = (location_longitude IS NULL)),
+  CONSTRAINT jobs_location_latitude_range CHECK (location_latitude BETWEEN -90 AND 90),
+  CONSTRAINT jobs_location_longitude_range CHECK (location_longitude BETWEEN -180 AND 180),
   CONSTRAINT jobs_assigned_provider_distinct_chk
     CHECK (assigned_provider_user_id IS NULL OR assigned_provider_user_id <> seeker_user_id)
 );
@@ -871,3 +871,27 @@ CREATE INDEX idx_moderation_human_status_queue ON moderation_jobs (status, creat
   WHERE stage = 'human_review';
 CREATE INDEX idx_moderation_scanner_errors ON moderation_jobs (created_at DESC, id DESC)
   WHERE status = 'error' AND reason_code = 'scanner_unavailable';
+
+-- Discover and general search share a spherical Earth model and an inclusive radius.
+-- STRICT excludes unknown positions even though PostgreSQL's least() ignores nulls.
+CREATE FUNCTION job_distance_km(job_lat float8, job_lon float8, center_lat float8, center_lon float8)
+RETURNS float8 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT 2 * 6371.0 * asin(sqrt(least(1.0,
+    power(sin(radians(job_lat - center_lat) / 2), 2)
+    + cos(radians(center_lat)) * cos(radians(job_lat))
+      * power(sin(radians(job_lon - center_lon) / 2), 2))))
+$$;
+
+-- One micrometre covers floating-point roundoff at the boundary, including the latitude prefilter.
+CREATE FUNCTION job_radius_limit_km(radius_km float8)
+RETURNS float8 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT radius_km + 1e-9
+$$;
+
+-- The first event to end sharing determines the member and staff history label.
+CREATE FUNCTION effective_grant_status(g pii_consent_grants) RETURNS text
+LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN g.expires_at <= current_timestamp
+                   AND (g.revoked_at IS NULL OR g.expires_at <= g.revoked_at)
+              THEN 'expired' ELSE g.status::text END
+$$;

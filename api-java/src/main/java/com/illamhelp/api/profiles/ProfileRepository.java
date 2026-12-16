@@ -23,17 +23,24 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
   @Query(value = """
       SELECT
         (SELECT count(*)::int FROM jobs WHERE seeker_user_id = cast(:userId as uuid)) AS "totalJobs",
-        (SELECT count(*)::int FROM connections WHERE user_a_id = cast(:userId as uuid) OR user_b_id = cast(:userId as uuid)) AS "totalConnections",
-        (SELECT count(*)::int FROM connections WHERE (user_a_id = cast(:userId as uuid) OR user_b_id = cast(:userId as uuid)) AND status = 'pending') AS "pendingConnections",
-        (SELECT count(*)::int FROM pii_access_requests WHERE requester_user_id = cast(:userId as uuid) OR owner_user_id = cast(:userId as uuid)) AS "consentRequests",
-        (SELECT count(*)::int FROM pii_consent_grants WHERE (owner_user_id = cast(:userId as uuid) OR grantee_user_id = cast(:userId as uuid)) AND status = 'active') AS "activeConsentGrants",
+        (SELECT count(*)::int FROM connections c JOIN people_public_members p ON
+           p.user_id = CASE WHEN c.user_a_id = cast(:userId as uuid) THEN c.user_b_id ELSE c.user_a_id END
+         WHERE (c.user_a_id = cast(:userId as uuid) OR c.user_b_id = cast(:userId as uuid)) AND c.status = 'accepted') AS "totalConnections",
+        (SELECT count(*)::int FROM connections c JOIN people_public_members p ON p.user_id = c.requested_by_user_id
+         WHERE (CASE WHEN c.requested_by_user_id = c.user_a_id THEN c.user_b_id ELSE c.user_a_id END) = cast(:userId as uuid)
+           AND c.status = 'pending') AS "pendingConnections",
+        (SELECT count(*)::int FROM pii_access_requests WHERE owner_user_id = cast(:userId as uuid) AND status = 'pending') AS "consentRequests",
+        (SELECT count(*)::int FROM pii_consent_grants g JOIN connections c ON c.id = g.connection_id
+         WHERE (g.owner_user_id = cast(:userId as uuid) OR g.grantee_user_id = cast(:userId as uuid))
+           AND c.status = 'accepted' AND g.status = 'active'
+           AND (g.expires_at IS NULL OR g.expires_at > current_timestamp)) AS "activeConsentGrants",
         (SELECT count(*)::int FROM media_assets WHERE owner_user_id = cast(:userId as uuid)) AS "totalMedia"
       """, nativeQuery = true)
   DashboardMetricsRow dashboardMetrics(@Param("userId") String userId);
 
   @Query(value = """
       SELECT id::text AS id, title, category, status::text, location_text AS "locationText", created_at::text AS "createdAt"
-      FROM jobs WHERE seeker_user_id = cast(:userId as uuid) ORDER BY created_at DESC LIMIT 3
+      FROM jobs WHERE seeker_user_id = cast(:userId as uuid) ORDER BY created_at DESC, id DESC LIMIT 3
       """, nativeQuery = true)
   List<RecentJobRow> recentJobs(@Param("userId") String userId);
 
@@ -79,12 +86,12 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
 
   @Modifying
   @Query(value = "UPDATE users SET verified = :verified, updated_at = now() WHERE id = cast(:userId as uuid)", nativeQuery = true)
-  void setUserVerified(@Param("userId") String userId, @Param("verified") boolean verified);
+  int setUserVerified(@Param("userId") String userId, @Param("verified") boolean verified);
 
   @Query(value = """
       SELECT u.id::text AS "userId", u.username, p.first_name, p.last_name,
              trim(concat(p.first_name, ' ', coalesce(p.last_name, ''))) AS display_name,
-             p.city, p.area, p.service_categories, p.rating_average, p.rating_count,
+             p.city, p.area, p.service_categories, CASE WHEN p.rating_count > 0 THEN p.rating_average END AS rating_average, p.rating_count,
              u.email_masked, u.phone_masked, u.verified, p.pii_email_encrypted, p.pii_phone_encrypted,
              p.pii_alternate_phone_encrypted, p.pii_full_address_encrypted
       FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = cast(:userId as uuid)

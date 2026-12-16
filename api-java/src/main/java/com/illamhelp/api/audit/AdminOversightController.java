@@ -57,17 +57,17 @@ public class AdminOversightController {
     this.cursors = cursors;
   }
 
-  private Map<String, Object> member(String memberId) {
-    return memberId.matches(UUID_PATTERN)
-        ? auditEventRepository.memberById(memberId)
-        : auditEventRepository.memberByUsername(memberId);
-  }
-
   @GetMapping("/admin/oversight/timeline")
   public TimelineResponse timeline(@Valid @ModelAttribute TimelineRequest request, @AuthenticationPrincipal Jwt jwt) {
     String actor = CurrentUser.fromJwt(jwt).userId();
     int limit = request.limit() == null ? 50 : request.limit();
-    Map<String, Object> member = member(request.memberId().strip());
+    String lookup = request.memberId().strip();
+    Map<String, Object> member = auditEventRepository.memberByUsername(lookup);
+    // Staff may investigate an exact subject ID. A matching public name takes
+    // precedence, as in profile and sharing screens. Writes require a public name.
+    if ((member == null || member.get("userId") == null) && lookup.matches(UUID_PATTERN)) {
+      member = auditEventRepository.memberById(lookup);
+    }
     if (member == null || member.get("userId") == null) {
       audit.logEvent(actor, null, "member_timeline_not_found", null, Map.of());
       throw new ApiException(HttpStatus.NOT_FOUND, "Member not found. Check the member ID and try again.");
@@ -106,12 +106,16 @@ public class AdminOversightController {
 
   @Transactional
   @PatchMapping("/admin/oversight/members/{userId}/verify")
-  public ProfilesService.ProfileRecord verifyMember(@PathVariable String userId, @Valid @RequestBody VerifyMemberRequest request,
+  public BadgeReceipt verifyMember(@PathVariable String userId, @Valid @RequestBody VerifyMemberRequest request,
       @AuthenticationPrincipal Jwt jwt) {
-    var profile = profilesService.setVerified(userId, request.verified());
-    String targetId = String.valueOf(member(userId).get("userId"));
+    var member = auditEventRepository.memberByUsername(userId);
+    if (member == null || member.get("userId") == null) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Member not found. Check the member ID and try again.");
+    }
+    String targetId = member.get("userId").toString();
+    profilesService.setVerified(targetId, request.verified());
     audit.logEvent(CurrentUser.fromJwt(jwt).userId(), targetId, "member_verification_changed", null, Map.of("verified", request.verified()));
-    return profile;
+    return new BadgeReceipt(request.verified());
   }
 
   @GetMapping("/admin/oversight/verifications")
@@ -158,6 +162,9 @@ public class AdminOversightController {
   }
 
   public record VerifyMemberRequest(@NotNull Boolean verified) {
+  }
+
+  public record BadgeReceipt(boolean verified) {
   }
 
   public record VerificationListRequest(

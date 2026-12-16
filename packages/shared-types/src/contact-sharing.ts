@@ -34,6 +34,19 @@ export function contactShareStatus(
   return Number.isFinite(expiry) && expiry <= now ? "expired" : share.status;
 }
 
+export function formatShareEnd(
+  grant: { status: string; expiresAt?: string | null; revokedAt?: string | null },
+  now: number
+): string {
+  const status = contactShareStatus(grant, now);
+  const time = formatContactDecisionTime(status === "revoked" ? grant.revokedAt ?? null : grant.expiresAt ?? null);
+  if (status === "revoked") return time ? `Stopped ${time}` : "Stopped";
+  if (status === "expired") return time ? `Expired ${time}` : "Expired";
+  if (status !== "active") return "Unavailable";
+  if (!grant.expiresAt) return "No end date";
+  return time ? `Ends ${time}` : "End date unavailable";
+}
+
 export function validateStopSharingReason(reason: string): string | null {
   return reason.trim().length >= 3 ? null : "Enter a reason with at least 3 characters.";
 }

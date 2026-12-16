@@ -1,5 +1,6 @@
 "use client";
 
+import { memberContact } from "@/lib/contact-members";
 import { backToList } from "@/lib/list-return";
 
 import { formatUiError } from "@illamhelp/shared-types";
@@ -55,6 +56,7 @@ export default function PublicProfilePage(): JSX.Element {
     [mediaAssets]
   );
   const profilePicture = profileMedia.find((asset) => asset.kind === "image") ?? profileMedia[0] ?? null;
+  const details = profile && memberContact(profile);
   const isOwnProfile = user?.publicUserId === targetUserId;
 
   const profileRead = useRef(0);
@@ -157,6 +159,7 @@ export default function PublicProfilePage(): JSX.Element {
                         </div>
                         <div>
                           <h2 id="public-profile-identity-heading">{profile.displayName}</h2>
+                          {profile.verified && <StatusLabel tone="success">Verified profile</StatusLabel>}
                         </div>
                       </div>
                       <div className="profile-chip-row">
@@ -200,10 +203,11 @@ export default function PublicProfilePage(): JSX.Element {
                         </div>
                       </div>
                       <div className="profile-detail-list">
-                        <span>Email: {profile.contact.email ?? profile.contact.emailMasked ?? "Not shared"}</span>
-                        <span>Phone: {profile.contact.phone ?? profile.contact.phoneMasked ?? "Not shared"}</span>
-                        <span>Address: {profile.contact.fullAddress ?? "Not shared"}</span>
-                        <span>Rating: {profile.ratingAverage ? `${profile.ratingAverage.toFixed(1)} (${profile.ratingCount})` : "No rating yet"}</span>
+                        <span>Email: {details?.email}</span>
+                        <span>Phone: {details?.phone}</span>
+                        {details?.alternatePhone && <span>Alternate phone: {details.alternatePhone}</span>}
+                        <span>Address: {details?.address}</span>
+                        <span>Rating: {details?.rating}</span>
                       </div>
                     </Card>
 

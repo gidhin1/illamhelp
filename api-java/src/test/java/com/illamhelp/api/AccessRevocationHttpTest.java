@@ -216,12 +216,14 @@ class AccessRevocationHttpTest extends MemberHttpContract {
     database.update("UPDATE moderation_jobs SET details=details||jsonb_build_object('reviewProof',cast(? as text)) WHERE media_asset_id=?::uuid",
         assets.findModerationMedia(mediaId).get("reviewProof"),mediaId);
     var member = new AuthenticatedUser(viewer.toString(),"p12_viewer",List.of("both"),"both",viewer.toString());
-    var item = media.listProfileMedia(member,owner.toString(),1,null).items().getFirst();
+    var item = media.listProfileMedia(member,ownerName,1,null).items().getFirst();
+    assertThat(item.ownerUserId()).isEqualTo(ownerName);
+    assertThat(item.profileUserId()).isEqualTo(ownerName);
     assertThat(URI.create(item.downloadUrl()).getQuery()).contains("X-Amz-Expires=60");
     var request = HttpRequest.newBuilder(URI.create(item.downloadUrl())).header("Range","bytes=0-1").GET().build();
     var client = HttpClient.newHttpClient();
     assertThat(post(WEB,"/connections/"+edge+"/block").statusCode()).isEqualTo(201);
-    assertThatThrownBy(() -> media.listProfileMedia(member, owner.toString(),1,null)).isInstanceOf(ApiException.class);
+    assertThatThrownBy(() -> media.listProfileMedia(member, ownerName,1,null)).isInstanceOf(ApiException.class);
     var within = client.send(request,HttpResponse.BodyHandlers.discarding());
     assertThat(within.statusCode()).isEqualTo(206);
     assertThat(within.headers().firstValue("Cache-Control")).contains("private, no-store");

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { alertCategory, alertDestination, alertPageChanged } from "../src/alerts-ui";
 import { bookingControls, revokeRemainingMs } from "../src/booking-ui";
-import { contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, validateStopSharingReason } from "../src/contact-sharing";
+import { contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, formatShareEnd, validateStopSharingReason } from "../src/contact-sharing";
 import { validateApplicationMessage } from "../src/job-application";
 import { canEmailLegalContact, filterFaqEntries, legalSectionId } from "../src/legal-ui";
 import { formatUiError } from "../src/ui-errors";
@@ -9,6 +9,19 @@ import { readyVerificationDocuments, verificationStatus } from "../src/verificat
 import type { JobDto } from "../src/index";
 
 describe("member workflow contracts", () => {
+  it("shows the effective end of sharing even when server expiry precedes the client clock", () => {
+    const expiresAt = "2026-12-16 12:00:00+00";
+    const revokedAt = "2026-12-16 11:00:00+00";
+    const now = Date.parse("2026-12-16T11:30:00Z");
+    const expiry = formatContactDecisionTime(expiresAt);
+    expect(formatShareEnd({ status: "active" }, now)).toBe("No end date");
+    expect(formatShareEnd({ status: "active", expiresAt }, now)).toBe(`Ends ${expiry}`);
+    expect(formatShareEnd({ status: "expired", expiresAt }, now)).toBe(`Expired ${expiry}`);
+    expect(formatShareEnd({ status: "active", expiresAt }, now + 1800000)).toBe(`Expired ${expiry}`);
+    expect(formatShareEnd({ status: "revoked", expiresAt, revokedAt }, now)).toBe(`Stopped ${formatContactDecisionTime(revokedAt)}`);
+    expect(formatShareEnd({ status: "active", expiresAt: "bad" }, now)).toBe("End date unavailable");
+  });
+
   it("detects changed IDs, read flags and expired rows without invalidating unchanged pages", () => {
     const first = { id: "a", read: false };
     const rows = [first, { id: "b", read: true }];

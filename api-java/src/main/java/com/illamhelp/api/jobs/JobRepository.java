@@ -69,12 +69,9 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
         AND (cast(:minSeekerRating as numeric) IS NULL OR coalesce(p.rating_average, 0) >= cast(:minSeekerRating as numeric))
         AND (cast(:statuses as text) IS NULL OR j.status::text = ANY(string_to_array(:statuses, ',')))
         AND (cast(:visibility as text) IS NULL OR j.visibility::text = :visibility)
-        AND (cast(:latitude as double precision) IS NULL OR (j.location_latitude IS NOT NULL AND j.location_longitude IS NOT NULL
-          AND (6371 * acos(least(1.0, greatest(-1.0,
-            cos(radians(cast(:latitude as double precision))) * cos(radians(j.location_latitude))
-              * cos(radians(j.location_longitude) - radians(cast(:longitude as double precision)))
-              + sin(radians(cast(:latitude as double precision))) * sin(radians(j.location_latitude))
-          )))) <= cast(:radiusKm as double precision)))
+        AND (cast(:latitude as double precision) IS NULL OR
+          job_distance_km(j.location_latitude, j.location_longitude, cast(:latitude as double precision),
+            cast(:longitude as double precision)) <= job_radius_limit_km(cast(:radiusKm as double precision)))
       ORDER BY CASE WHEN lower(j.title) = search.keyword OR lower(j.category) = search.keyword THEN 0
              WHEN j.search_vector @@ search.terms THEN 1 ELSE 2 END,
         ts_rank_cd(j.search_vector, search.terms) DESC NULLS LAST,

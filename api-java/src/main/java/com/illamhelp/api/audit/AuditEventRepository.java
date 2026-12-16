@@ -38,7 +38,7 @@ public interface AuditEventRepository extends JpaRepository<AuditEventEntity, UU
 
   @Query(value = """
       SELECT g.id, owner.username AS "ownerUserId", grantee.username AS "granteeUserId",
-             g.granted_fields AS "grantedFields", g.purpose, g.status::text,
+             g.granted_fields AS "grantedFields", g.purpose, effective_grant_status(g) AS status,
              g.granted_at AS "grantedAt", g.expires_at AS "expiresAt",
              g.revoked_at AS "revokedAt", g.revoke_reason AS "revokeReason"
       FROM pii_consent_grants g

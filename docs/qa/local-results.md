@@ -1,5 +1,23 @@
 # Local verification record
 
+## Contact recipients and recent jobs
+
+**16 December 2026 · Local branch `codex/contact-reachability-recent-jobs` · Disposable PostgreSQL 18, storage, identity, messaging and cache services**
+
+| Coverage | Evidence |
+|---|---|
+| [TC-CON-006-A and TC-PRF-002-A](../../api-java/src/test/java/com/illamhelp/api/DashboardContactHttpTest.java) | An accepted contact remained reachable after 101 newer relationships. Both 101-entry histories with tied timestamps returned every ID exactly once at default and requested sizes 100 and 101. Checked accepted connections, incoming invitations, pending contact requests and effective expiry against the API. A blocked selection returned 409 without a request or notification. |
+| [TC-PRF-006-A](cases/membership.md) | Tested each of the four grants separately at the API, including expiry and revocation. Member clients showed alternate phone only when allowed, showed no rating for an unrated member and kept manual stop reasons out of recipient history. Checked 40-character public names, a UUID-shaped username matching a different internal account and rejection of an unmatched internal ID at public profile, gallery and consent surfaces. Direct registration and hosted username limits still differ under IDN-004. |
+| [TC-PRF-003-A](../../packages/shared-types/test/recent-jobs.test.ts) | The Pune fixture returned three posts in All, one in Active and two in City match. Covered Malayalam, multi-word cities, missing city, false substring matches, payment stages, cancelled jobs and ties. Checked that the owner can reopen the selected cancelled job by ID while a different account receives 404. |
+| [TC-DSC-003-A and TC-DSC-005-A](cases/marketplace.md) | Discover and general search used the same inclusive radius at 1, 10 and 100 km with samples one millimetre inside and outside. Checked missing coordinates and 50 candidates per distance band. For the [common keyword fix](https://github.com/gidhin1/illamhelp/pull/36), the local execution plan read 116 postings to return the same first 100 eligible jobs. Estimated rows across scans fell from 8,840 to 616 on 1,200 jobs. Local timings of 39.3 and 4.8 ms are single observations. |
+| [TC-SCR-047-A](../../tests/playwright/admin/staff-audit.ts) and [TC-VER-008-B](../../api-java/src/test/java/com/illamhelp/api/StaffAuditHttpTest.java) | Four staff timeline journeys passed at 1366 and 390 pixels in light and dark themes. They checked the expired grant on the final page, all three 101-entry histories and member changes. The direct badge update returned only the verified flag. Confirmed member denial, the resolution of a public-name collision, one matching audit and rollback on audit failure. Dedicated staff privileges, step-up and justification remain open. |
+| Member journeys | Four journeys each passed in [Chromium, Firefox and WebKit](../../tests/playwright/web/full-flow.spec.ts) and [Expo Web](../../tests/playwright/mobile/mobile-full-flow.spec.ts) with retries off. Checked a changed relationship before submission, permission timestamps, history isolation and account switching. Web used 1440 and 390 pixel widths in the contact journey. Expo Web checked a long public ID at 320 pixels. |
+| Repository checks | The final single run passed 331 Java and 223 JavaScript and TypeScript tests with zero skips. It included ephemeral Keycloak, FFmpeg, ClamAV and English and Malayalam OCR. An earlier run detected a fresh-schema edit in progress. The complete run used a new database after edits finished. The three PostgreSQL suites passed, including 18 search fixtures, lease recovery, appeals and concurrent People edits. The seven media and capacity tooling checks passed. Workspace lint, type checks, both Next.js production builds, 95 QA tests and the 717-field privacy inventory passed. The traceability matrix covers 449 BRD IDs, 678 case designs and 26 controls. |
+
+The earlier [contact, application and alert change](https://github.com/gidhin1/illamhelp/pull/35) merged as `9307bd1` after all 43 checks passed. The first post-merge run returned a temporary failure during a Discover comparison. The same test job passed on [rerun](https://github.com/gidhin1/illamhelp/actions/runs/49787498472/attempts/2). The log did not identify the exact database error.
+
+Physical Android and iPhone checks remain open for TC-PRF-003-A, TC-DSC-003-B, TC-LST-005-A and TC-ALT-006-A. Browser results cannot close those device checks. The proposed 90-day inbox visibility period still needs owner approval.
+
 ## Application outcomes, contact access and alerts
 
 **16 December 2026 · Local branch `codex/contact-sharing-safety` based on `8135ca4` · Fresh disposable services**
@@ -18,7 +36,7 @@ The owner selected **Job cancelled** for active applications when an open post i
 
 PR review added separate checks for a private revocation note, a block during sharing and a replacement alert arriving while the unread total stays constant. All 68 focused Java tests passed on a fresh database. The alert follow-up passed 67 mobile, 43 shared and 8 focused web tests.
 
-The [private readiness project](https://github.com/users/gidhin1/projects/1) tracks review separately. Remote CI, real Android and iPhone runs, and approval of the [inbox rules](../brd/alert-delivery.md) remain outstanding. This evidence does not close GAT-004, GAT-005, GAT-006 or GAT-009.
+The [private readiness project](https://github.com/users/gidhin1/projects/1) tracks review separately. PR checks passed and the change merged in [PR #35](https://github.com/gidhin1/illamhelp/pull/35). Real Android and iPhone runs and approval of the [inbox rules](../brd/alert-delivery.md) remain outstanding. This evidence does not close GAT-004, GAT-005, GAT-006 or GAT-009.
 
 ## Private applicant shortlist
 

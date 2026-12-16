@@ -68,12 +68,15 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
   int enqueueOwnerAppeal(@Param("userId") String userId, @Param("mediaId") String mediaId);
 
   @Query(value = """
-      SELECT id, owner_user_id AS "ownerUserId", profile_user_id AS "profileUserId", job_id AS "jobId",
-             purpose::text, kind::text, review_bucket AS "bucketName", review_key AS "objectKey", review_version AS "reviewVersion",
-             review_content_type AS "contentType", review_size_bytes AS "fileSizeBytes", state::text,
-             created_at AS "createdAt", updated_at AS "updatedAt"
-      FROM media_assets ma WHERE purpose = 'profile'::media_purpose
-        AND profile_user_id = cast(:profileUserId as uuid) AND state = 'approved'
+      SELECT ma.id, uploader.username AS "ownerUserId", member.username AS "profileUserId", ma.job_id AS "jobId",
+             ma.purpose::text, ma.kind::text, ma.review_bucket AS "bucketName", ma.review_key AS "objectKey", ma.review_version AS "reviewVersion",
+             ma.review_content_type AS "contentType", ma.review_size_bytes AS "fileSizeBytes", ma.state::text,
+             ma.created_at AS "createdAt", ma.updated_at AS "updatedAt"
+      FROM media_assets ma
+      JOIN users uploader ON uploader.id = ma.owner_user_id
+      JOIN users member ON member.id = ma.profile_user_id
+      WHERE ma.purpose = 'profile'::media_purpose
+        AND ma.profile_user_id = cast(:profileUserId as uuid) AND ma.state = 'approved'
         AND review_sha256 IS NOT NULL AND screened_sha256 = checksum_sha256
         AND EXISTS (SELECT 1 FROM moderation_jobs accepted WHERE accepted.media_asset_id = ma.id
           AND accepted.stage = 'human_review' AND accepted.status = 'approved'
@@ -82,8 +85,8 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
       """ + REVIEW_PROOF + """
         )
         AND (cast(:cursorCreatedAt as text) IS NULL
-          OR (created_at, id) < (cast(:cursorCreatedAt as timestamptz), cast(:cursorId as uuid)))
-      ORDER BY created_at DESC, id DESC LIMIT :limit
+          OR (ma.created_at, ma.id) < (cast(:cursorCreatedAt as timestamptz), cast(:cursorId as uuid)))
+      ORDER BY ma.created_at DESC, ma.id DESC LIMIT :limit
       """, nativeQuery = true)
   List<Map<String, Object>> listApprovedForProfile(@Param("profileUserId") String profileUserId,
       @Param("cursorCreatedAt") String cursorCreatedAt, @Param("cursorId") String cursorId, @Param("limit") int limit);

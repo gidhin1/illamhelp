@@ -17,6 +17,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -49,8 +50,8 @@ public class ProfilesService {
     return profile(profileRepository.profileRow(userId), Map.of("email", true, "phone", true, "alternatePhone", true, "fullAddress", true));
   }
 
-  public ProfileRecord getProfileForViewer(String targetUserId, String viewerUserId) {
-    targetUserId = resolveInternalUserId(targetUserId);
+  public ProfileRecord getProfileForViewer(String username, String viewerUserId) {
+    String targetUserId = userIdForUsername(username);
     if (targetUserId == null || profileRepository.blocked(targetUserId, viewerUserId)) {
       throw new ApiException(HttpStatus.NOT_FOUND, "Profile unavailable");
     }
@@ -67,6 +68,7 @@ public class ProfilesService {
         "alternatePhone", allowed.contains("alternate_phone"), "fullAddress", allowed.contains("full_address")));
   }
 
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public DashboardResponse dashboard(String userId) {
     ProfileRecord profile = getOwnProfile(userId);
     ProfileRepository.DashboardMetricsRow counts = profileRepository.dashboardMetrics(userId);
@@ -114,10 +116,10 @@ public class ProfilesService {
   }
 
   @Transactional
-  public ProfileRecord setVerified(String userId, boolean verified) {
-    String internalUserId = resolveInternalUserId(userId);
-    profileRepository.setUserVerified(internalUserId, verified);
-    return getOwnProfile(internalUserId);
+  public void setVerified(String internalUserId, boolean verified) {
+    if (profileRepository.setUserVerified(internalUserId, verified) != 1) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Member not found. Check the member ID and try again.");
+    }
   }
 
   private ProfileRecord profile(ProfileRepository.ProfileRow row, Map<String, Boolean> visibility) {
@@ -146,11 +148,8 @@ public class ProfilesService {
         visibility);
   }
 
-  String resolveInternalUserId(String identifier) {
-    if (identifier != null && identifier.matches("(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")) {
-      return identifier;
-    }
-    return profileRepository.findInternalUserIdByUsername(identifier);
+  String userIdForUsername(String username) {
+    return profileRepository.findInternalUserIdByUsername(username);
   }
 
   private boolean visible(Map<String, Boolean> visibility, String field) {
