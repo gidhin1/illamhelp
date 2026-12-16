@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { alertCategory, alertDestination } from "../src/alerts-ui";
 import { bookingControls } from "../src/booking-ui";
-import { contactShareStatus, validateStopSharingReason } from "../src/contact-sharing";
+import { contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, validateStopSharingReason } from "../src/contact-sharing";
 import { validateApplicationMessage } from "../src/job-application";
 import { canEmailLegalContact, filterFaqEntries, legalSectionId } from "../src/legal-ui";
 import { formatUiError } from "../src/ui-errors";
@@ -40,6 +40,16 @@ describe("member workflow contracts", () => {
     }
     expect(validateStopSharingReason("  OK ")).toMatch(/3 characters/);
     expect(validateStopSharingReason("  End ")).toBeNull();
+  });
+
+  it("distinguishes a refusal from a withdrawal and shows only valid decision times", () => {
+    expect(["pending", "approved", "rejected", "cancelled", "closed"].map(contactRequestStatusLabel))
+      .toEqual(["Pending", "Approved", "Declined", "Withdrawn", "Closed"]);
+    expect(formatContactDecisionTime(null)).toBe("");
+    expect(formatContactDecisionTime("not a date")).toBe("");
+    const stamp = formatContactDecisionTime("2026-06-29 14:45:12.987654+00");
+    expect(stamp).toContain("2026");
+    expect(stamp).toEqual(formatContactDecisionTime("2026-06-29T20:15:12.987+05:30"));
   });
 
   it("routes an applicant alert to its job and falls back when the job reference is missing or malformed", () => {

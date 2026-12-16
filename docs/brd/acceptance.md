@@ -9,13 +9,13 @@
 | Detailed register | Built | Partial | Required | Decision | Future | Total |
 |---|---:|---:|---:|---:|---:|---:|
 | [Membership](membership.md) | 30 | 14 | 12 | 4 | 1 | 61 |
-| [Marketplace](marketplace.md) | 45 | 12 | 9 | 4 | 2 | 72 |
+| [Marketplace](marketplace.md) | 48 | 10 | 8 | 4 | 2 | 72 |
 | [Trust and staff](trust-operations.md) | 35 | 12 | 9 | 4 | 1 | 61 |
 | [Screens and shared controls](screens.md) | 62 | 12 | 0 | 0 | 0 | 74 |
 | [Interfaces](contracts.md) | 4 | 5 | 5 | 0 | 0 | 14 |
 | [Service quality](service-quality.md) | 15 | 20 | 13 | 8 | 1 | 57 |
 | [Governance](governance.md) | 0 | 8 | 27 | 7 | 0 | 42 |
-| **Detailed rows** | **191** | **83** | **75** | **27** | **5** | **381** |
+| **Detailed rows** | **194** | **81** | **74** | **27** | **5** | **381** |
 
 Rows include controls, workflows and screen checks at different levels of detail. Several apply to the same capability. Counts cannot be used as a completion percentage. The nine business outcomes, twelve owner decisions, eight future opportunities, gate register and cases below sit outside this count.
 
@@ -24,7 +24,7 @@ The inventory covers the member and staff applications, API, shared packages, me
 | Baseline comparison | Inventory at the reviewed commit | Recheck when changing scope |
 |---|---|---|
 | Web and native navigation | 22 member pages, five staff pages, two missing-page handlers, four web route handlers, 12 signed-in native destinations and 13 native screen source files | Compare file-system routes and native navigation cases with SCR rows. Inspect dialogs, cards, links and shared controls separately. |
-| Application contract | 60 active HTTP method and path combinations after expanding People modes, 64 documented Java record shapes, 11 media RPCs and 22 media messages | Compare controller prefixes, method mappings, validation, response audiences and protobuf field names. The eight retired HTTP media paths returning 410 are excluded from the active count. |
+| Application contract | 62 active HTTP method and path combinations after expanding People modes, 64 documented Java record shapes, 11 media RPCs and 22 media messages | Compare controller prefixes, method mappings, validation, response audiences and protobuf field names. The eight retired HTTP media paths returning 410 are excluded from the active count. |
 | Data contract | 26 tables, two views and 14 enumerated types | Compare the fresh schema, columns, allowed values, keys, deletion behavior and projection rebuilds to the [data dictionary](contracts.md#storage-vocabulary). |
 
 ## Business traceability

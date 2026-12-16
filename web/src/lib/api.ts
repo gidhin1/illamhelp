@@ -1,4 +1,4 @@
-import { memberCommands } from "@illamhelp/shared-types";
+import { contactShareStatus, memberCommands } from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { readApplicants, readJobInventory, type JobListSection, type JobFilters } from "@illamhelp/shared-types";
 import { WEB_SESSION } from "./member-session";
@@ -135,8 +135,9 @@ export interface AccessRequestRecord {
   connectionId: string;
   requestedFields: ConsentField[];
   purpose: string;
-  status: "pending" | "approved" | "rejected" | "cancelled";
+  status: "pending" | "approved" | "rejected" | "cancelled" | "closed";
   createdAt: string;
+  resolvedAt: string | null;
 }
 
 export interface ConsentGrantRecord {
@@ -240,7 +241,8 @@ async function apiRequest<T>(
   options: RequestInit = {},
   accessToken?: string
 ): Promise<T> {
-  if (options.method === "POST" && (path === "/jobs" || path.startsWith("/jobs/") || path.startsWith("/connections/"))) {
+  const consentWrite = path.startsWith("/consent/") && path !== "/consent/can-view";
+  if (options.method === "POST" && (consentWrite || path === "/jobs" || path.startsWith("/jobs/") || path.startsWith("/connections/"))) {
     return memberCommands.send(path, String(options.body ?? ""), () => crypto.randomUUID(), key => {
       const headers = new Headers(options.headers);
       headers.set("Idempotency-Key", key);
@@ -731,12 +733,25 @@ export function requestConsentAccess(
     },
     accessToken
   ).then((request) => {
+    if (request.status !== "pending") return request;
     trackEvent("consent_requested", {
       surface: "web",
       field_count: payload.requestedFields.length
     });
     return request;
   });
+}
+
+export function resolveConsentRequest(
+  requestId: string,
+  decision: "decline" | "withdraw",
+  accessToken: string
+): Promise<AccessRequestRecord> {
+  return apiRequest<AccessRequestRecord>(
+    `/consent/${requestId}/${decision}`,
+    { method: "POST", body: "{}" },
+    accessToken
+  );
 }
 
 export function grantConsent(
@@ -756,6 +771,7 @@ export function grantConsent(
     },
     accessToken
   ).then((grant) => {
+    if (contactShareStatus(grant, Date.now()) !== "active") return grant;
     trackEvent("consent_granted", {
       surface: "web",
       field_count: payload.grantedFields.length

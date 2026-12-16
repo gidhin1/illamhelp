@@ -438,8 +438,8 @@ async function grantConsentByUi(
   await clickMainNav(page, "Privacy");
   await page.getByRole("button", { name: /Requests/i }).click();
   const grantPanel = await cardByHeading(page, "Requests to see your details");
-  const select = grantPanel.getByLabel("Choose a request to approve");
-  await selectOptionContaining(select, requesterUserId);
+  await grantPanel.getByRole("article").filter({ hasText: requesterUserId })
+    .getByRole("button", { name: "Review details" }).click();
   await grantPanel.getByLabel("Why are you sharing?").fill(purpose);
   const endsTomorrow = await page.evaluate(() => {
     const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -605,14 +605,112 @@ test("web UI full flow: auth -> jobs -> connections -> consent", async ({ browse
     await revokeConsentByUi(seekerPage, providerUserId, "E2E revoke validation");
     await assertConsentVisibility(providerPage, seekerUserId, "denied");
 
+    const pendingPurpose = "Confirm a follow-up visit";
+    await requestConsentAccessByUi(providerPage, seekerUserId, pendingPurpose);
     const providerConnectionRow = await findConnectionRow(providerPage, seekerUserId);
     await providerConnectionRow.getByRole("button", { name: "Block" }).click();
     await providerConnectionRow.getByRole("button", { name: "Block person", exact: true }).click();
     await waitForSuccessMessage(providerPage, "Person blocked.");
     await expect(personCard(providerPage, seekerUserId)).toHaveCount(0);
+    for (const member of [providerPage, seekerPage]) {
+      await member.goto("/consent");
+      const tasks = member.getByRole("navigation", { name: "Contact sharing tasks" });
+      await tasks.getByRole("button", { name: /^History/ }).click();
+      const closed = member.getByRole("row").or(member.getByRole("article")).filter({ hasText: pendingPurpose });
+      await expect(closed.getByText("Closed", { exact: true })).toBeVisible();
+      await expect(closed).not.toContainText(/blocked|declined|withdrawn/i);
+      await tasks.getByRole("button", { name: member === seekerPage ? /^Requests to you/ : /^Request details/ }).click();
+      await expect(member.getByRole("article").filter({ hasText: pendingPurpose })).toHaveCount(0);
+    }
   } finally {
     await seekerContext.close();
     await providerContext.close();
+  }
+});
+
+test("TC-CON-003-A decline and withdraw contact requests without a stale approval", async ({ browser, baseURL }) => {
+  test.setTimeout(90_000);
+  const requester = await browser.newPage({ baseURL });
+  const owner = await browser.newPage({ baseURL });
+  try {
+    await registerByUi(requester, makeUser("both"));
+    const sender = await readCurrentUserId(requester);
+    await registerByUi(owner, makeUser("both"));
+    const receiver = await readCurrentUserId(owner);
+    await sendConnectionRequestByUi(requester, receiver);
+    const invitation = await findConnectionRow(owner, sender);
+    await invitation.getByRole("button", { name: "Accept request" }).click();
+    await waitForSuccessMessage(owner, "Connection accepted.");
+    const tasks = (page: Page) => page.getByRole("navigation", { name: "Contact sharing tasks" });
+    const fits = async (page: Page) =>
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+
+    for (const withdrawing of [false, true]) {
+      const purpose = withdrawing ? "Arrange the second visit" : "Arrange the first visit";
+      const label = withdrawing ? "Withdraw request" : "Decline request";
+      const actor = withdrawing ? requester : owner;
+      const status = withdrawing ? "Withdrawn" : "Declined";
+      for (const page of [owner, requester]) {
+        const colorScheme = page === actor ? "dark" : "light";
+        await page.setViewportSize({ width: page === owner ? 390 : 1366, height: 844 });
+        await page.emulateMedia({ colorScheme });
+        await page.goto("/consent");
+        await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+      }
+      await tasks(requester).getByRole("button", { name: /^Request details/ }).click();
+      await selectOptionContaining(requester.getByLabel("Who"), receiver);
+      await requester.getByLabel("Why").fill(purpose);
+      await requester.getByRole("button", { name: "Request contact details" }).click();
+      await waitForSuccessMessage(requester, "Contact request sent.");
+      await owner.reload();
+      await tasks(owner).getByRole("button", { name: /^Requests to you/ }).click();
+      const incoming = owner.getByRole("article").filter({ hasText: purpose });
+      const outgoing = requester.getByRole("article").filter({ hasText: purpose });
+      await expect(incoming.getByRole("button", { name: "Decline request" })).toBeVisible();
+      await expect(incoming.getByRole("button", { name: "Withdraw request" })).toHaveCount(0);
+      await expect(outgoing.getByRole("button", { name: "Withdraw request" })).toBeVisible();
+      await expect(outgoing.getByRole("button", { name: "Decline request" })).toHaveCount(0);
+      await incoming.getByRole("button", { name: "Review details" }).click();
+      await expect(incoming.getByRole("checkbox")).toHaveCount(1);
+      await expect(incoming.getByLabel("Phone number")).toBeChecked();
+      const action = (withdrawing ? outgoing : incoming).getByRole("button", { name: label, exact: true });
+      await action.click();
+      const dialog = actor.getByRole("dialog", { name: label + "?" });
+      await expect(dialog).toContainText(withdrawing ? receiver : sender);
+      await expect(dialog).toContainText(purpose);
+      await fits(actor);
+      await dialog.getByRole("button", { name: "Keep request" }).click();
+      await action.click();
+      const confirm = dialog.getByRole("button", { name: label, exact: true });
+      if (withdrawing) {
+        await actor.context().setOffline(true);
+        try {
+          await confirm.click();
+          await expect(dialog.getByRole("alert")).toContainText("Try again with the same choices");
+        } finally {
+          await actor.context().setOffline(false);
+        }
+      }
+      await confirm.click();
+      await waitForSuccessMessage(actor, withdrawing ? "Request withdrawn." : "Request declined.");
+      if (withdrawing) {
+        await incoming.getByRole("button", { name: "Share selected details" }).click();
+        await expect(owner.getByRole("alert").filter({ hasText: "This request has changed" })).toBeVisible();
+        await expect(incoming).toHaveCount(0);
+      }
+      for (const page of [owner, requester]) {
+        await page.reload();
+        await tasks(page).getByRole("button", { name: /^History/ }).click();
+        const record = page.getByRole("row").or(page.getByRole("article")).filter({ hasText: purpose });
+        await expect(record).toHaveCount(1);
+        await expect(record.getByText(status, { exact: true })).toBeVisible();
+        await expect(record.getByText(/^Resolved .*\d{1,2}:\d{2}/)).toBeVisible();
+        await expect(page.getByText("No sharing history", { exact: true })).toBeVisible();
+        await fits(page);
+      }
+    }
+  } finally {
+    await Promise.all([owner.close(), requester.close()]);
   }
 });
 

@@ -18,7 +18,7 @@ This policy covers both directions of member sharing, including people who hire 
 
 Only one active grant is allowed per direction on a connection. A grant without an expiry continues until revoked or invalidated. Authorization is field-based. A subsequent edit can change the value returned on the next permitted read. The client must explain this behavior.
 
-The owner must be able to refuse a pending request. Owner refusal, requester withdrawal and an atomic recheck of the connection during approval are open under CON-003 and CON-007. Test a block while a request is pending.
+Only the owner can decline a pending request. Only the requester can withdraw it. Both members see the decision and time in their history. Approval locks the connection and checks its participants, accepted status, pending request and expiry before granting access. A block that wins the lock prevents approval. Blocking closes pending requests without notifying the other person, displays a neutral “Closed” status and revokes active grants in both directions. Repeated delivery with the same action key creates no additional decision or notice.
 
 ## Revocation model
 

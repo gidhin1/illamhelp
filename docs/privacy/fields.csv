@@ -507,6 +507,7 @@ http,ConsentService.AccessRequestRecord,requestedFields,access-request
 http,ConsentService.AccessRequestRecord,purpose,access-request
 http,ConsentService.AccessRequestRecord,status,access-request
 http,ConsentService.AccessRequestRecord,createdAt,access-request
+http,ConsentService.AccessRequestRecord,resolvedAt,access-request
 http,ConsentService.GrantRecord,id,grant
 http,ConsentService.GrantRecord,accessRequestId,grant
 http,ConsentService.GrantRecord,ownerUserId,grant

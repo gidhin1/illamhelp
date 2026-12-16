@@ -1,0 +1,28 @@
+meta {
+  name: Consent Withdraw
+  type: http
+  seq: 10
+  tags: [
+    manual
+  ]
+}
+
+post {
+  url: {{baseUrl}}/consent/{{requestId}}/withdraw
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{seekerAccessToken}}
+  Idempotency-Key: {{$timestamp}}.{{$guid}}
+}
+
+tests {
+  test("withdraw resolves only the selected pending request", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.body.id).to.equal(bru.getVar("requestId") || bru.getEnvVar("requestId"));
+    expect(res.body.status).to.equal("cancelled");
+    expect(Number.isFinite(Date.parse(res.body.resolvedAt))).to.equal(true);
+  });
+}

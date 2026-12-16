@@ -111,32 +111,110 @@ test("mobile verification route supports doc-type switching and refresh interact
 });
 
 
+async function inviteMember(sender: Page, recipient: Page): Promise<string> {
+  await registerAccount(sender);
+  const handle = await registerAccount(recipient);
+  await openDrawer(sender);
+  await sender.getByTestId("drawer-nav-people").click();
+  await sender.getByTestId("connections-target-user-id").fill(handle);
+  await sender.getByTestId("connections-search-submit").click();
+  await sender.getByTestId(`connections-match-request-${handle}`).click();
+  await expect(sender.getByText("Connection request sent.", { exact: true })).toBeVisible();
+  await openDrawer(recipient);
+  await recipient.getByTestId("drawer-nav-people").click();
+  return handle;
+}
+
+async function acceptInvitation(recipient: Page): Promise<void> {
+  await recipient.getByRole("button", { name: "Accept request" }).click();
+  await expect(recipient.getByText("Connection accepted.", { exact: true })).toBeVisible();
+  await expect(recipient.getByRole("button", { name: "Accept request" })).toHaveCount(0);
+}
+
 test("mobile People keeps an incoming invitation actionable during an empty worker search", async ({ browser }) => {
   test.slow();
   const sender = await browser.newPage();
   const recipient = await browser.newPage();
   try {
-    await registerAccount(sender);
-    const handle = await registerAccount(recipient);
-    await openDrawer(sender);
-    await sender.getByTestId("drawer-nav-people").click();
-    await sender.getByTestId("connections-target-user-id").fill(handle);
-    await sender.getByTestId("connections-search-submit").click();
-    await sender.getByTestId(`connections-match-request-${handle}`).click();
-    await expect(sender.getByText("Connection request sent.", { exact: true })).toBeVisible();
-
-    await openDrawer(recipient);
-    await recipient.getByTestId("drawer-nav-people").click();
+    await inviteMember(sender, recipient);
     await recipient.getByRole("button", { name: "Worker directory" }).click();
     await recipient.getByTestId("connections-search-submit").click();
     await expect(recipient.getByTestId("connections-search-error")).toContainText("Enter a service or area.");
     await recipient.getByTestId("connections-target-user-id").fill("missing_service_p08");
     await recipient.getByTestId("connections-search-submit").click();
     await expect(recipient.getByText("No workers found. Try another service or area.")).toBeVisible();
-    await recipient.getByRole("button", { name: "Accept request" }).click();
-    await expect(recipient.getByText("Connection accepted.", { exact: true })).toBeVisible();
-    await expect(recipient.getByRole("button", { name: "Accept request" })).toHaveCount(0);
+    await acceptInvitation(recipient);
   } finally {
     await Promise.all([sender.close(), recipient.close()]);
+  }
+});
+
+test("TC-CON-003-A both members see a final contact decision and cannot approve a withdrawn request", async ({ browser, baseURL }) => {
+  test.setTimeout(90_000);
+  const requester = await browser.newPage({ baseURL, colorScheme: "light" });
+  const owner = await browser.newPage({ baseURL, colorScheme: "dark" });
+  try {
+    const handle = await inviteMember(requester, owner);
+    await acceptInvitation(owner);
+
+    for (const decision of ["decline", "withdraw"] as const) {
+      const withdrawing = decision === "withdraw";
+      const actor = withdrawing ? requester : owner;
+      const status = withdrawing ? "Withdrawn" : "Declined";
+      const purpose = withdrawing ? "Coordinate a second visit" : "Arrange a first visit";
+      await requester.getByTestId("tab-privacy").click();
+      await requester.getByTestId("consent-view-ask").click();
+      await requester.getByTestId(`consent-request-owner-${handle}`).click();
+      await requester.getByLabel("Why you need this", { exact: true }).fill(purpose);
+      await requester.getByTestId("consent-request-submit").click();
+      await expect(requester.getByTestId("consent-success-banner")).toHaveText("Contact request sent.");
+
+      await owner.getByTestId("tab-privacy").click();
+      await owner.getByTestId("consent-view-requests").click();
+      await expect(owner.getByText(purpose, { exact: true })).toBeVisible();
+      await expect(owner.getByRole("button", { name: /^Withdraw request/ })).toHaveCount(0);
+      await expect(requester.getByRole("button", { name: /^Decline request/ })).toHaveCount(0);
+      await owner.getByRole("button", { name: /^Review request from / }).click();
+      await expect(owner.getByRole("checkbox", { name: "Share Phone number" })).toBeChecked();
+      await expect(owner.getByRole("checkbox", { name: "Share Email address" })).toHaveCount(0);
+      await owner.getByLabel("Why are you sharing?", { exact: true }).fill(purpose);
+      const resolve = actor.getByRole("button", { name: withdrawing ? /^Withdraw request to / : /^Decline request from / });
+      await resolve.click();
+      await actor.getByTestId(`consent-${decision}-cancel`).click();
+      await resolve.click();
+      const confirm = actor.getByTestId(`consent-${decision}-confirm`);
+      if (withdrawing) {
+        await actor.context().setOffline(true);
+        try {
+          await confirm.click();
+          await expect(actor.getByTestId("consent-error-banner")).toContainText("try again with the same details");
+          await expect(actor.getByTestId("consent-success-banner")).toHaveCount(0);
+          await expect(confirm).toBeEnabled();
+        } finally {
+          await actor.context().setOffline(false);
+        }
+      }
+      await confirm.click();
+      await expect(actor.getByTestId("consent-success-banner")).toHaveText(withdrawing ? "Request withdrawn." : "Request declined.");
+      if (withdrawing) {
+        await owner.getByTestId("consent-grant-submit").click();
+        await expect(owner.getByTestId("consent-error-banner")).toContainText("This request has changed");
+        await expect(owner.getByTestId("consent-grant-submit")).toHaveCount(0);
+      }
+
+      for (const member of [requester, owner]) {
+        // Reopen Privacy to read the server result in each independent session.
+        await member.getByTestId("tab-jobs-discover").click();
+        await member.getByTestId("tab-privacy").click();
+        await member.getByTestId("consent-view-history").click();
+        const row = member.getByTestId(/^consent-history-request-/).filter({ hasText: purpose });
+        await expect(row).toHaveCount(1);
+        await expect(row).toContainText(new RegExp(status + " .*\\d{1,2}:\\d{2}"));
+        await expect(member.getByText(/^Shared details ·/)).toHaveCount(0);
+        await member.getByTestId("tab-jobs-discover").click();
+      }
+    }
+  } finally {
+    await Promise.all([requester.close(), owner.close()]);
   }
 });

@@ -1,11 +1,30 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 
 import { needsPageRestart } from "@illamhelp/shared-types";
-import { listJobApplications, listJobInventory, listPublicApprovedMediaPage } from "./api";
+import { listJobApplications, listJobInventory, listPublicApprovedMediaPage, resolveConsentRequest } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([["decline", "rejected"], ["withdraw", "cancelled"]] as const)(
+  "keeps a %s conflict distinct from a confirmed contact decision on Android", async (decision, status) => {
+    const final = { id: "pending", status, resolvedAt: "2026-12-16T12:00:00Z" };
+    const send = vi.fn()
+      .mockResolvedValueOnce(Response.json({ message: "Already resolved." }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json(final));
+    vi.stubGlobal("fetch", send);
+    await expect(resolveConsentRequest("stale", decision, "token")).rejects.toMatchObject({ status: 409 });
+    await expect(resolveConsentRequest("pending", decision, "token")).resolves.toEqual(final);
+    const [[, previous], [url, current]] = send.mock.calls;
+    expect(url).toBe(`http://10.0.2.2:4000/api/consent/pending/${decision}`);
+    expect(current).toMatchObject({ method: "POST", body: "{}" });
+    expect(current.headers.get("Authorization")).toBe("Bearer token");
+    expect(current.headers.get("Idempotency-Key")).toBeTruthy();
+    expect(current.headers.get("Idempotency-Key")).not.toBe(previous.headers.get("Idempotency-Key"));
+  }
+);
 
 it("routes Android API and media requests to the emulator host", async () => {
   const fetchMock = vi.fn().mockImplementation(async () => new Response(

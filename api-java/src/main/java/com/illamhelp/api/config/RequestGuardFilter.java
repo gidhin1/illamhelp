@@ -68,7 +68,7 @@ public class RequestGuardFilter extends OncePerRequestFilter {
         new Rule("connections-write", "POST", Pattern.compile("^/api/connections/(?:request|[^/]+/(?:accept|decline|block))$"),
             properties.connectionsWriteRateLimitWindowMs(), properties.connectionsWriteRateLimitMax(),
             "Too many connection actions. Please try again shortly."),
-        new Rule("consent-write", "POST", Pattern.compile("^/api/consent/(?:request-access|[^/]+/(?:grant|revoke))$"),
+        new Rule("consent-write", "POST", RequestCapacity.CONTACT,
             properties.consentWriteRateLimitWindowMs(), properties.consentWriteRateLimitMax(),
             "Too many consent actions. Please try again shortly."),
         new Rule("media-write", "POST", Pattern.compile("^/api/media/(?:upload-ticket|[^/]+/complete)$"),

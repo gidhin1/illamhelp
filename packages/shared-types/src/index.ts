@@ -289,7 +289,7 @@ export const DRAWER_NAV = MOBILE_NAVIGATION.filter((item) => item.placement === 
 
 export { applicationMessageHint, validateApplicationMessage } from "./job-application";
 
-export { contactShareStatus, validateStopSharingReason } from "./contact-sharing";
+export { contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, validateStopSharingReason } from "./contact-sharing";
 
 export { mediaAppealError, mediaAppealReceipt, pendingMediaReviewLabel } from "./media-review";
 export * from "./people";

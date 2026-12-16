@@ -1,5 +1,13 @@
 # Local verification record
 
+## Contact requests and access
+
+**16 December 2026 · Branch `codex/contact-sharing-safety` based on `8135ca4` · Disposable local fixtures**
+
+TC-CON-003-A, TC-CON-007-A and TC-CON-008-A covered decline, withdrawal, retry, stale approval and loss of access. The final targeted run passed 31 API tests across consent, admission and revocation on fresh PostgreSQL and isolated storage. An interrupted run exposed a clock mismatch. Both the initial expiry check and the conditional grant now use PostgreSQL time. Blocking or reaching expiry during a lock wait prevented approval. Replay created no duplicate grant or notice.
+
+Chromium passed three member journeys including the contact decision at desktop and phone widths in both themes. WebKit passed two journeys and the Expo web build passed two. These runs exercised synthetic accounts, offline recovery and a second session acting on a pending request. They do not establish native device coverage. A Firefox run interrupted by host clock jumps was inconclusive.
+
 ## Staff queues and audit history
 
 **16 December 2026 · Branch `codex/staff-review-checks` based on `9781459` · Local build `local-dbbfe33b51a2`**

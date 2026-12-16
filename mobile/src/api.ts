@@ -1,4 +1,4 @@
-import { memberCommands } from "@illamhelp/shared-types";
+import { contactShareStatus, memberCommands } from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { readApplicants, readJobInventory, type ApplicantPage, type JobListSection, type JobFilters } from "@illamhelp/shared-types";
 import { Platform } from "react-native";
@@ -148,8 +148,9 @@ export interface AccessRequestRecord {
   connectionId: string;
   requestedFields: ConsentField[];
   purpose: string;
-  status: "pending" | "approved" | "rejected" | "cancelled";
+  status: "pending" | "approved" | "rejected" | "cancelled" | "closed";
   createdAt: string;
+  resolvedAt: string | null;
 }
 
 export interface ConsentGrantRecord {
@@ -303,7 +304,8 @@ async function apiRequest<T>(
   options: RequestInit = {},
   accessToken?: string
 ): Promise<T> {
-  if (options.method === "POST" && (path === "/jobs" || path.startsWith("/jobs/") || path.startsWith("/connections/"))) {
+  const contactWrite = path.startsWith("/consent/") && path !== "/consent/can-view";
+  if (options.method === "POST" && (path === "/jobs" || path.startsWith("/jobs/") || path.startsWith("/connections/") || contactWrite)) {
     return memberCommands.send(path, String(options.body ?? ""), async () => (await import("expo-crypto")).randomUUID(), key => {
       const headers = new Headers(options.headers);
       headers.set("Idempotency-Key", key);
@@ -808,12 +810,25 @@ export function requestConsentAccess(
     },
     accessToken
   ).then((request) => {
+    if (request.status !== "pending") return request;
     trackEvent("consent_requested", {
       surface: "mobile",
       field_count: payload.requestedFields.length
     });
     return request;
   });
+}
+
+export function resolveConsentRequest(
+  requestId: string,
+  decision: "decline" | "withdraw",
+  accessToken: string
+): Promise<AccessRequestRecord> {
+  return apiRequest<AccessRequestRecord>(
+    `/consent/${encodeURIComponent(requestId)}/${decision}`,
+    { method: "POST", body: "{}" },
+    accessToken
+  );
 }
 
 export function grantConsent(
@@ -826,13 +841,14 @@ export function grantConsent(
   accessToken: string
 ): Promise<ConsentGrantRecord> {
   return apiRequest<ConsentGrantRecord>(
-    `/consent/${requestId}/grant`,
+    `/consent/${encodeURIComponent(requestId)}/grant`,
     {
       method: "POST",
       body: JSON.stringify(payload)
     },
     accessToken
   ).then((grant) => {
+    if (contactShareStatus(grant, Date.now()) !== "active") return grant;
     trackEvent("consent_granted", {
       surface: "mobile",
       field_count: payload.grantedFields.length
@@ -847,7 +863,7 @@ export function revokeConsent(
   accessToken: string
 ): Promise<ConsentGrantRecord> {
   return apiRequest<ConsentGrantRecord>(
-    `/consent/${grantId}/revoke`,
+    `/consent/${encodeURIComponent(grantId)}/revoke`,
     {
       method: "POST",
       body: JSON.stringify(payload)

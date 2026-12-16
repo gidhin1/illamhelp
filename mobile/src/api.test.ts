@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+vi.mock("./analytics", () => ({ trackEvent: vi.fn() }));
 
+import { trackEvent } from "./analytics";
 import {
   canViewConsent,
   completeMediaUpload,
@@ -12,6 +14,7 @@ import {
   formatDate,
   getJob,
   getProfileByUserId,
+  grantConsent,
   listConnections,
   listConnectionsPage,
   listConsentRequests,
@@ -23,6 +26,8 @@ import {
   refreshSession,
   register,
   requestConsentAccess,
+  resolveConsentRequest,
+  revokeConsent,
   searchPeople,
   updateMyProfile
 } from "./api";
@@ -37,6 +42,7 @@ function jsonResponse(payload: unknown, status = 200): Response {
 describe("mobile API client", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.clearAllMocks();
   });
 
   it("reuses the posting key after a lost reply with the current member token", async () => {
@@ -141,6 +147,48 @@ describe("mobile API client", () => {
     })));
 
     await expect(listConsentRequests("token")).resolves.toEqual([{ id: "request-1" }]);
+  });
+
+  it("does not count a resolved request or stopped share returned on retry as new sharing", async () => {
+    const send = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ id: "request", status: "cancelled" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "grant", status: "revoked" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "grant", status: "active", expiresAt: "2020-01-01T00:00:00Z" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "grant", status: "active" }));
+    vi.stubGlobal("fetch", send);
+    const purpose = "Agree a date";
+    const payload = { grantedFields: ["phone" as const], purpose };
+    await requestConsentAccess({ connectionId: "pair", ownerUserId: "owner", requestedFields: ["phone"], purpose }, "token");
+    await grantConsent("request", payload, "token");
+    await grantConsent("expired", payload, "token");
+    expect(trackEvent).not.toHaveBeenCalled();
+    await grantConsent("active", payload, "token");
+    expect(trackEvent).toHaveBeenCalledExactlyOnceWith("consent_granted", { surface: "mobile", field_count: 1 });
+  });
+
+  it.each([
+    ["request-access", (token: string) => requestConsentAccess({
+      ownerUserId: "owner", connectionId: "pair", requestedFields: ["email"], purpose: "Arrange a visit"
+    }, token)],
+    ["r%2F1/grant", (token: string) => grantConsent("r/1", { grantedFields: ["email"], purpose: "Arrange a visit" }, token)],
+    ["r%2F1/decline", (token: string) => resolveConsentRequest("r/1", "decline", token)],
+    ["r%2F1/withdraw", (token: string) => resolveConsentRequest("r/1", "withdraw", token)],
+    ["g%2F1/revoke", (token: string) => revokeConsent("g/1", { reason: "Visit ended" }, token)]
+  ] as const)("keeps the same contact action on a lost reply and token renewal for %s", async (path, act) => {
+    const send = vi.fn()
+      .mockRejectedValueOnce(new Error("Network request failed"))
+      .mockResolvedValueOnce(jsonResponse({ id: "confirmed" }));
+    vi.stubGlobal("fetch", send);
+    await expect(act("first-token")).rejects.toThrow();
+    await expect(act("renewed-token")).resolves.toMatchObject({ id: "confirmed" });
+    const [[url, original], [retryUrl, retry]] = send.mock.calls;
+    expect(url).toBe(`http://localhost:4000/api/consent/${path}`);
+    expect(retryUrl).toBe(url);
+    expect(retry).toMatchObject({ method: "POST", body: original.body });
+    const key = original.headers.get("Idempotency-Key");
+    expect(key).toMatch(/^\d{10}\.[a-f0-9-]{36}$/);
+    expect(retry.headers.get("Idempotency-Key")).toBe(key);
+    expect(retry.headers.get("Authorization")).toBe("Bearer renewed-token");
   });
 
   it("passes notification filters and exposes server errors", async () => {
@@ -254,6 +302,7 @@ describe("mobile API client", () => {
       method: "POST",
       body: JSON.stringify({ ownerUserId: "owner", field: "phone" })
     });
+    expect(fetchMock.mock.calls[0][1].headers.has("Idempotency-Key")).toBe(false);
     expect(fetchMock.mock.calls[1][0]).toBe("http://localhost:4000/api/consent/request-access");
     expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: "POST" });
     expect(fetchMock.mock.calls[3][0]).toBe("http://localhost:9091/media.MediaService/CompleteUpload");

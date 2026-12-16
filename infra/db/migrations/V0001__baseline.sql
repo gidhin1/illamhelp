@@ -17,7 +17,7 @@ CREATE TYPE job_status AS ENUM (
 CREATE TYPE job_visibility AS ENUM ('public', 'connections_only');
 CREATE TYPE application_status AS ENUM ('applied', 'shortlisted', 'accepted', 'rejected', 'withdrawn');
 CREATE TYPE connection_status AS ENUM ('pending', 'accepted', 'declined', 'blocked');
-CREATE TYPE pii_request_status AS ENUM ('pending', 'approved', 'rejected', 'cancelled');
+CREATE TYPE pii_request_status AS ENUM ('pending', 'approved', 'rejected', 'cancelled', 'closed');
 CREATE TYPE pii_grant_status AS ENUM ('active', 'revoked');
 CREATE TYPE media_kind AS ENUM ('image', 'video');
 CREATE TYPE media_purpose AS ENUM ('profile', 'job', 'verification_document');
@@ -46,6 +46,9 @@ CREATE TYPE notification_type AS ENUM (
   'connection_request_declined',
   'verification_approved',
   'verification_rejected',
+  'consent_request_received',
+  'consent_request_declined',
+  'consent_request_withdrawn',
   'consent_grant_received',
   'consent_grant_revoked',
   'media_approved',
@@ -610,6 +613,7 @@ CREATE INDEX idx_job_applications_job_status_created_at_desc ON job_applications
 CREATE INDEX idx_connections_users ON connections (user_a_id, user_b_id);
 CREATE INDEX idx_connections_user_a_requested_at_desc ON connections (user_a_id, requested_at DESC, id DESC);
 CREATE INDEX idx_connections_user_b_requested_at_desc ON connections (user_b_id, requested_at DESC, id DESC);
+CREATE INDEX idx_pii_access_requests_pending_connection ON pii_access_requests (connection_id) WHERE status = 'pending';
 CREATE INDEX idx_pii_access_requests_owner ON pii_access_requests (owner_user_id, status);
 CREATE INDEX idx_pii_access_requests_requester_created_at_desc ON pii_access_requests (requester_user_id, created_at DESC, id DESC);
 CREATE INDEX idx_pii_access_requests_owner_created_at_desc ON pii_access_requests (owner_user_id, created_at DESC, id DESC);
