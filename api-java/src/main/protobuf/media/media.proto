@@ -152,6 +152,8 @@ message ListModerationQueueRequest {
   int32 limit = 3;
   string query = 4;
   bool newest_first = 5;
+  string cursor = 6;
+  string purpose = 7;
 }
 
 message ModerationQueueItem {
@@ -167,14 +169,19 @@ message ModerationQueueItem {
   MediaPurpose purpose = 10;
   string content_type = 11;
   int64 file_size_bytes = 12;
+  string owner_display_name = 13;
 }
 
 message ModerationQueuePage {
   repeated ModerationQueueItem items = 1;
+  int32 limit = 2;
+  string next_cursor = 3;
+  int64 total = 4;
 }
 
 message GetModerationDetailsRequest {
   string media_id = 1;
+  string verification_request_id = 2;
 }
 
 message ModerationMedia {
@@ -233,4 +240,5 @@ message ReviewMediaRequest {
   string decision = 2;
   string reason_code = 3;
   string notes = 4;
+  string reviewed_sha256 = 5;
 }

@@ -22,7 +22,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class JobsService {
-  private static final int MAX_ARRAY_RESULTS = 100;
   private static final Set<String> SEARCH_STATUSES = Set.of(
       "posted", "accepted", "in_progress", "completed", "payment_done", "payment_received", "closed", "cancelled");
   private static final Set<String> SEARCH_VISIBILITIES = Set.of("public", "connections_only");
@@ -140,9 +139,9 @@ public class JobsService {
     }
     Map<String, Object> application = jobRepository.applyAuthorized(userId, jobId, request == null ? null : request.message());
     if (application == null || application.isEmpty()) {
-      var existing = jobRepository.listApplications(jobId, userId, 1);
-      if (!existing.isEmpty()) {
-        var previous = publicApplicationRecord(existing.getFirst());
+      var existing = jobRepository.ownApplication(jobId, userId);
+      if (existing != null && !existing.isEmpty()) {
+        var previous = applicationRecord(existing);
         if (List.of("applied", "shortlisted").contains(previous.status())) return previous;
         throw new ApiException(HttpStatus.CONFLICT, "Your application is final. Choose another job.");
       }
@@ -153,11 +152,6 @@ public class JobsService {
     notificationService.create(seekerUserId, "job_application_received", "New application received",
         "A provider applied to your job.", Map.of("jobId", jobId, "applicationId", String.valueOf(application.get("id"))));
     return publicApplicationRecord(application);
-  }
-
-  public List<ApplicationRecord> listApplications(String jobId, String actorUserId) {
-    return jobRepository.listApplications(jobId, actorUserId, MAX_ARRAY_RESULTS).stream()
-        .map(this::publicApplicationRecord).toList();
   }
 
   public ApplicationRecord replayApplication(String id, String actor, String action) {

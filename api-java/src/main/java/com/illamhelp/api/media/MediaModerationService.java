@@ -4,6 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.illamhelp.api.audit.AuditService;
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.JsonMaps;
+import com.illamhelp.api.common.ScopedListCursor;
+import com.illamhelp.api.common.StaffWindow;
 import com.illamhelp.api.notifications.NotificationService;
 import com.illamhelp.api.storage.StorageService;
 import java.util.HashMap;
@@ -13,7 +16,9 @@ import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 @Service
 public class MediaModerationService {
@@ -25,42 +30,64 @@ public class MediaModerationService {
   private final StorageService storageService;
   private final ObjectMapper objectMapper;
   private final MediaAutomatedModerationWorker automatedWorker;
+  private final ScopedListCursor cursors;
+  private final TransactionOperations transactions;
   @org.springframework.beans.factory.annotation.Value("${illamhelp.manual-scanning-enabled:true}")
   private boolean manualScanningEnabled = true;
 
   public MediaModerationService(MediaAssetRepository mediaAssetRepository, NotificationService notificationService,
       AuditService auditService, StorageService storageService, ObjectMapper objectMapper,
-      MediaAutomatedModerationWorker automatedWorker) {
+      MediaAutomatedModerationWorker automatedWorker, ScopedListCursor cursors, TransactionOperations transactions) {
     this.mediaAssetRepository = mediaAssetRepository;
     this.notificationService = notificationService;
     this.auditService = auditService;
     this.storageService = storageService;
     this.objectMapper = objectMapper;
     this.automatedWorker = automatedWorker;
+    this.cursors = cursors;
+    this.transactions = transactions;
   }
 
-  public List<ModerationQueueItem> listModerationQueue(String actorUserId, String stage, String status, int limit, String query, boolean newestFirst) {
+  @Transactional(isolation = Isolation.REPEATABLE_READ)
+  public ModerationQueuePage listModerationQueue(String actorUserId, String stage, String status, int limit, String query,
+      boolean newestFirst, String cursor, String purpose) {
     validateFilter(stage, STAGES, "moderation stage");
     validateFilter(status, STATUSES, "moderation status");
-    String term = query.strip().toLowerCase(Locale.ROOT);
+    validateFilter(purpose, Set.of("job", "profile"), "media purpose");
+    String term = query == null ? "" : query.strip().toLowerCase(Locale.ROOT);
     if (term.length() > 160) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Search must be 160 characters or fewer");
     }
-    var items = mediaAssetRepository.listModerationQueue(stage, status, Math.max(1, Math.min(limit, 100)), term, newestFirst)
-        .stream()
-        .map(MediaModerationService::moderationQueueItem)
-        .toList();
-    auditService.logEvent(actorUserId, null, "media_review_queue_viewed", null, Map.of("count", items.size()));
-    return items;
+    if (limit < 1 || limit > 100) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Choose a page size between 1 and 100");
+    }
+    var window = new StaffWindow(cursors, actorUserId + "/moderation/" + stage + "/" + status + "/" + purpose
+        + "/" + newestFirst + "/" + term, cursor);
+    var rows = mediaAssetRepository.listModerationQueue(stage, status, purpose, term, newestFirst,
+        window.afterTime(), window.afterId(), limit + 1).stream().map(MediaModerationService::moderationQueueItem).toList();
+    var page = window.slice(rows, limit, ModerationQueueItem::moderationCreatedAt, ModerationQueueItem::moderationJobId);
+    long total = mediaAssetRepository.countModerationQueue(stage, status, purpose, term);
+    auditService.logEvent(actorUserId, null, "media_review_queue_viewed", null, Map.of("count", page.items().size()));
+    return new ModerationQueuePage(page.items(), limit, page.nextCursor(), total);
   }
 
-  public ModerationDetails getModerationDetails(String actorUserId, String mediaId) {
+  public ModerationDetails getModerationDetails(String actorUserId, String mediaId, String verificationRequestId) {
     Map<String, Object> found = mediaAssetRepository.findModerationMedia(mediaId);
     if (found == null || found.isEmpty()) {
       throw new ApiException(HttpStatus.NOT_FOUND, "Media asset not found");
     }
-    StorageService.PresignedGetTicket signed = storageService.presignedGet(
-        String.valueOf(found.get("bucketName")), String.valueOf(found.get("objectKey")));
+    boolean document = "verification_document".equals(found.get("purpose"));
+    if (document != (verificationRequestId != null) || (document &&
+        (!verificationRequestId.matches("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+            || !mediaAssetRepository.activeVerificationDocument(verificationRequestId, mediaId)))) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Media asset not found");
+    }
+    String state = MediaService.string(found, "state");
+    boolean permitted = document ? "approved".equals(state)
+        : "human_review_pending".equals(state) || "appeal_pending".equals(state) || "approved".equals(state);
+    var copy = permitted ? MediaReviewCopies.current(storageService, found) : null;
+    var signed = copy == null ? new StorageService.PresignedGetTicket("", "")
+        : storageService.presignedGet(copy.bucket(), copy.key(), copy.version());
     ModerationMedia media = new ModerationMedia(
         MediaService.string(found, "id"),
         MediaService.string(found, "ownerUserId"),
@@ -68,11 +95,10 @@ public class MediaModerationService {
         MediaService.string(found, "jobId"),
         MediaService.string(found, "kind"),
         MediaService.string(found, "purpose"),
-        MediaService.string(found, "bucketName"),
-        MediaService.string(found, "objectKey"),
-        MediaService.string(found, "contentType"),
-        MediaService.longValue(found, "fileSizeBytes"),
-        MediaService.string(found, "checksumSha256"),
+        "", "",
+        copy == null ? MediaService.string(found, "contentType") : copy.type(),
+        copy == null ? MediaService.longValue(found, "fileSizeBytes") : Long.valueOf(copy.size()),
+        copy == null ? "" : copy.sha256(),
         MediaService.string(found, "state"),
         found.get("moderationReasonCodes"),
         found.get("aiScores"),
@@ -83,7 +109,7 @@ public class MediaModerationService {
     var details = new ModerationDetails(media, mediaAssetRepository.listModerationJobs(mediaId).stream()
         .map(MediaModerationService::moderationJob)
         .toList());
-    auditService.logEvent(actorUserId, media.ownerUserId(), "media_review_preview_issued", null, Map.of("mediaId", mediaId));
+    auditService.logEvent(actorUserId, media.ownerUserId(), copy == null ? "media_review_preview_withheld" : "media_review_preview_issued", null, Map.of("mediaId", mediaId));
     return details;
   }
 
@@ -122,33 +148,54 @@ public class MediaModerationService {
     return result;
   }
 
-  @Transactional
   public MediaService.MediaAssetRecord reviewMedia(String moderatorUserId, String mediaId, ReviewMediaInput body) {
     String decision = body == null ? null : body.decision();
-    if (!List.of("approved", "rejected").contains(decision)) {
+    if (!"approved".equals(decision) && !"rejected".equals(decision)) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Unsupported media review decision");
     }
-    String reasonCode = "approved".equals(decision) ? null
-        : body.reasonCode() == null ? "human_rejected" : body.reasonCode();
-    String notes = body.notes();
+    String reasonCode = body.reasonCode();
+    if ("approved".equals(decision) ? reasonCode != null : reasonCode == null || !Set.of(
+        "policy_contact_details", "policy_private_information", "policy_prohibited_content",
+        "policy_unrelated_media").contains(reasonCode)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Choose a valid reason for the decision.");
+    }
+    var found = mediaAssetRepository.findModerationMedia(mediaId);
+    if (found == null || found.isEmpty() || "verification_document".equals(found.get("purpose"))) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Media asset not found");
+    }
+    var copy = MediaReviewCopies.current(storageService, found);
+    String proof = MediaService.string(found, "reviewProof");
+    if (copy == null || proof == null || !copy.sha256().equals(body.reviewedSha256())) {
+      throw new ApiException(HttpStatus.CONFLICT, "A verified preview is required. Refresh the review queue.");
+    }
+    // Storage can be slow. Recheck the database binding under the write lock after both HEAD calls finish.
+    return transactions.execute(status -> recordReview(moderatorUserId, mediaId, body, copy, proof));
+  }
+
+  private MediaService.MediaAssetRecord recordReview(String moderatorUserId, String mediaId, ReviewMediaInput body,
+      StorageService.ReviewCopy copy, String proof) {
+    String decision = body.decision();
+    String reasonCode = body.reasonCode();
+    String notes = body.notes() == null ? "" : body.notes();
     String moderationJobId = mediaAssetRepository.findPendingHumanReviewJobId(mediaId);
     if (moderationJobId == null || mediaAssetRepository.completeHumanReviewJob(moderationJobId, decision, moderatorUserId, reasonCode,
-        json(Map.of("decision", decision, "reviewedBy", moderatorUserId, "notes", notes == null ? "" : notes))) == 0) {
-      if (mediaAssetRepository.matchesCompletedReview(mediaId, decision, moderatorUserId, reasonCode, notes == null ? "" : notes)) {
+        json(Map.of("decision", decision, "reviewedBy", moderatorUserId, "reviewedSha256", copy.sha256(),
+            "reviewVersion", copy.version(), "reviewProof", proof, "notes", notes))) == 0) {
+      if (mediaAssetRepository.matchesCompletedReview(mediaId, decision, moderatorUserId, reasonCode, notes, proof)) {
         return MediaService.mediaAssetRecord(mediaAssetRepository.findModerationMedia(mediaId));
       }
       throw new ApiException(HttpStatus.CONFLICT, "No matching review is pending. Refresh the review queue.");
     }
-    Map<String, Object> asset = mediaAssetRepository.updateHumanReviewState(mediaId, decision, reasonCode);
+    Map<String, Object> asset = mediaAssetRepository.updateHumanReviewState(mediaId, decision, reasonCode, proof);
     if (asset == null || asset.isEmpty()) {
-      throw new ApiException(HttpStatus.NOT_FOUND, "Media asset not found");
+      throw new ApiException(HttpStatus.CONFLICT, "This upload changed. Refresh the review queue.");
     }
     MediaService.MediaAssetRecord reviewedAsset = MediaService.mediaAssetRecord(asset);
     notificationService.create(reviewedAsset.ownerUserId(),
         "approved".equals(decision) ? "media_approved" : "media_rejected",
         "approved".equals(decision) ? "Media approved" : "Media rejected",
-        "approved".equals(decision) ? "People with access can now see your photo or video." : "This photo or video stays hidden. Contact support from Help if you have questions.",
-        Map.of("mediaId", mediaId));
+        "approved".equals(decision) ? "People with access can now see your photo or video." : reviewedAsset.rejectionMessage(),
+        reasonCode == null ? Map.of("mediaId", mediaId) : Map.of("mediaId", mediaId, "reasonCode", reasonCode));
     auditService.logEvent(moderatorUserId, reviewedAsset.ownerUserId(),
         "media_human_review_decided", null,
         Map.of("mediaId", mediaId, "moderationJobId", moderationJobId, "decision", decision));
@@ -162,13 +209,14 @@ public class MediaModerationService {
         MediaService.string(row, "stage"),
         MediaService.string(row, "status"),
         MediaService.string(row, "reasonCode"),
-        MediaService.string(row, "moderationCreatedAt"),
+        JsonMaps.instant(row, "moderationCreatedAt"),
         MediaService.string(row, "mediaState"),
         MediaService.string(row, "ownerUserId"),
         MediaService.string(row, "kind"),
         MediaService.string(row, "purpose"),
         MediaService.string(row, "contentType"),
-        MediaService.longValue(row, "fileSizeBytes"));
+        MediaService.longValue(row, "fileSizeBytes"),
+        MediaService.string(row, "ownerDisplayName"));
   }
 
   private static ModerationJob moderationJob(Map<String, Object> row) {
@@ -186,7 +234,7 @@ public class MediaModerationService {
 
   private int processLimit(ProcessModerationInput input) {
     Integer limit = input == null ? null : input.limit();
-    return limit == null ? 10 : Math.max(1, Math.min(limit, 200));
+    return limit == null ? 10 : Math.max(1, Math.min(limit, 20));
   }
 
   private void validateFilter(String value, Set<String> choices, String field) {
@@ -199,13 +247,15 @@ public class MediaModerationService {
     try {
       return objectMapper.writeValueAsString(value);
     } catch (JsonProcessingException exception) {
-      return "{}";
+      throw new IllegalStateException("Could not record the media decision", exception);
     }
   }
 
+  public record ModerationQueuePage(List<ModerationQueueItem> items, int limit, String nextCursor, long total) {}
+
   public record ModerationQueueItem(String moderationJobId, String mediaId, String stage, String status,
       String reasonCode, String moderationCreatedAt, String mediaState, String ownerUserId, String kind,
-      String purpose, String contentType, Long fileSizeBytes) {
+      String purpose, String contentType, Long fileSizeBytes, String ownerDisplayName) {
   }
 
   public record ModerationDetails(ModerationMedia media, List<ModerationJob> moderationJobs) {
@@ -221,7 +271,7 @@ public class MediaModerationService {
       String assignedModeratorUserId, String reasonCode, Object details, String createdAt, String completedAt) {
   }
 
-  public record ReviewMediaInput(String decision, String reasonCode, String notes) {
+  public record ReviewMediaInput(String decision, String reasonCode, String notes, String reviewedSha256) {
   }
 
   public record ProcessModerationInput(Integer limit) {

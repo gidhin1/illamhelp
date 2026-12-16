@@ -15,6 +15,7 @@ import {
   listConnections,
   listConnectionsPage,
   listConsentRequests,
+  listJobApplications,
   listJobInventory,
   listNotifications,
   listPublicApprovedMediaPage,
@@ -62,6 +63,17 @@ describe("mobile API client", () => {
     const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("http://localhost:4000/api/jobs/job-id");
     expect(new Headers(options.headers).get("Authorization")).toBe("Bearer member-token");
+  });
+
+  it("returns only the signed-in iPhone applicant's page and carries the session token", async () => {
+    const ownPage = { items: [{ id: "mine", providerUserId: "worker" }], limit: 20, total: 1, nextCursor: null };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(ownPage));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(listJobApplications("job", "worker-token")).resolves.toEqual(ownPage);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe("http://localhost:4000/api/jobs/job/applications");
+    expect(new Headers(options.headers).get("Authorization")).toBe("Bearer worker-token");
   });
 
   it("refreshes with a refresh token and preserves the rejection status", async () => {

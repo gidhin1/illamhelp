@@ -21,23 +21,40 @@ describe("gRPC-Web media contract", () => {
       .rejects.toMatchObject({ grpcStatus: 7, statusCode: 403, message: "Staff access required" });
   });
 
-  it("sends staff queue search and ordering along with the status filter", async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(new Uint8Array([0, 0, 0, 0, 0])));
+  it("encodes staff queue filters and decodes the cursor, count and rows", async () => {
+    const page = new Uint8Array([
+      0, 0, 0, 0, 15, 10, 3, 18, 1, 97, 16, 25,
+      26, 4, ...new TextEncoder().encode("next"), 32, 101
+    ]);
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(page));
     const client = createMediaClient({ baseUrl: "http://media.test/", fetchImpl });
 
     await expect(client.listModerationQueue("staff-token", {
-      status: "pending", limit: 25, query: "Case 42", newestFirst: true
-    })).resolves.toEqual([]);
+      status: "pending", limit: 25, query: "Case 42", newestFirst: true, cursor: "last", purpose: "job"
+    })).resolves.toMatchObject({ items: [{ mediaId: "a" }], total: 101, nextCursor: "next", limit: 25 });
 
     const [url, options] = fetchImpl.mock.calls[0];
     expect(url).toBe("http://media.test/media.AdminMediaService/ListModerationQueue");
     expect(new Headers(options?.headers).get("Authorization")).toBe("Bearer staff-token");
     const bytes = new Uint8Array(options?.body as ArrayBuffer);
-    // Request fields 2–5 carry status, limit, query, and newest-first.
     expect([...bytes]).toEqual([
-      0, 0, 0, 0, 22,
+      0, 0, 0, 0, 33,
       0x12, 7, ...new TextEncoder().encode("pending"), 0x18, 25,
-      0x22, 7, ...new TextEncoder().encode("Case 42"), 0x28, 1
+      0x22, 7, ...new TextEncoder().encode("Case 42"), 0x28, 1,
+      0x32, 4, ...new TextEncoder().encode("last"), 0x3a, 3, ...new TextEncoder().encode("job")
+    ]);
+  });
+
+  it("binds a private preview to its verification request and a decision to the reviewed bytes", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({})));
+    const client = createMediaClient({ baseUrl: "http://media.test", fetchImpl });
+    const checksum = "a".repeat(64);
+    await client.getModerationDetails("d", "staff-token", "r");
+    await client.reviewMedia("m", { decision: "approved", reviewedSha256: checksum }, "staff-token");
+    const bodies = fetchImpl.mock.calls.map(([, options]) => [...new Uint8Array(options?.body as ArrayBuffer).slice(5)]);
+    expect(bodies[0]).toEqual([10, 1, 100, 18, 1, 114]);
+    expect(bodies[1]).toEqual([
+      10, 1, 109, 18, 8, ...new TextEncoder().encode("approved"), 42, 64, ...new TextEncoder().encode(checksum)
     ]);
   });
 
@@ -64,7 +81,7 @@ describe("gRPC-Web media contract", () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(frame));
     const client = createMediaClient({ baseUrl: "http://media.test", fetchImpl });
 
-    await expect(client.reviewMedia("upload", { decision: "approved" }, "staff-token"))
+    await expect(client.reviewMedia("upload", { decision: "approved", reviewedSha256: "a".repeat(64) }, "staff-token"))
       .rejects.toMatchObject({ grpcStatus: 9, statusCode: 412, message: "Review already recorded" });
   });
 });

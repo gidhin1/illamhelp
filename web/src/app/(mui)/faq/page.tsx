@@ -9,7 +9,7 @@ import { SectionHeader } from "@/components/ui/primitives";
 export default function FaqPage(): JSX.Element {
   return (
     <PageShell>
-      <AnalyticsViewTracker event="faq_viewed" params={{ surface: "web", question: "faq_page" }} />
+      <AnalyticsViewTracker event="faq_viewed" params={{ surface: "web" }} />
       <section className="section">
         <div className="container stack legal-document">
           <SectionHeader title={legalPages.faq.title} subtitle={legalPages.faq.description} />

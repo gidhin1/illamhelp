@@ -1,6 +1,6 @@
 # IllamHelp business requirements document
 
-**India • Pre-production • 15 December 2026 • Source baseline [075c6b5](https://github.com/gidhin1/illamhelp/commit/075c6b5)**
+**India • Pre-production • 16 December 2026 • Review base [364331e](https://github.com/gidhin1/illamhelp/commit/364331ebd91eab984a845ca81c887ca1120dc09a) plus [applicant, analytics, media, staff and privacy checks](docs/qa/local-results.md)**
 
 **Decision requested.** Approve the scope and assign owners for a controlled launch. Hold public release until the [release gates](docs/brd/acceptance.md) pass. This is a requirements baseline for review. Product, legal, privacy, security, operations and engineering approvals are outstanding.
 
@@ -12,9 +12,9 @@ The product implements the main hiring journey. Public use depends on resolving 
 
 | Risk at the reviewed baseline | Required outcome | Trace |
 |---|---|---|
-| A poster can select a worker without a current verification check. Applicants beyond the newest 100 can be unreachable. | Enforce the approved eligibility rules at selection and start. Give each eligible application a route to a decision. | [APP-003 and APP-008](docs/brd/marketplace.md#applications-and-assignments) |
+| A poster can select a worker without a current verification check. | Enforce the approved eligibility rules at selection and start. Paging now reaches candidates beyond the first 100. Confirm the full decision process on signed devices. | [APP-003 and APP-008](docs/brd/marketplace.md#applications-and-assignments) |
 | A staff badge override can return the subject's full profile. A verification upload can enter ordinary review without the expected document safety checks. | Restrict evidence by purpose, check its safety and currency, separate privileged decisions and minimize the returned data. | [Private verification](docs/brd/trust-operations.md#private-verification-and-profile-badges) |
-| Free-form location, coordinates, public identity and optional telemetry can disclose more than the member expects. Account cleanup removes audit records that policy asks to preserve. | Approve and enforce a field-by-field disclosure and retention schedule, including after blocking, deletion and restore. | [Information lifecycle](docs/brd/governance.md#information-lifecycle) and [analytics](docs/brd/membership.md#optional-analytics-and-attribution) |
+| Free-form location, coordinates, public identity and optional telemetry can disclose more than the member expects. Account cleanup removes audit records that policy asks to preserve. | Approve and enforce a field-by-field disclosure and retention schedule, including after blocking, deletion and restore. | [Information lifecycle](docs/brd/governance.md#information-lifecycle) and [personal data and processor register](docs/privacy/README.md) |
 | Registration, credential storage and recovery differ by entry point. Hosted providers, signed devices and a production environment still need evidence. | Retain password access with consistent identity assurance. Prove real recovery and logout on each supported client. | [Session boundaries](docs/brd/membership.md#sign-in-recovery-and-session-boundaries) and [promotion](docs/brd/service-quality.md#quality-assurance-and-promotion) |
 | Draft contact details, missing reporting tools and unresolved operating duties leave members without dependable redress. | Identify the operator, staff a working safety channel and determine the rules for direct payments and worker participation before real bookings. | [India operating requirements](docs/brd/governance.md#indian-operating-requirements) and [support](docs/brd/trust-operations.md#safety-reports-and-human-support) |
 
@@ -135,6 +135,8 @@ This table sets the intended minimum permissions. A cell describes only the name
 ## Scope of delivery
 
 **Baseline.** Desktop and mobile member web, native Android and iPhone, responsive staff web, Spring API, media RPCs, private object transfer, data, policy checks, asynchronous work, observability, customer operations and recovery are in scope. Core password access must remain available. The current UI stack is MUI on the web and React Native Paper on mobile with shared design tokens. The [source inventory](docs/brd/contracts.md) maps code boundaries to business flows.
+
+**Staff review and file safety.** Require clean bytes and a traceable, metadata-free review copy for publication. Keep identity evidence private. Require full staff queue counts, searchable history beyond the first 100 results, and recoverable processing batches of at most 20. See [trust operations](docs/brd/trust-operations.md) and [local verification](docs/qa/local-results.md). Separate role assignments, detector qualification and response coverage remain launch requirements.
 
 **Conditional release.** Enable Google, Facebook, Apple, optional analytics, alternative search, Recommended ranking and automated content decisions only when each affected gate passes. A scanner may already make defined technical decisions. Unqualified policy automation cannot publish or reject. Staff-operated moderation and a working verification process remain necessary.
 

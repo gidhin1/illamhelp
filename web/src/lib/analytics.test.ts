@@ -2,53 +2,30 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AnalyticsEventPayload } from "@illamhelp/shared-types";
 
+import { collect, resetCollector } from "./analytics-collector";
 import {
-  ANALYTICS_CONSENT_STORAGE_KEY,
-  applyAnalyticsConsent,
-  captureUtmFromLocation,
-  identifyAnalyticsUser,
-  readAnalyticsConsent,
-  setAnalyticsConsent,
-  subscribeAnalyticsConsent,
-  trackEvent,
-  trackPageView
+  ANALYTICS_CONSENT_STORAGE_KEY, captureUtmFromLocation, identifyAnalyticsUser,
+  readAnalyticsConsent, resetAnalytics, setAnalyticsConsent, watchAnalyticsBoundaries, trackEvent, trackPageView
 } from "./analytics";
 
-class MemoryStorage {
-  private readonly values = new Map<string, string>();
+vi.mock("./analytics-collector", () => ({ collect: vi.fn(), resetCollector: vi.fn() }));
 
-  getItem(key: string): string | null {
-    return this.values.get(key) ?? null;
-  }
-
-  setItem(key: string, value: string): void {
-    this.values.set(key, value);
-  }
-
-  clear(): void {
-    this.values.clear();
-  }
-}
-
-function installWindow(url = "http://localhost:3000/"): {
-  dataLayer: Record<string, unknown>[];
-  gtag: ReturnType<typeof vi.fn>;
-  storage: MemoryStorage;
-} {
-  const dataLayer: Record<string, unknown>[] = [];
-  const gtag = vi.fn();
-  const storage = new MemoryStorage();
+function installWindow(search = "") {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: vi.fn((key: string) => values.get(key) ?? null),
+    setItem: vi.fn((key: string, value: string) => { values.set(key, value); }),
+    removeItem: vi.fn((key: string) => { values.delete(key); })
+  };
   const events = new EventTarget();
   vi.stubGlobal("window", {
-    location: new URL(url),
-    localStorage: storage,
-    dataLayer,
-    dispatchEvent: events.dispatchEvent.bind(events),
-    addEventListener: events.addEventListener.bind(events),
-    removeEventListener: events.removeEventListener.bind(events),
-    gtag
+    location: new URL("http://localhost:3000/" + search), localStorage: storage,
+    dispatchEvent: events.dispatchEvent.bind(events), addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events)
   });
-  return { dataLayer, gtag, storage };
+  vi.stubEnv("NEXT_PUBLIC_GA4_MEASUREMENT_ID", "G-PLAYWRIGHT");
+  vi.stubEnv("NEXT_PUBLIC_ANALYTICS_CAMPAIGNS", "qa/e2e/launch");
+  return storage;
 }
 
 const eventFixtures: AnalyticsEventPayload[] = [
@@ -66,144 +43,157 @@ const eventFixtures: AnalyticsEventPayload[] = [
     event: "profile_media_uploaded",
     params: { surface: "web", media_kind: "image", media_count: 1 }
   },
-  { event: "job_created", params: { surface: "web", category: "plumber", visibility: "public" } },
+  { event: "job_created", params: { surface: "web", visibility: "public" } },
   {
     event: "job_media_uploaded",
     params: { surface: "web", media_kind: "video", media_count: 1 }
   },
-  { event: "job_applied", params: { surface: "web", category: "cleaning" } },
+  { event: "job_applied", params: { surface: "web" } },
   { event: "connection_requested", params: { surface: "web", source: "search" } },
   { event: "connection_accepted", params: { surface: "web" } },
   { event: "consent_requested", params: { surface: "web", field_count: 2 } },
   { event: "consent_granted", params: { surface: "web", field_count: 1 } },
   { event: "consent_revoked", params: { surface: "web" } },
-  { event: "verification_started", params: { surface: "web", document_type: "government_id" } },
+  { event: "verification_started", params: { surface: "web" } },
   {
     event: "verification_submitted",
-    params: { surface: "web", document_type: "government_id", document_count: 2 }
+    params: { surface: "web" }
   },
-  {
-    event: "provider_verified",
-    params: { surface: "server", verification_request_id: "verification-request" }
-  },
-  { event: "help_topic_viewed", params: { surface: "web", topic_name: "profile_media" } },
-  { event: "faq_viewed", params: { surface: "web", question: "How do media rules work?" } },
+  { event: "help_topic_viewed", params: { surface: "web" } },
+  { event: "faq_viewed", params: { surface: "web" } },
   {
     event: "legal_document_viewed",
     params: { surface: "web", document_type: "privacy_policy", version: "2026-06-14" }
   }
 ];
+const grant = { analytics: "granted", ads: "denied" } as const;
+const deny = { analytics: "denied", ads: "denied" } as const;
+const approved = "?utm_source=qa&utm_medium=e2e&utm_campaign=launch";
 
-describe("web analytics", () => {
+describe("web analytics boundaries", () => {
   afterEach(() => {
+    resetAnalytics();
+    vi.clearAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
 
-  it("keeps analytics denied by default and does not push events", () => {
-    const { dataLayer, gtag } = installWindow();
-    vi.stubEnv("NEXT_PUBLIC_GA4_MEASUREMENT_ID", "G-TEST");
-
-    trackPageView("/");
-
-    expect(dataLayer).toEqual([]);
-    expect(gtag).not.toHaveBeenCalledWith("event", expect.any(String), expect.anything());
-  });
-
-  it("can default analytics consent to granted for explicit E2E analytics runs", () => {
-    const { dataLayer } = installWindow();
-    vi.stubEnv("NEXT_PUBLIC_GA4_MEASUREMENT_ID", "G-TEST");
-    vi.stubEnv("NEXT_PUBLIC_E2E_ANALYTICS_CONSENT", "granted");
-
-    trackPageView("/");
-
-    expect(dataLayer).toContainEqual(expect.objectContaining({ event: "landing_viewed" }));
-  });
-
-  it("replays stored granted consent to GA4 before tracking page events", () => {
-    const { dataLayer, gtag, storage } = installWindow();
-    vi.stubEnv("NEXT_PUBLIC_GA4_MEASUREMENT_ID", "G-TEST");
-    storage.setItem(
-      ANALYTICS_CONSENT_STORAGE_KEY,
-      JSON.stringify({ analytics: "granted", ads: "denied", updatedAt: "2026-07-01T00:00:00.000Z" })
-    );
-
-    applyAnalyticsConsent(readAnalyticsConsent());
-    trackPageView("/");
-
-    expect(gtag).toHaveBeenCalledWith("consent", "update", {
-      analytics_storage: "granted",
-      ad_storage: "denied"
-    });
-    expect(dataLayer).toContainEqual(expect.objectContaining({ event: "landing_viewed" }));
-  });
-
-  it("updates consent and emits every taxonomy event to dataLayer and direct GA4", () => {
-    const { dataLayer, gtag, storage } = installWindow(
-      "http://localhost:3000/?utm_source=google&utm_medium=cpc&utm_campaign=launch&utm_term=helper&utm_content=hero"
-    );
-    vi.stubEnv("NEXT_PUBLIC_GA4_MEASUREMENT_ID", "G-TEST");
+  it("never retains attribution or invokes the sink before permission", () => {
+    const storage = installWindow(approved);
     captureUtmFromLocation();
-    setAnalyticsConsent({ analytics: "granted", ads: "denied" });
-    identifyAnalyticsUser("analytics-user");
+    trackPageView("/");
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(collect).not.toHaveBeenCalled();
+    window.location.search = "";
+    setAnalyticsConsent(grant);
+    expect(collect).toHaveBeenCalledWith("legal_consent_updated", {
+      surface: "web", analytics_consent: "granted", ad_consent: "denied"
+    });
+  });
 
-    for (const fixture of eventFixtures) {
-      trackEvent(fixture.event, fixture.params);
+  it("supports the local consent override only in a nonproduction test sink", () => {
+    installWindow();
+    vi.stubEnv("NEXT_PUBLIC_E2E_ANALYTICS_CONSENT", "granted");
+    trackPageView("/");
+    expect(collect).toHaveBeenCalledExactlyOnceWith("landing_viewed", { surface: "web", route: "/" });
+    vi.stubEnv("NODE_ENV", "production");
+    expect(readAnalyticsConsent().analytics).toBe("denied");
+  });
+
+  it("projects the event vocabulary onto safe fields and a campaign allowlist", () => {
+    const storage = installWindow(approved + "&utm_term=private_name&utm_content=private_coordinates");
+    setAnalyticsConsent({ ...grant, ads: "granted" });
+    identifyAnalyticsUser("private_subject");
+    for (const { event, params } of eventFixtures) trackEvent(event, params);
+    const sent = vi.mocked(collect).mock.calls;
+    expect(sent.map(([name]) => name)).toEqual(expect.arrayContaining(eventFixtures.map(({ event }) => event)));
+    expect(sent[0][1]).toMatchObject({ utm_source: "qa", utm_medium: "e2e", utm_campaign: "launch", ad_consent: "denied" });
+    expect(JSON.stringify(sent)).not.toMatch(/private_|user_id|document_count|utm_term|utm_content/);
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
+    expect(storage.setItem).toHaveBeenCalledWith(ANALYTICS_CONSENT_STORAGE_KEY, expect.not.stringContaining("utm_"));
+  });
+
+  it("drops private values, unknown events, mixed and duplicate campaign values", () => {
+    installWindow(approved + "&utm_campaign=private_token");
+    setAnalyticsConsent(grant);
+    trackPageView("/jobs/private_job?token=private_token#private_fragment");
+    trackPageView("/profile/private_name");
+    trackPageView("/anything/private_path");
+    const submit = { surface: "web", document_type: "private_type", request_id: "private_id" } as const;
+    trackEvent("verification_submitted", submit);
+    trackEvent("job_created", { surface: "web", visibility: "private_text" });
+    trackEvent("private_event" as "verification_submitted", submit);
+    expect(collect).toHaveBeenCalledWith("page_viewed", { surface: "web", route: "/jobs/[id]" });
+    expect(collect).toHaveBeenCalledWith("page_viewed", { surface: "web", route: "/profile/[userId]" });
+    expect(collect).toHaveBeenCalledWith("verification_submitted", { surface: "web" });
+    expect(JSON.stringify(vi.mocked(collect).mock.calls)).not.toMatch(/private_|utm_/);
+  });
+
+  it.each(["logout", "replacement", "withdrawal", "other tab"])("rotates the collector and forgets campaigns at %s", boundary => {
+    installWindow(approved);
+    const stop = watchAnalyticsBoundaries();
+    setAnalyticsConsent(grant);
+    identifyAnalyticsUser("private_A");
+    expect(collect).toHaveBeenCalledWith("legal_consent_updated", expect.objectContaining({ utm_campaign: "launch" }));
+    if (boundary === "logout") identifyAnalyticsUser(null);
+    if (boundary === "replacement") identifyAnalyticsUser("private_B");
+    if (boundary === "other tab") window.dispatchEvent(Object.assign(new Event("storage"), { key: ANALYTICS_CONSENT_STORAGE_KEY }));
+    if (boundary === "withdrawal") {
+      setAnalyticsConsent(deny);
+      trackPageView("/jobs");
+      expect(collect).toHaveBeenCalledTimes(1);
+      setAnalyticsConsent(grant);
     }
-
-    const emittedEvents = dataLayer.map((entry) => entry.event);
-    expect(emittedEvents).toEqual(expect.arrayContaining(eventFixtures.map((fixture) => fixture.event)));
-    expect(dataLayer).toContainEqual(expect.objectContaining({
-      event: "signup_completed",
-      analytics_user_id: "analytics-user",
-      utm_source: "google",
-      utm_medium: "cpc",
-      utm_campaign: "launch"
-    }));
-    expect(gtag).toHaveBeenCalledWith("consent", "update", {
-      analytics_storage: "granted",
-      ad_storage: "denied"
-    });
-    expect(gtag).toHaveBeenCalledWith("set", { user_id: "analytics-user" });
-    expect(gtag).toHaveBeenCalledWith(
-      "event",
-      "provider_verified",
-      expect.objectContaining({ verification_request_id: "verification-request" })
-    );
-    expect(storage.getItem(ANALYTICS_CONSENT_STORAGE_KEY)).toContain("\"analytics\":\"granted\"");
-    expect(JSON.stringify(dataLayer)).not.toMatch(/email|phone|address|documentMediaIds|mediaUrl|downloadUrl/i);
+    expect(resetCollector).toHaveBeenCalled();
+    identifyAnalyticsUser("private_B");
+    captureUtmFromLocation();
+    trackPageView("/faq");
+    expect(collect).toHaveBeenLastCalledWith("page_viewed", { surface: "web", route: "/faq" });
+    stop();
   });
 
-  it("notifies the page when consent changes and stops tracking after opt-out", () => {
-    const { dataLayer, gtag, storage } = installWindow();
-    vi.stubEnv("NEXT_PUBLIC_GA4_MEASUREMENT_ID", "G-TEST");
-    const changes = vi.fn();
-    const unsubscribe = subscribeAnalyticsConsent(changes);
-
-    setAnalyticsConsent({ analytics: "granted", ads: "denied" });
+  it.each(["logout", "replacement", "other tab"])("retires an unconsented landing on %s before B grants", boundary => {
+    installWindow(approved);
+    identifyAnalyticsUser("private_A");
+    captureUtmFromLocation();
+    if (boundary === "logout") identifyAnalyticsUser(null);
+    if (boundary === "other tab") resetAnalytics();
+    identifyAnalyticsUser("private_B");
+    setAnalyticsConsent(grant);
     trackPageView("/jobs");
-    setAnalyticsConsent({ analytics: "denied", ads: "denied" });
-    trackPageView("/profile");
-
-    expect(changes).toHaveBeenCalledTimes(2);
-    unsubscribe();
-    expect(readAnalyticsConsent()).toMatchObject({ analytics: "denied", ads: "denied" });
-    expect(storage.getItem(ANALYTICS_CONSENT_STORAGE_KEY)).toContain('"analytics":"denied"');
-    expect(dataLayer.filter(({ event }) => event === "page_viewed")).toHaveLength(1);
-    expect(gtag).toHaveBeenCalledWith("consent", "update", {
-      analytics_storage: "denied", ad_storage: "denied"
-    });
+    expect(collect).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(vi.mocked(collect).mock.calls)).not.toMatch(/utm_/);
   });
 
-  it("still sends directly to GA4 when a GTM container is configured but a measurement ID is present", () => {
-    const { dataLayer, gtag } = installWindow();
-    vi.stubEnv("NEXT_PUBLIC_GTM_ID", "GTM-TEST");
-    vi.stubEnv("NEXT_PUBLIC_GA4_MEASUREMENT_ID", "G-TEST");
-    setAnalyticsConsent({ analytics: "granted", ads: "denied" });
+  it("keeps the original anonymous landing eligible through session initialization", () => {
+    installWindow(approved);
+    resetAnalytics();
+    captureUtmFromLocation();
+    setAnalyticsConsent(grant);
+    expect(collect).toHaveBeenCalledWith("legal_consent_updated", expect.objectContaining({ utm_campaign: "launch" }));
+  });
 
-    trackEvent("job_created", { surface: "web", category: "plumber", visibility: "public" });
+  it("removes a previous grant for reloads and other tabs when saving withdrawal fails", () => {
+    const storage = installWindow(approved);
+    setAnalyticsConsent(grant);
+    storage.setItem.mockImplementationOnce(() => { throw new Error("quota"); });
+    expect(setAnalyticsConsent(deny).analytics).toBe("denied");
+    expect(storage.getItem(ANALYTICS_CONSENT_STORAGE_KEY)).toBeNull();
+    trackPageView("/profile");
+    expect(collect).toHaveBeenCalledTimes(1);
+    setAnalyticsConsent(deny);
+  });
 
-    expect(dataLayer).toContainEqual(expect.objectContaining({ event: "job_created" }));
-    expect(gtag).toHaveBeenCalledWith("event", "job_created", expect.objectContaining({ send_to: "G-TEST" }));
+  it("fails closed when storage is blocked, including a failed withdrawal", () => {
+    const storage = installWindow();
+    setAnalyticsConsent(grant);
+    storage.getItem.mockImplementationOnce(() => { throw new Error("unavailable"); });
+    trackPageView("/profile");
+    storage.setItem.mockImplementationOnce(() => { throw new Error("unavailable"); });
+    storage.removeItem.mockImplementationOnce(() => { throw new Error("unavailable"); });
+    expect(setAnalyticsConsent(deny).analytics).toBe("denied");
+    trackPageView("/profile");
+    expect(collect).toHaveBeenCalledTimes(1);
+    setAnalyticsConsent(deny);
   });
 });

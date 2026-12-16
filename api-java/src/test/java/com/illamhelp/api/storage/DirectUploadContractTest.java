@@ -23,6 +23,7 @@ class DirectUploadContractTest {
     when(config.minioRegion()).thenReturn("us-east-1");
     when(config.minioAccessKey()).thenReturn(System.getenv("MEDIA_ACCESS_KEY"));
     when(config.minioSecretKey()).thenReturn(System.getenv("MEDIA_SECRET_KEY"));
+    when(config.minioApprovedBucket()).thenReturn("illamhelp-approved");
     return new StorageService(config);
   }
 
@@ -48,11 +49,20 @@ class DirectUploadContractTest {
       assertThat(put(ticket, bytes)).as("original file").isEqualTo(200);
       assertThat(put(ticket, bytes)).as("second write").isIn(409,412);
       storage.confirmObject(bucket, key);
-      var link = storage.presignedGet(bucket, key);
+      org.assertj.core.api.Assertions.assertThatThrownBy(() -> storage.presignedGet(bucket, key, "source"))
+          .isInstanceOf(IllegalArgumentException.class);
+      var path = java.nio.file.Files.createTempFile("review-test", ".mp4");
+      java.nio.file.Files.write(path, bytes);
+      var copy = storage.storeReviewCopy(false, "review/" + java.util.UUID.randomUUID(), path, sha, "video/mp4", bytes.length);
+      java.nio.file.Files.delete(path);
+      assertThat(storage.matchesReviewCopy(false, copy)).isTrue();
+      assertThat(storage.matchesReviewCopy(true, copy)).isFalse();
+      var link = storage.presignedGet(copy.bucket(), copy.key(), copy.version());
       var range = HttpRequest.newBuilder(URI.create(link.downloadUrl())).header("Range","bytes=1-2").build();
       var response = HttpClient.newHttpClient().send(range, HttpResponse.BodyHandlers.ofByteArray());
       assertThat(response.statusCode()).isEqualTo(206);
       assertThat(response.body()).containsExactly(2,3);
+      assertThat(storage.eraseVersionPage(copy.bucket(), copy.key())).isTrue();
     } finally {
       assertThat(storage.eraseVersionPage(bucket, key)).isTrue();
     }

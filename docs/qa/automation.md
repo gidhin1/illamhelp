@@ -2,15 +2,42 @@
 
 [Master plan](../../TEST_PLAN.md) · [Fixture guardrails](fixtures.md) · [Execution](execution.md) · [Dated local results](local-results.md)
 
+## Personal data and processors
+
+Run from the repository root with Python 3.10 or later. CI discovers the [field](../../tests/qa/test_privacy_fields.py), [documentary](../../tests/qa/test_privacy_register.py), [processor exit](../../tests/qa/test_processor_exit.py) and [rights and breach](../../tests/qa/test_privacy_drills.py) tests through the existing QA suite. They use source declarations and synthetic fixtures.
+
+```sh
+python3 -B scripts/privacy_register.py
+python3 -B -m unittest discover -s tests/qa -p 'test_privacy*.py'
+python3 -B -m unittest discover -s tests/qa -p 'test_processor_exit.py'
+```
+
+The [register](../privacy/README.md) must match the reviewed schema, HTTP records, messages, copies and controls. An invalid register exits 1. Reconcile every new class, processing boundary and copy before accepting changes. Repeat the manual review of nested values, logs, deployed processors and key custody.
+
+Run the separate first-collection check for the intended India date. These dates exercise the source review and future transition.
+
+```sh
+python3 -B scripts/privacy_register.py --collection 2026-12-16
+python3 -B scripts/privacy_register.py --collection 2027-05-13
+```
+
+Exit 2 means collection is blocked. An exit of 0 still requires independent review of the actual evidence, deployed controls and sign-offs. Preserve full results in restricted storage. Record TC-DAT-001-A, TC-DAT-006-A, TC-IND-002-A and TC-IND-002-B separately. Omit any pass credit for unperformed supplier, legal or operational steps.
+
+## Staff backlog and media safety
+
+Follow the [isolated staff fixture](../../tests/playwright/README.md) for a dedicated fresh database and versioned storage. Use `PW_STAFF_REVIEW_FIXTURE=true` and the `staff backlog` filter only with this fixture. The [browser group](../../tests/playwright/admin/admin-e2e.spec.ts) checks totals, older requests and grants, late-page search, document previews and failed lookups in two themes at two widths. Its named result is TC-SCR-042-A. Evaluate the other screen cases against their own acceptance criteria before marking them passed.
+
+Run the same [disposable services as CI](../../.github/workflows/ci.yml) with `scripts/with-media-storage-fixture.sh` and `scripts/with-outbox-fixtures.sh` for the full API suite. [Lifecycle integration](../../api-java/src/test/java/com/illamhelp/api/media/MediaLifecycleIntegrationTest.java) covers private holds, recovery, real JPEG generation, pinned downloads, orphan cleanup, early notifications and the 23-check batch. [Paging](../../api-java/src/test/java/com/illamhelp/api/StaffPagingHttpTest.java) covers server scope and tied timestamps. [Audit and decision tests](../../api-java/src/test/java/com/illamhelp/api/StaffAuditHttpTest.java) check replacement in flight and exact replay. [Encoder tests](../../api-java/src/test/java/com/illamhelp/api/media/MediaDerivativeEncoderTest.java) need FFmpeg and ffprobe for the tagged and silent video cases. Check the skip count before claiming video coverage.
+
 ## Current automation
 
-Test files are entry points. Review their assertions, selected projects, environment and skips. Only the exact case names linked in the [matrix](traceability.csv) represent explicit links to the new executable client checks. Blank automation cells mean mapping to a particular assertion remains unverified. They do not imply absence of existing coverage.
+Test files are entry points. Review their assertions, selected projects, environment and skips. The [matrix](traceability.csv) links case IDs in named shared-unit and Playwright tests. One case may have separate web and Expo assertions. Blank automation cells mean mapping to a particular assertion remains unverified. They do not imply absence of existing coverage.
 
 | Capability | Existing evidence to run or extend | Additional proof required |
 |---|---|---|
 | Identity, accounts and role scope | [Auth](../../api-java/src/test/java/com/illamhelp/api/auth/AuthTests.java), [onboarding](../../api-java/src/test/java/com/illamhelp/api/auth/MemberOnboardingTest.java), [access](../../api-java/src/test/java/com/illamhelp/api/AccessRevocationHttpTest.java), [Redis renewal](../../web/src/lib/server/session-renewal.test.ts), [hosted mobile](../../mobile/src/hosted-auth.test.ts) | Real issuer, secure callback, password reset inbox, link and unlink, staff MFA, role revocation and loss of access across devices |
 | Exit and storage | [Deletion checkpoints](../../api-java/src/test/java/com/illamhelp/api/auth/DeletionCheckpointIntegrationTest.java), [cleanup](../../api-java/src/test/java/com/illamhelp/api/auth/AccountDeletionCleanupTest.java), [direct upload](../../api-java/src/test/java/com/illamhelp/api/storage/DirectUploadContractTest.java) | Hosted dependencies, linked accounts, all versions, legal holds, restored backup and participant history |
-| Consent and privacy | [Consent](../../api-java/src/test/java/com/illamhelp/api/consent/ConsentTests.java), [staff audit](../../api-java/src/test/java/com/illamhelp/api/StaffAuditHttpTest.java), [analytics](../../tests/playwright/web/analytics.spec.ts), [server publisher](../../api-java/src/test/java/com/illamhelp/api/analytics/AnalyticsEventPublisherTest.java) | Refusal, concurrent block, server choice enforcement, cross-device telemetry revocation and actual restricted response fields |
+| Consent and privacy | [Consent](../../api-java/src/test/java/com/illamhelp/api/consent/ConsentTests.java), [staff audit](../../api-java/src/test/java/com/illamhelp/api/StaffAuditHttpTest.java), [analytics](../../tests/playwright/web/analytics.spec.ts), [verification tests](../../api-java/src/test/java/com/illamhelp/api/profiles/VerificationServiceTest.java) | Refusal, concurrent block, server choice enforcement, cross-device telemetry revocation and actual restricted response fields |
 | Shared clients | [Shared regressions](../../packages/shared-types/test/qa-journeys.test.ts), [workflow contracts](../../packages/shared-types/test/workflow-contracts.test.ts), [commands](../../packages/shared-types/test/member-commands.test.ts), [web primitives](../../web/src/components/ui/primitives.test.tsx), [Android](../../mobile/src/api.android.test.ts), [admin API](../../admin/src/lib/api.test.ts) | Verify installed build, shared tokens, native layout and server-side enforcement independently |
 | Jobs and People | [Jobs](../../api-java/src/test/java/com/illamhelp/api/jobs/JobsTests.java), [command replay](../../api-java/src/test/java/com/illamhelp/api/MemberCommandHttpTest.java), [paged windows](../../api-java/src/test/java/com/illamhelp/api/common/RankedPagingHttpTest.java), [People](../../api-java/src/test/java/com/illamhelp/api/connections/PeopleSearchHttpTest.java), [list journeys](../../tests/playwright/web/list-journeys.spec.ts) | Missed candidates beyond limits, current worker eligibility, full state table under contention, unauthorized direct links and stranded bookings |
 | Search and scale | [General search contract](../../tests/postgres/job_search_contract.py), [People contract](../../tests/postgres/people_search_contract.py), [contention](../../tests/postgres/people_concurrency.py), [provider comparison](../../tests/postgres/compare_job_search.py), [Discover grading](../../tests/postgres/evaluate_discover_ranking.py), [Redis cost](../../tests/redis/ranked_window_memory.py) | Approved forecast, exact DB plans, memory, cost and independent judgement per group. Authored pilot grades are limited fixtures. |
@@ -69,6 +96,33 @@ The [populated list suite](../../tests/playwright/web/list-journeys.spec.ts) ski
 
 For the last command, use an isolated local API and Keycloak realm. The [browser configuration](../../tests/playwright/playwright.migration.config.ts) starts only the two built Next.js servers. Include `http://127.0.0.1:3200` and `http://127.0.0.1:3203` in the test API’s allowed origins before starting it. The [staff fixture wrapper](../../scripts/run-with-e2e-admin-env.sh) creates a temporary account, loads its username, password and authenticator secret from the local environment file, and runs cleanup on exit. Confirm cleanup succeeded. The [review-row checks](../../tests/playwright/migration/web-audit-regressions.spec.ts) also need at least one pending upload and one pending verification. Prepare both through the member UI. Verify test counts per project and distinguish authenticated skips.
 
-Use [Bruno](../../bruno/README.md) with `make bruno-e2e` only against the approved local test service. Verify the selected tags and fixture path. The [verification helper](../../scripts/create-bruno-verification-media.mjs) requests a ticket and completes the upload through gRPC on localhost port 9090. It sends the synthetic PNG directly to object storage with a signed PUT. This check covers private upload only.
+### Applicant and telemetry fixtures
+
+Use a fresh local database named `illamhelp_applicants_local` with the current Flyway schema, its own local identity realm and the project’s API configuration. Use a loopback-only PostgreSQL container with the `postgres` role. Set the API’s allowed origins to the test web and Expo URLs. Never point the fixture at a shared account database. The [seed helper](../../tests/fixtures/applicant_review.py) requires an empty users table, registers two posters through the local API and seeds 101 tied submissions for each job. Keep the generated account file private.
+
+```sh
+umask 077
+mkdir -p reports/qa/private
+python3 -B tests/fixtures/applicant_review.py --api-port 4180 \
+  --postgres-container illamhelp-app003-qa --account-file reports/qa/private/applicants.json
+```
+
+Supply the four `PW_APPLICANT_*` fields from the file’s `web` or `mobile` entry to the matching process without printing them. Point the web client and Expo at the same fixture API. Set `PW_WEB_BASE_URL`, `PW_API_BASE_ORIGIN`, `PW_MOBILE_BASE_URL` and `PW_MOBILE_API_BASE_ORIGIN` to those local servers. Use a fresh browser choice with `PW_E2E_ANALYTICS_CONSENT` unset. For the local web build use `NEXT_PUBLIC_GA4_MEASUREMENT_ID=G-PLAYWRIGHT` and leave GTM unset. This sink loads no external tag. The standard web config also starts the admin server. The local focused run used the same specs with just the isolated servers and private JSON reports.
+
+```sh
+export PW_REUSE_EXISTING_SERVERS=true PW_HEADLESS=true PW_VIDEO=off
+corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts tests/playwright/web/applicant-review.spec.ts --retries=0 --trace off
+corepack pnpm exec playwright test -c tests/playwright/playwright.mobile.config.ts tests/playwright/mobile/applicant-review.spec.ts --retries=0 --trace off
+```
+
+Each [web](../../tests/playwright/web/applicant-review.spec.ts) or [Expo](../../tests/playwright/mobile/applicant-review.spec.ts) run assigns its job on the last visit. Prepare another empty fixture for a repeat. Never point both at the same owner. The [API regression](../../api-java/src/test/java/com/illamhelp/api/jobs/ApplicantRosterHttpTest.java) separately covers concurrent Apply, authorization, later arrivals and cursor invalidation.
+
+For [consent tests](../../tests/playwright/web/analytics.spec.ts), pass the web credentials and use the second poster for `PW_SECOND_USER` and `PW_SECOND_PASSWORD`. Set `PW_ANALYTICS_SANDBOX=true` only with the local sink. On the isolated loopback sign-up service, `PW_DISPOSABLE_SIGNUP=true` also creates and deletes one new synthetic account. Run the web command above with `tests/playwright/web/analytics.spec.ts`. Disable screenshots, video and traces for credential journeys and restrict any failure output. Import the redacted results in separate runs per platform.
+
+The optional web build setting `NEXT_PUBLIC_ANALYTICS_CAMPAIGNS` defaults to empty. Only exact comma-separated `source/medium/campaign` triples are accepted, with 1–40 lowercase ASCII letters, digits, underscores or hyphens per part. Synthetic tests use `qa/e2e/launch`. Keep real collection disabled pending approval. The separate live check requires an approved test property and `qa/e2e/analytics_accept`. No account analytics key or server conversion secret is required.
+
+### Additional checks
+
+Use [Bruno](../../bruno/README.md) with `make bruno-e2e` only against the approved local test service. Verify the selected tags and fixture path. The [verification helper](../../scripts/create-bruno-verification-media.mjs) requests a ticket and completes the upload through gRPC on localhost port 9090. It sends the synthetic PNG directly to object storage with a signed PUT. The helper polls for a private screening result before the verification scenario proceeds. It stops on an unsafe result.
 
 Use the [mobile build guide](../../mobile/README.md) to build release artifacts using the current Expo and native process. Record Android AAB and installed APK identities, associated certificate, native library alignment, distribution track and emulator or hardware settings. For iPhone record archive, provisioning, entitlements, TestFlight or internal installation and device identity as an alias. Repeat actual sign-in, network and file flows on each platform. A simulator, the Expo Web runner and desktop WebKit are distinct test environments.

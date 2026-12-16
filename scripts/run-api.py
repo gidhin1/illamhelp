@@ -1,6 +1,7 @@
 """Launch the local API with its declared settings from the project's dotenv file."""
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -20,4 +21,21 @@ if dotenv.is_file():
             if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
                 value = value[1:-1]
             env.setdefault(key.strip(), value)
+
+# Host development only. An explicit empty setting keeps the corresponding tool disabled.
+env.setdefault("CLAMAV_HOST", "127.0.0.1")
+for tool in ("ffmpeg", "ffprobe"):
+    key = f"VIDEO_{tool.upper()}_EXECUTABLE"
+    if key not in env and (binary := shutil.which(tool)):
+        env[key] = str(Path(binary).absolute())
+
+if sys.argv[1:] == ["--check-media-tools"]:
+    if not env["CLAMAV_HOST"].strip():
+        print("CLAMAV_HOST is empty. Media will stay private until the scanner is configured.")
+    for tool in ("ffmpeg", "ffprobe"):
+        key = f"VIDEO_{tool.upper()}_EXECUTABLE"
+        if not shutil.which(env.get(key, "")):
+            print(f"Video review needs {tool}. Install it or set {key} to its executable path.")
+    sys.exit(0)
+
 os.execvpe(sys.argv[1], sys.argv[1:], env)

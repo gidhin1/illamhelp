@@ -1,4 +1,11 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+async function currentCollector(page: Page) {
+  await expect(page.frameLocator('iframe[title="Usage measurement"]').locator("title")).toBeAttached();
+  const collector = page.frame({ url: "about:srcdoc" });
+  if (!collector) throw new Error("No local measurement frame was attached.");
+  return collector;
+}
 
 function isGa4CollectUrl(url: string): boolean {
   return (
@@ -44,8 +51,9 @@ test("rejecting analytics consent keeps customer content-view events out of GA4"
 
 test("accepting analytics consent sends page and content-view events to GA4 with UTM context", async ({ page }) => {
   test.skip(
-    !process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID || process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID === "G-PLAYWRIGHT",
-    "Set NEXT_PUBLIC_GA4_MEASUREMENT_ID or web/.env.local to verify real GA4 browser collection."
+    !process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID || process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID === "G-PLAYWRIGHT" ||
+    !process.env.NEXT_PUBLIC_ANALYTICS_CAMPAIGNS?.split(",").includes("qa/e2e/analytics_accept"),
+    "Use an approved test property and explicitly allow qa/e2e/analytics_accept."
   );
 
   const ga4CollectUrls: string[] = [];
@@ -96,4 +104,99 @@ test("the first-visit consent prompt leaves the landing actions usable on a narr
   await main.getByRole("link", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/auth\/login$/);
   await expect(choice).toBeHidden();
+});
+
+test("TC-ANA-003-A private URL and form markers never enter the consented browser sink", async ({ page }) => {
+  test.skip(process.env.PW_ANALYTICS_SANDBOX !== "true", "Use the local G-PLAYWRIGHT sink.");
+  const collectors: string[] = [];
+  page.on("request", request => {
+    if (/google-analytics\.com|googletagmanager\.com/.test(request.url())) collectors.push(request.url());
+  });
+  const sandbox = page.locator('iframe[title="Usage measurement"]');
+  const visit = await page.goto("/?utm_source=private_name&utm_medium=e2e&utm_campaign=private_token&lat=12.34567");
+  expect(visit?.headers()["referrer-policy"]).toBe("no-referrer");
+  await expect(page.getByLabel("Analytics privacy choice")).toBeVisible();
+  await expect(sandbox).toHaveCount(0);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => /utm|campaign/i.test(key)))).toEqual([]);
+  await page.getByRole("button", { name: "Allow analytics" }).click();
+  await expect(sandbox).toHaveAttribute("sandbox", "allow-scripts");
+  await expect(sandbox).toHaveAttribute("referrerpolicy", "no-referrer");
+  const events = async () => {
+    const frame = page.frames().find(current => current.url() === "about:srcdoc");
+    if (!frame) return "";
+    return frame.evaluate(() => JSON.stringify({
+      referrer: document.referrer,
+      layer: (window as Window & { dataLayer?: unknown[] }).dataLayer
+    }));
+  };
+  await expect.poll(events).toContain("legal_consent_updated");
+  expect(await events()).not.toMatch(/private_|12\.34567|utm_|analytics_user_id/);
+  await page.getByRole("main").getByRole("link", { name: "Sign in" }).click();
+  await page.getByLabel("Username or email").fill("private_form");
+  await expect.poll(events).toContain("/auth/login");
+  expect(await events()).not.toMatch(/private_|12\.34567|utm_|analytics_user_id/);
+  expect(collectors).toEqual([]);
+});
+
+test("TC-ANA-005-A sign-out and cross-tab withdrawal retire the previous collector", async ({ page }) => {
+  const first = process.env.PW_APPLICANT_USER;
+  const second = process.env.PW_SECOND_USER;
+  test.skip(process.env.PW_ANALYTICS_SANDBOX !== "true" || !first || !second ||
+    !process.env.PW_APPLICANT_PASSWORD || !process.env.PW_SECOND_PASSWORD, "Use the disposable owner fixture and G-PLAYWRIGHT.");
+  test.setTimeout(60_000);
+  await page.goto("/auth/login");
+  await page.getByRole("button", { name: "Allow analytics" }).click();
+  const login = async (name: string, password: string) => {
+    await page.getByLabel("Username or email").fill(name);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Discover jobs", exact: true })).toBeVisible();
+  };
+  await login(first!, process.env.PW_APPLICANT_PASSWORD!);
+  const original = await currentCollector(page);
+  await page.getByRole("button", { name: "Sign out" }).first().click();
+  await expect.poll(() => original.isDetached()).toBe(true);
+  await page.goto("/auth/login");
+  await login(second!, process.env.PW_SECOND_PASSWORD!);
+  const sandbox = page.locator('iframe[title="Usage measurement"]');
+  await expect(sandbox).toHaveCount(1);
+  const tab = await page.context().newPage();
+  try {
+    await tab.goto("/settings");
+    await tab.getByRole("button", { name: "Turn off analytics" }).click();
+    await expect(tab.getByTestId("settings-analytics-status")).toHaveText("Analytics off");
+    await expect(sandbox).toHaveCount(0);
+    await expect(tab.locator('iframe[title="Usage measurement"]')).toHaveCount(0);
+  } finally {
+    await tab.close();
+  }
+});
+
+test("TC-ANA-005-B accepting deletion retires the collector in both tabs", async ({ page, baseURL }) => {
+  test.skip(process.env.PW_ANALYTICS_SANDBOX !== "true" || process.env.PW_DISPOSABLE_SIGNUP !== "true" ||
+    !baseURL || new URL(baseURL).hostname !== "127.0.0.1", "Use a fresh account on the isolated local fixture only.");
+  test.setTimeout(60_000);
+  const name = "qa" + crypto.randomUUID().slice(0, 8);
+  await page.goto("/auth/register");
+  await page.getByRole("button", { name: "Allow analytics" }).click();
+  await page.getByLabel("First name").fill("Disposable");
+  await page.getByLabel("Last name").fill("Test");
+  await page.getByLabel("Email").fill(name + "@example.com");
+  await page.getByLabel("Member ID").fill(name);
+  await page.getByLabel("Password").fill("Test-" + crypto.randomUUID());
+  await page.getByLabel(/I agree to the current Terms and Conditions and Privacy Policy/i).check();
+  await page.locator("form button[type='submit']").first().click();
+  await expect(page).toHaveURL(/\/jobs\/discover$/);
+  const tab = await page.context().newPage();
+  try {
+    await tab.goto("/settings");
+    await page.goto("/delete-account");
+    const frames = await Promise.all([currentCollector(page), currentCollector(tab)]);
+    await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+    await page.getByRole("button", { name: "Permanently delete account" }).click();
+    await expect(page.getByText("Account deletion requested.", { exact: false })).toBeVisible();
+    await expect.poll(() => frames.every(frame => frame.isDetached())).toBe(true);
+  } finally {
+    await tab.close();
+  }
 });

@@ -17,24 +17,24 @@ const mobileFixtures: AnalyticsEventPayload[] = [
     event: "profile_media_uploaded",
     params: { surface: "mobile", media_kind: "mixed", media_count: 3 }
   },
-  { event: "job_created", params: { surface: "mobile", category: "plumber", visibility: "connections_only" } },
+  { event: "job_created", params: { surface: "mobile", visibility: "connections_only" } },
   {
     event: "job_media_uploaded",
     params: { surface: "mobile", media_kind: "video", media_count: 1 }
   },
-  { event: "job_applied", params: { surface: "mobile", category: "cleaning" } },
+  { event: "job_applied", params: { surface: "mobile" } },
   { event: "connection_requested", params: { surface: "mobile", source: "profile" } },
   { event: "connection_accepted", params: { surface: "mobile" } },
   { event: "consent_requested", params: { surface: "mobile", field_count: 2 } },
   { event: "consent_granted", params: { surface: "mobile", field_count: 1 } },
   { event: "consent_revoked", params: { surface: "mobile" } },
-  { event: "verification_started", params: { surface: "mobile", document_type: "government_id" } },
+  { event: "verification_started", params: { surface: "mobile" } },
   {
     event: "verification_submitted",
-    params: { surface: "mobile", document_type: "government_id", document_count: 2 }
+    params: { surface: "mobile" }
   },
-  { event: "help_topic_viewed", params: { surface: "mobile", topic_name: "help_center" } },
-  { event: "faq_viewed", params: { surface: "mobile", question: "How do I upload media?" } },
+  { event: "help_topic_viewed", params: { surface: "mobile" } },
+  { event: "faq_viewed", params: { surface: "mobile" } },
   {
     event: "legal_document_viewed",
     params: { surface: "mobile", document_type: "terms", version: "2026-06-14" }
@@ -48,6 +48,7 @@ async function loadAnalytics(): Promise<typeof import("./analytics")> {
 
 describe("mobile analytics", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
@@ -62,34 +63,162 @@ describe("mobile analytics", () => {
     expect(logEvent).not.toHaveBeenCalled();
   });
 
-  it("emits every mobile customer event through the native analytics bridge after consent", async () => {
-    const bridge = {
-      logEvent: vi.fn(),
-      setConsent: vi.fn(),
-      setUserId: vi.fn()
-    };
-    vi.stubGlobal("illamhelpNativeAnalytics", bridge);
+
+  const grant = { analytics: "granted", ads: "denied", updatedAt: "2026-12-15T00:00:00Z" } as const;
+  function installBridge() {
+    const sdk = { logEvent: vi.fn(), setConsent: vi.fn(), setUserId: vi.fn(), resetAnalyticsData: vi.fn() };
+    vi.stubGlobal("illamhelpNativeAnalytics", sdk);
+    return sdk;
+  }
+
+  it("sends only permitted fields and screen names to a reset-capable bridge", async () => {
+    const sdk = installBridge();
     const analytics = await loadAnalytics();
+    analytics.setAnalyticsConsent(grant);
+    analytics.identifyAnalyticsUser("private_A");
+    for (const fixture of mobileFixtures) analytics.trackEvent(fixture.event, fixture.params);
+    expect(sdk.logEvent.mock.calls.map(([name]) => name)).toEqual(
+      expect.arrayContaining(mobileFixtures.map(({ event }) => event))
+    );
+    analytics.trackPageView("jobs-posted?title=private_job");
+    analytics.trackPageView("private_screen");
+    const params = { surface: "mobile", document_type: "private_doc", requestId: "private_id" } as const;
+    analytics.trackEvent("verification_submitted", params);
+    analytics.trackEvent("consent_requested", { surface: "mobile", field_count: 919876543210 });
+    expect(sdk.logEvent).toHaveBeenCalledWith("page_viewed", { surface: "mobile", route: "jobs-posted" });
+    expect(sdk.logEvent).toHaveBeenCalledWith("job_media_uploaded", { surface: "mobile", media_kind: "video", media_count: 1 });
+    expect(JSON.stringify(sdk.logEvent.mock.calls)).not.toMatch(/private_|user_id|919876543210/);
+    expect(sdk.setUserId.mock.calls).toEqual([[null]]);
+  });
 
-    analytics.setAnalyticsConsent({ analytics: "granted", ads: "denied" });
-    analytics.identifyAnalyticsUser("analytics-mobile-user");
-    for (const fixture of mobileFixtures) {
-      analytics.trackEvent(fixture.event, fixture.params);
+  it("rotates state at sign-out, account replacement and withdrawal", async () => {
+    const sdk = installBridge();
+    const analytics = await loadAnalytics();
+    analytics.setAnalyticsConsent(grant);
+    analytics.identifyAnalyticsUser("private_A");
+    analytics.identifyAnalyticsUser("private_A");
+    expect(sdk.resetAnalyticsData).toHaveBeenCalledTimes(1);
+    analytics.identifyAnalyticsUser("private_B");
+    analytics.resetAnalytics();
+    analytics.setAnalyticsConsent({ ...grant, analytics: "denied" });
+    expect(sdk.resetAnalyticsData).toHaveBeenCalledTimes(4);
+    expect(sdk.setConsent).toHaveBeenLastCalledWith({ analytics: false, ads: false });
+    analytics.trackPageView("profile");
+    expect(sdk.logEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for each async bridge step and drops page views during an account change", async () => {
+    vi.useFakeTimers();
+    const sdk = installBridge();
+    const analytics = await loadAnalytics();
+    analytics.identifyAnalyticsUser("private_A");
+    analytics.restoreAnalyticsConsent(grant);
+
+    let sdkIdentity = "A";
+    const identities: string[] = [];
+    const delay = () => new Promise<void>(resolve => setTimeout(resolve, 5));
+    sdk.setConsent.mockImplementation(delay);
+    sdk.setUserId.mockImplementation(delay);
+    sdk.resetAnalyticsData.mockImplementation(async () => {
+      await delay();
+      sdkIdentity = "fresh";
+    });
+    sdk.logEvent.mockImplementation(() => { identities.push(sdkIdentity); });
+    analytics.identifyAnalyticsUser("private_B");
+    analytics.trackPageView("profile");
+    await vi.advanceTimersByTimeAsync(9);
+    expect(sdk.resetAnalyticsData).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10);
+    analytics.trackPageView("profile");
+    expect(identities).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    analytics.trackPageView("profile");
+    expect(identities).toEqual(["fresh"]);
+    expect(sdk.setUserId.mock.calls).toEqual([[null], [null]]);
+  });
+
+  it("cannot reactivate an old grant after withdrawal while the SDK is enabling it", async () => {
+    vi.useFakeTimers();
+    const sdk = installBridge();
+    const analytics = await loadAnalytics();
+    let enabled = false;
+    sdk.setConsent.mockImplementation(async ({ analytics }) => {
+      if (analytics) await new Promise<void>(resolve => setTimeout(resolve, 5));
+      enabled = analytics;
+    });
+    analytics.setAnalyticsConsent(grant);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sdk.setConsent).toHaveBeenLastCalledWith({ analytics: true, ads: false });
+    analytics.setAnalyticsConsent({ ...grant, analytics: "denied" });
+    await vi.runAllTimersAsync();
+    analytics.trackPageView("home");
+    expect(enabled).toBe(false);
+    expect(sdk.logEvent).not.toHaveBeenCalled();
+    expect(sdk.resetAnalyticsData).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips superseded grants and reports a new grant only after the latest reset", async () => {
+    vi.useFakeTimers();
+    const sdk = installBridge();
+    const analytics = await loadAnalytics();
+    sdk.resetAnalyticsData.mockImplementation(() => new Promise<void>(resolve => setTimeout(resolve, 5)));
+    analytics.setAnalyticsConsent(grant);
+    analytics.setAnalyticsConsent({ ...grant, analytics: "denied" });
+    analytics.setAnalyticsConsent(grant);
+    await vi.advanceTimersByTimeAsync(5);
+    analytics.trackPageView("home");
+    expect(sdk.logEvent).not.toHaveBeenCalled();
+    await vi.runAllTimersAsync();
+    expect(sdk.logEvent).toHaveBeenCalledExactlyOnceWith("legal_consent_updated", {
+      surface: "mobile", analytics_consent: "granted", ad_consent: "denied"
+    });
+  });
+
+  it.each(["setConsent", "setUserId", "resetAnalyticsData"] as const)(
+    "blocks dispatch when %s rejects and recovers on a fresh reset",
+    async method => {
+      const sdk = installBridge();
+      const analytics = await loadAnalytics();
+      sdk[method].mockRejectedValueOnce(new Error("SDK unavailable"));
+      analytics.setAnalyticsConsent(grant);
+      await Promise.resolve();
+      analytics.trackPageView("home");
+      expect(sdk.logEvent).not.toHaveBeenCalled();
+      analytics.resetAnalytics();
+      analytics.trackPageView("profile");
+      expect(sdk.logEvent).toHaveBeenCalledExactlyOnceWith("page_viewed", { surface: "mobile", route: "profile" });
     }
+  );
 
-    expect(bridge.setConsent).toHaveBeenCalledWith({ analytics: true, ads: false });
-    expect(bridge.setUserId).toHaveBeenCalledWith("analytics-mobile-user");
-    expect(bridge.logEvent.mock.calls.map(([event]) => event)).toEqual(
-      expect.arrayContaining(mobileFixtures.map((fixture) => fixture.event))
-    );
-    expect(bridge.logEvent).toHaveBeenCalledWith(
-      "job_media_uploaded",
-      expect.objectContaining({
+  it("handles rejected logging promises without disabling the next account", async () => {
+    const sdk = installBridge();
+    const analytics = await loadAnalytics();
+    analytics.restoreAnalyticsConsent(grant);
+    analytics.identifyAnalyticsUser("private_A");
+    sdk.logEvent.mockRejectedValueOnce(new Error("SDK unavailable"));
+    analytics.trackPageView("home");
+    analytics.identifyAnalyticsUser("private_B");
+    await Promise.resolve();
+    sdk.logEvent.mockRejectedValueOnce(new Error("SDK unavailable"));
+    analytics.trackPageView("profile");
+    await Promise.resolve();
+    analytics.trackPageView("home");
+    expect(sdk.logEvent.mock.calls.map(([, params]) => params.route)).toEqual(["home", "profile"]);
+  });
 
-        analytics_user_id: "analytics-mobile-user",
-        media_kind: "video"
-      })
-    );
-    expect(JSON.stringify(bridge.logEvent.mock.calls)).not.toMatch(/email|phone|address|documentMediaIds|mediaUrl|downloadUrl/i);
+  it("stays optional for a missing, incomplete or failing native SDK", async () => {
+    const analytics = await loadAnalytics();
+    analytics.setAnalyticsConsent(grant);
+    analytics.identifyAnalyticsUser("private_A");
+    const logEvent = vi.fn();
+    vi.stubGlobal("illamhelpNativeAnalytics", { logEvent });
+    analytics.resetAnalytics();
+    analytics.trackPageView("profile");
+    expect(logEvent).not.toHaveBeenCalled();
+    const sdk = installBridge();
+    sdk.resetAnalyticsData.mockImplementation(() => { throw new Error("SDK offline"); });
+    analytics.restoreAnalyticsConsent(grant);
+    analytics.trackPageView("home");
+    expect(sdk.logEvent).not.toHaveBeenCalled();
   });
 });

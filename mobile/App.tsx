@@ -24,7 +24,7 @@ import {
   register
 } from "./src/api";
 import { AnalyticsConsentBanner } from "./src/AnalyticsConsentBanner";
-import { identifyAnalyticsUser, trackEvent } from "./src/analytics";
+import { identifyAnalyticsUser, resetAnalytics, trackEvent } from "./src/analytics";
 import { AppThemeProvider, useAppTheme, useThemePreference } from "./src/theme-context";
 import { asError } from "./src/utils";
 import { AuthMode } from "./src/components";
@@ -61,7 +61,6 @@ function mapSessionUser(session: AuthSessionResponse): AuthenticatedUser {
   return {
     userId: session.userId,
     publicUserId: session.publicUserId,
-    analyticsUserId: session.analyticsUserId,
     roles: session.roles,
     userType: session.userType,
     tokenSubject: session.userId
@@ -146,6 +145,7 @@ function AppContent(): JSX.Element {
   const sessionGeneration = useRef(0);
   const signOut = useCallback((): void => {
     sessionGeneration.current++;
+    resetAnalytics();
     setFocusedJobId(null);
     memberCommands.clear();
     stopSessionRefresh.current?.();
@@ -167,7 +167,7 @@ function AppContent(): JSX.Element {
     if (source === "hosted") await saveHostedRefresh(credentials.refreshToken);
     memberCommands.bind(user.userId, commandStorage);
     setSession({ credentials, receivedAt, user, source });
-    identifyAnalyticsUser(user.analyticsUserId);
+    identifyAnalyticsUser(user.userId);
   }, []);
 
   useEffect(() => {
@@ -193,7 +193,7 @@ function AppContent(): JSX.Element {
           void saveHostedRefresh(credentials.refreshToken).catch(() => undefined);
         }
         setSession({ credentials, receivedAt, user, source: session.source });
-        identifyAnalyticsUser(user.analyticsUserId);
+        identifyAnalyticsUser(user.userId);
       },
       () => {
         signOut();

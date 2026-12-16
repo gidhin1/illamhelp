@@ -1,5 +1,56 @@
 # Local verification record
 
+## Personal data and processors
+
+**16 December 2026 · Branch `codex/dat-001-privacy-register` based on `5e03c03` · Source declarations and synthetic fixtures**
+
+The [register](../privacy/README.md) and [reproduction steps](automation.md#personal-data-and-processors) cover the following checks. GAT-001 and GAT-008 remain open.
+
+| Case | Observed locally | Still required |
+|---|---|---|
+| [TC-DAT-001-A](cases/governance.md) | 708 fields, 32 classes, 113 additional copy and transport records and 26 processing boundaries reconciled. Checks rejected missing, duplicate, orphaned, misclassified sample fields and invalid retention bounds. | Inspect deployed payloads and logs, sign authority and retention decisions and prove disposal, hold and restoration. |
+| TC-DAT-006-A | Two mock custodians isolated two tenants. Export reconciled, repeated termination revoked access and deleted the intended records. Forbidden transfers, inconsistent exports and missing receipts failed. | Validate real operators, contracts, onward recipients, locations, recovery copies and provider exit. |
+| TC-IND-002-A | Tested the day before and day of each commencement phase. The collection command returned 2 with 60 outstanding items on 16 December 2026. The 13 May 2027 scenario flagged seven additional commencement reviews. | Recheck the proposed launch date, jurisdiction and amendments with counsel. |
+| TC-IND-002-B | Removing a channel, owner or drill reference independently blocked documentary readiness. Synthetic assisted rights and breach exercises covered scoped holds, separate clocks, late escalation and an unaffected control. | Test staffed routes, signed procedures, deputies and actual response times using approved test destinations. |
+
+The 60 open checks comprise 31 data-class schedules, 17 unverified boundaries and 12 evidence references. The approval check is intentionally separate from the 94 passing QA framework tests, including 31 register and rehearsal tests. A review dated 16 December was rejected one second before midnight in India and recognized at midnight. Three media and four capacity tests also passed. These results give no automatic operational case credit.
+
+For ANA-005, isolated Chromium and WebKit checks covered an account switch before opt-in and a failed withdrawal write in two tabs. All 56 web tests passed with disposable Redis. When both writing and removing the stored grant fail, this tab stops collecting and warns the user. Other tabs and reloads still require verification under that storage restriction.
+
+## Safe media and staff queues
+
+**15 December 2026 · Branch `codex/media-safety-staff-queues` based on `45579ed` · Synthetic local evidence**
+
+| Case or scope | Observed result | Remaining checks |
+|---|---|---|
+| [TC-MOD-004-A and TC-MED-017-A](cases/trust-operations.md) | A scanner outage left the item private after retries. Safe recovery unlocked review. The tests denied an unscanned or infected file, wrong checksum, changed source or copy, stale decision, unauthorized document request and missing approval proof. A real PNG became a JPEG. Staff and authorised members retrieved identical reviewed bytes. Cleanup removed a staged but unbound copy. | Lifecycle checks controlled malware responses and used a deterministic video encoder double. Confirm real scanner, storage and both phone clients together in a release environment. Visible identifiers still require staff rejection. |
+| [Encoder tests](../../api-java/src/test/java/com/illamhelp/api/media/MediaDerivativeEncoderTest.java) | 15 of 15 passed in an isolated run with FFmpeg 8.0.1. Fixtures included EXIF orientation, GPS and device markers, transparent content, tagged video, audio, silent WebM, chapters, subtitles and malformed or excessive inputs. | This proves file handling for these inputs. Content-policy accuracy requires separate qualification. |
+| TC-MOD-011-A and TC-MOD-011-P01 | Checked early technical notice, validation of rejection reasons, owner history with a single reliable video frame time, private verification feedback, and one notice after a repeated decision. Shared presentation tests passed. | Repeat owner reload and notifications on actual Android and iPhone builds and member web. The staff browser suite cancels decisions before submission. |
+| [TC-SCR-041-A, TC-SCR-042-A, TC-SCR-044-A and TC-SCR-047-A](cases/screens.md) | Four Chromium runs passed at 1366 × 844 and 390 × 844 in both themes using a local staff session and TOTP. Checked 106 pending uploads, five-item preview, search, purpose and order, 101 requests, safe, rejected and pending document states, and 101 rows per history section. A failed member lookup cleared the previous subject. API tests checked tied timestamps, cross-account, subject and section reuse and revocation. | Direct automated credit is limited to the named TC-SCR-042-A group. A failed dashboard dependency, all support entitlements and production load need independent acceptance. |
+| [TC-SCR-042-B](../../api-java/src/test/java/com/illamhelp/api/media/MediaLifecycleIntegrationTest.java) | For 23 queued checks and one induced transient failure, a request for 200 selected 20, processed 19 and reported one error. The next eligible batch finished four. A third selected zero. The 23 outcomes each produced one notice. | Repeat with concurrent scheduled workers in the target deployment. |
+
+The pinned ClamAV image ran with a read-only local signature snapshot on an ARM Mac using AMD64 emulation. The benign small stream and a synthetic 80.15 MiB MP4 returned clean. The MP4 reply took 8.58 seconds after streaming. Zero-filled 99 and 100 MiB stress streams exceeded a 24-second probe deadline. The app allows 15 seconds for the reply and keeps timeouts private. A separate CLI run took 120.24 seconds for 100 MiB. Recheck worst-case latency, current definitions and the upload ceiling on target hardware before closing GAT-006.
+
+The frozen API build passed Maven verification with 268 passes, four environment skips and 89.42% line coverage. Dedicated runs subsequently covered all four skips. The encoder suite passed 15 tests, the live WebP, ClamAV and English and Malayalam OCR suite passed eight, and the disposable realm and restricted storage identity rehearsal passed two. Fresh PostgreSQL contracts, S3 version pinning and range expiry, workspace lint and type checks, 161 Vitest tests, the admin production build and 63 QA framework tests passed. No release gate was signed off.
+
+## Applicant review and analytics
+
+**15 December 2026 · Branch `codex/applicant-paging` based on `364331e` · Local, synthetic data**
+
+The [focused setup](automation.md#applicant-and-telemetry-fixtures) used a fresh PostgreSQL 18.7 database, local Keycloak, the member API, Next.js and Expo Web. Each poster had a separate open job with 101 submissions tied on time. The isolated analytics sink loaded no third-party tag. These results support review of APP-003, ANA-003 and ANA-005. GAT-005, GAT-008 and GAT-013 remain open.
+
+| Scope | Observed result | Evidence still needed |
+|---|---|---|
+| [TC-APP-003-A](cases/marketplace.md) and [TC-INT-006-H20](cases/contracts.md) | Desktop Chromium and mobile WebKit passed in light and dark. The owner reached 20, 40, 60, 80, 100 and 101 distinct rows. A failed page kept previous rows. Retry worked, opening the last profile made the first profile request, and returning preserved focus and position. Assignment to the last applicant survived reload. The first-visit test now waits for consent controls to mount before signing in. | Signed clients, high fan-in and the separate eligibility decision in APP-008. |
+| [Expo applicant review](../../tests/playwright/mobile/applicant-review.spec.ts) | Pixel 7 Chromium and iPhone 14 WebKit emulation passed both themes with the second poster. Retry, lazy profile reads, return and assignment to worker 101 passed. Android and iOS production Hermes bundle exports succeeded. | Actual native interaction, scrolling and device performance. Browser emulation and exports establish no signed-device pass. |
+| [Roster API](../../api-java/src/test/java/com/illamhelp/api/jobs/ApplicantRosterHttpTest.java) | Passed scoped continuations, fixed ten-minute expiry, tamper rejection, ownership loss, an overlapping uncommitted Apply and tied or backdated arrivals. In the 10,000-row tie fixture, a deep seek used `idx_job_applications_job_newest` for 21 rows with no sort. | The first page counts the matching roster once. Measure that cost under representative concurrent load before sizing. |
+| [TC-ANA-003-A](cases/membership.md) | No optional campaign storage before consent. Browser event fields and frame referrer excluded the synthetic URL and form markers. No external analytics request was observed. Sampled local web, API and Expo logs contained none of the selected markers. Unit checks covered templated routes, unknown events and duplicate or unapproved campaign values. | Repeat against approved destinations, deployed access logs, native SDKs and signed builds. |
+| TC-ANA-005-A and TC-ANA-005-B | A to B sign-in, sign-out, cross-tab withdrawal and deletion of a newly registered test account retired the old collectors. After correcting the test’s frame lookup and replacing a wildcard target flagged by Semgrep, two Chromium runs and one WebKit run each passed five checks. [Channel tests](../../web/src/lib/analytics-collector.test.ts) reject unexpected origins, other windows, repeated transfers and retired frames. A connection timeout drops the queue. The live GA4 check was skipped. Unit tests covered unchanged campaign URLs and missing, delayed or rejected mobile resets. | Hosted onboarding and failed logout, physical devices, queue inspection and independent privacy review. |
+| Service and client suites | 83 focused Java tests passed. The broader Maven verify run passed 246 tests with two conditional skips and met JaCoCo thresholds. PostgreSQL job search, People search and concurrency checks passed. All 150 workspace tests passed with Redis (51 web, 45 mobile, 39 shared types, eight admin, seven media client). Workspace lint and type checking passed. | The broader count includes focused tests. Runtime-identity and live ClamAV fixtures were absent. No real analytics publisher was enabled. |
+| Catalogue | 63 QA framework tests passed. The current matrix has 449 BRD IDs, 674 designs and 26 controls. Named Playwright assertions link to the corresponding cases including both applicant variants. | Test design and local observations do not close release gates. |
+
+## Earlier baseline checks
+
 **15 December 2026 · Local working tree based on 075c6b5 · Pre-production**
 
 This record concerns the [master test plan](../../TEST_PLAN.md), the accompanying shared-client tests and a focused sample of existing automation. The release gates remain open. These results are separate from the evidence required for a particular signed or deployed release.

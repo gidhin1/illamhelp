@@ -1,123 +1,106 @@
-import type {
-  AnalyticsConsentChoice,
-  AnalyticsEventName,
-  AnalyticsParamsByEvent
+import {
+  analyticsFields, type AnalyticsConsentChoice, type AnalyticsEventName, type AnalyticsParamsByEvent
 } from "@illamhelp/shared-types";
 
-const STORAGE_KEY = "illamhelp.analyticsConsent";
-
+type BridgeResult = void | Promise<void>;
 type NativeAnalyticsBridge = {
-  logEvent?: (event: string, params: Record<string, unknown>) => void;
-  setConsent?: (choice: { analytics: boolean; ads: boolean }) => void;
-  setUserId?: (analyticsUserId: string) => void;
+  logEvent?: (event: string, params: Record<string, unknown>) => BridgeResult;
+  setConsent?: (choice: { analytics: boolean; ads: boolean }) => BridgeResult;
+  setUserId?: (id: null) => BridgeResult;
+  resetAnalyticsData?: () => BridgeResult;
 };
 
-type MemoryGlobal = typeof globalThis & {
-  localStorage?: {
-    getItem: (key: string) => string | null;
-    setItem: (key: string, value: string) => void;
-  };
-  illamhelpNativeAnalytics?: NativeAnalyticsBridge;
-};
+let consent: AnalyticsConsentChoice = { analytics: "denied", ads: "denied", updatedAt: "" };
+let subject: string | undefined;
+let activeBridge: NativeAnalyticsBridge | undefined;
+let generation = { announceGrant: false };
+let resetting = false;
 
-let memoryConsent: AnalyticsConsentChoice = {
-  analytics: "denied",
-  ads: "denied",
-  updatedAt: ""
-};
-let analyticsUserId: string | null = null;
-
-function envValue(key: string): string | undefined {
-  return (
-    globalThis as unknown as {
-      process?: {
-        env?: Record<string, string | undefined>;
-      };
-    }
-  ).process?.env?.[key];
-}
-
-function analyticsConfigured(): boolean {
-  return Boolean(envValue("EXPO_PUBLIC_FIREBASE_APP_ID") || (globalThis as MemoryGlobal).illamhelpNativeAnalytics);
-}
-
-function storage(): MemoryGlobal["localStorage"] {
-  return (globalThis as MemoryGlobal).localStorage;
+function bridge(): NativeAnalyticsBridge | undefined {
+  return (globalThis as typeof globalThis & { illamhelpNativeAnalytics?: NativeAnalyticsBridge })
+    .illamhelpNativeAnalytics;
 }
 
 export function readAnalyticsConsent(): AnalyticsConsentChoice {
-  const stored = storage()?.getItem(STORAGE_KEY);
-  if (!stored) {
-    return memoryConsent;
-  }
-  try {
-    const parsed = JSON.parse(stored) as Partial<AnalyticsConsentChoice>;
-    memoryConsent = {
-      analytics: parsed.analytics === "granted" ? "granted" : "denied",
-      ads: parsed.ads === "granted" ? "granted" : "denied",
-      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString()
-    };
-  } catch {
-    // Keep the in-memory denied default.
-  }
-  return memoryConsent;
+  return consent;
 }
 
-export function hasStoredAnalyticsConsent(): boolean {
-  return storage()?.getItem(STORAGE_KEY) != null || memoryConsent.updatedAt.length > 0;
+// Drop events until the latest reset succeeds. Serialize SDK writes so a delayed
+// grant from an earlier account cannot finish after a newer withdrawal.
+async function configureBridge(announceGrant = false): Promise<void> {
+  activeBridge = undefined;
+  generation = { announceGrant };
+  if (resetting) return;
+  resetting = true;
+  let current;
+  do {
+    current = generation;
+    try {
+      const sdk = bridge();
+      if (!sdk) continue;
+      const deny = sdk.setConsent?.({ analytics: false, ads: false });
+      if (deny) await deny;
+      const clear = sdk.setUserId?.(null);
+      if (clear) await clear;
+      const reset = sdk.resetAnalyticsData?.();
+      if (reset) await reset;
+      if (current !== generation || sdk !== bridge() || consent.analytics !== "granted"
+        || !sdk.resetAnalyticsData || !sdk.setConsent) continue;
+
+      const grant = sdk.setConsent({ analytics: true, ads: false });
+      if (grant) await grant;
+      if (current !== generation || sdk !== bridge()) continue;
+      activeBridge = sdk;
+      if (current.announceGrant) {
+        trackEvent("legal_consent_updated", {
+          surface: "mobile", analytics_consent: "granted", ad_consent: "denied"
+        });
+      }
+    } catch {
+      // A failed reset leaves dispatch closed without interrupting sign-in or sign-out.
+    }
+  } while (current !== generation);
+  resetting = false;
+}
+
+export function resetAnalytics(): void {
+  subject = undefined;
+  void configureBridge();
 }
 
 export function restoreAnalyticsConsent(choice: AnalyticsConsentChoice): void {
-  memoryConsent = choice;
-  const bridge = (globalThis as MemoryGlobal).illamhelpNativeAnalytics;
-  bridge?.setConsent?.({
-    analytics: choice.analytics === "granted",
-    ads: choice.ads === "granted"
-  });
-  if (choice.analytics === "granted" && analyticsUserId) bridge?.setUserId?.(analyticsUserId);
+  consent = { ...choice, ads: "denied" };
+  void configureBridge();
 }
 
-export function setAnalyticsConsent(choice: Omit<AnalyticsConsentChoice, "updatedAt">): AnalyticsConsentChoice {
-  const updated = { ...choice, updatedAt: new Date().toISOString() };
-  storage()?.setItem(STORAGE_KEY, JSON.stringify(updated));
-  restoreAnalyticsConsent(updated);
-  if (choice.analytics === "granted") {
-    trackEvent("legal_consent_updated", {
-      surface: "mobile",
-      analytics_consent: choice.analytics,
-      ad_consent: choice.ads
-    });
-  }
-  return memoryConsent;
+export function setAnalyticsConsent(choice: AnalyticsConsentChoice): AnalyticsConsentChoice {
+  consent = { ...choice, ads: "denied" };
+  void configureBridge(choice.analytics === "granted");
+  return consent;
 }
 
-export function identifyAnalyticsUser(nextAnalyticsUserId: string | null | undefined): void {
-  if (!nextAnalyticsUserId) {
-    return;
-  }
-  analyticsUserId = nextAnalyticsUserId;
-  if (readAnalyticsConsent().analytics === "granted") {
-    (globalThis as MemoryGlobal).illamhelpNativeAnalytics?.setUserId?.(nextAnalyticsUserId);
-  }
+export function identifyAnalyticsUser(next: string | null | undefined): void {
+  if (!next || (subject && subject !== next)) resetAnalytics();
+  subject = next ?? undefined;
 }
 
-export function trackEvent<TName extends AnalyticsEventName>(
-  event: TName,
-  params: AnalyticsParamsByEvent[TName]
-): void {
-  if (!analyticsConfigured() || readAnalyticsConsent().analytics !== "granted") {
-    return;
+export function trackEvent<T extends AnalyticsEventName>(name: T, params: AnalyticsParamsByEvent[T]): void {
+  if (!activeBridge || consent.analytics !== "granted") return;
+  const current = generation;
+  const disable = () => {
+    if (current === generation) activeBridge = undefined;
+  };
+  try {
+    const fields = analyticsFields("mobile", name, params);
+    if (fields && bridge() === activeBridge) {
+      const logged = activeBridge.logEvent?.(name, fields);
+      if (logged) void logged.catch(disable);
+    }
+  } catch {
+    disable();
   }
-  (globalThis as MemoryGlobal).illamhelpNativeAnalytics?.logEvent?.(event, {
-
-    analytics_user_id: analyticsUserId,
-    ...params
-  });
 }
 
 export function trackPageView(route: string): void {
-  trackEvent("page_viewed", {
-    surface: "mobile",
-    route
-  });
+  trackEvent("page_viewed", { surface: "mobile", route });
 }

@@ -139,17 +139,13 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
   Map<String, Object> applyAuthorized(@Param("userId") String userId, @Param("jobId") String jobId, @Param("message") Object message);
 
   @Query(value = """
-      SELECT ja.id, ja.job_id AS "jobId", ja.provider_user_id AS "providerUserId", ja.status::text, ja.message,
+      SELECT ja.id, ja.job_id AS "jobId", ja.status::text, ja.message,
              ja.created_at AS "createdAt", ja.updated_at AS "updatedAt",
-             coalesce(nullif(trim(provider.username), ''), 'member_' || substring(md5(provider.id::text) FROM 1 FOR 10)) AS "providerPublicUserId"
+             coalesce(nullif(trim(provider.username), ''), 'member_' || substring(md5(provider.id::text) FROM 1 FOR 10)) AS "providerUserId"
       FROM job_applications ja JOIN users provider ON provider.id = ja.provider_user_id
-      WHERE ja.job_id = cast(:jobId as uuid) AND (
-        EXISTS (SELECT 1 FROM jobs j WHERE j.id = ja.job_id AND j.seeker_user_id = cast(:actorUserId as uuid))
-        OR ja.provider_user_id = cast(:actorUserId as uuid))
-      ORDER BY ja.created_at DESC LIMIT :limit
+      WHERE ja.job_id = cast(:jobId as uuid) AND ja.provider_user_id = cast(:actorUserId as uuid)
       """, nativeQuery = true)
-  List<Map<String, Object>> listApplications(@Param("jobId") String jobId, @Param("actorUserId") String actorUserId,
-      @Param("limit") int limit);
+  Map<String, Object> ownApplication(@Param("jobId") String jobId, @Param("actorUserId") String actorUserId);
 
   @Query(value = """
       SELECT ja.id, ja.job_id, ja.provider_user_id, ja.status::text, j.seeker_user_id, j.status::text AS job_status

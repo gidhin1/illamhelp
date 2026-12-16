@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -20,16 +21,22 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class JobsController {
   private final JobsService jobsService;
+  private final ApplicantRoster roster;
 
   private final CommandReceipts commands;
 
-  public JobsController(JobsService jobsService, CommandReceipts commands) {
+  public JobsController(JobsService jobsService, CommandReceipts commands, ApplicantRoster roster) {
     this.commands = commands;
     this.jobsService = jobsService;
+    this.roster = roster;
   }
 
   @GetMapping("/jobs/{id}")
   public JobsService.JobRecord get(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
+    return jobsService.getVisibleJob(CurrentUser.fromJwt(jwt).userId(), jobId(id));
+  }
+
+  private static UUID jobId(String id) {
     UUID jobId;
     try {
       jobId = UUID.fromString(id);
@@ -39,12 +46,12 @@ public class JobsController {
     if (!jobId.toString().equalsIgnoreCase(id)) {
       throw new ApiException(HttpStatus.NOT_FOUND, "Job unavailable");
     }
-    return jobsService.getVisibleJob(CurrentUser.fromJwt(jwt).userId(), jobId);
+    return jobId;
   }
 
   @GetMapping("/jobs/search")
   public List<JobsService.JobRecord> search(@AuthenticationPrincipal Jwt jwt,
-      @Valid @org.springframework.web.bind.annotation.ModelAttribute JobsService.SearchJobsRequest request) {
+      @Valid @ModelAttribute JobsService.SearchJobsRequest request) {
     return jobsService.search(CurrentUser.fromJwt(jwt).userId(), request);
   }
 
@@ -68,8 +75,9 @@ public class JobsController {
   }
 
   @GetMapping("/jobs/{id}/applications")
-  public List<JobsService.ApplicationRecord> listApplications(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
-    return jobsService.listApplications(id, CurrentUser.fromJwt(jwt).userId());
+  public ApplicantRoster.Page listApplications(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
+      @ModelAttribute JobListsController.Paging page) {
+    return roster.page(UUID.fromString(CurrentUser.fromJwt(jwt).userId()), jobId(id), page.limit(), page.cursor());
   }
 
   @PostMapping("/jobs/applications/{applicationId}/accept")

@@ -1,19 +1,18 @@
 package com.illamhelp.api.profiles;
 
-import com.illamhelp.api.analytics.AnalyticsEventPublisher;
-import com.illamhelp.api.auth.AuthUserService;
 import com.illamhelp.api.common.ApiException;
-import com.illamhelp.api.common.CursorPages;
+import com.illamhelp.api.common.ScopedListCursor;
+import com.illamhelp.api.common.StaffWindow;
 import com.illamhelp.api.audit.AuditService;
 import com.illamhelp.api.notifications.NotificationService;
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
+import java.util.Locale;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 @Service
 public class VerificationService {
@@ -21,22 +20,23 @@ public class VerificationService {
   private final AuditService auditService;
   private final ProfilesService profilesService;
   private final NotificationService notificationService;
-  private final AuthUserService authUserService;
-  private final AnalyticsEventPublisher analyticsEventPublisher;
+  private final ScopedListCursor cursors;
+  private final VerificationEvidence evidence;
+  private final TransactionOperations transactions;
 
   public VerificationService(
       VerificationRequestRepository verificationRequestRepository,
       AuditService auditService,
       ProfilesService profilesService,
-      NotificationService notificationService,
-      AuthUserService authUserService,
-      AnalyticsEventPublisher analyticsEventPublisher) {
+      NotificationService notificationService, ScopedListCursor cursors,
+      VerificationEvidence evidence, TransactionOperations transactions) {
     this.verificationRequestRepository = verificationRequestRepository;
     this.auditService = auditService;
     this.profilesService = profilesService;
     this.notificationService = notificationService;
-    this.authUserService = authUserService;
-    this.analyticsEventPublisher = analyticsEventPublisher;
+    this.cursors = cursors;
+    this.evidence = evidence;
+    this.transactions = transactions;
   }
 
   @Transactional
@@ -70,18 +70,22 @@ public class VerificationService {
     return record == null ? null : toRecord(record);
   }
 
-  public VerificationPage listForAdmin(String status, Integer limit, String cursorValue) {
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public VerificationPage listForAdmin(String actorUserId, String status, Integer limit, String cursorValue,
+      String query, boolean newestFirst) {
     int safeLimit = limit == null ? 50 : Math.max(1, Math.min(limit, 100));
-    CursorPages.Cursor cursor = CursorPages.decode(cursorValue);
+    String term = query == null ? "" : query.strip().toLowerCase(Locale.ROOT);
+    var window = new StaffWindow(cursors, actorUserId + "/verification/" + status + "/" + newestFirst + "/" + term,
+        cursorValue);
     List<VerificationRecord> rows = verificationRequestRepository
-        .listForAdmin(status, cursor.createdAt(), cursor.id(), safeLimit + 1)
+        .listForAdmin(status, term, newestFirst, window.afterTime(), window.afterId(), safeLimit + 1)
         .stream()
         .map(this::toRecord)
         .toList();
-    return toPage(rows, safeLimit, VerificationRecord::createdAt);
+    var page = window.slice(rows, safeLimit, VerificationRecord::createdAt, VerificationRecord::id);
+    return new VerificationPage(page.items(), safeLimit, page.nextCursor(), verificationRequestRepository.countForAdmin(status, term));
   }
 
-  @Transactional
   public VerificationRecord review(String requestId, String actorUserId, ReviewVerificationInput body) {
     VerificationRequestRepository.ReviewTargetRow existing = verificationRequestRepository.findReviewTarget(requestId);
     if (existing == null) {
@@ -94,16 +98,20 @@ public class VerificationService {
     }
     String decision = body == null || body.decision() == null ? "rejected" : body.decision();
     String status = "approved".equals(decision) ? "approved" : "rejected";
+    String proof = "approved".equals(status) ? evidence.approvalProof(existing) : "[]";
+    return transactions.execute(tx -> commitReview(requestId, actorUserId, existing.getUserId(), status,
+        body == null ? null : body.notes(), proof));
+  }
+
+  private VerificationRecord commitReview(String requestId, String actorUserId, String targetUserId,
+      String status, String notes, String proof) {
     VerificationRequestRepository.VerificationRecordRow record = verificationRequestRepository.reviewUpdate(
-        requestId, actorUserId, status, body == null ? null : body.notes());
+        requestId, actorUserId, status, notes, proof);
     if (record == null) {
-      throw new ApiException(HttpStatus.CONFLICT, "Verification request was already reviewed");
+      throw new ApiException(HttpStatus.CONFLICT, "This request or its documents changed. Refresh and review again.");
     }
-    String targetUserId = existing.getUserId();
     if ("approved".equals(status)) {
       profilesService.setVerified(targetUserId, true);
-      authUserService.getAnalyticsUserIdByUserId(targetUserId)
-          .ifPresent(analyticsUserId -> analyticsEventPublisher.publishProviderVerified(analyticsUserId, requestId));
     }
     auditService.logEvent(actorUserId, targetUserId, "verification_request_" + status, null,
         Map.of("verificationRequestId", requestId));
@@ -113,7 +121,7 @@ public class VerificationService {
         approved ? "verification_approved" : "verification_rejected",
         approved ? "Your profile is verified" : "Verification not approved",
         approved
-            ? "Your profile now shows a verified badge."
+            ? "Your profile now shows a verified badge. Your documents stay private."
             : "Open Verify to read the reviewer’s notes and submit a new request.",
         Map.of("verificationRequestId", requestId, "decision", status));
     return toRecord(record);
@@ -134,18 +142,6 @@ public class VerificationService {
         row.getUpdatedAt());
   }
 
-  private VerificationPage toPage(List<VerificationRecord> rows, int limit, Function<VerificationRecord, String> orderedAt) {
-    boolean hasMore = rows.size() > limit;
-    List<VerificationRecord> items = hasMore ? rows.subList(0, limit) : rows;
-    String nextCursor = hasMore ? encodeCursor(orderedAt.apply(items.getLast()), items.getLast().id()) : null;
-    return new VerificationPage(items, limit, nextCursor);
-  }
-
-  private String encodeCursor(String createdAt, String id) {
-    String value = createdAt + "\u001f" + id;
-    return Base64.getUrlEncoder().withoutPadding().encodeToString(value.getBytes(StandardCharsets.UTF_8));
-  }
-
   public record SubmitVerificationInput(String documentType, List<String> documentMediaIds, String notes) {
   }
 
@@ -157,6 +153,6 @@ public class VerificationService {
       String updatedAt) {
   }
 
-  public record VerificationPage(List<VerificationRecord> items, int limit, String nextCursor) {
+  public record VerificationPage(List<VerificationRecord> items, int limit, String nextCursor, long total) {
   }
 }

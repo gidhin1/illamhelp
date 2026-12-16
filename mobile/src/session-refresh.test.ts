@@ -5,7 +5,6 @@ import { createSessionRefresh } from "./session-refresh";
 const initialSession: AuthSessionResponse = {
   userId: "member",
   publicUserId: "public-member",
-  analyticsUserId: null,
   username: "member",
   userType: "both",
   roles: ["both"],

@@ -2,20 +2,20 @@
 
 [Business requirements](../../BUSINESS_REQUIREMENTS.md) · [Screen checks](screens.md) · [Interface and data register](contracts.md) · [Service objectives](service-quality.md) · [Operating obligations](governance.md)
 
-**Current decision: hold public release.** This assessment reviewed source, policy, fixtures and existing evidence. No new application run, independent security assessment, signed device qualification, legal opinion or hosted acceptance is represented here. Each gate starts open. Prior results can inform a test design. Only a result matching the proposed environment, artifact, population and configuration can close a release gate.
+**Current decision: hold public release.** This assessment reviewed source, policy, fixtures and existing evidence. The [local checks](../qa/local-results.md) cover selected workflows. Independent security assessment, signed device qualification, legal review and hosted acceptance remain open. Each gate starts open. Prior results can inform a test design. Only a result matching the proposed environment, artifact, population and configuration can close a release gate.
 
 ## Scope of the review
 
 | Detailed register | Built | Partial | Required | Decision | Future | Total |
 |---|---:|---:|---:|---:|---:|---:|
-| [Membership](membership.md) | 28 | 14 | 14 | 4 | 1 | 61 |
-| [Marketplace](marketplace.md) | 44 | 13 | 9 | 4 | 2 | 72 |
-| [Trust and staff](trust-operations.md) | 30 | 14 | 12 | 4 | 1 | 61 |
-| [Screens and shared controls](screens.md) | 58 | 16 | 0 | 0 | 0 | 74 |
+| [Membership](membership.md) | 30 | 14 | 12 | 4 | 1 | 61 |
+| [Marketplace](marketplace.md) | 45 | 12 | 9 | 4 | 2 | 72 |
+| [Trust and staff](trust-operations.md) | 35 | 12 | 9 | 4 | 1 | 61 |
+| [Screens and shared controls](screens.md) | 62 | 12 | 0 | 0 | 0 | 74 |
 | [Interfaces](contracts.md) | 4 | 5 | 5 | 0 | 0 | 14 |
 | [Service quality](service-quality.md) | 15 | 20 | 13 | 8 | 1 | 57 |
-| [Governance](governance.md) | 0 | 5 | 30 | 7 | 0 | 42 |
-| **Detailed rows** | **179** | **87** | **83** | **27** | **5** | **381** |
+| [Governance](governance.md) | 0 | 8 | 27 | 7 | 0 | 42 |
+| **Detailed rows** | **191** | **83** | **75** | **27** | **5** | **381** |
 
 Rows include controls, workflows and screen checks at different levels of detail. Several apply to the same capability. Counts cannot be used as a completion percentage. The nine business outcomes, twelve owner decisions, eight future opportunities, gate register and cases below sit outside this count.
 
@@ -24,8 +24,8 @@ The inventory covers the member and staff applications, API, shared packages, me
 | Baseline comparison | Inventory at the reviewed commit | Recheck when changing scope |
 |---|---|---|
 | Web and native navigation | 22 member pages, five staff pages, two missing-page handlers, four web route handlers, 12 signed-in native destinations and 13 native screen source files | Compare file-system routes and native navigation cases with SCR rows. Inspect dialogs, cards, links and shared controls separately. |
-| Application contract | 60 active HTTP method and path combinations after expanding People modes, 63 documented Java record shapes, 11 media RPCs and 22 media messages | Compare controller prefixes, method mappings, validation, response audiences and protobuf field names. The eight retired HTTP media paths returning 410 are excluded from the active count. |
-| Data contract | 25 tables, two views and 14 enumerated types | Compare the fresh schema, columns, allowed values, keys, deletion behavior and projection rebuilds to the [data dictionary](contracts.md#storage-vocabulary). |
+| Application contract | 60 active HTTP method and path combinations after expanding People modes, 64 documented Java record shapes, 11 media RPCs and 22 media messages | Compare controller prefixes, method mappings, validation, response audiences and protobuf field names. The eight retired HTTP media paths returning 410 are excluded from the active count. |
+| Data contract | 26 tables, two views and 14 enumerated types | Compare the fresh schema, columns, allowed values, keys, deletion behavior and projection rebuilds to the [data dictionary](contracts.md#storage-vocabulary). |
 
 ## Business traceability
 
@@ -102,7 +102,7 @@ The linked files are **test entry points**. Use the [Bruno collection](../../bru
 | UAT-013 | Use safe and damaged fixtures, a benign security test fixture, uncertain text, silent and unreadable audio, brief overlays and a scanner outage. Expire a lease, deliver twice, appeal a qualifying outcome twice and reopen as owner. | No unsafe preview, false outage rejection or stale object publication. One authorized result per decision, bounded retries, safe reason in all clients, one appeal and one corresponding notice. Inspect [media lifecycle](../../api-java/src/test/java/com/illamhelp/api/media/MediaLifecycleIntegrationTest.java) and [worker separation](../../tests/media/rehearse_worker_roles.py). |
 | UAT-014 | Upload synthetic private evidence with expected contact text, substitute another person's file, change attachment status during review, race two staff decisions and attempt a badge override. | Technical safety without public content scoring. Only authorized current evidence can support one review. No private file in ordinary queues or full profile in an override result. Audit both decision and preview. Compare [verification tests](../../api-java/src/test/java/com/illamhelp/api/profiles/VerificationServiceTest.java) with [staff UI](../../tests/playwright/admin/admin-e2e.spec.ts). |
 | UAT-015 | Receive, filter, page and mark alerts read from two sessions while new ones arrive. Follow a stale deep link. Open help, notices and complaint channels while signed in and out. | Correct recipient, durable unread total, safe destination after changed authority, no private preview and working contact route. Confirm [notifications](../../api-java/src/test/java/com/illamhelp/api/notifications/NotificationTests.java) and inspect actual delivery. |
-| UAT-016 | Start on a shared device with campaign parameters and no analytics choice. Decline, opt in, withdraw, switch accounts and cause a server verification event. | Before permission and after withdrawal no optional storage or transmission. Approved traffic contains no private values, staff evidence or verification IDs. Compare [browser](../../tests/playwright/web/analytics.spec.ts) and [server](../../api-java/src/test/java/com/illamhelp/api/analytics/AnalyticsEventPublisherTest.java) behavior with actual destination traffic. |
+| UAT-016 | Start on a shared device with campaign parameters and no analytics choice. Decline, opt in, withdraw, switch accounts and approve a verification request while observing outbound traffic. | Before permission and after withdrawal no optional storage or transmission. Approved traffic contains no private values, staff evidence or verification IDs. Compare [browser](../../tests/playwright/web/analytics.spec.ts) and [verification](../../api-java/src/test/java/com/illamhelp/api/profiles/VerificationServiceTest.java) behavior with actual destination traffic. |
 | UAT-017 | Try member credentials at staff entry, fail MFA, remove a staff role mid-session, page beyond the dashboard sample, appeal one's own decision and simulate an emergency override. | Deny unauthorized actions and conflicted review, enforce scoped access, reconcile counts, log authorized access and record independent approval for exceptions. [Staff audit](../../api-java/src/test/java/com/illamhelp/api/StaffAuditHttpTest.java) and [oversight](../../api-java/src/test/java/com/illamhelp/api/audit/AdminOversightControllerTest.java). |
 | UAT-018 | Submit a rights request, correct data, then delete with old and recent credentials, an active job and a resolved job. Interrupt cleanup after each external step. Restore a backup to quarantine. | Authenticated request and safe receipt. Block disallowed deletion, then exclude the deleted identity immediately and reconcile all external copies and justified holds before restored service. [Cleanup](../../api-java/src/test/java/com/illamhelp/api/auth/AccountDeletionCleanupTest.java) and [checkpoints](../../api-java/src/test/java/com/illamhelp/api/auth/DeletionCheckpointIntegrationTest.java). |
 | UAT-019 | Repeat conflicting commands, interrupt a commit response, delay the event broker and replay after publication before acknowledgment. Interrupt a consumer and change access before replay. | No event from rolled-back work. One durable business effect per intent and no stale disclosure. Track lag and replay, then reconcile missing, duplicate and late records. [Persistence](../../api-java/src/test/java/com/illamhelp/api/PersistenceContractTest.java) and [outbox](../../api-java/src/test/java/com/illamhelp/api/events/OutboxRelayIntegrationTest.java). |

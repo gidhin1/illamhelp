@@ -8,7 +8,7 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   logging: {
-    incomingRequests: { ignore: [/^\/auth\/(?:oidc|android)\/callback(?:[/?]|$)/] }
+    incomingRequests: false
   },
   async headers() {
     return [
@@ -25,7 +25,7 @@ const nextConfig = {
           },
           {
             key: "Referrer-Policy",
-            value: "strict-origin-when-cross-origin"
+            value: "no-referrer"
           },
           {
             key: "Permissions-Policy",

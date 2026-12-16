@@ -24,6 +24,16 @@ class DesignTest(unittest.TestCase):
                            ("standards.csv", qa.reverse(self.requirements, self.cases))]:
             self.assertEqual((qa.QA / name).read_text(encoding="utf-8"), qa.as_csv(data))
 
+    def test_browser_assertions_preserve_all_variants(self):
+        named = qa.named_assertions(self.cases)
+        self.assertIn("/web/applicant-review.spec.ts#L", named["TC-APP-003-A"])
+        self.assertIn("/mobile/applicant-review.spec.ts#L", named["TC-APP-003-A"])
+        self.assertIn("/web/analytics.spec.ts#L", named["TC-ANA-003-A"])
+        self.assertIn("/web/analytics.spec.ts#L", named["TC-ANA-005-A"])
+        self.assertIn("/web/analytics.spec.ts#L", named["TC-ANA-005-B"])
+        with self.assertRaisesRegex(ValueError, "Unknown browser case"):
+            qa.named_assertions({key: row for key, row in self.cases.items() if key != "TC-ANA-003-A"})
+
     def test_reverse_sets(self):
         for ref, _, _, reqs, gates, count, ids in list(qa.reverse(self.requirements, self.cases))[1:]:
             selected = {k for k, row in self.cases.items() if ref in row.cells[6].split()}

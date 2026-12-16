@@ -35,7 +35,9 @@ Wait for the API to start. Run `make health` in another terminal. Launch each cl
 
 The standalone web commands can restart a running Next development server in this checkout and select a free port. Use the address they print. Keep browser origins, hosted sign-in redirects and the API allowlist aligned. The gRPC-Web proxy listens on port 9091.
 
-For a combined session, run `make dev` **instead of** starting the API and member web individually. It runs preflight, Maven tests and workspace tests, starts the full Compose services and launches those two processes. Use `DEV_PROFILE=core make dev` for the smaller service set. Full Compose adds OpenSearch and ClamAV. See [service configuration](infra/README.md) for enabling their use.
+For a combined session, run `make dev` **instead of** starting the API and member web individually. It runs preflight, Maven tests and workspace tests, starts the full Compose services and launches those two processes. Use `DEV_PROFILE=core make dev` for the smaller service set. Full Compose adds OpenSearch.
+
+Both service sets start ClamAV for uploads. Wait for its health check before testing media or identity verification. Local video review also needs FFmpeg and ffprobe on your PATH. If a safety check is unavailable, affected files stay private. See [local media setup](infra/README.md#configure-local-services).
 
 ## Verify changes
 

@@ -30,9 +30,9 @@ function metadata() {
   return md;
 }
 
-function unary(method, payload) {
+function unary(method, payload, deadline = Date.now() + 15_000) {
   return new Promise((resolvePromise, rejectPromise) => {
-    client[method](payload, metadata(), (error, response) => {
+    client[method](payload, metadata(), { deadline }, (error, response) => {
       if (error) {
         rejectPromise(error);
         return;
@@ -71,9 +71,20 @@ await unary("CompleteUpload", {
 const page = await unary("ListVerificationDocuments", {
   limit: 50
 });
-const found = (page.items ?? []).some((item) => item.id === ticket.media_id);
+let found = (page.items ?? []).find((item) => item.id === ticket.media_id);
 if (!found) {
   throw new Error(`Created media ${ticket.media_id} was not returned by ListVerificationDocuments`);
 }
 
+// Approving an identity requires the private, screened copy. Never submit an
+// unscanned upload or bypass the worker when a local scanner is unavailable.
+const deadline = Date.now() + 120_000;
+while (found?.state !== "MEDIA_STATE_APPROVED") {
+  if (!found || found.state === "MEDIA_STATE_REJECTED" || Date.now() >= deadline) {
+    throw new Error("Verification fixture failed screening or timed out. Check the local moderation worker and scanners.");
+  }
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  const documents = await unary("ListVerificationDocuments", { limit: 50 }, deadline);
+  found = (documents.items ?? []).find(item => item.id === ticket.media_id);
+}
 process.stdout.write(ticket.media_id);

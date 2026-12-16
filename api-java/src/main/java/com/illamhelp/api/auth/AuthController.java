@@ -72,10 +72,8 @@ public class AuthController {
   @GetMapping("/auth/me")
   public AuthenticatedUser me(@AuthenticationPrincipal Jwt jwt) {
     AuthenticatedUser user = CurrentUser.fromJwt(jwt, properties.keycloakClientId());
-    String analyticsUserId = authUserService.getAnalyticsUserIdByUserId(user.userId()).orElse(null);
     String publicUserId = authUserService.getUsernameByUserId(user.userId()).orElse(user.publicUserId());
-    return new AuthenticatedUser(user.userId(), publicUserId, analyticsUserId, user.roles(), user.userType(),
-        user.tokenSubject());
+    return new AuthenticatedUser(user.userId(), publicUserId, user.roles(), user.userType(), user.tokenSubject());
   }
 
   public record LoginRequest(

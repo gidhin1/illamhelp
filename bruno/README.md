@@ -19,12 +19,12 @@ The [wrapper](../scripts/run-with-e2e-admin-env.sh) provisions temporary staff c
 
 - Health, member identity, job posting, filtered search, application, assignment, booking, payment acknowledgements and close.
 - Connections, profile visibility, field requests, approval, permission checks before and after revocation and blocking.
-- Verification submission, staff review, member alerts and the staff timeline. With the `e2e` tag and no `MEDIA_ID`, the helper requests a ticket, uploads the [synthetic PNG](../tests/playwright/fixtures/verification-document.png) and verifies the private document list. Supplying an existing eligible fixture ID skips this setup.
+- Verification submission, staff review, member alerts and the staff timeline. Check [ClamAV readiness](../infra/README.md#diagnose-and-restart) and enable the local moderation worker before running. With the `e2e` tag and no `MEDIA_ID`, the helper requests a ticket, uploads the [synthetic PNG](../tests/playwright/fixtures/verification-document.png) and waits up to two minutes for its screened private copy. Supplying a screened document ID owned by the test member skips this setup.
 
 Requests 16–18 carry the `manual` tag. They exercise the gRPC ticket, signed PUT, completion and document list separately. The ticket length and SHA-256 must match the embedded PNG. Use [media tests](../docs/qa/automation.md#browser-rpc-and-device-runs) for job video, playback permissions and moderation.
 
 ## Optional test identities
 
-Supply both members' username and password pairs through a private test environment (`SEEKER_USERNAME`, `SEEKER_PASSWORD`, `PROVIDER_USERNAME`, `PROVIDER_PASSWORD`) or provide `SEEKER_ACCESS_TOKEN` and `PROVIDER_ACCESS_TOKEN`. The runner caches credentials in the ignored `.cache/bruno-e2e-users.env`. Keep the file local. Leave `BRUNO_PRINT_EXPORTS` disabled to avoid printing credentials. `BRUNO_LOGIN_ONLY` exits before the collection runs, after fixture preparation.
+Supply both members' username and password pairs through a private test environment (`SEEKER_USERNAME`, `SEEKER_PASSWORD`, `PROVIDER_USERNAME`, `PROVIDER_PASSWORD`) or provide `SEEKER_ACCESS_TOKEN` and `PROVIDER_ACCESS_TOKEN`. The runner caches credentials in the ignored `.cache/bruno-e2e-users.env`. Keep the file local. Leave `BRUNO_PRINT_EXPORTS` disabled to avoid printing credentials. `BRUNO_LOGIN_ONLY=true` exits before media upload and collection execution.
 
 For interactive use, open `bruno/illamhelp-api`, select `local` and set the environment's private test values. The separate registration and login requests use the `auth` tag. Registration needs `registerUsername`, `registerEmail`, `registerPassword` and `registerFirstName`. Set `registerLastName` and `registerPhone` if used. Login reads `loginUsername` and `loginPassword`. Do not save secrets to the collection.

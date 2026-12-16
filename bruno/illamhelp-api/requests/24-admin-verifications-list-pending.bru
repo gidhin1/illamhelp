@@ -8,7 +8,7 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/admin/oversight/verifications?status=pending&limit=50
+  url: {{baseUrl}}/admin/oversight/verifications?status=pending&limit=50&query={{verificationRequestId}}&newestFirst=true
   body: none
   auth: none
 }
@@ -25,7 +25,10 @@ tests {
   test("admin verifications list pending contains target request", function () {
     const verificationRequestId = bru.getVar("verificationRequestId") || bru.getEnvVar("verificationRequestId");
     const items = (res.body && res.body.items) || [];
-    expect(items).to.be.an("array");
+    expect(items).to.have.length(1);
+    expect(res.body.total).to.equal(1);
+    expect(res.body.limit).to.equal(50);
+    expect(res.body.nextCursor).to.equal(null);
     const row = items.find((item) => item.id === verificationRequestId);
     expect(row).to.not.equal(undefined);
     expect(row.status).to.be.oneOf(["pending", "under_review"]);

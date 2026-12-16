@@ -35,6 +35,8 @@ class AccessRevocationHttpTest extends MemberHttpContract {
   private final String ownerName = "p12_" + owner.toString().substring(0,8);
   @Autowired ProfilesService profiles;
   @Autowired MediaService media;
+  @Autowired com.illamhelp.api.media.MediaAssetRepository assets;
+  @Autowired com.illamhelp.api.storage.StorageService storage;
   @Autowired AccountDeletionRepository deletions;
   @MockitoBean OpaService policy;
 
@@ -62,6 +64,20 @@ class AccessRevocationHttpTest extends MemberHttpContract {
     database.update("DELETE FROM notifications WHERE user_id IN (?,?)", owner, viewer);
     database.update("DELETE FROM users WHERE id IN (?,?)", owner, viewer);
     database.update("DELETE FROM account_deletions WHERE subject_hash=encode(digest(cast(? AS text),'sha256'),'hex')",owner);
+  }
+
+  @Test void identityResponsesAndMemberStorageHaveNoAnalyticsIdentifier() throws Exception {
+    assertThat(database.queryForObject("""
+        SELECT count(*) FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'analytics_user_id'
+        """, Integer.class)).isZero();
+    for (String platform : List.of(WEB, ANDROID, IOS)) {
+      var response = get(platform, "/auth/me");
+      assertThat(response.statusCode()).isEqualTo(200);
+      var identity = json.readTree(response.body());
+      assertThat(identity.path("userId").asText()).isEqualTo((platform.equals(WEB) ? owner : viewer).toString());
+      assertThat(identity.has("analyticsUserId")).isFalse();
+    }
   }
 
   @Test void laterProfileReadsAndNotificationLinksRecheckTheGrantAndBlock() throws Exception {
@@ -100,11 +116,24 @@ class AccessRevocationHttpTest extends MemberHttpContract {
   // The private bucket and the three-byte fixture are provisioned only in the disposable storage instance.
   @Test @EnabledIfEnvironmentVariable(named="P12_S3", matches="http://127[.]0[.]0[.]1:[0-9]+")
   void issuedLinkWorksForOneMinuteButBlockPreventsIssuingAnother() throws Exception {
+    var path = java.nio.file.Files.writeString(java.nio.file.Files.createTempFile("approved",".jpg"),"abc");
+    String sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest("abc".getBytes()));
+    var copy = storage.storeReviewCopy(false, "review/" + java.util.UUID.randomUUID(), path, sha, "image/jpeg", 3);
+    java.nio.file.Files.delete(path);
     database.update("""
-        INSERT INTO media_assets(owner_user_id,profile_user_id,purpose,kind,bucket_name,object_key,content_type,
-          file_size_bytes,checksum_sha256,state) VALUES (?,?,'profile','image','illamhelp-quarantine','revocation/sample','image/png',3,'fixture','approved')
-        """,owner,owner);
-    var member = new AuthenticatedUser(viewer.toString(),"p12_viewer",null,List.of("both"),"both",viewer.toString());
+        WITH created AS (
+          INSERT INTO media_assets(owner_user_id,profile_user_id,purpose,kind,bucket_name,object_key,content_type,
+            file_size_bytes,checksum_sha256,state,completion_etag,screened_sha256,screened_etag,review_bucket,review_key,
+            review_version,review_sha256,review_content_type,review_size_bytes)
+          VALUES (?,?,'profile','image','illamhelp-quarantine','revocation/sample','image/png',3,?,'approved','tag',?,'tag',?,?,?,?,'image/jpeg',3)
+          RETURNING id,review_sha256,review_version)
+        INSERT INTO moderation_jobs(media_asset_id,stage,status,details)
+        SELECT id,'human_review','approved',jsonb_build_object('reviewedSha256',review_sha256,'reviewVersion',review_version) FROM created
+        """,owner,owner,sha,sha,copy.bucket(),copy.key(),copy.version(),copy.sha256());
+    String mediaId = database.queryForObject("SELECT id::text FROM media_assets WHERE owner_user_id=?",String.class,owner);
+    database.update("UPDATE moderation_jobs SET details=details||jsonb_build_object('reviewProof',cast(? as text)) WHERE media_asset_id=?::uuid",
+        assets.findModerationMedia(mediaId).get("reviewProof"),mediaId);
+    var member = new AuthenticatedUser(viewer.toString(),"p12_viewer",List.of("both"),"both",viewer.toString());
     var item = media.listProfileMedia(member,owner.toString(),1,null).items().getFirst();
     assertThat(URI.create(item.downloadUrl()).getQuery()).contains("X-Amz-Expires=60");
     var request = HttpRequest.newBuilder(URI.create(item.downloadUrl())).header("Range","bytes=0-1").GET().build();

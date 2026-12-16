@@ -442,7 +442,7 @@ export PROVIDER_ACCESS_TOKEN="${PROVIDER_TOKEN}"
 export ADMIN_ACCESS_TOKEN="${ADMIN_TOKEN}"
 
 MEDIA_ID="${MEDIA_ID:-}"
-if [[ "${RUN_TAGS}" == *"e2e"* && -z "${MEDIA_ID}" ]]; then
+if [[ "${BRUNO_LOGIN_ONLY}" != "true" && "${RUN_TAGS}" == *"e2e"* && -z "${MEDIA_ID}" ]]; then
   MEDIA_ID="$(
     SEEKER_ACCESS_TOKEN="${SEEKER_TOKEN}" \
       node "${ROOT_DIR}/scripts/create-bruno-verification-media.mjs"

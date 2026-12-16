@@ -1,8 +1,8 @@
 import { memberCommands } from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
-import { readJobInventory, type JobListSection, type JobFilters } from "@illamhelp/shared-types";
+import { readApplicants, readJobInventory, type JobListSection, type JobFilters } from "@illamhelp/shared-types";
 import { WEB_SESSION } from "./member-session";
-import { trackEvent, utmParams } from "./analytics";
+import { trackEvent } from "./analytics";
 
 export type UserType = "seeker" | "provider" | "both";
 export type AppRole = "both" | "seeker" | "provider" | "admin" | "support";
@@ -35,7 +35,6 @@ export class ApiRequestError extends Error {
 export interface AuthSessionResponse {
   userId: string;
   publicUserId: string;
-  analyticsUserId: string | null;
   username: string;
   userType: UserType;
   roles: AppRole[];
@@ -50,7 +49,6 @@ export interface AuthSessionResponse {
 export interface AuthenticatedUser {
   userId: string;
   publicUserId: string;
-  analyticsUserId: string | null;
   roles: AppRole[];
   userType: UserType;
   tokenSubject: string;
@@ -307,8 +305,7 @@ export function register(payload: {
     trackEvent("signup_completed", {
       surface: "web",
       method: "password",
-      user_type: session.userType,
-      ...utmParams()
+      user_type: session.userType
     });
     return session;
   });
@@ -383,7 +380,6 @@ export function createJob(
   ).then((job) => {
     trackEvent("job_created", {
       surface: "web",
-      category: payload.category,
       visibility: payload.visibility
     });
     return job;
@@ -412,9 +408,12 @@ export function applyToJob(
 
 export function listJobApplications(
   jobId: string,
-  accessToken: string
-): Promise<JobApplicationRecord[]> {
-  return apiRequest<JobApplicationRecord[]>(`/jobs/${jobId}/applications`, {}, accessToken);
+  accessToken: string,
+  cursor?: string,
+  signal?: AbortSignal
+) {
+  return readApplicants<JobApplicationRecord>(jobId, cursor, <T>(path: string) =>
+    apiRequest<T>(path, { signal }, accessToken));
 }
 
 export function acceptJobApplication(
@@ -937,9 +936,7 @@ export function submitVerification(
     accessToken
   ).then((record) => {
     trackEvent("verification_submitted", {
-      surface: "web",
-      document_type: payload.documentType,
-      document_count: payload.documentMediaIds.length
+      surface: "web"
     });
     return record;
   });

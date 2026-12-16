@@ -13,7 +13,7 @@ Run `make init-env` once. Complete the ignored `.env` with the names from [.env.
 | Storage | The Compose service named `minio` runs Silo. The initializer provisions the buckets and the API account. Set `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `MEDIA_ACCESS_KEY` and `MEDIA_SECRET_KEY`. Keep the last two distinct from the root credentials. |
 | Keycloak | Set `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD` and an independent `KEYCLOAK_SERVICE_SECRET`. Local bootstrap configures the realm, API roles, staff client and scoped identity client. See [identity setup](../docs/IDENTITY.md) for hosted flows. |
 | Search | Set `OPENSEARCH_INITIAL_ADMIN_PASSWORD` to a strong password with upper and lower case, digits and a special character. Match `OPENSEARCH_USERNAME` and `OPENSEARCH_PASSWORD` to the account. Preflight and Compose require these settings even for core startup. Set `OPENSEARCH_ENABLED=false` for core-only development. |
-| Media safety | Full Compose starts ClamAV. To use it from the host API set `CLAMAV_HOST=127.0.0.1` and check service readiness. See [screening tools and image targets](../docs/SEARCH_MODERATION.md#scanner-configuration) for additional checks. |
+| Media safety | The local launcher defaults to Compose ClamAV at `127.0.0.1:3310`. Override `CLAMAV_HOST` and `CLAMAV_PORT` only for a trusted private scanner. For video, install FFmpeg and ffprobe on the host PATH or set `VIDEO_FFMPEG_EXECUTABLE` and `VIDEO_FFPROBE_EXECUTABLE` to absolute paths. An explicitly empty setting disables that tool. See [screening tools and image targets](../docs/SEARCH_MODERATION.md#scanner-configuration). |
 
 Run `make backend-preflight` before starting. The [API launcher](../scripts/run-api.py) reads settings declared in [application.yml](../api-java/src/main/resources/application.yml) and excludes bootstrap credentials. Existing process values take precedence over the local file. Test the [single schema baseline](db/README.md) on a fresh, isolated database.
 
@@ -23,14 +23,15 @@ Run `make backend-preflight` before starting. The [API launcher](../scripts/run-
 
 | Command | Services and default host ports |
 | --- | --- |
-| `make up-core` | PostgreSQL 5432, Redis 6379, Silo 9000 and 9001, storage initializer, NATS 4222 and monitoring 8222, Keycloak 8080, OPA 8181 and Envoy gRPC-Web 9091 |
-| `make up` | Core plus OpenSearch 9200 and 9600, and ClamAV 3310 |
+| `make up-core` | PostgreSQL 5432, Redis 6379, Silo 9000 and 9001, storage initializer, NATS 4222 and monitoring 8222, Keycloak 8080, OPA 8181, Envoy gRPC-Web 9091 and ClamAV 3310 |
+| `make up` | Core plus OpenSearch 9200 and 9600 |
 | `make api-dev` | Spring Boot in the foreground on 4000 after infrastructure is ready |
 
 Compose publishes these ports on loopback. Changing the storage port requires matching `MINIO_HOST_PORT` and `MINIO_ENDPOINT`. The database, object store and message broker have named volumes. Compose Keycloak has **no persistent realm volume**. Avoid `make up-auth` for a routine restart because it force-recreates that container. Local Keycloak bootstrap relaxes HTTPS requirements for development only.
 
 ## Diagnose and restart
 
+- Before uploading, run `docker compose --project-name illamhelp --env-file .env -f infra/docker-compose.yml ps clamav` and wait for `healthy`. The first signature download can take several minutes. Core startup can continue if the scanner fails. Leave affected uploads private, restore the scanner and let the worker retry. API readiness alone does not establish that media can be reviewed.
 - For a port conflict, check `make health` and inspect the listener first. On macOS use `lsof -nP -iTCP:4000 -sTCP:LISTEN`. Reuse a healthy instance of the intended API. Starting a second copy on that port will fail.
 - Inspect container status with the command below. A successful one-shot storage initializer exits with status zero. Use `make logs` for service errors. Keep raw logs and environment values private.
 - For a local realm or client mismatch, verify the configured URL, realm and credentials, then run `make keycloak-bootstrap` against the intended local container. Hosted identity configuration has [separate checks](../docs/IDENTITY.md#release-checks).

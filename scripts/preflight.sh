@@ -43,6 +43,7 @@ require_command() {
 }
 
 require_command docker "Docker"
+require_command python3 "Python"
 if [[ "$PREFLIGHT_SCOPE" == "backend" ]]; then
   require_command java "Java"
   require_command mvn "Maven"
@@ -111,6 +112,12 @@ if command -v docker >/dev/null 2>&1; then
   if ! docker info >/dev/null 2>&1; then
     missing_requirements+=("Docker daemon is not running")
   fi
+fi
+
+if command -v python3 >/dev/null 2>&1; then
+  while IFS= read -r warning; do
+    warnings+=("$warning")
+  done < <(python3 "$ROOT_DIR/scripts/run-api.py" --check-media-tools)
 fi
 
 if [[ "$PREFLIGHT_SCOPE" != "backend" ]] && command -v node >/dev/null 2>&1; then

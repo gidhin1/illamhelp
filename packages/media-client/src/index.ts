@@ -61,8 +61,13 @@ export interface UploadTicketRecord {
   requiredHeaders: Record<string, string>;
 }
 
+export interface ModerationQueuePage extends CursorPageResponse<ModerationQueueItem> {
+  total: number;
+}
+
 export interface ModerationQueueItem {
   moderationJobId: string;
+  ownerDisplayName: string;
   mediaId: string;
   stage: "technical_validation" | "ai_review" | "human_review";
   status: "pending" | "running" | "approved" | "rejected" | "error";
@@ -215,20 +220,30 @@ export function createMediaClient(options: MediaClientOptions = {}) {
       ]), accessToken));
     },
 
-    async listModerationQueue(accessToken: string, options?: { status?: string; stage?: string; limit?: number; query?: string; newestFirst?: boolean }): Promise<ModerationQueueItem[]> {
-      const page = decodeModerationQueuePage(await call(`${ADMIN_SERVICE}/ListModerationQueue`, encodeMessage([
+    async listModerationQueue(accessToken: string, options?: {
+      status?: string;
+      stage?: string;
+      limit?: number;
+      query?: string;
+      newestFirst?: boolean;
+      cursor?: string;
+      purpose?: "profile" | "job";
+    }): Promise<ModerationQueuePage> {
+      return decodeModerationQueuePage(await call(`${ADMIN_SERVICE}/ListModerationQueue`, encodeMessage([
         stringField(1, options?.stage ?? ""),
         stringField(2, options?.status ?? ""),
         intField(3, options?.limit ?? 50),
         stringField(4, options?.query ?? ""),
-        intField(5, options?.newestFirst ? 1 : 0)
+        intField(5, options?.newestFirst ? 1 : 0),
+        stringField(6, options?.cursor ?? ""),
+        stringField(7, options?.purpose ?? "")
       ]), accessToken));
-      return page;
     },
 
-    async getModerationDetails(mediaId: string, accessToken: string): Promise<ModerationDetails> {
+    async getModerationDetails(mediaId: string, accessToken: string, verificationRequestId?: string): Promise<ModerationDetails> {
       return decodeModerationDetails(await call(`${ADMIN_SERVICE}/GetModerationDetails`, encodeMessage([
-        stringField(1, mediaId)
+        stringField(1, mediaId),
+        stringField(2, verificationRequestId ?? "")
       ]), accessToken));
     },
 
@@ -238,12 +253,13 @@ export function createMediaClient(options: MediaClientOptions = {}) {
       ]), accessToken));
     },
 
-    async reviewMedia(mediaId: string, payload: { decision: "approved" | "rejected"; reasonCode?: string; notes?: string }, accessToken: string): Promise<MediaAssetRecord> {
+    async reviewMedia(mediaId: string, payload: { decision: "approved" | "rejected"; reviewedSha256: string; reasonCode?: string; notes?: string }, accessToken: string): Promise<MediaAssetRecord> {
       return decodeMediaAsset(await call(`${ADMIN_SERVICE}/ReviewMedia`, encodeMessage([
         stringField(1, mediaId),
         stringField(2, payload.decision),
         stringField(3, payload.reasonCode ?? ""),
-        stringField(4, payload.notes ?? "")
+        stringField(4, payload.notes ?? ""),
+        stringField(5, payload.reviewedSha256)
       ]), accessToken));
     }
   };
@@ -516,17 +532,23 @@ function decodeDownloadableMedia(bytes: Uint8Array): PublicMediaAssetRecord {
   return media;
 }
 
-function decodeModerationQueuePage(bytes: Uint8Array): ModerationQueueItem[] {
-  const json = parseJsonBytes<ModerationQueueItem[]>(bytes);
+function decodeModerationQueuePage(bytes: Uint8Array): ModerationQueuePage {
+  const json = parseJsonBytes<ModerationQueuePage>(bytes);
   if (json) return json;
-  return readFields(bytes)
-    .filter((item) => item.field === 1 && item.value instanceof Uint8Array)
-    .map((item) => decodeModerationQueueItem(item.value as Uint8Array));
+  const page: ModerationQueuePage = { items: [], limit: 0, nextCursor: null, total: 0 };
+  for (const field of readFields(bytes)) {
+    if (field.field === 1 && field.value instanceof Uint8Array) page.items.push(decodeModerationQueueItem(field.value));
+    if (field.field === 2 && typeof field.value === "number") page.limit = field.value;
+    if (field.field === 3) page.nextCursor = stringValue(field.value) || null;
+    if (field.field === 4 && typeof field.value === "number") page.total = field.value;
+  }
+  return page;
 }
 
 function decodeModerationQueueItem(bytes: Uint8Array): ModerationQueueItem {
   const item: ModerationQueueItem = {
     moderationJobId: "",
+    ownerDisplayName: "",
     mediaId: "",
     stage: "human_review",
     status: "pending",
@@ -552,6 +574,7 @@ function decodeModerationQueueItem(bytes: Uint8Array): ModerationQueueItem {
     if (field.field === 10 && typeof field.value === "number") item.purpose = enumToPurpose(field.value);
     if (field.field === 11) item.contentType = stringValue(field.value);
     if (field.field === 12 && typeof field.value === "number") item.fileSizeBytes = field.value;
+    if (field.field === 13) item.ownerDisplayName = stringValue(field.value);
   }
   return item;
 }

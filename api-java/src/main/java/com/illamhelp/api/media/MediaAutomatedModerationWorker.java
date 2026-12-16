@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.illamhelp.api.audit.AuditService;
 import com.illamhelp.api.config.AppProperties;
 import com.illamhelp.api.notifications.NotificationService;
+import com.illamhelp.api.storage.StorageService.ReviewCopy;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -24,12 +25,13 @@ public class MediaAutomatedModerationWorker {
   private final TransactionTemplate transactions;
   private final ClamAvMediaScanner scanner;
   private final NotificationService notifications;
+  private final MediaReviewCopies copies;
   private final Set<String> allowedImageTypes;
   private final Set<String> allowedVideoTypes;
 
   public MediaAutomatedModerationWorker(MediaAssetRepository mediaAssetRepository, AuditService auditService,
       ObjectMapper objectMapper, AppProperties properties, PlatformTransactionManager transactionManager,
-      ClamAvMediaScanner scanner, NotificationService notifications) {
+      ClamAvMediaScanner scanner, NotificationService notifications, MediaReviewCopies copies) {
     this.mediaAssetRepository = mediaAssetRepository;
     this.auditService = auditService;
     this.objectMapper = objectMapper;
@@ -37,6 +39,7 @@ public class MediaAutomatedModerationWorker {
     this.transactions = new TransactionTemplate(transactionManager);
     this.scanner = scanner;
     this.notifications = notifications;
+    this.copies = copies;
     this.allowedImageTypes = mediaTypes(properties.mediaAllowedImageTypes());
     this.allowedVideoTypes = mediaTypes(properties.mediaAllowedVideoTypes());
   }
@@ -58,12 +61,15 @@ public class MediaAutomatedModerationWorker {
       return work.outcome();
     }
     ClamAvMediaScanner.Screening result;
+    ReviewCopy copy;
     try {
       result = scanner.scan(work.asset());
+      copy = result.malware() == ClamAvMediaScanner.Result.CLEAN
+          ? copies.prepare(work.asset(), "format_mismatch".equals(result.contentChecks().get("photoValidation"))) : null;
     } catch (IOException | RuntimeException exception) {
-      return transactions.execute(status -> finishScreening(work, null));
+      return transactions.execute(status -> finishScreening(work, null, null));
     }
-    return transactions.execute(status -> finishScreening(work, result));
+    return transactions.execute(status -> finishScreening(work, result, copy));
   }
 
   private Work claim() {
@@ -107,6 +113,7 @@ public class MediaAutomatedModerationWorker {
       String reasonCode = contentAllowed ? "technical_size_out_of_bounds" : "technical_unsupported_content_type";
       mediaAssetRepository.rejectTechnicalJob(jobId, reasonCode);
       mediaAssetRepository.rejectTechnicalAsset(mediaId, reasonCode);
+      notifyRejection(String.valueOf(media.get("ownerUserId")), mediaId, kind, reasonCode);
       auditService.logEvent(null, String.valueOf(media.get("ownerUserId")),
           "media_technical_validation_rejected", null,
           Map.of("mediaId", mediaId, "moderationJobId", jobId, "reasonCode", reasonCode));
@@ -120,48 +127,60 @@ public class MediaAutomatedModerationWorker {
     return Outcome.technicalApprovedResult();
   }
 
-  private Outcome finishScreening(Work work, ClamAvMediaScanner.Screening result) {
-    if (mediaAssetRepository.lockScreeningLease(work.jobId(), work.lease()) == null) {
-      return Outcome.errorResult();
-    }
+  private void notifyRejection(String ownerId, String mediaId, String kind, String reason) {
+    notifications.create(ownerId, "media_rejected", "Media rejected", MediaService.rejectionMessage(reason, kind, null),
+        Map.of("mediaId", mediaId, "reasonCode", reason));
+  }
+
+  private static Integer contactSecond(Map<String, String> checks) {
+    String time = checks.get("videoFlaggedSeconds");
+    if (time == null || !"contact_candidate".equals(checks.get("videoFrames"))
+        || !time.matches("[0-9]{1,5}[.][0-9]{2}")) return null;
+    return (int) Double.parseDouble(time);
+  }
+
+  private Outcome finishScreening(Work work, ClamAvMediaScanner.Screening result, ReviewCopy copy) {
+    if (mediaAssetRepository.lockScreeningLease(work.jobId(), work.lease()) == null) return Outcome.errorResult();
     Map<String, Object> current = mediaAssetRepository.findAiMedia(work.mediaId());
-    if (current == null || !work.asset().equals(new LinkedHashMap<>(current))) {
-      result = null;
-    }
-    int[] retryMinutes = {1, 5, 30};
-    if (result == null && work.attempts() <= retryMinutes.length) {
-      mediaAssetRepository.retryScreening(work.jobId(), retryMinutes[work.attempts() - 1]);
+    boolean infected = result != null && result.malware() == ClamAvMediaScanner.Result.INFECTED;
+    boolean clean = result != null && result.malware() == ClamAvMediaScanner.Result.CLEAN && copy != null;
+    if (current == null || !work.asset().equals(new LinkedHashMap<>(current)) || (!clean && !infected)) {
+      int[] retryMinutes = {1, 5, 30};
+      if (work.attempts() <= retryMinutes.length) {
+        mediaAssetRepository.retryScreening(work.jobId(), retryMinutes[work.attempts() - 1]);
+      } else {
+        mediaAssetRepository.holdScreening(work.jobId());
+        if (work.attempts() == 4) auditService.logEvent(null, String.valueOf(work.asset().get("ownerUserId")),
+            "media_screening_held", null, Map.of("mediaId", work.mediaId(), "moderationJobId", work.jobId()));
+      }
       return Outcome.errorResult();
     }
-    String ownerId = String.valueOf(work.asset().get("ownerUserId"));
-    String rejection = null;
-    if (result != null && result.malware() == ClamAvMediaScanner.Result.INFECTED) {
-      rejection = "malware_detected";
-    } else if (result != null && result.malware() == ClamAvMediaScanner.Result.CLEAN
-        && "format_mismatch".equals(result.contentChecks().get("photoValidation"))) {
-      rejection = "technical_photo_format_mismatch";
+    String ownerId = String.valueOf(current.get("ownerUserId"));
+    if (clean && mediaAssetRepository.bindReviewCopy(work.mediaId(), (String) current.get("checksumSha256"),
+        (String) current.get("completionEtag"), copy.bucket(), copy.key(), copy.version(), copy.sha256(),
+        copy.type(), copy.size(), contactSecond(result.contentChecks())) != 1) {
+      mediaAssetRepository.holdScreening(work.jobId());
+      return Outcome.errorResult();
     }
-    if (rejection != null) {
+    if (clean) copies.bound(copy);
+    if (infected || "format_mismatch".equals(result.contentChecks().get("photoValidation"))) {
+      String rejection = infected ? "malware_detected" : "technical_photo_format_mismatch";
       mediaAssetRepository.rejectTechnicalJob(work.jobId(), rejection);
       mediaAssetRepository.rejectTechnicalAsset(work.mediaId(), rejection);
-      notifications.create(ownerId, "media_rejected", "Media rejected", MediaService.rejectionMessage(rejection),
-          Map.of("mediaId", work.mediaId(), "reasonCode", rejection));
-      auditService.logEvent(null, ownerId,
-          "malware_detected".equals(rejection) ? "media_malware_rejected" : "media_technical_validation_rejected", null,
-          Map.of("mediaId", work.mediaId(), "moderationJobId", work.jobId(), "reasonCode", rejection));
+      notifyRejection(ownerId, work.mediaId(), String.valueOf(current.get("kind")), rejection);
+      auditService.logEvent(null, ownerId, infected ? "media_malware_rejected" : "media_technical_validation_rejected",
+          null, Map.of("mediaId", work.mediaId(), "moderationJobId", work.jobId(), "reasonCode", rejection));
       return Outcome.technicalRejectedResult();
     }
-    Map<String, Object> evidence = new LinkedHashMap<>();
-    evidence.put("screeningStatus", "human_review_required");
-    evidence.put("malwareCheck", result == null ? "unavailable" : result.malware().name().toLowerCase(java.util.Locale.ROOT));
-    if (result != null) {
-      evidence.putAll(result.contentChecks());
-    }
+    boolean document = "verification_document".equals(current.get("purpose"));
+    Map<String, Object> evidence = new LinkedHashMap<>(result.contentChecks());
+    evidence.put("screeningStatus", document ? "private_verification_only" : "human_review_required");
+    evidence.put("malwareCheck", "clean");
+    evidence.put("reviewedSha256", copy.sha256());
     mediaAssetRepository.completeAiModerationJob(work.jobId(), json(evidence));
-    mediaAssetRepository.enqueueModerationStage(work.mediaId(), "human_review", json(evidence));
-    mediaAssetRepository.updateAiReviewState(work.mediaId(), null, null);
-    auditService.logEvent(null, ownerId, "media_routed_to_human_review", null,
-        Map.of("mediaId", work.mediaId(), "moderationJobId", work.jobId()));
+    if (!document) mediaAssetRepository.enqueueModerationStage(work.mediaId(), "human_review", json(evidence));
+    auditService.logEvent(null, ownerId, document ? "verification_document_screened" : "media_routed_to_human_review",
+        null, Map.of("mediaId", work.mediaId(), "moderationJobId", work.jobId()));
     return Outcome.aiCompletedResult();
   }
 

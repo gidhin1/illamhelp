@@ -30,6 +30,8 @@ import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignReques
 @Service
 public class StorageService {
   private final AppProperties properties;
+  @org.springframework.beans.factory.annotation.Value("${MINIO_BUCKET_PRIVATE:illamhelp-private}")
+  private String privateBucket = "illamhelp-private";
 
   public StorageService(AppProperties properties) {
     this.properties = properties;
@@ -66,12 +68,49 @@ public class StorageService {
     }
   }
 
-  public PresignedGetTicket presignedGet(String bucket, String key) {
+  public record ReviewCopy(String bucket, String key, String version, String sha256, String type, long size) {}
+
+  public String reviewBucket(boolean document) {
+    return document ? privateBucket : properties.minioApprovedBucket();
+  }
+
+  public ReviewCopy storeReviewCopy(boolean document, String key, java.nio.file.Path path, String sha, String type, long size) {
+    String bucket = reviewBucket(document);
+    if (!key.startsWith("review/")) throw new IllegalArgumentException("Expected a review key");
+    try (var client = client()) {
+      var result = client.putObject(PutObjectRequest.builder().bucket(bucket).key(key).ifNoneMatch("*")
+          .contentType(type).contentLength(size).metadata(Map.of("checksum-sha256", sha))
+          .checksumSHA256(Base64.getEncoder().encodeToString(HexFormat.of().parseHex(sha))).build(),
+          software.amazon.awssdk.core.sync.RequestBody.fromFile(path));
+      String version = result.versionId();
+      if (version == null || version.isBlank() || "null".equals(version)) {
+        client.deleteObject(r -> r.bucket(bucket).key(key));
+        throw new IllegalStateException("Review storage must retain object versions");
+      }
+      return new ReviewCopy(bucket, key, version, sha, type, size);
+    }
+  }
+
+  public boolean matchesReviewCopy(boolean document, ReviewCopy copy) {
+    if (!(document ? privateBucket : properties.minioApprovedBucket()).equals(copy.bucket())
+        || !copy.key().startsWith("review/")) return false;
+    try (var client = client()) {
+      var head = client.headObject(r -> r.bucket(copy.bucket()).key(copy.key()));
+      return copy.version().equals(head.versionId()) && copy.type().equals(head.contentType())
+          && copy.size() == head.contentLength() && copy.sha256().equals(head.metadata().get("checksum-sha256"));
+    }
+  }
+
+  public PresignedGetTicket presignedGet(String bucket, String key, String version) {
+    if (version == null || version.isBlank() || "null".equals(version) || !key.startsWith("review/")
+        || !(bucket.equals(privateBucket) || bucket.equals(properties.minioApprovedBucket()))) {
+      throw new IllegalArgumentException("A pinned review copy is required");
+    }
     Duration lifetime = Duration.ofSeconds(60);
     Instant expiresAt = Instant.now().plus(lifetime);
     try (S3Presigner presigner = presigner()) {
       GetObjectRequest request = GetObjectRequest.builder().bucket(bucket).key(key)
-          .responseCacheControl("private, no-store").build();
+          .versionId(version).responseCacheControl("private, no-store").build();
       String url = presigner.presignGetObject(GetObjectPresignRequest.builder()
               .signatureDuration(lifetime)
               .getObjectRequest(request)

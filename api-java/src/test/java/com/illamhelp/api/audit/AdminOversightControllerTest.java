@@ -18,15 +18,16 @@ class AdminOversightControllerTest {
   void resolvesMemberTimelineAndParsesMetadata() {
     AuditEventRepository repository = mock(AuditEventRepository.class);
     when(repository.memberByUsername("public")).thenReturn(Map.of("userId", "u"));
-    when(repository.accessRequests("u", 50)).thenReturn(List.of());
-    when(repository.consentGrants("u", 50)).thenReturn(List.of());
-    when(repository.timelineEvents("u", 50)).thenReturn(List.of(Map.of("metadata", "{\"requestId\":\"r\"}")));
+    when(repository.accessRequests("u", null, null, 51)).thenReturn(List.of());
+    when(repository.consentGrants("u", null, null, 51)).thenReturn(List.of());
+    when(repository.timelineEvents("u", null, null, 51)).thenReturn(List.of(Map.of("metadata", "{\"requestId\":\"r\"}")));
     AuditService audit = mock(AuditService.class);
     AdminOversightController controller = new AdminOversightController(repository, mock(ProfilesService.class),
-        mock(VerificationService.class), new ObjectMapper(), audit);
+        mock(VerificationService.class), new ObjectMapper(), audit,
+        new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()));
 
     AdminOversightController.TimelineResponse response =
-        controller.timeline(new AdminOversightController.TimelineRequest("public", null), jwt("staff"));
+        controller.timeline(new AdminOversightController.TimelineRequest("public", null, null, null), jwt("staff"));
     verify(audit).logEvent("staff", "u", "member_timeline_viewed", null, Map.of());
     AdminOversightController.AuditTimelineEvent event = response.auditEvents().getFirst();
     assertThat(((Map<?, ?>) event.metadata()).get("requestId")).isEqualTo("r");
@@ -39,7 +40,8 @@ class AdminOversightControllerTest {
     when(repository.memberByUsername("u")).thenReturn(Map.of("userId","id"));
     VerificationService verification = mock(VerificationService.class);
     AuditService audit = mock(AuditService.class);
-    AdminOversightController controller = new AdminOversightController(repository, profiles, verification, new ObjectMapper(), audit);
+    AdminOversightController controller = new AdminOversightController(repository, profiles, verification, new ObjectMapper(), audit,
+        new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()));
 
     controller.verifyMember("u", new AdminOversightController.VerifyMemberRequest(true), jwt("staff"));
     verify(audit).logEvent("staff", "id", "member_verification_changed", null, Map.of("verified", true));

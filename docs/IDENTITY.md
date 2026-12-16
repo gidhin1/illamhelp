@@ -1,6 +1,6 @@
 # Identity and account recovery
 
-Keep **username or email and password** available to members on every platform. Google and Facebook are optional. The Keycloak realm subject identifies the account. Email, public username and analytics ID have different purposes. A provider login grants no identity badge, contact permission or staff role.
+Keep **username or email and password** available to members on every platform. Google and Facebook are optional. The Keycloak realm subject identifies the account. The public username and sign-in email have different purposes. Session responses contain no analytics identifier. A provider login grants no identity badge, contact permission or staff role.
 
 ## Sign-in paths
 

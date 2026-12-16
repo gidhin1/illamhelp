@@ -22,7 +22,7 @@ class JobsTests {
   @Test
   void controllerDelegatesActorAcrossJobActions() {
     JobsService service = mock(JobsService.class);
-    JobsController controller = new JobsController(service, com.illamhelp.api.TestFixtures.directCommands());
+    JobsController controller = new JobsController(service, com.illamhelp.api.TestFixtures.directCommands(), mock(ApplicantRoster.class));
     controller.accept(jwt("u"), "a", "key");
     controller.start(jwt("u"), "j", "key");
     controller.reject(jwt("u"), "a-reject", new JobsService.ReasonRequest("budget"), "key");

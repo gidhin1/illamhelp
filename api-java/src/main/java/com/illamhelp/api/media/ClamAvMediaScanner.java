@@ -49,7 +49,7 @@ class ClamAvMediaScanner {
   }
 
   Screening scan(Map<String, Object> asset) throws IOException {
-    if (host.isBlank() || "verification_document".equals(asset.get("purpose"))) {
+    if (host.isBlank()) {
       return new Screening(Result.DISABLED);
     }
     String checksum = String.valueOf(asset.get("checksumSha256"));
@@ -74,6 +74,10 @@ class ClamAvMediaScanner {
   }
 
   private Screening scanObject(Map<String, Object> asset, String checksum, long size) throws IOException {
+    // Identity evidence needs the same byte safety barrier, never public content analysis.
+    if ("verification_document".equals(asset.get("purpose"))) {
+      return new Screening(scanBytes(asset, checksum, size, OutputStream.nullOutputStream()));
+    }
     if ("video".equals(asset.get("kind")) && videos.enabled() && size <= 100 * 1024 * 1024) {
       Path directory = Files.createTempDirectory("illamhelp-video-screening-");
       Path input = directory.resolve("upload");

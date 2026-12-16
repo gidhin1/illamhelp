@@ -10,7 +10,7 @@ import { requestAccountDeletion } from "@/lib/api";
 import { WEB_SESSION, WEB_SESSION_MARKER } from "@/lib/member-session";
 
 export default function DeleteAccountPage(): JSX.Element {
-  const { accessToken, loading, signOut } = useSession();
+  const { accessToken, loading, finishAccountDeletion } = useSession();
   const [confirmation, setConfirmation] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -34,12 +34,8 @@ export default function DeleteAccountPage(): JSX.Element {
     setError("");
     try {
       await requestAccountDeletion(confirmation, token);
+      finishAccountDeletion(token);
       setAccepted(true);
-      if (onboardingSession && !accessToken) {
-        void fetch("/api/member/logout", { method: "POST" }).catch(() => {});
-      } else {
-        signOut();
-      }
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Couldn’t submit your request. Try again.");
     } finally {

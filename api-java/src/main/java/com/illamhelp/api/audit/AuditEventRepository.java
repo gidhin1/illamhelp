@@ -28,10 +28,13 @@ public interface AuditEventRepository extends JpaRepository<AuditEventEntity, UU
              r.created_at AS "createdAt", r.resolved_at AS "resolvedAt"
       FROM pii_access_requests r
       JOIN users requester ON requester.id = r.requester_user_id JOIN users owner ON owner.id = r.owner_user_id
-      WHERE r.requester_user_id = cast(:userId as uuid) OR r.owner_user_id = cast(:userId as uuid)
-      ORDER BY r.created_at DESC LIMIT :limit
+      WHERE (r.requester_user_id = cast(:userId as uuid) OR r.owner_user_id = cast(:userId as uuid))
+        AND (cast(:cursorTime as text) IS NULL
+          OR (r.created_at, r.id) < (cast(:cursorTime as timestamptz), cast(:cursorId as uuid)))
+      ORDER BY r.created_at DESC, r.id DESC LIMIT :limit
       """, nativeQuery = true)
-  List<Map<String, Object>> accessRequests(@Param("userId") String userId, @Param("limit") int limit);
+  List<Map<String, Object>> accessRequests(@Param("userId") String userId, @Param("cursorTime") String cursorTime,
+      @Param("cursorId") String cursorId, @Param("limit") int limit);
 
   @Query(value = """
       SELECT g.id, owner.username AS "ownerUserId", grantee.username AS "granteeUserId",
@@ -40,17 +43,23 @@ public interface AuditEventRepository extends JpaRepository<AuditEventEntity, UU
              g.revoked_at AS "revokedAt", g.revoke_reason AS "revokeReason"
       FROM pii_consent_grants g
       JOIN users owner ON owner.id = g.owner_user_id JOIN users grantee ON grantee.id = g.grantee_user_id
-      WHERE g.owner_user_id = cast(:userId as uuid) OR g.grantee_user_id = cast(:userId as uuid)
-      ORDER BY g.granted_at DESC LIMIT :limit
+      WHERE (g.owner_user_id = cast(:userId as uuid) OR g.grantee_user_id = cast(:userId as uuid))
+        AND (cast(:cursorTime as text) IS NULL
+          OR (g.granted_at, g.id) < (cast(:cursorTime as timestamptz), cast(:cursorId as uuid)))
+      ORDER BY g.granted_at DESC, g.id DESC LIMIT :limit
       """, nativeQuery = true)
-  List<Map<String, Object>> consentGrants(@Param("userId") String userId, @Param("limit") int limit);
+  List<Map<String, Object>> consentGrants(@Param("userId") String userId, @Param("cursorTime") String cursorTime,
+      @Param("cursorId") String cursorId, @Param("limit") int limit);
 
   @Query(value = """
       SELECT ae.id, ae.event_type AS "eventType", ae.purpose, actor.username AS "actorUserId",
              target.username AS "targetUserId", ae.metadata::text AS metadata, ae.created_at AS "createdAt"
       FROM audit_events ae LEFT JOIN users actor ON actor.id = ae.actor_user_id LEFT JOIN users target ON target.id = ae.target_user_id
-      WHERE ae.actor_user_id = cast(:userId as uuid) OR ae.target_user_id = cast(:userId as uuid)
-      ORDER BY ae.created_at DESC LIMIT :limit
+      WHERE (ae.actor_user_id = cast(:userId as uuid) OR ae.target_user_id = cast(:userId as uuid))
+        AND (cast(:cursorTime as text) IS NULL
+          OR (ae.created_at, ae.id) < (cast(:cursorTime as timestamptz), cast(:cursorId as uuid)))
+      ORDER BY ae.created_at DESC, ae.id DESC LIMIT :limit
       """, nativeQuery = true)
-  List<Map<String, Object>> timelineEvents(@Param("userId") String userId, @Param("limit") int limit);
+  List<Map<String, Object>> timelineEvents(@Param("userId") String userId, @Param("cursorTime") String cursorTime,
+      @Param("cursorId") String cursorId, @Param("limit") int limit);
 }
