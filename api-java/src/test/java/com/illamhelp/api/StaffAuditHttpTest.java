@@ -104,6 +104,21 @@ class StaffAuditHttpTest extends MemberHttpContract {
         """, Integer.class, staff, owner)).isOne();
   }
 
+  @Test void manualBadgeChangeRequiresAnExistingMemberProfile() throws Exception {
+    for (String role : List.of("admin", "support")) {
+      database.update("UPDATE users SET role=cast(? as user_role) WHERE id=?", role, owner);
+      assertThat(changeBadge("staff", handle).statusCode()).as(role).isEqualTo(404);
+    }
+    database.update("UPDATE users SET role='both' WHERE id=?", owner);
+    database.update("DELETE FROM profiles WHERE user_id=?", owner);
+    assertThat(changeBadge("staff", handle).statusCode()).isEqualTo(404);
+    assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isFalse();
+    assertThat(database.queryForObject("""
+        SELECT count(*) FROM audit_events WHERE actor_user_id=? AND target_user_id=?
+          AND event_type='member_verification_changed'
+        """, Integer.class, staff, owner)).isZero();
+  }
+
   @Test void manualBadgeChangeRollsBackWhenItsAuditCannotBeWritten() throws Exception {
     doThrow(new IllegalStateException("fixture")).when(audit).logEvent(staff.toString(), owner.toString(),
         "member_verification_changed", null, Map.of("verified", true));

@@ -14,10 +14,11 @@ import {
   shouldForceSignOut, asError
 } from "../utils";
 
+import { watchContactSharing } from "../contact-refresh";
 import { contactPeople, ownerStopReason } from "../member-details";
 import { CONSENT_FIELD_LABELS } from "../constants";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AppState, Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { useAppStyles } from "../theme-context";
 import { AppButton, Banner, CardSurface, InputField, SectionCard, SkeletonCard } from "../components";
 
@@ -187,15 +188,14 @@ export function ConsentScreen({
     }
   };
 
+  const currentLoad = useRef<typeof load | null>(null);
   useEffect(() => {
-    if (!writing.current) void load();
-    const subscription = AppState.addEventListener("change", state => {
-      if (state === "active" && !writing.current) void load();
-    });
+    currentLoad.current = load;
+    const stop = watchContactSharing(people, load, () => writing.current);
     return () => {
       ++revision.current;
-      people.cancel();
-      subscription.remove();
+      currentLoad.current = null;
+      stop();
     };
   }, [load, people]);
 
@@ -238,7 +238,10 @@ export function ConsentScreen({
         setRequestsCursor(null);
         setGrants([]);
         setGrantsCursor(null);
-        await load();
+        // The command has finished. Recover with the current credentials even
+        // if the token rotated while the original request was in progress.
+        writing.current = false;
+        await currentLoad.current?.();
         setError(error => error ?? "This request has changed. Check your history for the latest status.");
         return;
       }

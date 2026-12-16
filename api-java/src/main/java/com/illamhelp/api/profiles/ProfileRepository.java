@@ -85,7 +85,11 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
       @Param("encryptedAlternatePhone") byte[] encryptedAlternatePhone, @Param("encryptedFullAddress") byte[] encryptedFullAddress);
 
   @Modifying
-  @Query(value = "UPDATE users SET verified = :verified, updated_at = now() WHERE id = cast(:userId as uuid)", nativeQuery = true)
+  @Query(value = """
+      UPDATE users u SET verified = :verified, updated_at = now()
+      WHERE u.id = cast(:userId as uuid) AND u.role IN ('both', 'seeker', 'provider')
+        AND EXISTS (SELECT FROM profiles p WHERE p.user_id = u.id)
+      """, nativeQuery = true)
   int setUserVerified(@Param("userId") String userId, @Param("verified") boolean verified);
 
   @Query(value = """

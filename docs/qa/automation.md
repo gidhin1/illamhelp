@@ -98,7 +98,7 @@ For the last command, use an isolated local API and Keycloak realm. The [browser
 
 ### Contact history and recent jobs
 
-Use the disposable integration fixtures for [DashboardContactHttpTest](../../api-java/src/test/java/com/illamhelp/api/DashboardContactHttpTest.java), ConsentCommandHttpTest, MediaLifecycleIntegrationTest, JobListsHttpTest and DiscoverCandidatesHttpTest. Run the PostgreSQL search contract against the same fresh schema. The shared recent-jobs tests check filter semantics without accessing device location. For member journeys, start the isolated services described below.
+Use the disposable integration fixtures for [DashboardContactHttpTest](../../api-java/src/test/java/com/illamhelp/api/DashboardContactHttpTest.java), ConsentCommandHttpTest, MediaLifecycleIntegrationTest, JobListsHttpTest and DiscoverCandidatesHttpTest. Run the PostgreSQL search contract against the same fresh schema. The shared recent-jobs tests check filter semantics without accessing device location. The [mobile renewal test](../../mobile/src/contact-refresh.test.ts) delays an old contact response while a new session replaces the picker. [StaffAuditHttpTest](../../api-java/src/test/java/com/illamhelp/api/StaffAuditHttpTest.java) checks that only an existing member profile can receive a badge and that failed updates leave no success audit. For member journeys, start the isolated services described below.
 
 ```sh
 corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts tests/playwright/web/full-flow.spec.ts --grep 'TC-CON-006-A|TC-PRF-003-A' --retries=0 --trace off
