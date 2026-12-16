@@ -14,7 +14,8 @@ function installWindow(search = "") {
   const values = new Map<string, string>();
   const storage = {
     getItem: vi.fn((key: string) => values.get(key) ?? null),
-    setItem: vi.fn((key: string, value: string) => { values.set(key, value); })
+    setItem: vi.fn((key: string, value: string) => { values.set(key, value); }),
+    removeItem: vi.fn((key: string) => { values.delete(key); })
   };
   const events = new EventTarget();
   vi.stubGlobal("window", {
@@ -151,12 +152,45 @@ describe("web analytics boundaries", () => {
     stop();
   });
 
+  it.each(["logout", "replacement", "other tab"])("retires an unconsented landing on %s before B grants", boundary => {
+    installWindow(approved);
+    identifyAnalyticsUser("private_A");
+    captureUtmFromLocation();
+    if (boundary === "logout") identifyAnalyticsUser(null);
+    if (boundary === "other tab") resetAnalytics();
+    identifyAnalyticsUser("private_B");
+    setAnalyticsConsent(grant);
+    trackPageView("/jobs");
+    expect(collect).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(vi.mocked(collect).mock.calls)).not.toMatch(/utm_/);
+  });
+
+  it("keeps the original anonymous landing eligible through session initialization", () => {
+    installWindow(approved);
+    resetAnalytics();
+    captureUtmFromLocation();
+    setAnalyticsConsent(grant);
+    expect(collect).toHaveBeenCalledWith("legal_consent_updated", expect.objectContaining({ utm_campaign: "launch" }));
+  });
+
+  it("removes a previous grant for reloads and other tabs when saving withdrawal fails", () => {
+    const storage = installWindow(approved);
+    setAnalyticsConsent(grant);
+    storage.setItem.mockImplementationOnce(() => { throw new Error("quota"); });
+    expect(setAnalyticsConsent(deny).analytics).toBe("denied");
+    expect(storage.getItem(ANALYTICS_CONSENT_STORAGE_KEY)).toBeNull();
+    trackPageView("/profile");
+    expect(collect).toHaveBeenCalledTimes(1);
+    setAnalyticsConsent(deny);
+  });
+
   it("fails closed when storage is blocked, including a failed withdrawal", () => {
     const storage = installWindow();
     setAnalyticsConsent(grant);
     storage.getItem.mockImplementationOnce(() => { throw new Error("unavailable"); });
     trackPageView("/profile");
     storage.setItem.mockImplementationOnce(() => { throw new Error("unavailable"); });
+    storage.removeItem.mockImplementationOnce(() => { throw new Error("unavailable"); });
     expect(setAnalyticsConsent(deny).analytics).toBe("denied");
     trackPageView("/profile");
     expect(collect).toHaveBeenCalledTimes(1);

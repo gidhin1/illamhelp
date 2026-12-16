@@ -76,6 +76,15 @@ export function setAnalyticsConsent(choice: Omit<AnalyticsConsentChoice, "update
   } catch {
     failedWrite = true;
     resetAnalytics();
+    if (choice.analytics === "denied") {
+      // A full store can reject writes but still allow deletion. This also
+      // triggers storage events in other tabs and prevents restoring an old grant.
+      try {
+        window.localStorage.removeItem(ANALYTICS_CONSENT_STORAGE_KEY);
+      } catch {
+        // Storage is inaccessible. Keep this tab off and report the failed save.
+      }
+    }
     window.dispatchEvent(new Event(consentEvent));
     return denied;
   }
@@ -88,6 +97,10 @@ export function setAnalyticsConsent(choice: Omit<AnalyticsConsentChoice, "update
 }
 
 export function resetAnalytics(): void {
+  // A new member must never inherit an earlier member's still-open landing URL,
+  // even when the first member never granted consent. Initial anonymous setup
+  // also calls resetAnalytics and has no prior subject to retire.
+  if (subject && typeof window !== "undefined") consumedLandings.add(window);
   subject = undefined;
   campaign = undefined;
   resetCollector();
