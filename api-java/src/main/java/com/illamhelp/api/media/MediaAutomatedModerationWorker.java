@@ -142,9 +142,13 @@ public class MediaAutomatedModerationWorker {
   private Outcome finishScreening(Work work, ClamAvMediaScanner.Screening result, ReviewCopy copy) {
     if (mediaAssetRepository.lockScreeningLease(work.jobId(), work.lease()) == null) return Outcome.errorResult();
     Map<String, Object> current = mediaAssetRepository.findAiMedia(work.mediaId());
+    if (current == null || current.isEmpty()) {
+      mediaAssetRepository.markModerationJobError(work.jobId());
+      return Outcome.errorResult();
+    }
     boolean infected = result != null && result.malware() == ClamAvMediaScanner.Result.INFECTED;
     boolean clean = result != null && result.malware() == ClamAvMediaScanner.Result.CLEAN && copy != null;
-    if (current == null || !work.asset().equals(new LinkedHashMap<>(current)) || (!clean && !infected)) {
+    if (!work.asset().equals(new LinkedHashMap<>(current)) || (!clean && !infected)) {
       int[] retryMinutes = {1, 5, 30};
       if (work.attempts() <= retryMinutes.length) {
         mediaAssetRepository.retryScreening(work.jobId(), retryMinutes[work.attempts() - 1]);

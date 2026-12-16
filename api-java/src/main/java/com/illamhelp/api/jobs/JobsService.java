@@ -6,6 +6,7 @@ import com.illamhelp.api.audit.AuditService;
 import com.illamhelp.api.config.AppProperties;
 import com.illamhelp.api.notifications.NotificationService;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Pattern;
@@ -14,6 +15,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -41,11 +43,15 @@ public class JobsService {
   }
 
   public JobRecord getVisibleJob(String userId, UUID jobId) {
-    Map<String, Object> row = jobRepository.findVisibleJob(userId, jobId);
+    return publicJobRecord(visibleJobRow(userId, jobId));
+  }
+
+  private Map<String, Object> visibleJobRow(String userId, UUID jobId) {
+    Map<String, Object> row = jobRepository.findVisibleJob(userId, jobId, assignmentRevokeWindowMinutes);
     if (row == null || row.isEmpty()) {
       throw new ApiException(HttpStatus.NOT_FOUND, "Job unavailable");
     }
-    return publicJobRecord(row);
+    return row;
   }
 
   public List<JobRecord> search(String userId, SearchJobsRequest query) {
@@ -104,7 +110,8 @@ public class JobsService {
 
   public record JobRecord(String id, String seekerUserId, String category, String title, String description,
       String locationText, Double locationLatitude, Double locationLongitude, Double seekerRating, String visibility,
-      String status, String assignedProviderUserId, String acceptedApplicationId, String createdAt, String updatedAt) implements CommandReceipts.Resource {
+      String status, String assignedProviderUserId, String acceptedApplicationId, String assignmentRevokeUntil,
+      String serverNow, String createdAt, String updatedAt) implements CommandReceipts.Resource {
   }
 
   public record ApplicationRecord(String id, String jobId, String providerUserId, String status, String message,
@@ -154,11 +161,19 @@ public class JobsService {
     return publicApplicationRecord(application);
   }
 
+  public JobRecord replayRevoke(String id, String actor) {
+    var current = visibleJobRow(actor, UUID.fromString(id));
+    if (!actor.equals(string(current, "seekerUserId")) || !"posted".equals(string(current, "status"))) {
+      throw new ApiException(HttpStatus.CONFLICT, "This job has changed. Refresh the job.", "COMMAND_SUPERSEDED");
+    }
+    return publicJobRecord(current);
+  }
+
   public ApplicationRecord replayApplication(String id, String actor, String action) {
     var row = jobRepository.applicationByParticipant(id, actor);
     if (row == null || row.isEmpty()) throw new ApiException(HttpStatus.NOT_FOUND, "Application unavailable");
     var result = publicApplicationRecord(row);
-    if ((action.equals("apply") && List.of("withdrawn","rejected").contains(result.status()))
+    if ((action.equals("apply") && List.of("withdrawn", "rejected", "cancelled").contains(result.status()))
         || (action.equals("assign") && !result.status().equals("accepted"))) {
       throw new ApiException(HttpStatus.CONFLICT, "This application is no longer active. Refresh the job.", "COMMAND_SUPERSEDED");
     }
@@ -204,7 +219,7 @@ public class JobsService {
     String providerUserId = String.valueOf(application.get("provider_user_id"));
     Map<String, Object> accepted = jobRepository.acceptAuthorized(applicationId, seekerUserId);
     requireChanged(accepted, "Job is no longer open for acceptance");
-    jobRepository.rejectOtherApplications(jobId, applicationId);
+    jobRepository.resolvePendingApplications(jobId, false);
     auditService.logEvent(seekerUserId, String.valueOf(application.get("provider_user_id")), "job_application_accepted", null,
         Map.of("jobId", String.valueOf(application.get("job_id")), "applicationId", applicationId));
     notificationService.create(String.valueOf(application.get("provider_user_id")), "job_application_accepted", "Application accepted!",
@@ -253,11 +268,14 @@ public class JobsService {
     if ("withdrawn".equals(status)) {
       return publicApplicationRecord(jobRepository.applicationById(applicationId));
     }
+    if ("cancelled".equals(status)) {
+      throw new ApiException(HttpStatus.CONFLICT, "The owner cancelled this job. Refresh your applications.");
+    }
     if ("accepted".equals(status)) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Accepted application cannot be withdrawn directly. Use booking cancel.");
+      throw new ApiException(HttpStatus.CONFLICT, "You’re assigned to this job. Use Cancel booking instead.");
     }
     if ("rejected".equals(status)) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Rejected application cannot be withdrawn");
+      throw new ApiException(HttpStatus.CONFLICT, "This application is no longer active. Refresh your applications.");
     }
     Map<String, Object> updated = setApplicationStatus(applicationId, "withdrawn");
     requireChanged(updated, "Application is no longer active");
@@ -272,9 +290,9 @@ public class JobsService {
 
   @Transactional
   public JobRecord startBooking(String jobId, String actorUserId) {
-    Map<String, Object> job = job(jobId);
+    Map<String, Object> job = participantJob(jobId, actorUserId);
     if (!"accepted".equals(String.valueOf(job.get("status")))) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Only accepted jobs can be started");
+      throw new ApiException(HttpStatus.CONFLICT, "This booking has changed. Refresh the job.");
     }
     if (!actorUserId.equals(String.valueOf(job.get("assigned_provider_user_id")))) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Only assigned provider can start this booking");
@@ -289,90 +307,92 @@ public class JobsService {
   @Transactional
   public JobRecord completeBooking(String jobId, String actorUserId) {
     Map<String, Object> updated = ownerTransition(jobId, actorUserId, "in_progress", "completed", "Only in-progress jobs can be completed", "Only job owner can complete this booking");
-    auditService.logEvent(actorUserId, String.valueOf(job(jobId).get("assigned_provider_user_id")), "booking_completed", null, Map.of("jobId", jobId));
+    String provider = string(updated, "assignedProviderUserId");
+    auditService.logEvent(actorUserId, provider, "booking_completed", null, Map.of("jobId", jobId));
+    notificationService.create(provider, "job_booking_completed", "Work marked complete",
+        "The owner marked the work complete. Payment is a separate step.", Map.of("jobId", jobId));
     return publicJobRecord(updated);
   }
 
   @Transactional
   public JobRecord markPaymentDone(String jobId, String actorUserId) {
     Map<String, Object> updated = ownerTransition(jobId, actorUserId, "completed", "payment_done", "Payment can be marked done only after job completion", "Only job owner can mark payment done");
-    auditService.logEvent(actorUserId, String.valueOf(job(jobId).get("assigned_provider_user_id")), "booking_payment_marked_done", null, Map.of("jobId", jobId));
+    String provider = string(updated, "assignedProviderUserId");
+    auditService.logEvent(actorUserId, provider, "booking_payment_marked_done", null, Map.of("jobId", jobId));
+    notificationService.create(provider, "job_payment_done", "Owner marked payment as sent",
+        "Check that you received the payment before confirming.", Map.of("jobId", jobId));
     return publicJobRecord(updated);
   }
 
   @Transactional
   public JobRecord markPaymentReceived(String jobId, String actorUserId) {
-    Map<String, Object> job = job(jobId);
+    Map<String, Object> job = participantJob(jobId, actorUserId);
     if (!"payment_done".equals(String.valueOf(job.get("status")))) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Payment can be received only after owner marks payment done");
+      throw new ApiException(HttpStatus.CONFLICT, "Payment can be received only after owner marks payment done");
     }
     if (!actorUserId.equals(String.valueOf(job.get("assigned_provider_user_id")))) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Only assigned provider can mark payment received");
     }
     Map<String, Object> updated = setJobStatus(jobId, "payment_done", "payment_received");
     auditService.logEvent(actorUserId, String.valueOf(job.get("seeker_user_id")), "booking_payment_received", null, Map.of("jobId", jobId));
+    notificationService.create(string(job, "seeker_user_id"), "job_payment_received", "Provider confirmed payment",
+        "The provider confirmed receipt. You can now close the job.", Map.of("jobId", jobId));
     return publicJobRecord(updated);
   }
 
   @Transactional
   public JobRecord closeBooking(String jobId, String actorUserId) {
     Map<String, Object> updated = ownerTransition(jobId, actorUserId, "payment_received", "closed", "Job can be closed only after payment is received", "Only job owner can close this booking");
-    auditService.logEvent(actorUserId, String.valueOf(job(jobId).get("assigned_provider_user_id")), "booking_closed", null, Map.of("jobId", jobId));
+    String provider = string(updated, "assignedProviderUserId");
+    auditService.logEvent(actorUserId, provider, "booking_closed", null, Map.of("jobId", jobId));
+    notificationService.create(provider, "job_booking_closed", "Job closed",
+        "The owner closed the job. You can still view it in Assigned to me.", Map.of("jobId", jobId));
     return publicJobRecord(updated);
   }
 
   @Transactional
-  public JobRecord revokeAssignment(String jobId, String actorUserId, String reason) {
-    Map<String, Object> job = job(jobId);
-    if (!"accepted".equals(String.valueOf(job.get("status")))) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Assignment can be revoked only while the job is accepted and before work starts");
-    }
+  public JobRecord revokeAssignment(String jobId, String actorUserId, String applicationId, String reason) {
+    Map<String, Object> job = participantJob(jobId, actorUserId);
     if (!actorUserId.equals(String.valueOf(job.get("seeker_user_id")))) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Only job owner can revoke assignment");
+      throw new ApiException(HttpStatus.FORBIDDEN, "Only the job owner can revoke an assignment.");
     }
-    if (job.get("accepted_application_id") == null || job.get("assigned_provider_user_id") == null) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "No active assignment found for this job");
+    if (!"accepted".equals(string(job, "status")) || !applicationId.equals(string(job, "accepted_application_id"))
+        || job.get("assigned_provider_user_id") == null) {
+      throw new ApiException(HttpStatus.CONFLICT, "This assignment has changed. Refresh the job.");
     }
-    String applicationId = String.valueOf(job.get("accepted_application_id"));
-    if (!jobRepository.assignmentWithinRevokeWindow(applicationId, assignmentRevokeWindowMinutes)) {
-      throw new ApiException(HttpStatus.BAD_REQUEST,
-          "Assignment can be revoked only within " + assignmentRevokeWindowMinutes + " minutes of approval");
+    if (jobRepository.revokeWithinWindow(applicationId, assignmentRevokeWindowMinutes) != 1) {
+      throw new ApiException(HttpStatus.CONFLICT, "The deadline to revoke this assignment has passed. Refresh the job.",
+          "ASSIGNMENT_REVOKE_EXPIRED");
     }
-    jobRepository.updateAcceptedApplicationStatus(applicationId, "rejected");
     Map<String, Object> updated = jobRepository.reopenJob(jobId);
     requireChanged(updated, "Assignment is no longer active");
     auditService.logEvent(actorUserId, String.valueOf(job.get("assigned_provider_user_id")), "job_assignment_revoked", null,
         eventMetadata("jobId", jobId, "revokedApplicationId", applicationId, "reason", normalizedReason(reason)));
-    notificationService.create(String.valueOf(job.get("assigned_provider_user_id")), "job_application_rejected", "Assignment revoked",
-        "A job assignment was revoked before work started.", Map.of("jobId", jobId));
-    notificationService.create(actorUserId, "job_application_accepted", "Assignment revoked",
-        "Assignment was revoked. You can pick another applicant.", Map.of("jobId", jobId));
+    notificationService.create(string(job, "assigned_provider_user_id"), "job_assignment_revoked", "Assignment revoked",
+        "The owner ended your assignment before work started. You can find other jobs in Discover.", Map.of("jobId", jobId));
+    notificationService.create(actorUserId, "job_assignment_revoked", "Job reopened",
+        "Wait for new applications before assigning this job again.", Map.of("jobId", jobId));
     return publicJobRecord(updated);
   }
 
   @Transactional
-  public JobRecord cancelBooking(String jobId, String actorUserId, String reason) {
-    Map<String, Object> job = job(jobId);
-    boolean canCancel = actorUserId.equals(String.valueOf(job.get("seeker_user_id")))
-        || actorUserId.equals(String.valueOf(job.get("assigned_provider_user_id")));
-    if (!canCancel) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Actor is not allowed to cancel this booking");
-    }
-    if ("completed".equals(String.valueOf(job.get("status")))) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Completed booking cannot be cancelled");
+  public JobRecord cancelBooking(String jobId, String actorUserId, String applicationId, String reason) {
+    Map<String, Object> job = participantJob(jobId, actorUserId);
+    if (!Objects.equals(applicationId, string(job, "accepted_application_id"))) {
+      throw new ApiException(HttpStatus.CONFLICT, "This assignment has changed. Refresh the job before cancelling.", "COMMAND_SUPERSEDED");
     }
     if ("cancelled".equals(String.valueOf(job.get("status")))) {
       return publicJobRecord(jobRepository.findIndexableJob(jobId));
     }
     if (!List.of("posted", "accepted", "in_progress").contains(String.valueOf(job.get("status")))) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Job cannot be cancelled from current state");
+      throw new ApiException(HttpStatus.CONFLICT, "This job can no longer be cancelled. Refresh the job.", "COMMAND_SUPERSEDED");
     }
     if (job.get("accepted_application_id") != null) {
       String nextStatus = actorUserId.equals(String.valueOf(job.get("assigned_provider_user_id"))) ? "withdrawn" : "rejected";
       jobRepository.updateAcceptedApplicationStatus(String.valueOf(job.get("accepted_application_id")), nextStatus);
     }
     Map<String, Object> updated = setJobStatus(jobId, String.valueOf(job.get("status")), "cancelled");
-    if ("posted".equals(String.valueOf(job.get("status")))) jobRepository.clearShortlist(jobId);
+    if ("posted".equals(string(job, "status"))) jobRepository.resolvePendingApplications(jobId, true);
     Object targetValue = actorUserId.equals(String.valueOf(job.get("seeker_user_id")))
         ? job.get("assigned_provider_user_id")
         : job.get("seeker_user_id");
@@ -388,9 +408,9 @@ public class JobsService {
   }
 
   private Map<String, Object> ownerTransition(String jobId, String actorUserId, String fromStatus, String toStatus, String stateMessage, String authMessage) {
-    Map<String, Object> job = job(jobId);
+    Map<String, Object> job = participantJob(jobId, actorUserId);
     if (!fromStatus.equals(String.valueOf(job.get("status")))) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, stateMessage);
+      throw new ApiException(HttpStatus.CONFLICT, stateMessage);
     }
     if (!actorUserId.equals(String.valueOf(job.get("seeker_user_id")))) {
       throw new ApiException(HttpStatus.BAD_REQUEST, authMessage);
@@ -410,8 +430,12 @@ public class JobsService {
     }
   }
 
-  private Map<String, Object> job(String jobId) {
-    return jobRepository.jobState(jobId);
+  private Map<String, Object> participantJob(String jobId, String actor) {
+    var job = jobRepository.jobState(jobId);
+    if (job == null || !(actor.equals(string(job, "seeker_user_id")) || actor.equals(string(job, "assigned_provider_user_id")))) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Job unavailable");
+    }
+    return job;
   }
 
   private Map<String, Object> applicationWithJob(String applicationId) {
@@ -476,6 +500,8 @@ public class JobsService {
         string(job, "status"),
         string(job, "assignedProviderUserId"),
         string(job, "acceptedApplicationId"),
+        string(job, "assignmentRevokeUntil"),
+        string(job, "serverNow"),
         string(job, "createdAt"),
         string(job, "updatedAt"));
   }
@@ -609,5 +635,11 @@ public class JobsService {
   }
 
   public record ReasonRequest(@Size(min = 2, max = 240) String reason) {
+  }
+
+  public record CancelBookingRequest(UUID applicationId, @Size(min = 2, max = 240) String reason) {
+  }
+
+  public record RevokeAssignmentRequest(@NotNull UUID applicationId, @Size(min = 2, max = 240) String reason) {
   }
 }

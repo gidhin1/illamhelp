@@ -1,7 +1,7 @@
 import { mediaChecksum } from "../media-checksum";
 import type { JSX } from "react";
 import { useListPosition } from "../navigation/useListPosition";
-import { appendApplicants, type ApplicantPage, readListPages, needsPageRestart, applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, validateApplicationMessage, type BookingAction, type JobListSection, type JobListEntry, type JobFilters } from "@illamhelp/shared-types";
+import { appendApplicants, type ApplicantPage, readListPages, needsPageRestart, applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, revokeRemainingMs, validateApplicationMessage, type BookingAction, type JobListSection, type JobListEntry, type JobFilters } from "@illamhelp/shared-types";
 
 import {
   acceptJobApplication, applyToJob, ApiRequestError, getJob,
@@ -19,7 +19,7 @@ import {
 } from "../utils";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Keyboard, Modal, Platform, Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
+import { AppState, FlatList, Keyboard, Modal, Platform, Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { SegmentedButtons } from "react-native-paper";
 import * as DocumentPicker from "expo-document-picker";
@@ -101,7 +101,10 @@ export function JobsScreen({
   const [decisionReason, setDecisionReason] = useState("");
   const [assigningId, setAssigningId] = useState<string | null>(null);
   const [assignmentError, setAssignmentError] = useState<string | null>(null);
-  const [bookingDecision, setBookingDecision] = useState<{ jobId: string; action: "cancel" | "revoke" } | null>(null);
+  const [bookingDecision, setBookingDecision] = useState<{
+    jobId: string; applicationId: string | null; action: "cancel" | "revoke"
+  } | null>(null);
+  const [revokeEndsAt, setRevokeEndsAt] = useState(0);
   const [bookingReason, setBookingReason] = useState("");
   const [bookingNotice, setBookingNotice] = useState<{ jobId: string; tone: "success" | "error"; message: string } | null>(null);
   const [ownMedia, setOwnMedia] = useState<MediaAssetRecord[]>([]);
@@ -331,6 +334,10 @@ export function JobsScreen({
         applicantRequest.current?.abort();
         clearApplicants();
         setApplicantError(null);
+        setBookingDecision(null);
+        setBookingReason("");
+        setRevokeEndsAt(0);
+        const requestedAt = performance.now();
         const job = await getJob(focusedJobId, accessToken);
         if (generation !== loadGeneration.current) return;
         if (job.seekerUserId !== currentUserId) {
@@ -358,6 +365,11 @@ export function JobsScreen({
             if (generation === loadGeneration.current) setJobMediaLoadError(asError(mediaError, "Couldn’t load job media. Refresh to try again."));
           }
         } else {
+          // Budget for the entire network trip, using the server's time and a monotonic clock.
+          if (job.status === "accepted" && job.acceptedApplicationId) {
+            const remaining = revokeRemainingMs(job);
+            setRevokeEndsAt(remaining > 0 ? requestedAt + remaining : 0);
+          }
           setJobs([job]);
           await Promise.all([
             loadSelectedOwnJobApplications(job.id, undefined, job.status === "posted" && onlyShortlisted),
@@ -404,6 +416,29 @@ export function JobsScreen({
       applicantRequest.current = null;
     };
   }, [section, filters, currentUserId, detailLoad, active]);
+
+  useEffect(() => {
+    if (!revokeEndsAt) return;
+    const timer = setTimeout(() => {
+      setRevokeEndsAt(0);
+      setBookingDecision(current => current?.action === "revoke" ? null : current);
+    }, Math.max(0, Math.ceil(revokeEndsAt - performance.now())));
+    return () => clearTimeout(timer);
+  }, [revokeEndsAt]);
+
+  useEffect(() => {
+    if (!active || (!focusedJobId && section === "discover")) return;
+    const subscription = AppState.addEventListener("change", state => {
+      if (state !== "active") {
+        setRevokeEndsAt(0);
+        setBookingDecision(null);
+      } else if (!jobActionLoadingId && !pending.current) {
+        if (!focusedJobId) resumeDepth.current = pages.current;
+        void latestLoad.current(shortlistedOnly);
+      }
+    });
+    return () => subscription.remove();
+  }, [active, focusedJobId, section, jobActionLoadingId, shortlistedOnly]);
 
   const onCreate = async (): Promise<void> => {
     if (submitting) return;
@@ -502,10 +537,22 @@ export function JobsScreen({
     });
   };
 
-  const onWithdraw = async (application: JobApplicationRecord): Promise<void> => {
-    await runJobAction(`withdraw-${application.id}`, async () => {
-      const updated = await withdrawJobApplication(application.id, accessToken);
-      setMyApplicationsByJob((previous) => ({ ...previous, [application.jobId]: updated }));
+  const onWithdraw = async (applicationId: string): Promise<void> => {
+    await runJobAction(`withdraw-${applicationId}`, async () => {
+      const generation = loadGeneration.current;
+      let updated: JobApplicationRecord;
+      try {
+        updated = await withdrawJobApplication(applicationId, accessToken);
+      } catch (failure) {
+        if (generation !== loadGeneration.current) return;
+        if (!(failure instanceof ApiRequestError) || ![403, 404, 409].includes(failure.status)) throw failure;
+        setJobActionError("This application changed. Check My applications for the latest outcome.");
+        await load();
+        return;
+      }
+      if (generation !== loadGeneration.current) return;
+      if (focusedJobId) setMyApplicationsByJob(previous => ({ ...previous, [updated.jobId]: updated }));
+      else await load();
       setJobActionSuccess("Application withdrawn.");
     });
   };
@@ -602,6 +649,22 @@ export function JobsScreen({
   };
 
   const onUpdateJobStatus = async (job: JobRecord, action: BookingAction): Promise<void> => {
+    if (loading || pending.current || jobActionLoadingId) return;
+    const applicationId = bookingDecision?.applicationId ?? null;
+    const conflict = action === "revoke"
+      ? "The assignment changed or the time to revoke it has passed."
+      : "This booking changed. Check the latest details before trying again.";
+    if ((action === "cancel" || action === "revoke") && (
+      bookingDecision?.action !== action || bookingDecision.jobId !== job.id ||
+      applicationId !== (job.acceptedApplicationId ?? null) ||
+      (!applicationId && job.status !== "posted") ||
+      (action === "revoke" && (!applicationId || revokeEndsAt <= performance.now()))
+    )) {
+      setBookingDecision(null);
+      setJobActionError(conflict);
+      await load();
+      return;
+    }
     const reason = { reason: bookingReason.trim() || undefined };
     const operations = {
       start: () => startBooking(job.id, accessToken),
@@ -609,12 +672,24 @@ export function JobsScreen({
       "payment-done": () => markPaymentDone(job.id, accessToken),
       "payment-received": () => markPaymentReceived(job.id, accessToken),
       close: () => closeBooking(job.id, accessToken),
-      revoke: () => revokeJobAssignment(job.id, reason, accessToken),
-      cancel: () => cancelBooking(job.id, reason, accessToken)
+      revoke: () => revokeJobAssignment(job.id, { applicationId: applicationId!, ...reason }, accessToken),
+      cancel: () => cancelBooking(job.id, { applicationId, ...reason }, accessToken)
     };
     setBookingNotice(null);
     await runJobAction(`${action}-${job.id}`, async () => {
-      const updated = await operations[action]();
+      const generation = loadGeneration.current;
+      let updated: JobRecord;
+      try {
+        updated = await operations[action]();
+      } catch (failure) {
+        if (generation !== loadGeneration.current) return;
+        if (!(failure instanceof ApiRequestError) || ![403, 404, 409].includes(failure.status)) throw failure;
+        setJobActionError(conflict);
+        await load();
+        return;
+      }
+      if (generation !== loadGeneration.current) return;
+      setRevokeEndsAt(0);
       setJobs((previous) => previous.map((item) => item.id === updated.id ? updated : item));
       setBookingDecision(null);
       setBookingReason("");
@@ -633,13 +708,14 @@ export function JobsScreen({
   };
 
   const renderBooking = (job: JobRecord, role: "owner" | "provider"): JSX.Element => {
-    const booking = bookingControls(job.status, role);
+    const booking = bookingControls(job.status, role, revokeEndsAt - performance.now());
+    const busy = loading || !!jobActionLoadingId;
     const decision = bookingDecision?.jobId === job.id &&
       ((bookingDecision.action === "cancel" && booking.canCancel) ||
         (bookingDecision.action === "revoke" && booking.canRevoke)) ? bookingDecision.action : null;
     const notice = bookingNotice?.jobId === job.id ? bookingNotice : null;
     const review = (action: "cancel" | "revoke" | null): void => {
-      setBookingDecision(action ? { jobId: job.id, action } : null);
+      setBookingDecision(action ? { jobId: job.id, applicationId: job.acceptedApplicationId ?? null, action } : null);
       setBookingReason("");
       setBookingNotice(null);
     };
@@ -650,6 +726,13 @@ export function JobsScreen({
         <Text style={styles.cardTitle} accessibilityRole="header">Booking</Text>
         <Text style={styles.dataTitle}>{booking.label}</Text>
         <Text style={styles.cardBodyMuted}>{booking.next}</Text>
+        {role === "owner" && job.status === "accepted" && !loading ? (
+          <Text style={styles.dataMeta} accessibilityLiveRegion="polite" testID="jobs-revoke-deadline">
+            {booking.canRevoke
+              ? `Revoke before work starts and by ${formatDate(job.assignmentRevokeUntil)}.`
+              : "The time to revoke this assignment has passed."}
+          </Text>
+        ) : null}
         {notice ? <Banner tone={notice.tone} message={notice.message} /> : null}
         {decision ? (
           <>
@@ -663,7 +746,7 @@ export function JobsScreen({
             />
             <AppButton
               label={jobActionLoadingId ? "Updating…" : bookingActions[decision].label}
-              disabled={!!jobActionLoadingId}
+              disabled={busy}
               onPress={() => void onUpdateJobStatus(job, decision)}
               testID={decision === "revoke" ? `jobs-revoke-assignment-${job.id}` : `jobs-cancel-${job.id}`}
             />
@@ -674,13 +757,13 @@ export function JobsScreen({
             {primary ? (
               <AppButton
                 label={jobActionLoadingId === `${primary}-${job.id}` ? "Updating…" : bookingActions[primary].label}
-                disabled={!!jobActionLoadingId}
+                disabled={busy}
                 onPress={() => void onUpdateJobStatus(job, primary)}
                 testID={`jobs-${primary}-${job.id}`}
               />
             ) : null}
-            {booking.canRevoke ? <AppButton label="Review revocation" variant="secondary" disabled={!!jobActionLoadingId} onPress={() => review("revoke")} testID={`jobs-review-revoke-${job.id}`} /> : null}
-            {booking.canCancel ? <AppButton label="Review cancellation" variant="ghost" disabled={!!jobActionLoadingId} onPress={() => review("cancel")} testID={`jobs-review-cancel-${job.id}`} /> : null}
+            {booking.canRevoke ? <AppButton label="Review revocation" variant="secondary" disabled={busy} onPress={() => review("revoke")} testID={`jobs-review-revoke-${job.id}`} /> : null}
+            {booking.canCancel ? <AppButton label="Review cancellation" variant="ghost" disabled={busy} onPress={() => review("cancel")} testID={`jobs-review-cancel-${job.id}`} /> : null}
           </>
         )}
       </CardSurface>
@@ -884,10 +967,10 @@ export function JobsScreen({
                 : "Withdraw application"
             }
             onPress={() => {
-              void onWithdraw(application);
+              void onWithdraw(application.id);
             }}
             variant="secondary"
-            disabled={jobActionLoadingId === `withdraw-${application.id}`}
+            disabled={loading || !!jobActionLoadingId}
             testID={`jobs-withdraw-${application.id}`}
           />
           </>
@@ -1015,7 +1098,8 @@ export function JobsScreen({
                 <Text style={styles.dataTitle}>{member}</Text>
                 {application.status === "shortlisted" ? <StatusLabel label="Shortlisted" /> : null}
                 <Text style={styles.dataMeta}>
-                  Applied {formatDate(application.createdAt)}{isPendingJobApplicationStatus(application.status) ? "" : ` · ${application.status}`}
+                  Applied {formatDate(application.createdAt)}{isPendingJobApplicationStatus(application.status) ? "" :
+                    application.status === "cancelled" ? " · Job cancelled" : ` · ${application.status}`}
                 </Text>
                 {application.message ? <Text style={styles.cardBody}>{application.message}</Text> : null}
                 {profileErrorId === application.providerUserId ? (
@@ -1327,14 +1411,14 @@ export function JobsScreen({
                   <StatusLabel label={job.status.replaceAll("_", " ")} />
                 </>}
                 {showPostedSection && <Text style={styles.dataMeta}>{applicantCount == null ? "Applicant count unavailable. Refresh jobs to retry." : `Applicants: ${applicantCount}`}</Text>}
-                {applicationStatus && <Text style={styles.dataMeta}>Application {applicationStatus === "applied" ? "submitted" : applicationStatus}{submittedAt ? ` · ${formatDate(submittedAt)}` : ""}</Text>}
+                {applicationStatus && <Text style={styles.dataMeta}>
+                  {applicationStatus === "cancelled" ? "Job cancelled" :
+                    `Application ${applicationStatus === "applied" ? "submitted" : applicationStatus}`}
+                  {submittedAt ? ` · ${formatDate(submittedAt)}` : ""}
+                </Text>}
                 {applicationStatus === "applied" && <>
                   <Text style={styles.dataMeta}>Withdrawal is final for this job.</Text>
-                  <AppButton label="Withdraw application" disabled={!!jobActionLoadingId} onPress={() => void runJobAction(id, async () => {
-                    await withdrawJobApplication(id, accessToken);
-                    await load();
-                    setJobActionSuccess("Application withdrawn.");
-                  })} />
+                  <AppButton label="Withdraw application" disabled={loading || !!jobActionLoadingId} onPress={() => void onWithdraw(id)} />
                 </>}
                 {job && <AppButton label={showPostedSection ? "Manage job" : "View job details"} variant="secondary"
                   testID={`jobs-${showPostedSection ? "manage" : "details"}-${job.id}`} onPress={() => { position.remember(); resumeDepth.current = pages.current; onOpenJob(job.id); }} />}

@@ -54,6 +54,7 @@ class ApplicantRosterHttpTest extends MemberHttpContract {
   }
 
   @AfterEach void cleanup() {
+    database.update("DELETE FROM notifications WHERE data->>'jobId' = ?", job.toString());
     database.update("""
         DELETE FROM users WHERE id IN (SELECT provider_user_id FROM job_applications
         WHERE job_id=? AND provider_user_id NOT IN (?,?))
@@ -299,9 +300,10 @@ class ApplicantRosterHttpTest extends MemberHttpContract {
     command(OWNER, "/jobs/" + job + "/booking/cancel", newCommandKey());
     assertThat(post(OWNER, actions(1) + "reject").statusCode()).isEqualTo(409);
     assertThat(post(OWNER, actions(1) + "accept").statusCode()).isEqualTo(409);
-    assertThat(database.queryForObject("SELECT count(*) FROM notifications WHERE user_id=?", Long.class, worker)).isZero();
+    assertThat(database.queryForList("SELECT type FROM notifications WHERE user_id=?", String.class, worker))
+        .containsExactly("job_application_cancelled");
     assertThat(read(OWNER, shortlist).path("total").asInt()).isZero();
-    assertThat(read(APPLICANT, path).at("/items/0/status").asText()).isEqualTo("applied");
+    assertThat(read(APPLICANT, path).at("/items/0/status").asText()).isEqualTo("cancelled");
     assertThat(post(OWNER, actions(1) + "shortlist").statusCode()).isEqualTo(409);
   }
 

@@ -1,5 +1,6 @@
 import { expect, Page, test } from "@playwright/test";
-import { registerAccount } from "../utils/mobile-registration";
+import { makeUser } from "../utils/flow-helpers";
+import { fillRegister, openRegister, registerAccount } from "../utils/mobile-registration";
 
 async function openDrawer(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open navigation menu" }).click();
@@ -55,33 +56,196 @@ test("mobile full flow covers primary functional routes from authenticated shell
   await expect(page.getByText("Discover work")).toBeVisible();
 });
 
+async function jobWithApplicant(owner: Page, worker: Page) {
+  const title = `Repair sink ${Date.now().toString(36)}`;
+  await openRegister(owner);
+  const ownerId = await fillRegister(owner);
+  const password = makeUser("both").password;
+  await owner.getByLabel("Password").fill(password);
+  await owner.getByTestId("auth-register-legal-acceptance").click();
+  await owner.getByRole("button", { name: "Create account" }).click();
+  await owner.getByTestId("home-post-job").click();
+  await owner.getByLabel("Category").fill("plumber");
+  await owner.getByLabel("Title").fill(title);
+  await owner.getByLabel("Description").fill("Repair a leaking kitchen sink.");
+  await owner.getByLabel("Location", { exact: true }).fill("Pune");
+  await owner.getByRole("button", { name: "Post job" }).click();
+  await expect(owner.getByText("Job posted.")).toBeVisible();
+
+  await registerAccount(worker);
+  await worker.getByTestId("tab-jobs-discover").click();
+  await worker.getByLabel("Keywords").fill(title);
+  await worker.getByRole("button", { name: "Find jobs" }).click();
+  const job = worker.getByTestId(/^jobs-inventory-/).filter({ hasText: title });
+  await job.getByRole("button", { name: "View job details" }).click();
+  await worker.getByRole("button", { name: "Apply for job" }).click();
+  await worker.getByRole("button", { name: "Submit application" }).click();
+  await expect(worker.getByText("Application submitted.", { exact: true })).toBeVisible();
+
+  await owner.getByTestId("jobs-posted-review").click();
+  await expect(owner.getByText("Only you can see your shortlist. Applicants won’t be notified.")).toBeVisible();
+  return { ownerId, password };
+}
+
+async function assignApplicant(owner: Page) {
+  await owner.getByRole("button", { name: "Review assignment" }).click();
+  await owner.getByRole("button", { name: "Assign job", exact: true }).click();
+  await expect(owner.getByTestId("jobs-action-success-banner")).toHaveText("Job assigned.");
+  await expect(owner.getByTestId("jobs-revoke-deadline")).toContainText("Revoke before work starts");
+}
+
+async function openAlerts(page: Page, count: number) {
+  await openDrawer(page);
+  await expect(page.getByTestId("alerts-badge")).toHaveText(String(count));
+  await page.getByTestId("drawer-nav-alerts").click();
+  await expect(page.getByTestId("notifications-unread-count")).toHaveText(`${count} unread`);
+}
+
+test("TC-APP-007-A mobile cancellation resolves shortlisted applications and alerts the applicant", async ({ page: owner, browser, baseURL }) => {
+  test.setTimeout(90_000);
+  const worker = await browser.newPage({ baseURL, colorScheme: "dark" });
+  try {
+    const { ownerId } = await jobWithApplicant(owner, worker);
+    await owner.getByRole("button", { name: "Add to shortlist" }).click();
+    await expect(owner.getByRole("button", { name: "Remove from shortlist" })).toBeVisible();
+    await openDrawer(worker);
+    await openJobsSubmenu(worker);
+    await worker.getByTestId("drawer-nav-jobs-applications").click();
+    await expect(worker.getByText(/^Application submitted ·/)).toBeVisible();
+
+    await owner.getByRole("button", { name: "Review cancellation" }).click();
+    await owner.getByRole("button", { name: "Cancel booking", exact: true }).click();
+    await expect(owner.getByTestId(/^jobs-applicant-card-/)).toContainText("Job cancelled");
+    await expect(owner.getByRole("button", { name: "Remove from shortlist" })).toHaveCount(0);
+    const withdraw = worker.getByRole("button", { name: "Withdraw application" });
+    await withdraw.click();
+    await expect(worker.getByTestId("jobs-action-error-banner")).toContainText("This application changed");
+    await expect(worker.getByText(/^Job cancelled ·/)).toBeVisible();
+    await expect(withdraw).toHaveCount(0);
+    await openAlerts(worker, 1);
+    const alert = worker.getByTestId(/^notifications-item-/);
+    await expect(alert).toContainText("Job cancelled");
+    await expect(alert).not.toContainText(ownerId);
+    await expect(alert).not.toContainText(/shortlist/i);
+    await alert.getByRole("button", { name: "View my applications" }).click();
+    await expect(worker.getByText(/^Job cancelled ·/)).toBeVisible();
+  } finally {
+    await worker.close();
+  }
+});
+
+test("TC-BKG-008-A mobile revocation reopens the job for fresh applications only", async ({ page: owner, browser, baseURL }) => {
+  test.setTimeout(90_000);
+  const worker = await browser.newPage({ baseURL });
+  try {
+    await jobWithApplicant(owner, worker);
+    await assignApplicant(owner);
+    await owner.getByRole("button", { name: "Review revocation" }).click();
+    await expect(owner.getByText(/need new applicants/)).toBeVisible();
+    await owner.getByRole("button", { name: "Revoke assignment", exact: true }).click();
+    await expect(owner.getByText(/Job reopened. Wait for new applications/)).toBeVisible();
+    await expect(owner.getByTestId(/^jobs-applicant-card-/)).toContainText("rejected");
+    await expect(owner.getByRole("button", { name: "Review assignment" })).toHaveCount(0);
+    await expect(owner.getByTestId("jobs-revoke-deadline")).toHaveCount(0);
+    await openAlerts(owner, 3);
+    await expect(owner.getByText("Wait for new applications before assigning this job again.")).toBeVisible();
+    await openAlerts(worker, 2);
+    await expect(worker.getByText("Assignment revoked")).toBeVisible();
+  } finally {
+    await worker.close();
+  }
+});
+
+test("TC-ALT-006-A TC-BKG-008-A mobile stale revocation, cross-session reads, offline recovery and account switch", async ({ page: owner, browser, baseURL }) => {
+  test.setTimeout(120_000);
+  const worker = await browser.newPage({ baseURL });
+  const other = await browser.newPage({ baseURL, colorScheme: "dark" });
+  try {
+    const { ownerId, password } = await jobWithApplicant(owner, worker);
+    await other.goto("/");
+    await other.getByRole("button", { name: "Decline analytics" }).click();
+    await other.getByTestId("auth-login-username").fill(ownerId);
+    await other.getByTestId("auth-login-password").fill(password);
+    await other.getByTestId("auth-login-submit").click();
+    await expect(other.getByTestId("home-post-job")).toBeVisible();
+    await openAlerts(other, 1);
+    await other.getByRole("button", { name: "Review applicants" }).click();
+    await other.getByRole("button", { name: "Review cancellation" }).click();
+    await assignApplicant(owner);
+    // A confirmation opened when the post had no worker cannot cancel this assignment.
+    await other.getByRole("button", { name: "Cancel booking", exact: true }).click();
+    await expect(other.getByTestId("jobs-action-error-banner")).toContainText("This booking changed");
+    await expect(other.getByTestId("jobs-revoke-deadline")).toBeVisible();
+    await owner.getByRole("button", { name: "Review revocation" }).click();
+    await worker.getByRole("button", { name: "Refresh job details" }).click();
+    await worker.getByRole("button", { name: "Start job" }).click();
+    await expect(worker.getByText("Job started.", { exact: true })).toBeVisible();
+    await owner.getByRole("button", { name: "Revoke assignment", exact: true }).click();
+    await expect(owner.getByTestId("jobs-action-error-banner")).toContainText("The assignment changed");
+    await expect(owner.getByText("Work in progress", { exact: true })).toBeVisible();
+    await expect(owner.getByRole("button", { name: "Review revocation" })).toHaveCount(0);
+
+    await openAlerts(other, 3);
+    await openAlerts(owner, 3);
+    await owner.getByRole("button", { name: "Mark as read", exact: true }).first().click();
+    await expect(owner.getByTestId("notifications-unread-count")).toHaveText("2 unread");
+    await other.context().setOffline(true);
+    try {
+      await other.getByTestId("notifications-refresh").click();
+      await expect(other.getByTestId("notifications-unread-count")).toHaveText("Unread count unavailable");
+      await openDrawer(other);
+      await expect(other.getByTestId("alerts-badge-unavailable")).toBeVisible();
+      await other.getByRole("button", { name: "Close navigation menu" }).click();
+    } finally {
+      await other.context().setOffline(false);
+    }
+    await other.getByRole("button", { name: "Retry alerts" }).click();
+    await expect(other.getByTestId("notifications-unread-count")).toHaveText("2 unread");
+    const markRead = other.getByRole("button", { name: "Mark as read", exact: true });
+    await expect(markRead).toHaveCount(2);
+    await owner.getByTestId("notifications-mark-all").click();
+    await expect(owner.getByTestId("notifications-unread-count")).toHaveText("0 unread");
+    await other.getByTestId("notifications-refresh").click();
+    await expect(other.getByTestId("notifications-unread-count")).toHaveText("0 unread");
+    await expect(markRead).toHaveCount(0);
+
+    await owner.getByRole("button", { name: "Open posted jobs" }).click();
+    await owner.getByRole("button", { name: "Mark work complete" }).click();
+    await owner.getByRole("button", { name: "Mark as paid" }).click();
+    await expect(owner.getByText("Payment marked as paid.", { exact: true })).toBeVisible();
+    await openAlerts(worker, 3);
+    await expect(worker.getByText("Work marked complete", { exact: true })).toBeVisible();
+    const payment = worker.getByTestId(/^notifications-item-/).filter({ hasText: "Owner marked payment as sent" });
+    await payment.getByRole("button", { name: "View assigned jobs" }).click();
+    await worker.getByRole("button", { name: "View job details" }).click();
+    await worker.getByRole("button", { name: "Confirm payment received" }).click();
+    await expect(worker.getByText("Payment marked as received.", { exact: true })).toBeVisible();
+    await other.getByTestId("notifications-refresh").click();
+    await expect(other.getByTestId("notifications-unread-count")).toHaveText("1 unread");
+    await expect(other.getByText("Provider confirmed payment", { exact: true })).toBeVisible();
+
+    await openDrawer(other);
+    await other.getByTestId("drawer-signout").click();
+    await other.getByRole("tab", { name: "Create account" }).click();
+    await fillRegister(other);
+    await other.getByTestId("auth-register-legal-acceptance").click();
+    await other.getByRole("button", { name: "Create account" }).click();
+    await openDrawer(other);
+    await other.getByTestId("drawer-nav-alerts").click();
+    await expect(other.getByTestId("notifications-unread-count")).toHaveText("0 unread");
+    await expect(other.getByTestId("notifications-empty")).toContainText("No alerts yet");
+    await expect(other.getByTestId(/^notifications-item-/)).toHaveCount(0);
+  } finally {
+    await Promise.all([worker.close(), other.close()]);
+  }
+});
+
 test("TC-APP-006-A mobile owners can retry and filter a private shortlist while the applicant can still withdraw", async ({ browser, baseURL }) => {
   test.setTimeout(90_000);
   const owner = await browser.newPage({ baseURL, colorScheme: "dark" });
   const worker = await browser.newPage({ baseURL, colorScheme: "light" });
   try {
-    const title = `Repair sink ${Date.now().toString(36)}`;
-    await registerAccount(owner);
-    await owner.getByTestId("home-post-job").click();
-    await owner.getByLabel("Category").fill("plumber");
-    await owner.getByLabel("Title").fill(title);
-    await owner.getByLabel("Description").fill("Repair a leaking kitchen sink.");
-    await owner.getByLabel("Location", { exact: true }).fill("Pune");
-    await owner.getByRole("button", { name: "Post job" }).click();
-    await expect(owner.getByText("Job posted.")).toBeVisible();
-
-    await registerAccount(worker);
-    await worker.getByTestId("tab-jobs-discover").click();
-    await worker.getByLabel("Keywords").fill(title);
-    await worker.getByRole("button", { name: "Find jobs" }).click();
-    const job = worker.getByTestId(/^jobs-inventory-/).filter({ hasText: title });
-    await job.getByRole("button", { name: "View job details" }).click();
-    await worker.getByRole("button", { name: "Apply for job" }).click();
-    await worker.getByRole("button", { name: "Submit application" }).click();
-    await expect(worker.getByText("Application submitted.", { exact: true })).toBeVisible();
-
-    await owner.getByTestId("jobs-posted-review").click();
-    await expect(owner.getByText("Only you can see your shortlist. Applicants won’t be notified.")).toBeVisible();
+    await jobWithApplicant(owner, worker);
     const add = owner.getByRole("button", { name: "Add to shortlist", exact: true });
     const remove = owner.getByRole("button", { name: "Remove from shortlist", exact: true });
     const shortlist = owner.getByRole("button", { name: "Shortlist", exact: true });

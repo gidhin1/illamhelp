@@ -10,6 +10,7 @@ import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -197,25 +198,43 @@ public class ConsentService {
   }
 
   public CanViewResponse canView(String viewerUserId, CanViewInput body) {
-    Object ownerIdentifier = body.ownerUserId();
-    Object field = body.field();
-    if (ownerIdentifier == null || field == null) {
+    if (body.ownerUserId() == null || body.field() == null) {
       return new CanViewResponse(false);
     }
-    validateFields(new String[]{field.toString()}, "field");
-    String ownerUserId = resolveInternalUserId(ownerIdentifier.toString());
-    if (ownerUserId == null) {
-      auditService.logEvent(viewerUserId, null, "pii_access_checked", "consent_read_path",
-          Map.of("field", field.toString(), "allowed", false, "reason", "no_active_grant"));
-      return new CanViewResponse(false);
+    var allowed = allowedFields(viewerUserId, resolveInternalUserId(body.ownerUserId()), List.of(body.field()));
+    return new CanViewResponse(allowed.contains(body.field()));
+  }
+
+  // Evaluate the whole profile against one grant. Do not hold a transaction while calling OPA.
+  public Set<String> allowedFields(String viewerUserId, String ownerUserId, List<String> fields) {
+    validateFields(fields.toArray(String[]::new), "field");
+    var grant = ownerUserId == null ? null : consentRepository.activeGrant(ownerUserId, viewerUserId);
+    List<String> granted = grant == null ? List.of() : textList(grant.getGrantedFields());
+    var allowed = new HashSet<String>();
+    for (String field : fields) {
+      if (granted.contains(field) && policyAllows(viewerUserId, ownerUserId, field, grant)) {
+        allowed.add(field);
+      }
     }
-    List<ConsentRepository.ActiveGrantRow> grants = consentRepository.activeGrant(ownerUserId, viewerUserId, field.toString());
-    if (grants.isEmpty()) {
-      auditService.logEvent(viewerUserId, ownerUserId.toString(), "pii_access_checked", "consent_read_path",
-          Map.of("field", field.toString(), "allowed", false, "reason", "no_active_grant"));
-      return new CanViewResponse(false);
+    // A later field's policy call can outlive an earlier field's grant. A replacement grant
+    // (even for the same fields) must receive its own policy decision.
+    if (!allowed.isEmpty()) {
+      var current = consentRepository.activeGrant(ownerUserId, viewerUserId);
+      if (current == null || !grant.getGrantId().equals(current.getGrantId())) {
+        allowed.clear();
+      } else {
+        allowed.retainAll(textList(current.getGrantedFields()));
+      }
     }
-    ConsentRepository.ActiveGrantRow grant = grants.getFirst();
+    for (String field : fields) {
+      auditService.logEvent(viewerUserId, ownerUserId, "pii_access_checked", "consent_read_path",
+          granted.contains(field) ? Map.of("field", field, "allowed", allowed.contains(field))
+              : Map.of("field", field, "allowed", false, "reason", "no_active_grant"));
+    }
+    return Set.copyOf(allowed);
+  }
+
+  private boolean policyAllows(String viewerUserId, String ownerUserId, String field, ConsentRepository.ActiveGrantRow grant) {
     Map<String, Object> grantInput = new HashMap<>();
     grantInput.put("status", grant.getGrantStatus());
     grantInput.put("granted_fields", grant.getGrantedFields());
@@ -224,14 +243,11 @@ public class ConsentService {
     }
     Map<String, Object> opaInput = new HashMap<>();
     opaInput.put("actor_id", viewerUserId);
-    opaInput.put("owner_id", ownerUserId.toString());
-    opaInput.put("field", field.toString());
+    opaInput.put("owner_id", ownerUserId);
+    opaInput.put("field", field);
     opaInput.put("relationship_status", grant.getRelationshipStatus());
     opaInput.put("grant", grantInput);
-    boolean allowed = opaService.canViewPii(opaInput);
-    auditService.logEvent(viewerUserId, ownerUserId.toString(), "pii_access_checked", "consent_read_path",
-        Map.of("field", field.toString(), "allowed", allowed));
-    return new CanViewResponse(allowed);
+    return opaService.canViewPii(opaInput);
   }
 
   private String publicUserId(String userId) {

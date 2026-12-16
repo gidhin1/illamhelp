@@ -7,6 +7,7 @@ vi.mock("./analytics", () => ({ trackEvent: vi.fn() }));
 
 import { trackEvent } from "./analytics";
 import {
+  cancelBooking,
   canViewConsent,
   completeMediaUpload,
   createMediaUploadTicket,
@@ -14,6 +15,7 @@ import {
   formatDate,
   getJob,
   getProfileByUserId,
+  getUnreadNotificationCount,
   grantConsent,
   listConnections,
   listConnectionsPage,
@@ -59,6 +61,23 @@ describe("mobile API client", () => {
     expect(key).toMatch(/^\d{10}\.[a-f0-9-]{36}$/);
     expect(headers[1].get("Idempotency-Key")).toBe(key);
     expect(headers[1].get("Authorization")).toBe("Bearer renewed-token");
+  });
+
+  it("includes the iPhone cancellation target in the retry identity, even for a posting without a worker", async () => {
+    const send = vi.fn().mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce(jsonResponse({ message: "Assignment changed." }, 409))
+      .mockResolvedValueOnce(jsonResponse({ status: "cancelled" }));
+    vi.stubGlobal("fetch", send);
+    const posted = { applicationId: null, reason: "No longer needed." };
+    const assigned = { ...posted, applicationId: "9dce24d7-66e8-4ba5-99c3-f96c623b8b45" };
+    await expect(cancelBooking("job", posted, "owner")).rejects.toThrow("offline");
+    await expect(cancelBooking("job", posted, "owner")).rejects.toMatchObject({ status: 409 });
+    await expect(cancelBooking("job", assigned, "owner")).resolves.toMatchObject({ status: "cancelled" });
+    const [[, first], [, second], [, third]] = send.mock.calls;
+    expect(JSON.parse(first.body)).toEqual(posted);
+    expect(JSON.parse(third.body)).toEqual(assigned);
+    expect(second.headers.get("Idempotency-Key")).toBe(first.headers.get("Idempotency-Key"));
+    expect(third.headers.get("Idempotency-Key")).not.toBe(first.headers.get("Idempotency-Key"));
   });
 
   it("reads a job by ID in one authenticated request", async () => {
@@ -211,6 +230,16 @@ describe("mobile API client", () => {
     expect(key).toMatch(/^\d{10}\.[a-f0-9-]{36}$/);
     expect(retry.headers.get("Idempotency-Key")).toBe(key);
     expect(retry.headers.get("Authorization")).toBe("Bearer renewed-token");
+  });
+
+  it.each([undefined, null, -1, 1.5, "0"])("does not treat an invalid count (%s) as an empty iPhone inbox", async unreadCount => {
+    const send = vi.fn().mockResolvedValueOnce(jsonResponse({ unreadCount }))
+      .mockResolvedValueOnce(jsonResponse({ items: [], unreadCount }))
+      .mockResolvedValueOnce(jsonResponse({ unreadCount: 0 }));
+    vi.stubGlobal("fetch", send);
+    await expect(getUnreadNotificationCount("user")).rejects.toThrow("Unread count unavailable");
+    await expect(listNotifications({}, "user")).rejects.toThrow("Unread count unavailable");
+    await expect(getUnreadNotificationCount("user")).resolves.toEqual({ unreadCount: 0 });
   });
 
   it("passes notification filters and exposes server errors", async () => {

@@ -76,6 +76,8 @@ export interface JobRecord {
   | "cancelled";
   assignedProviderUserId: string | null;
   acceptedApplicationId: string | null;
+  assignmentRevokeUntil: string | null;
+  serverNow: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -84,7 +86,7 @@ export interface JobApplicationRecord {
   id: string;
   jobId: string;
   providerUserId: string;
-  status: "applied" | "shortlisted" | "accepted" | "rejected" | "withdrawn";
+  status: "applied" | "shortlisted" | "accepted" | "rejected" | "withdrawn" | "cancelled";
   message: string | null;
   createdAt: string;
   updatedAt: string;
@@ -524,7 +526,7 @@ export function closeBooking(jobId: string, accessToken: string): Promise<JobRec
 
 export function revokeJobAssignment(
   jobId: string,
-  payload: { reason?: string },
+  payload: { applicationId: string; reason?: string },
   accessToken: string
 ): Promise<JobRecord> {
   return apiRequest<JobRecord>(
@@ -539,7 +541,7 @@ export function revokeJobAssignment(
 
 export function cancelBooking(
   jobId: string,
-  payload: { reason?: string },
+  payload: { applicationId: string | null; reason?: string },
   accessToken: string
 ): Promise<JobRecord> {
   return apiRequest<JobRecord>(
@@ -1029,7 +1031,8 @@ export interface NotificationListResponse {
 
 export function listNotifications(
   params: { unreadOnly?: boolean; limit?: number; cursor?: string },
-  accessToken: string
+  accessToken: string,
+  signal?: AbortSignal
 ): Promise<NotificationListResponse> {
   const qs = new URLSearchParams();
   if (params.unreadOnly) qs.set("unreadOnly", "true");
@@ -1038,32 +1041,34 @@ export function listNotifications(
   const q = qs.toString();
   return apiRequest<NotificationListResponse>(
     q ? `/notifications?${q}` : "/notifications",
-    {},
+    { cache: "no-store", signal },
     accessToken
   );
 }
 
-export function getUnreadNotificationCount(accessToken: string): Promise<{ unreadCount: number }> {
-  return apiRequest<{ unreadCount: number }>("/notifications/unread-count", {}, accessToken);
+export function getUnreadNotificationCount(accessToken: string, signal?: AbortSignal): Promise<{ unreadCount: number }> {
+  return apiRequest<{ unreadCount: number }>("/notifications/unread-count", { cache: "no-store", signal }, accessToken);
 }
 
 export function markNotificationRead(
   notificationId: string,
-  accessToken: string
+  accessToken: string,
+  signal?: AbortSignal
 ): Promise<NotificationRecord> {
   return apiRequest<NotificationRecord>(
     `/notifications/${notificationId}/read`,
-    { method: "PATCH" },
+    { method: "PATCH", signal },
     accessToken
   );
 }
 
 export function markAllNotificationsRead(
-  accessToken: string
+  accessToken: string,
+  signal?: AbortSignal
 ): Promise<{ updated: number }> {
   return apiRequest<{ updated: number }>(
     "/notifications/read-all",
-    { method: "PATCH" },
+    { method: "PATCH", signal },
     accessToken
   );
 }

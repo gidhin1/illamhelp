@@ -26,7 +26,7 @@ def main():
     projection = re.search(r'String VISIBLE_JOB_SELECT = """(.*?)"""', repository, re.S)[1]
     condition = re.search(r'@Query\(value = VISIBLE_JOB_SELECT \+ "([^"]+)", nativeQuery = true\)\s*'
                           r'Map<String, Object> findVisibleJob', repository)[1]
-    lookup = (projection + condition).replace(":userId", repr(VIEWER)).replace(":jobId", repr(TARGET))
+    lookup = (projection + condition).replace(":userId", repr(VIEWER)).replace(":jobId", repr(TARGET)).replace(":windowMinutes", "30")
     sql = ["BEGIN;", *(p.read_text() for p in sorted((ROOT / "infra/db/migrations").glob("V*.sql"))),
            f"""INSERT INTO users(id, username, role) VALUES
                ('{POSTER}', 'profile_poster', 'both'), ('{VIEWER}', 'profile_worker', 'both');

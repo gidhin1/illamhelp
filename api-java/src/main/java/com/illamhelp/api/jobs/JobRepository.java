@@ -11,6 +11,10 @@ import org.springframework.data.repository.query.Param;
 public interface JobRepository extends JpaRepository<JobEntity, UUID> {
   String VISIBLE_JOB_SELECT = """
       SELECT j.id, j.seeker_user_id AS "seekerUserId", j.category, j.title, j.description, j.location_text AS "locationText",
+             to_char((accepted.updated_at + make_interval(mins => :windowMinutes)) AT TIME ZONE 'UTC',
+                     'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "assignmentRevokeUntil",
+             CASE WHEN accepted.id IS NOT NULL THEN
+               to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END AS "serverNow",
              j.location_latitude AS "locationLatitude", j.location_longitude AS "locationLongitude",
              j.visibility::text, j.status::text, j.assigned_provider_user_id AS "assignedProviderUserId",
              j.accepted_application_id AS "acceptedApplicationId", j.created_at AS "createdAt", j.updated_at AS "updatedAt",
@@ -18,13 +22,16 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
              CASE WHEN provider.id IS NULL THEN NULL ELSE
                coalesce(nullif(trim(provider.username), ''), 'member_' || substring(md5(provider.id::text) FROM 1 FOR 10)) END AS "assignedProviderPublicUserId"
       FROM jobs j JOIN users seeker ON seeker.id = j.seeker_user_id
+      LEFT JOIN job_applications accepted ON accepted.id = j.accepted_application_id AND accepted.job_id = j.id
+        AND accepted.status = 'accepted' AND j.status = 'accepted' AND j.seeker_user_id = cast(:userId as uuid)
       LEFT JOIN users provider ON provider.id = j.assigned_provider_user_id
       WHERE (j.seeker_user_id = cast(:userId as uuid) OR j.assigned_provider_user_id = cast(:userId as uuid)
         OR (j.status = 'posted' AND job_audience_allows(j.seeker_user_id, cast(:userId as uuid), j.visibility)))
       """;
 
   @Query(value = VISIBLE_JOB_SELECT + " AND j.id = :jobId", nativeQuery = true)
-  Map<String, Object> findVisibleJob(@Param("userId") String userId, @Param("jobId") UUID jobId);
+  Map<String, Object> findVisibleJob(@Param("userId") String userId, @Param("jobId") UUID jobId,
+      @Param("windowMinutes") int windowMinutes);
 
   @Query(value = """
       WITH ranked_ids AS (
@@ -51,7 +58,7 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
         OR (j.status = 'posted' AND job_audience_allows(j.seeker_user_id, cast(:userId as uuid), j.visibility)))
         AND (j.seeker_user_id = cast(:userId as uuid) OR j.assigned_provider_user_id = cast(:userId as uuid)
           OR NOT EXISTS (SELECT 1 FROM job_applications mine WHERE mine.job_id = j.id
-            AND mine.provider_user_id = cast(:userId as uuid) AND mine.status IN ('withdrawn', 'rejected')))
+            AND mine.provider_user_id = cast(:userId as uuid) AND mine.status IN ('withdrawn', 'rejected', 'cancelled')))
         AND (cast(:q as text) IS NULL OR lower(j.title) LIKE :q OR lower(j.description) LIKE :q
           OR lower(j.category) LIKE :q OR lower(j.location_text) LIKE :q
           OR j.search_vector @@ search.terms
@@ -191,11 +198,6 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       """, nativeQuery = true)
   Map<String, Object> shortlistResult(@Param("id") String id, @Param("actor") String actor, @Param("desired") String desired);
 
-  @Modifying
-  @Query(value = "UPDATE job_applications SET status = 'applied' WHERE job_id = cast(:job as uuid) AND status = 'shortlisted'",
-      nativeQuery = true)
-  void clearShortlist(@Param("job") String job);
-
   @Query(value = """
       WITH assigned AS (
         UPDATE jobs j SET status = 'accepted'::job_status,
@@ -209,7 +211,7 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
           AND job_audience_allows(j.seeker_user_id, ja.provider_user_id, j.visibility)
         RETURNING j.accepted_application_id
       ), changed AS (
-        UPDATE job_applications ja SET status = 'accepted'::application_status, updated_at = now()
+        UPDATE job_applications ja SET status = 'accepted'::application_status, updated_at = clock_timestamp()
         FROM assigned a WHERE ja.id = a.accepted_application_id
           AND ja.status IN ('applied', 'shortlisted')
         RETURNING ja.id, ja.job_id, ja.provider_user_id, ja.status, ja.message, ja.created_at, ja.updated_at
@@ -219,15 +221,14 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       """, nativeQuery = true)
   Map<String, Object> acceptAuthorized(@Param("applicationId") String applicationId, @Param("seekerUserId") String seekerUserId);
 
+  // The job lock may have taken time. Compare against the database clock at the write.
+  @Modifying
   @Query(value = """
-      SELECT EXISTS (
-        SELECT 1 FROM job_applications
-        WHERE id = cast(:applicationId as uuid)
-          AND status = 'accepted'::application_status
-          AND updated_at + make_interval(mins => :windowMinutes) >= now()
-      )
+      UPDATE job_applications SET status = 'rejected', updated_at = clock_timestamp()
+      WHERE id = cast(:applicationId as uuid) AND status = 'accepted'
+        AND updated_at + make_interval(mins => :windowMinutes) >= clock_timestamp()
       """, nativeQuery = true)
-  boolean assignmentWithinRevokeWindow(@Param("applicationId") String applicationId,
+  int revokeWithinWindow(@Param("applicationId") String applicationId,
       @Param("windowMinutes") int windowMinutes);
 
   @Query(value = """
@@ -242,13 +243,27 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       """, nativeQuery = true)
   Map<String, Object> setApplicationStatus(@Param("applicationId") String applicationId, @Param("status") String status);
 
+  // Only rows changed by this decision can emit a notice. The accepted worker and
+  // already-final applications are excluded, even on a retry from a second client.
   @Modifying
   @Query(value = """
-      UPDATE job_applications SET status = 'rejected'::application_status, updated_at = now()
-      WHERE job_id = cast(:jobId as uuid) AND id <> cast(:applicationId as uuid)
-        AND status IN ('applied'::application_status, 'shortlisted'::application_status)
+      WITH resolved AS (
+        UPDATE job_applications
+        SET status = CASE WHEN :cancelled THEN 'cancelled'::application_status ELSE 'rejected'::application_status END,
+            updated_at = statement_timestamp()
+        WHERE job_id = cast(:jobId as uuid) AND status IN ('applied', 'shortlisted')
+        RETURNING id, job_id, provider_user_id
+      )
+      INSERT INTO notifications (user_id, type, title, body, data)
+      SELECT provider_user_id,
+             CASE WHEN :cancelled THEN 'job_application_cancelled'::notification_type ELSE 'job_application_rejected'::notification_type END,
+             CASE WHEN :cancelled THEN 'Job cancelled' ELSE 'Application not selected' END,
+             CASE WHEN :cancelled THEN 'The owner cancelled this job. You can find other work in Discover.'
+                  ELSE 'This job has been filled. You can find other work in Discover.' END,
+             jsonb_build_object('jobId', job_id, 'applicationId', id)
+      FROM resolved
       """, nativeQuery = true)
-  void rejectOtherApplications(@Param("jobId") String jobId, @Param("applicationId") String applicationId);
+  void resolvePendingApplications(@Param("jobId") String jobId, @Param("cancelled") boolean cancelled);
 
   @Query(value = "SELECT id, seeker_user_id, status::text, assigned_provider_user_id, accepted_application_id FROM jobs WHERE id = cast(:jobId as uuid) FOR UPDATE", nativeQuery = true)
   Map<String, Object> jobState(@Param("jobId") String jobId);

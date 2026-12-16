@@ -4,6 +4,7 @@ import { WEB_SESSION } from "./member-session";
 
 import {
   ApiRequestError,
+  cancelBooking,
   canViewConsent,
   completeMediaUpload,
   createMediaUploadTicket,
@@ -24,6 +25,7 @@ import {
   requestConsentAccess,
   resolveConsentRequest,
   revokeConsent,
+  revokeJobAssignment,
   searchPeople,
   setJobApplicationShortlisted,
   updateMyProfile
@@ -75,6 +77,48 @@ describe("web API client", () => {
     expect(keys[1]).toBe(keys[0]);
     expect(keys[2]).toBeTruthy();
     expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it("binds a retry to the same accepted application, keeping a replacement assignment distinct", async () => {
+    const request = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(jsonResponse({ status: "posted" }))
+      .mockResolvedValueOnce(jsonResponse({ status: "posted" }));
+    vi.stubGlobal("fetch", request);
+    const revoke = (applicationId: string) => revokeJobAssignment("job", { applicationId }, WEB_SESSION);
+    await expect(revoke("original")).rejects.toThrow();
+    await revoke("original");
+    await revoke("replacement");
+    const keys = request.mock.calls.map(([path, options], index) => {
+      expect(path).toBe("/api/member/jobs/job/booking/revoke-assignment");
+      expect(options.method).toBe("POST");
+      expect(JSON.parse(options.body)).toEqual({ applicationId: index < 2 ? "original" : "replacement" });
+      return options.headers.get("Idempotency-Key");
+    });
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).toBeTruthy();
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it("cancels only the reviewed assignment, including a null assignment for an open posting", async () => {
+    const request = vi.fn().mockResolvedValueOnce(jsonResponse({ status: "cancelled" }))
+      .mockResolvedValueOnce(jsonResponse({ message: "Booking changed" }, 409))
+      .mockResolvedValueOnce(jsonResponse({ status: "cancelled" }));
+    vi.stubGlobal("fetch", request);
+    const cancel = (applicationId: string | null) => cancelBooking("job", { applicationId, reason: "Plans changed" }, WEB_SESSION);
+    await cancel(null);
+    await expect(cancel("original")).rejects.toMatchObject({ statusCode: 409 });
+    await cancel("replacement");
+    const keys = request.mock.calls.map(([path, options], index) => {
+      expect(path).toBe("/api/member/jobs/job/booking/cancel");
+      expect(options.method).toBe("POST");
+      expect(JSON.parse(options.body)).toEqual({
+        applicationId: [null, "original", "replacement"][index], reason: "Plans changed"
+      });
+      return options.headers.get("Idempotency-Key");
+    });
+    expect(keys.every(Boolean)).toBe(true);
+    expect(new Set(keys).size).toBe(3);
   });
 
   it("reads a job by ID in one authenticated request", async () => {

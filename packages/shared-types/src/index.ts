@@ -64,6 +64,8 @@ export interface JobDto {
     | "cancelled";
   assignedProviderUserId: string | null;
   acceptedApplicationId: string | null;
+  assignmentRevokeUntil: string | null;
+  serverNow: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -72,7 +74,7 @@ export interface JobApplicationDto {
   id: string;
   jobId: string;
   providerUserId: string;
-  status: "applied" | "shortlisted" | "accepted" | "rejected" | "withdrawn";
+  status: "applied" | "shortlisted" | "accepted" | "rejected" | "withdrawn" | "cancelled";
   message: string | null;
   createdAt: string;
   updatedAt: string;

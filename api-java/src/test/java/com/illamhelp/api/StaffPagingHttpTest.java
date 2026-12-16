@@ -18,10 +18,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -258,6 +263,44 @@ class StaffPagingHttpTest extends MemberHttpContract {
     assertThat(send("second", endpoint, approve).statusCode()).isIn(400, 409);
     assertThat(database.queryForList("SELECT body FROM notifications WHERE user_id=?", String.class, owner))
         .singleElement().asString().contains("documents stay private");
+  }
+
+  @ParameterizedTest @CsvSource({"pending,approved", "under_review,rejected"})
+  void concurrentReviewersProduceOnePrivateVerificationAlert(String status, String decision) throws Exception {
+    UUID request = UUID.randomUUID(), document = document(owner, "verification_document");
+    database.update("""
+        INSERT INTO verification_requests(id,user_id,document_type,document_media_ids,status,notes)
+        VALUES (?,?,'identity',ARRAY[?],cast(? AS verification_status),'private submission context')
+        """, request, owner, document, status);
+    String endpoint = VERIFICATIONS + "/" + request + "/review";
+    String body = "{\"decision\":\"" + decision + "\",\"notes\":\"private review context\"}";
+    var gate = new CyclicBarrier(2);
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      var attempts = List.of("first", "second").stream().map(actor -> pool.submit(() -> {
+        gate.await(5, TimeUnit.SECONDS);
+        return send(actor, endpoint, body).statusCode();
+      })).toList();
+      var left = attempts.getFirst().get(10, TimeUnit.SECONDS);
+      var right = attempts.getLast().get(10, TimeUnit.SECONDS);
+      assertThat(List.of(left, right)).containsOnlyOnce(201);
+      assertThat(left == 201 ? right : left).isIn(400, 409);
+    }
+    assertThat(database.queryForObject("""
+        SELECT count(*) FROM audit_events WHERE target_user_id=? AND event_type=?
+          AND metadata->>'verificationRequestId'=?
+        """, Integer.class, owner, "verification_request_" + decision, request.toString())).isOne();
+    var response = get("illamhelp-member-web", "/notifications");
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(response.body()).doesNotContain("private submission context", "private review context",
+        document.toString(), "review/", staff.toString(), other.toString());
+    var items = json.readTree(response.body()).get("items");
+    assertThat(items.size()).isOne();
+    var notice = items.get(0);
+    assertThat(notice.get("type").asText()).isEqualTo("verification_" + decision);
+    assertThat(notice.get("data")).isEqualTo(json.createObjectNode()
+        .put("verificationRequestId", request.toString()).put("decision", decision));
+    assertThat(database.queryForList("SELECT user_id FROM notifications WHERE data->>'verificationRequestId'=?",
+        UUID.class, request.toString())).containsExactly(owner);
   }
 
   private UUID document(UUID member, String purpose) {

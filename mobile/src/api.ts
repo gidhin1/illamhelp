@@ -69,6 +69,8 @@ export interface JobRecord {
     | "cancelled";
   assignedProviderUserId: string | null;
   acceptedApplicationId: string | null;
+  assignmentRevokeUntil: string | null;
+  serverNow: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -77,7 +79,7 @@ export interface JobApplicationRecord {
   id: string;
   jobId: string;
   providerUserId: string;
-  status: "applied" | "shortlisted" | "accepted" | "rejected" | "withdrawn";
+  status: "applied" | "shortlisted" | "accepted" | "rejected" | "withdrawn" | "cancelled";
   message: string | null;
   createdAt: string;
   updatedAt: string;
@@ -629,7 +631,7 @@ export function closeBooking(jobId: string, accessToken: string): Promise<JobRec
 
 export function revokeJobAssignment(
   jobId: string,
-  payload: { reason?: string },
+  payload: { applicationId: string; reason?: string },
   accessToken: string
 ): Promise<JobRecord> {
   return apiRequest<JobRecord>(
@@ -644,7 +646,7 @@ export function revokeJobAssignment(
 
 export function cancelBooking(
   jobId: string,
-  payload: { reason?: string },
+  payload: { applicationId: string | null; reason?: string },
   accessToken: string
 ): Promise<JobRecord> {
   return apiRequest<JobRecord>(
@@ -1038,7 +1040,8 @@ export interface NotificationListResponse {
 
 export function listNotifications(
   params: { unreadOnly?: boolean; limit?: number; cursor?: string },
-  accessToken: string
+  accessToken: string,
+  signal?: AbortSignal
 ): Promise<NotificationListResponse> {
   const query = new URLSearchParams();
   if (params.unreadOnly) {
@@ -1052,13 +1055,23 @@ export function listNotifications(
   }
   const queryString = query.toString();
   const path = queryString ? `/notifications?${queryString}` : "/notifications";
-  return apiRequest<NotificationListResponse>(path, {}, accessToken);
+  return apiRequest<NotificationListResponse>(path, { signal: signal as RequestInit["signal"] }, accessToken)
+    .then(checkUnreadCount);
+}
+
+function checkUnreadCount<T extends { unreadCount: number }>(response: T): T {
+  if (!Number.isSafeInteger(response?.unreadCount) || response.unreadCount < 0) {
+    throw new Error("Unread count unavailable.");
+  }
+  return response;
 }
 
 export function getUnreadNotificationCount(
-  accessToken: string
+  accessToken: string,
+  signal?: AbortSignal
 ): Promise<{ unreadCount: number }> {
-  return apiRequest<{ unreadCount: number }>("/notifications/unread-count", {}, accessToken);
+  return apiRequest<{ unreadCount: number }>("/notifications/unread-count",
+    { signal: signal as RequestInit["signal"] }, accessToken).then(checkUnreadCount);
 }
 
 export function markNotificationRead(

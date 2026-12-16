@@ -31,7 +31,7 @@ import {
 
 import { useSession } from "@/components/session/SessionProvider";
 import { useThemePreference } from "@/components/ThemeProvider";
-import { getUnreadNotificationCount } from "@/lib/api";
+import { useNavUnreadCount, type UnreadCount } from "@/lib/use-alerts";
 
 const desktopLinks = [
   MOBILE_NAVIGATION.find((item) => item.key === "home"),
@@ -110,12 +110,25 @@ function ThemeButtons(): JSX.Element {
   );
 }
 
-export function NavBar({ unreadCount }: { unreadCount?: number } = {}): JSX.Element {
+function UnreadBadge({ count, drawer = false }: { count: UnreadCount; drawer?: boolean }) {
+  if (count === undefined || count === 0) return null;
+  const description = count === null ? "Unread count unavailable. Open Alerts to refresh." : `${count} unread alerts`;
+  return (
+    <span className="badge" data-testid={drawer ? "drawer-alerts-badge" : "nav-notifications-unread-badge"}
+      role="img" title={description} aria-label={description}
+      style={{ position: "absolute", top: drawer ? -6 : -8, right: drawer ? -10 : -12 }}>
+      {count === null ? "?" : count > 99 ? "99+" : count}
+    </span>
+  );
+}
+
+export function NavBar({ unreadCount }: { unreadCount?: UnreadCount } = {}): JSX.Element {
   const pathname = usePathname();
   const prefetch = pathname === "/auth/login" ? false : undefined;
   const { user, accessToken, signOut } = useSession();
-  const [fetchedUnread, setFetchedUnread] = useState(0);
-  const unreadAlerts = unreadCount ?? fetchedUnread;
+  const inbox = pathname === "/notifications";
+  const fetchedUnread = useNavUnreadCount(inbox ? undefined : user?.userId, accessToken, pathname);
+  const unreadAlerts = inbox ? unreadCount : fetchedUnread;
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [jobsExpanded, setJobsExpanded] = useState(false);
   const drawerToggleRef = useRef<HTMLButtonElement>(null);
@@ -165,30 +178,6 @@ export function NavBar({ unreadCount }: { unreadCount?: number } = {}): JSX.Elem
       (previouslyFocused ?? fallbackFocus)?.focus();
     };
   }, [mobileDrawerOpen]);
-
-  useEffect(() => {
-    if (!user || !accessToken) {
-      return;
-    }
-
-    let cancelled = false;
-    const refreshUnread = async (): Promise<void> => {
-      try {
-        const response = await getUnreadNotificationCount(accessToken);
-        if (!cancelled) {
-          setFetchedUnread(response.unreadCount);
-        }
-      } catch {
-        if (!cancelled) {
-          setFetchedUnread(0);
-        }
-      }
-    };
-    void refreshUnread();
-    return () => {
-      cancelled = true;
-    };
-  }, [accessToken, pathname, user]);
 
   const currentTitle = useMemo(() => {
     const match = [...MOBILE_NAVIGATION, ...DRAWER_NAV.flatMap((item) => item.children ?? [])].find((item) => isActivePath(pathname, item.webHref));
@@ -240,11 +229,7 @@ export function NavBar({ unreadCount }: { unreadCount?: number } = {}): JSX.Elem
               <Link prefetch={prefetch} key={link.key} href={link.webHref ?? "/"} className={`sidebar-link ${active ? "active" : ""}`} aria-label={link.label} aria-current={active ? "page" : undefined} title={link.label}>
                 <span style={{ position: "relative", display: "inline-flex" }}>
                   <NavIcon name={link.icon} />
-                  {link.key === "alerts" && user && unreadAlerts > 0 ? (
-                    <span className="badge" data-testid="nav-notifications-unread-badge" style={{ position: "absolute", top: -8, right: -12 }}>
-                      {Math.min(unreadAlerts, 99)}
-                    </span>
-                  ) : null}
+                  {link.key === "alerts" && user ? <UnreadBadge count={unreadAlerts} /> : null}
                 </span>
                 <span className="nav-label sidebar-link-label">{link.label}</span>
               </Link>
@@ -383,11 +368,7 @@ export function NavBar({ unreadCount }: { unreadCount?: number } = {}): JSX.Elem
                   >
                     <span className="mobile-drawer-link-icon" style={{ position: "relative" }}>
                       <NavIcon name={item.icon} />
-                      {item.key === "alerts" && user && unreadAlerts > 0 ? (
-                        <span className="badge" style={{ position: "absolute", top: -6, right: -10 }}>
-                          {Math.min(unreadAlerts, 99)}
-                        </span>
-                      ) : null}
+                      {item.key === "alerts" && user ? <UnreadBadge count={unreadAlerts} drawer /> : null}
                     </span>
                     <span>{item.label}</span>
                   </Link>

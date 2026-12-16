@@ -2,17 +2,23 @@ package com.illamhelp.api.notifications;
 
 import static com.illamhelp.api.TestFixtures.jwt;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.illamhelp.api.common.ApiException;
 import com.illamhelp.api.common.CursorPages;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 
 class NotificationTests {
+  private static final String ID = "10000000-0000-4000-8000-000000000001";
+
   @Test
   void controllerUsesAuthenticatedUserForNotificationOperations() {
     NotificationService service = mock(NotificationService.class);
@@ -49,21 +55,41 @@ class NotificationTests {
     NotificationRepository repository = mock(NotificationRepository.class);
     when(repository.insert("u", "type", "title", "body", "{\"id\":\"1\"}"))
         .thenReturn(row("n1", "u", "type", "title", "body", "{\"id\":\"1\"}", false, null, "2026-05-26T10:00:00Z"));
-    when(repository.markRead("u", "n"))
-        .thenReturn(row("n", "u", "type", "title", "body", "invalid", true, "2026-05-26T10:00:00Z", "2026-05-26T09:00:00Z"));
+    when(repository.markRead("u", ID))
+        .thenReturn(row(ID, "u", "type", "title", "body", "invalid", true, "2026-05-26T10:00:00Z", "2026-05-26T09:00:00Z"));
     NotificationService service = new NotificationService(repository, new ObjectMapper());
 
     assertThat(service.create("u", "type", "title", "body", Map.of("id", "1")).data().get("id")).isEqualTo("1");
-    assertThat(service.markRead("u", "n").data()).isEmpty();
+    assertThat(service.markRead("u", ID).data()).isEmpty();
+  }
+
+  private String cursor(String id, String timestamp) {
+    return String.valueOf(CursorPages.response(List.of(
+        Map.of("id", id, "createdAt", timestamp),
+        Map.of("id", "older", "createdAt", "2026-05-26T09:00:00Z")), 1, "createdAt").get("nextCursor"));
+  }
+
+  @Test
+  void rejectsInvalidAlertReferencesBeforeQueryingAndHidesUnknownIds() {
+    var repository = mock(NotificationRepository.class);
+    var service = new NotificationService(repository, new ObjectMapper());
+    assertThatThrownBy(() -> service.markRead("u", "1-2-3-4-5"))
+        .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+    for (var value : List.of("!", "a".repeat(129), cursor("not-an-id", "2026-05-26T10:00:00Z"),
+        cursor(ID, "2026-02-30 10:00:00+00"), cursor(ID, "infinity"))) {
+      assertThatThrownBy(() -> service.list("u", false, 10, value))
+          .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+    verifyNoInteractions(repository);
+    assertThatThrownBy(() -> service.markRead("u", ID))
+        .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.NOT_FOUND));
   }
 
   @Test
   void listsNextCursorPageWithoutOffsetOrTotalQueries() {
     NotificationRepository repository = mock(NotificationRepository.class);
-    String cursor = String.valueOf(CursorPages.response(List.of(
-        Map.of("id", "anchor", "createdAt", "2026-05-26T10:00:00Z"),
-        Map.of("id", "older", "createdAt", "2026-05-26T09:00:00Z")), 1, "createdAt").get("nextCursor"));
-    when(repository.listForUser("u", false, "2026-05-26T10:00:00Z", "anchor", 2)).thenReturn(List.of());
+    String cursor = cursor(ID, "2026-05-26 10:00:00.123456+00");
+    when(repository.listForUser("u", false, "2026-05-26T10:00:00.123456Z", ID, 2)).thenReturn(List.of());
     when(repository.countUnread("u")).thenReturn(0);
     NotificationService service = new NotificationService(repository, new ObjectMapper());
 
@@ -71,7 +97,7 @@ class NotificationTests {
 
     assertThat(response.nextCursor()).isNull();
     assertThat(response.unreadCount()).isEqualTo(0);
-    verify(repository).listForUser("u", false, "2026-05-26T10:00:00Z", "anchor", 2);
+    verify(repository).listForUser("u", false, "2026-05-26T10:00:00.123456Z", ID, 2);
   }
 
   private static NotificationRepository.NotificationRow row(

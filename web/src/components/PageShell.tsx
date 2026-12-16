@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { NavBar } from "./NavBar";
 
-export function PageShell({ children, unreadCount }: { children: ReactNode; unreadCount?: number }): JSX.Element {
+export function PageShell({ children, unreadCount }: { children: ReactNode; unreadCount?: number | null }): JSX.Element {
   return (
     <div className="page-shell">
       <a className="skip-link" href="#main-content">Skip to content</a>

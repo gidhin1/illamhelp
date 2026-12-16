@@ -8,6 +8,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface NotificationRepository extends JpaRepository<NotificationEntity, UUID> {
+  // Inbox visibility is separate from the storage and account-erasure schedules.
+  String INBOX = " user_id = cast(:userId as uuid) AND created_at > current_timestamp - interval '2160 hours' ";
   @Query(value = """
       WITH created AS (
         INSERT INTO notifications (user_id, type, title, body, data)
@@ -25,7 +27,8 @@ public interface NotificationRepository extends JpaRepository<NotificationEntity
       SELECT id::text AS id, user_id::text AS "userId", type::text, title, body, data::text AS data,
              read, read_at::text AS "readAt", created_at::text AS "createdAt"
       FROM notifications
-      WHERE user_id = cast(:userId as uuid) AND (:unreadOnly = false OR read = false)
+      WHERE """ + INBOX + """
+        AND (:unreadOnly = false OR read = false)
         AND (cast(:cursorCreatedAt as text) IS NULL
           OR (created_at, id) < (cast(:cursorCreatedAt as timestamptz), cast(:cursorId as uuid)))
       ORDER BY created_at DESC, id DESC LIMIT :limit
@@ -33,13 +36,13 @@ public interface NotificationRepository extends JpaRepository<NotificationEntity
   List<NotificationRow> listForUser(@Param("userId") String userId, @Param("unreadOnly") boolean unreadOnly,
       @Param("cursorCreatedAt") String cursorCreatedAt, @Param("cursorId") String cursorId, @Param("limit") int limit);
 
-  @Query(value = "SELECT count(*) FROM notifications WHERE user_id = cast(:userId as uuid) AND read = false", nativeQuery = true)
+  @Query(value = "SELECT count(*) FROM notifications WHERE" + INBOX + "AND read = false", nativeQuery = true)
   int countUnread(@Param("userId") String userId);
 
   @Query(value = """
       WITH changed AS (
         UPDATE notifications SET read = true, read_at = coalesce(read_at, now())
-        WHERE id = cast(:id as uuid) AND user_id = cast(:userId as uuid)
+        WHERE id = cast(:id as uuid) AND """ + INBOX + """
         RETURNING id, user_id, type, title, body, data, read, read_at, created_at
       )
       SELECT id::text AS id, user_id::text AS "userId", type::text, title, body, data::text AS data,
@@ -50,8 +53,7 @@ public interface NotificationRepository extends JpaRepository<NotificationEntity
   @Modifying
   @Query(value = """
       UPDATE notifications SET read = true, read_at = coalesce(read_at, now())
-      WHERE user_id = cast(:userId as uuid) AND read = false
-      """, nativeQuery = true)
+      WHERE """ + INBOX + "AND read = false", nativeQuery = true)
   int markAllRead(@Param("userId") String userId);
 
   interface NotificationRow {

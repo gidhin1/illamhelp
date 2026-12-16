@@ -421,6 +421,8 @@ http,JobsService.JobRecord,visibility,job
 http,JobsService.JobRecord,status,job
 http,JobsService.JobRecord,assignedProviderUserId,job
 http,JobsService.JobRecord,acceptedApplicationId,job
+http,JobsService.JobRecord,assignmentRevokeUntil,job
+http,JobsService.JobRecord,serverNow,job
 http,JobsService.JobRecord,createdAt,job
 http,JobsService.JobRecord,updatedAt,job
 http,JobsService.ApplicationRecord,id,application
@@ -444,6 +446,10 @@ http,JobsService.CreateJobRequest,locationLatitude,location
 http,JobsService.CreateJobRequest,locationLongitude,location
 http,JobsService.ApplyJobRequest,message,application
 http,JobsService.ReasonRequest,reason,job
+http,JobsService.CancelBookingRequest,applicationId,application
+http,JobsService.CancelBookingRequest,reason,job
+http,JobsService.RevokeAssignmentRequest,applicationId,application
+http,JobsService.RevokeAssignmentRequest,reason,job
 http,PeopleController.Search,q,discovery
 http,PeopleController.Search,area,discovery
 http,PeopleController.Search,widerArea,discovery

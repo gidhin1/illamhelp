@@ -163,17 +163,18 @@ public interface ConsentRepository extends JpaRepository<ConsentGrantEntity, UUI
       @Param("reason") String reason);
 
   @Query(value = """
-      SELECT g.status::text AS "grantStatus", g.granted_fields AS "grantedFields",
+      SELECT g.id::text AS "grantId", g.status::text AS "grantStatus", g.granted_fields AS "grantedFields",
              to_char(g.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "expiresAt",
              c.status::text AS "relationshipStatus"
       FROM pii_consent_grants g JOIN connections c ON c.id = g.connection_id
       WHERE g.owner_user_id = cast(:ownerUserId as uuid) AND g.grantee_user_id = cast(:viewerUserId as uuid)
-        AND g.status = 'active' AND :field = any(granted_fields)
-        AND (g.expires_at IS NULL OR g.expires_at > now())
+        AND c.status = 'accepted' AND g.status = 'active'
+        AND ((c.user_a_id = g.owner_user_id AND c.user_b_id = g.grantee_user_id)
+          OR (c.user_b_id = g.owner_user_id AND c.user_a_id = g.grantee_user_id))
+        AND (g.expires_at IS NULL OR g.expires_at > clock_timestamp())
       ORDER BY g.granted_at DESC LIMIT 1
       """, nativeQuery = true)
-  List<ActiveGrantRow> activeGrant(@Param("ownerUserId") String ownerUserId, @Param("viewerUserId") String viewerUserId,
-      @Param("field") String field);
+  ActiveGrantRow activeGrant(@Param("ownerUserId") String ownerUserId, @Param("viewerUserId") String viewerUserId);
 
   @Query(value = "SELECT username FROM users WHERE id = cast(:userId as uuid)", nativeQuery = true)
   String findUsername(@Param("userId") String userId);
@@ -228,6 +229,7 @@ public interface ConsentRepository extends JpaRepository<ConsentGrantEntity, UUI
   }
 
   interface ActiveGrantRow {
+    String getGrantId();
     String getGrantStatus();
     Object getGrantedFields();
     String getExpiresAt();

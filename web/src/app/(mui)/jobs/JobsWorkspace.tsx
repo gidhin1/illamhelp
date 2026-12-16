@@ -1,5 +1,7 @@
 "use client";
 
+import { refreshAlertCount } from "@/lib/use-alerts";
+
 import { readListPages, type JobCard, type JobListSection, type JobListEntry, type JobFilters, applicationMessageHint, formatUiError, needsPageRestart, validateApplicationMessage } from "@illamhelp/shared-types";
 
 import { Dialog } from "@illamhelp/ui-web/dialog";
@@ -17,6 +19,7 @@ import {
   applyToJob,
   createJob,
   formatDate,
+  ApiRequestError,
   JobRecord,
   listJobMediaPage,
   listJobInventory,
@@ -232,6 +235,17 @@ function MemberJobs({ section }: { section: JobListSection }) {
     return () => cancelAnimationFrame(frame);
   }, [accessToken, listLoading, listError]);
 
+  useEffect(() => {
+    if (section === "discover") return;
+    const refresh = () => {
+      if (document.visibilityState !== "visible" || pending.current) return;
+      initialDepth.current = pages.current;
+      void loadJobs();
+    };
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, [section, loadJobs]);
+
   const remember = (id: string, jobId: string) => {
     if (user) rememberList(user.publicUserId, `/jobs/${jobId}`, `job-row-${id}`,
       { kind: "jobs", filters, draft, pages: pages.current });
@@ -338,8 +352,16 @@ function MemberJobs({ section }: { section: JobListSection }) {
     try {
       await withdrawJobApplication(id, accessToken);
       setJobActionSuccess("Application withdrawn.");
+      invalidateList();
       await loadJobs();
     } catch (error) {
+      if (error instanceof ApiRequestError && [403, 404, 409].includes(error.statusCode)) {
+        invalidateList();
+        refreshAlertCount();
+        await loadJobs();
+        setJobActionError("This application changed. Check its latest status in My applications.");
+        return;
+      }
       setJobActionError(formatUiError(error, "Couldn’t withdraw your application. Refresh and try again."));
     } finally {
       setJobActionLoadingId(null);
@@ -352,7 +374,7 @@ function MemberJobs({ section }: { section: JobListSection }) {
         const mediaOpen = openMediaJobId === job?.id;
         const application = applicationStatus && (
           <div className="stack">
-            <p>Application {applicationStatus === "applied" ? "submitted" : applicationStatus}{submittedAt ? ` · ${formatDate(submittedAt)}` : ""}</p>
+            <p>{applicationStatus === "cancelled" ? "Job cancelled" : `Application ${applicationStatus === "applied" ? "submitted" : applicationStatus}`}{submittedAt ? ` · ${formatDate(submittedAt)}` : ""}</p>
             {applicationStatus === "applied" && (
               <div><p className="field-hint">Withdrawal is final for this job.</p>
                 <Button variant="secondary" disabled={!!jobActionLoadingId} onClick={() => void onWithdraw(id)}>Withdraw application</Button>

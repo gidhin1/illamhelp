@@ -67,6 +67,13 @@ public abstract class MemberHttpContract {
     return client.send(request, HttpResponse.BodyHandlers.ofString());
   }
 
+  protected HttpResponse<String> patch(String token, String path) throws Exception {
+    var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api" + path))
+        .timeout(Duration.ofSeconds(10)).header("Authorization", "Bearer " + token)
+        .method("PATCH", HttpRequest.BodyPublishers.noBody()).build();
+    return client.send(request, HttpResponse.BodyHandlers.ofString());
+  }
+
   protected void member(UUID id, String username, String firstName) {
     database.update("INSERT INTO users(id, username, role) VALUES (?, ?, 'both')", id, username);
     database.update("INSERT INTO profiles(user_id, first_name) VALUES (?, ?)", id, firstName);

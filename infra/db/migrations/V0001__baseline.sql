@@ -15,7 +15,7 @@ CREATE TYPE job_status AS ENUM (
   'cancelled'
 );
 CREATE TYPE job_visibility AS ENUM ('public', 'connections_only');
-CREATE TYPE application_status AS ENUM ('applied', 'shortlisted', 'accepted', 'rejected', 'withdrawn');
+CREATE TYPE application_status AS ENUM ('applied', 'shortlisted', 'accepted', 'rejected', 'withdrawn', 'cancelled');
 CREATE TYPE connection_status AS ENUM ('pending', 'accepted', 'declined', 'blocked');
 CREATE TYPE pii_request_status AS ENUM ('pending', 'approved', 'rejected', 'cancelled', 'closed');
 CREATE TYPE pii_grant_status AS ENUM ('active', 'revoked');
@@ -38,6 +38,11 @@ CREATE TYPE notification_type AS ENUM (
   'job_application_received',
   'job_application_accepted',
   'job_application_rejected',
+  'job_application_cancelled',
+  'job_assignment_revoked',
+  'job_payment_done',
+  'job_payment_received',
+  'job_booking_closed',
   'job_booking_started',
   'job_booking_completed',
   'job_booking_cancelled',

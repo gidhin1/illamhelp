@@ -26,13 +26,14 @@ class JobsTests {
     controller.accept(jwt("u"), "a", "key");
     controller.start(jwt("u"), "j", "key");
     controller.reject(jwt("u"), "a-reject", new JobsService.ReasonRequest("budget"), "key");
-    controller.revokeAssignment(jwt("u"), "j-revoke", new JobsService.ReasonRequest("availability"), "key");
-    controller.cancel(jwt("u"), "j", new JobsService.ReasonRequest("reschedule"), "key");
+    var assignment = java.util.UUID.randomUUID();
+    controller.revokeAssignment(jwt("u"), "j-revoke", new JobsService.RevokeAssignmentRequest(assignment, "availability"), "key");
+    controller.cancel(jwt("u"), "j", new JobsService.CancelBookingRequest(assignment, "reschedule"), "key");
     verify(service).acceptApplication("a", "u");
     verify(service).startBooking("j", "u");
     verify(service).rejectApplication("a-reject", "u", "budget");
-    verify(service).revokeAssignment("j-revoke", "u", "availability");
-    verify(service).cancelBooking("j", "u", "reschedule");
+    verify(service).revokeAssignment("j-revoke", "u", assignment.toString(), "availability");
+    verify(service).cancelBooking("j", "u", assignment.toString(), "reschedule");
   }
 
   @Test
@@ -128,7 +129,7 @@ class JobsTests {
     when(repository.findPublicUserId("p")).thenReturn("provider");
 
     assertThat(service.acceptApplication("a", "owner").providerUserId()).isEqualTo("provider");
-    verify(repository).rejectOtherApplications("j", "a");
+    verify(repository).resolvePendingApplications("j", false);
     verify(repository).acceptAuthorized("a", "owner");
     verify(notifications, org.mockito.Mockito.times(2)).create(any(), any(), any(), any(), any());
   }
@@ -204,7 +205,7 @@ class JobsTests {
         .isInstanceOf(ApiException.class)
         .hasMessage("Job is no longer open for acceptance");
     verifyNoInteractions(audit, notifications);
-    verify(repository, never()).rejectOtherApplications(any(), any());
+    verify(repository, never()).resolvePendingApplications(any(), org.mockito.ArgumentMatchers.anyBoolean());
   }
 
   @Test
@@ -238,21 +239,21 @@ class JobsTests {
     JobsService service = new JobsService(repository, audit, notifications, mock(JobsSearchService.class), properties());
     when(repository.jobState("j")).thenReturn(Map.of("status", "accepted", "seeker_user_id", "owner",
         "assigned_provider_user_id", "provider", "accepted_application_id", "application"));
-    when(repository.assignmentWithinRevokeWindow("application", 30)).thenReturn(true);
+    when(repository.revokeWithinWindow("application", 30)).thenReturn(1);
     when(repository.reopenJob("j")).thenReturn(Map.of("seekerUserId", "owner"));
     when(repository.findPublicUserId("owner")).thenReturn("seeker");
 
-    assertThat(service.revokeAssignment("j", "owner", " another provider ").seekerUserId())
+    assertThat(service.revokeAssignment("j", "owner", "application", " another provider ").seekerUserId())
         .isEqualTo("seeker");
-    verify(repository).updateAcceptedApplicationStatus("application", "rejected");
+    verify(repository).revokeWithinWindow("application", 30);
     verify(audit).logEvent("owner", "provider", "job_assignment_revoked", null,
         Map.of("jobId", "j", "revokedApplicationId", "application", "reason", "another provider"));
     verify(notifications, org.mockito.Mockito.times(2)).create(any(), any(), any(), any(), any());
 
-    when(repository.assignmentWithinRevokeWindow("application", 30)).thenReturn(false);
-    assertThatThrownBy(() -> service.revokeAssignment("j", "owner", null))
+    when(repository.revokeWithinWindow("application", 30)).thenReturn(0);
+    assertThatThrownBy(() -> service.revokeAssignment("j", "owner", "application", null))
         .isInstanceOf(ApiException.class)
-        .hasMessage("Assignment can be revoked only within 30 minutes of approval");
+        .hasMessage("The deadline to revoke this assignment has passed. Refresh the job.");
   }
 
   @Test
@@ -264,14 +265,11 @@ class JobsTests {
     when(repository.jobState("j"))
         .thenReturn(Map.of("status", "accepted", "seeker_user_id", "owner", "assigned_provider_user_id", "provider"))
         .thenReturn(Map.of("status", "in_progress", "seeker_user_id", "owner", "assigned_provider_user_id", "provider"))
-        .thenReturn(Map.of("status", "in_progress", "seeker_user_id", "owner", "assigned_provider_user_id", "provider"))
-        .thenReturn(Map.of("status", "completed", "seeker_user_id", "owner", "assigned_provider_user_id", "provider"))
         .thenReturn(Map.of("status", "completed", "seeker_user_id", "owner", "assigned_provider_user_id", "provider"))
         .thenReturn(Map.of("status", "payment_done", "seeker_user_id", "owner", "assigned_provider_user_id", "provider"))
-        .thenReturn(Map.of("status", "payment_received", "seeker_user_id", "owner", "assigned_provider_user_id", "provider"))
         .thenReturn(Map.of("status", "payment_received", "seeker_user_id", "owner", "assigned_provider_user_id", "provider"));
     when(repository.transitionJobStatus(any(), any(), any())).thenAnswer(invocation ->
-        Map.of("id", "j", "status", invocation.getArgument(2), "seekerPublicUserId", "owner",
+        Map.of("id", "j", "status", invocation.getArgument(2), "seekerPublicUserId", "owner", "assignedProviderUserId", "provider",
             "assignedProviderPublicUserId", "provider"));
 
     assertThat(service.startBooking("j", "provider").status()).isEqualTo("in_progress");
@@ -301,7 +299,7 @@ class JobsTests {
     when(repository.transitionJobStatus("j", "in_progress", "cancelled")).thenReturn(
         Map.of("status", "cancelled", "seekerPublicUserId", "owner", "assignedProviderPublicUserId", "provider"));
 
-    assertThat(service.cancelBooking("j", "provider", "Unable to attend").status()).isEqualTo("cancelled");
+    assertThat(service.cancelBooking("j", "provider", "application", "Unable to attend").status()).isEqualTo("cancelled");
 
     verify(repository).updateAcceptedApplicationStatus("application", "withdrawn");
     verify(audit).logEvent("provider", "owner", "booking_cancelled", null,
@@ -325,7 +323,7 @@ class JobsTests {
     when(repository.transitionJobStatus("j", "posted", "cancelled")).thenReturn(
         Map.of("status", "cancelled", "seekerPublicUserId", "owner"));
 
-    assertThat(service.cancelBooking("j", "owner", "Schedule changed").status()).isEqualTo("cancelled");
+    assertThat(service.cancelBooking("j", "owner", null, "Schedule changed").status()).isEqualTo("cancelled");
 
     Map<String, Object> metadata = new java.util.LinkedHashMap<>();
     metadata.put("jobId", "j");

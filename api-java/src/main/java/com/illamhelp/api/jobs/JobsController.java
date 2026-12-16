@@ -176,21 +176,25 @@ public class JobsController {
   @PostMapping("/jobs/{id}/booking/revoke-assignment")
   @ResponseStatus(HttpStatus.CREATED)
   public JobsService.JobRecord revokeAssignment(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
-      @Valid @RequestBody(required = false) JobsService.ReasonRequest request,
+      @Valid @RequestBody JobsService.RevokeAssignmentRequest request,
       @RequestHeader("Idempotency-Key") String key) {
     String actor = CurrentUser.fromJwt(jwt).userId();
-    return commands.run(actor, "jobs.revoke", key, id, reason(request),
-        () -> jobsService.revokeAssignment(id, actor, reason(request)), result -> jobsService.getVisibleJob(actor, UUID.fromString(result)));
+    return commands.run(actor, "jobs.revoke", key, id, request,
+        () -> jobsService.revokeAssignment(id, actor, request.applicationId().toString(), request.reason()),
+        result -> jobsService.replayRevoke(result, actor));
   }
 
   @PostMapping("/jobs/{id}/booking/cancel")
   @ResponseStatus(HttpStatus.CREATED)
   public JobsService.JobRecord cancel(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
-      @Valid @RequestBody(required = false) JobsService.ReasonRequest request,
+      @Valid @RequestBody(required = false) JobsService.CancelBookingRequest request,
       @RequestHeader("Idempotency-Key") String key) {
     String actor = CurrentUser.fromJwt(jwt).userId();
-    return commands.run(actor, "jobs.cancel", key, id, reason(request),
-        () -> jobsService.cancelBooking(id, actor, reason(request)), result -> jobsService.getVisibleJob(actor, UUID.fromString(result)));
+    var cancellation = request == null ? new JobsService.CancelBookingRequest(null, null) : request;
+    String application = cancellation.applicationId() == null ? null : cancellation.applicationId().toString();
+    return commands.run(actor, "jobs.cancel", key, id, cancellation,
+        () -> jobsService.cancelBooking(id, actor, application, cancellation.reason()),
+        result -> jobsService.getVisibleJob(actor, UUID.fromString(result)));
   }
 
   private String reason(JobsService.ReasonRequest request) {

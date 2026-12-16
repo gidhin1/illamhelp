@@ -1,5 +1,23 @@
 # Local verification record
 
+## Application outcomes, contact access and alerts
+
+**16 December 2026 · Local branch `codex/contact-sharing-safety` based on `8135ca4` · Fresh disposable services**
+
+The owner selected **Job cancelled** for active applications when an open post is cancelled. Existing withdrawals and rejections stay final. The [inbox table](../brd/alert-delivery.md) documents 23 published event types and one reserved type. Its 90-day visibility default is proposed for product review. It does not set a deletion schedule.
+
+| Coverage | Local evidence |
+|---|---|
+| [TC-CON-003-A, TC-CON-007-A, TC-CON-008-A](cases/marketplace.md) | Decline and withdrawal survived retries and stale approvals. [Access checks](../../api-java/src/test/java/com/illamhelp/api/AccessRevocationHttpTest.java) paused policy evaluation during revocation, block, expiry and replacement. Profile and permission reads withheld fields when the original grant was lost. |
+| [TC-APP-006-A, TC-APP-007-A](cases/marketplace.md) | Private shortlist and application history reconciled after assignment or open-post cancellation. Each affected applicant received one notice. Losers could neither identify the winner from the notice nor infer the booking state through booking commands. A stale withdrawal refreshed the final outcome. |
+| [TC-BKG-008-A, TC-LST-005-A](cases/marketplace.md) | [Member command tests](../../api-java/src/test/java/com/illamhelp/api/MemberCommandHttpTest.java) covered competing assignments, Start against Revoke or Cancel, replacement, past deadline, stale cancellation after completion, retries, opposing invitations and transaction rollback. The SQL rollback removed alerts, application changes and the receipt. Repeating the original command succeeded once. The independent sessions were simulated locally. |
+| [TC-ALT-002-A through TC-ALT-006-A](cases/membership.md) | Checked private recipients, connection withdrawal, contact decisions, concurrent verification and moderation outcomes, technical rejection, completion, payment acknowledgements and closure. Read tests covered foreign and expired IDs, malformed input and concurrent updates. Web and Expo Web restored counts after offline retry, remote reads and account changes. |
+| Browser checks | Seven [Chromium journeys](../../tests/playwright/web/full-flow.spec.ts), five each on WebKit and Firefox and six [Expo Web journeys](../../tests/playwright/mobile/mobile-full-flow.spec.ts) passed with retries disabled. Corrected duplicate mobile test selectors and an account-switch timing issue. The final alert test explicitly signs out from the loaded inbox before creating another account. The browser runs used the packaged API before the additional post-completion 409 guard, which passed in the final HTTP suite. |
+| API and database | The job-only Bruno sequence passed 20 assertions in ten requests. The [point lookup](../../tests/postgres/profile_job_detail.py) used the job primary key on PostgreSQL 18 with 1,000 and 100,000 jobs. Warm medians were 0.0775 ms and 0.0445 ms on these local fixtures. These timings do not predict production capacity. |
+| Repository checks | The full suite passed 307 Java tests with four conditional skips, plus 206 JavaScript and TypeScript tests across five packages. The temporary Keycloak identity check passed separately. The two FFmpeg tests and one live ClamAV and OCR check lacked local prerequisites. Production web build, workspace lint and type checks passed. All 95 QA tooling tests passed. The catalogue covers 449 requirement IDs, 678 test designs and 26 controls. The privacy register covers 716 fields. |
+
+The [private readiness project](https://github.com/users/gidhin1/projects/1) tracks review separately. Remote CI, real Android and iPhone runs, and approval of the [inbox rules](../brd/alert-delivery.md) remain outstanding. This evidence does not close GAT-004, GAT-005, GAT-006 or GAT-009.
+
 ## Private applicant shortlist
 
 **16 December 2026 · Branch `codex/contact-sharing-safety` after `cee6472` · Local fixtures**
@@ -16,7 +34,7 @@ The owner chose a private shortlist for [APP-006](../brd/marketplace.md). The ap
 
 The repository test command passed 290 Java tests with four conditional skips and 182 JavaScript and TypeScript tests across five packages. The skipped runtime identity check passed separately on a temporary Keycloak realm. Two FFmpeg checks and one live ClamAV and OCR check still require their local tools. The production web build and all 94 QA tooling tests passed. The catalogue maps 449 identifiers to 678 cases and 26 controls. The data register covers 710 fields.
 
-APP-007 remains open. After an unassigned post is cancelled, active applications still show `applied` against an unavailable job. The final outcome and notification policy for affected applicants still need a product decision. These local results do not close GAT-005.
+This shortlist run preceded the owner’s decision on cancellation. The later [application and alert checks](#application-outcomes-contact-access-and-alerts) cover that decision.
 
 ## Contact requests and access
 

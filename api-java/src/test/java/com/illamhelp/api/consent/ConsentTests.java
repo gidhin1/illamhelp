@@ -45,7 +45,6 @@ class ConsentTests {
     AuditService audit = mock(AuditService.class);
     ConsentService service = new ConsentService(repository, mock(OpaService.class), audit, mock(NotificationService.class));
     when(repository.findUserIdByUsername("owner")).thenReturn("owner-id");
-    when(repository.activeGrant("owner-id", "viewer", "phone")).thenReturn(List.of());
 
     assertThat(service.canView("viewer", new ConsentService.CanViewInput("owner", "phone")).allowed()).isFalse();
     verify(audit).logEvent("viewer", "owner-id", "pii_access_checked", "consent_read_path",
@@ -56,14 +55,29 @@ class ConsentTests {
   void usesOpaForActiveConsentGrant() {
     ConsentRepository repository = mock(ConsentRepository.class);
     OpaService opa = mock(OpaService.class);
-    when(repository.activeGrant("10000000-0000-4000-8000-000000000000", "viewer", "phone"))
-        .thenReturn(List.of(activeGrant("active", new String[]{"phone"}, null, "accepted")));
+    when(repository.activeGrant("10000000-0000-4000-8000-000000000000", "viewer"))
+        .thenReturn(activeGrant("active", new String[]{"phone"}, null, "accepted"));
     when(opa.canViewPii(any())).thenReturn(true);
     ConsentService service = new ConsentService(repository, opa, mock(AuditService.class), mock(NotificationService.class));
 
     assertThat(service.canView("viewer", new ConsentService.CanViewInput("10000000-0000-4000-8000-000000000000", "phone")).allowed())
         .isTrue();
     verify(opa).canViewPii(any());
+  }
+
+  @Test
+  void policyCannotAddAnUnsharedFieldOrRetainOneThatDisappearsBeforeDisclosure() {
+    var repository = mock(ConsentRepository.class);
+    var opa = mock(OpaService.class);
+    var service = new ConsentService(repository, opa, mock(AuditService.class), mock(NotificationService.class));
+    when(repository.activeGrant("owner", "viewer"))
+        .thenReturn(activeGrant("active", List.of("email", "phone"), null, "accepted"))
+        .thenReturn(activeGrant("active", List.of("phone"), null, "accepted"));
+    when(opa.canViewPii(any())).thenReturn(true);
+
+    assertThat(service.allowedFields("viewer", "owner", List.of("email", "phone", "full_address")))
+        .containsExactly("phone");
+    verify(opa, org.mockito.Mockito.times(2)).canViewPii(any());
   }
 
   @Test
@@ -228,6 +242,7 @@ class ConsentTests {
   private static ConsentRepository.ActiveGrantRow activeGrant(
       String grantStatus, Object grantedFields, String expiresAt, String relationshipStatus) {
     return new ConsentRepository.ActiveGrantRow() {
+      @Override public String getGrantId() { return "grant"; }
       @Override public String getGrantStatus() { return grantStatus; }
       @Override public Object getGrantedFields() { return grantedFields; }
       @Override public String getExpiresAt() { return expiresAt; }
