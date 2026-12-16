@@ -4,17 +4,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.illamhelp.api.MemberHttpContract;
+import java.util.List;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.TestPropertySource;
 
 @EnabledIfEnvironmentVariable(named = "PEOPLE_TEST_DB_PORT", matches = "[0-9]+")
-@TestPropertySource(properties = "spring.datasource.hikari.connection-init-sql=SET lock_timeout='500ms'")
+@TestPropertySource(properties = {"spring.datasource.hikari.connection-init-sql=SET lock_timeout='500ms'",
+    "illamhelp.discover.recommended-enabled=true"})
 class JobListsHttpTest extends MemberHttpContract {
   private final UUID poster = UUID.randomUUID();
   private final UUID worker = UUID.randomUUID();
@@ -76,16 +80,50 @@ class JobListsHttpTest extends MemberHttpContract {
     }
   }
 
-  @Test void exactRadiusExcludesUnknownAndOutsideCoordinates() throws Exception {
-    UUID edge = job("Boundary");
-    UUID outside = job("Outside");
+  private String northOf(double latitude, double distanceKm, String title) {
+    UUID id = job(title);
+    database.update("UPDATE jobs SET location_latitude=?, location_longitude=73.86 WHERE id=?",
+        latitude + Math.toDegrees(distanceKm / 6371.0), id);
+    return id.toString();
+  }
+
+  @ParameterizedTest
+  @CsvSource({"0,1", "18.52,1", "18.52,10", "18.52,100"})
+  void radiusIsInclusiveAcrossSearchAndBothDiscoverOrders(double latitude, double radius) throws Exception {
+    String edge = northOf(latitude, radius, "Boundary");
+    String inside = northOf(latitude, radius - 0.000001, "One millimetre inside");
+    northOf(latitude, radius + 0.000001, "One millimetre outside");
     job("Unknown");
-    database.update("UPDATE jobs SET location_latitude=degrees(10.0/6371), location_longitude=0 WHERE id=?", edge);
-    database.update("UPDATE jobs SET location_latitude=degrees(10.1/6371), location_longitude=0 WHERE id=?", outside);
-    JsonNode hits = page(PHONE, "/jobs/discover?category=inventory-plumbing&latitude=0&longitude=0&radiusKm=10").path("items");
-    assertThat(hits.size()).isOne();
-    assertThat(hits.at("/0/id").asText()).isEqualTo(edge.toString());
-    assertThat(page(PHONE, "/jobs/discover?area=Pune&category=inventory-plumbing").path("items").size()).isEqualTo(3);
+    String query = "?category=inventory-plumbing&latitude=" + latitude + "&longitude=73.86&radiusKm=" + radius;
+    for (String path : List.of("/jobs/search" + query, "/jobs/discover" + query, "/jobs/discover" + query + "&sort=recommended")) {
+      JsonNode result = page(PHONE, path);
+      JsonNode items = result.isArray() ? result : result.path("items");
+      assertThat(items.findValuesAsText("id")).as(path).containsExactlyInAnyOrder(edge, inside);
+    }
+    assertThat(page(PHONE, "/jobs/discover?area=Pune&category=inventory-plumbing").path("items").size()).isEqualTo(4);
+  }
+
+  @Test void bothSearchEndpointsRejectIncompleteAndInvalidCoordinateFilters() throws Exception {
+    for (String path : List.of("/jobs/search?", "/jobs/discover?")) {
+      for (String query : List.of("latitude=0&longitude=0", "latitude=0&radiusKm=1", "longitude=0&radiusKm=1",
+          "latitude=0&longitude=0&radiusKm=0", "latitude=0&longitude=0&radiusKm=101",
+          "latitude=91&longitude=0&radiusKm=1", "latitude=0&longitude=-181&radiusKm=1",
+          "latitude=NaN&longitude=0&radiusKm=1", "latitude=0&longitude=0&radiusKm=Infinity")) {
+        assertThat(get(PHONE, path + query).statusCode()).as(path + query).isEqualTo(400);
+      }
+    }
+  }
+
+  @Test void createRejectsPartialOrOutOfRangeJobCoordinates() throws Exception {
+    String body = """
+        {"title":"Fix a leak","description":"Replace a pipe","category":"plumbing","locationText":"Pune",
+         "visibility":"public",%s}
+        """;
+    for (String fields : List.of("\"locationLatitude\":18.52", "\"locationLongitude\":73.86",
+        "\"locationLatitude\":-91,\"locationLongitude\":0", "\"locationLatitude\":0,\"locationLongitude\":181")) {
+      assertThat(send(WEB, "/jobs", body.formatted(fields)).statusCode()).as(fields).isEqualTo(400);
+    }
+    assertThat(page(WEB, "/jobs/mine/posted").path("items").size()).isZero();
   }
 
   @Test void applicationHistoryRespectsBlocksAndAssignment() throws Exception {

@@ -103,6 +103,14 @@ class ConsentCommandHttpTest extends MemberHttpContract {
     }
   }
 
+  @Test void blockedRecipientRequiresARefreshWithoutCreatingARequestOrNotice() throws Exception {
+    result(post(OWNER, "/connections/" + edge + "/block"), 201);
+    int notices = count("SELECT count(*) FROM notifications WHERE user_id=?", owner);
+    result(send(REQUESTER, REQUEST, requestBody(ownerName)), 409);
+    assertThat(count("SELECT count(*) FROM pii_access_requests WHERE connection_id=?", edge)).isZero();
+    assertThat(count("SELECT count(*) FROM notifications WHERE user_id=?", owner)).isEqualTo(notices);
+  }
+
   @Test void malformedIdentifiersAreRejectedBeforeWritingReceipts() throws Exception {
     String invalid = "a".repeat(36);
     assertThat(send(REQUESTER, REQUEST, requestBody(ownerName).replace(edge.toString(), invalid)).statusCode())

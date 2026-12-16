@@ -20,7 +20,7 @@ export type ConsentField =
   | "email"
   | "full_address";
 
-export type ConsentGrantStatus = "active" | "revoked";
+export type ConsentGrantStatus = "active" | "revoked" | "expired";
 
 export type MediaKind = "image" | "video";
 
@@ -291,7 +291,7 @@ export const DRAWER_NAV = MOBILE_NAVIGATION.filter((item) => item.placement === 
 
 export { applicationMessageHint, validateApplicationMessage } from "./job-application";
 
-export { contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, validateStopSharingReason } from "./contact-sharing";
+export { contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, formatShareEnd, validateStopSharingReason } from "./contact-sharing";
 
 export { mediaAppealError, mediaAppealReceipt, pendingMediaReviewLabel } from "./media-review";
 export * from "./people";

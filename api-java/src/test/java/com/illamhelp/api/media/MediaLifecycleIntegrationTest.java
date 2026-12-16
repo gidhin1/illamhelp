@@ -46,6 +46,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
   @MockitoSpyBean ClamAvMediaScanner scanner;
   @MockitoSpyBean MediaDerivativeEncoder encoder;
   final UUID owner=UUID.randomUUID(), staff=UUID.randomUUID();
+  final String ownerName = "owner_" + owner.toString().substring(0,8);
   final byte[] bytes = {10,20,30,40};
   final HttpClient http = HttpClient.newHttpClient();
   final String web = "illamhelp-member-web";
@@ -58,7 +59,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
   }
 
   @BeforeEach void setup() {
-    member(owner,"owner_"+owner.toString().substring(0,8),"Owner");
+    member(owner,ownerName,"Owner");
     member(staff,"staff_"+staff.toString().substring(0,8),"Staff");
     identity(owner,web);
     identity(staff,other);
@@ -165,7 +166,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     byte[] displayed = http.send(HttpRequest.newBuilder(URI.create(preview.previewUrl())).GET().build(),
         HttpResponse.BodyHandlers.ofByteArray()).body();
     assertThat(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(displayed))).isEqualTo(preview.checksumSha256());
-    assertThat(media.listProfileMedia(viewer(owner),owner.toString(),25,null).items()).isEmpty();
+    assertThat(media.listProfileMedia(viewer(owner),ownerName,25,null).items()).isEmpty();
     var approval = new MediaModerationService.ReviewMediaInput("approved", null, "reviewer note", preview.checksumSha256());
     try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
       var first = pool.submit(() -> reviews.reviewMedia(staff.toString(), file.mediaId(), approval));
@@ -173,12 +174,14 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
       assertThat(first.get(8, TimeUnit.SECONDS).id()).isEqualTo(retry.get(8, TimeUnit.SECONDS).id());
     }
     singleMediaAlert(file.mediaId(), null, "People with access can now see your photo or video.");
-    var member = media.listProfileMedia(viewer(owner),owner.toString(),25,null).items().getFirst();
+    var member = media.listProfileMedia(viewer(owner),ownerName,25,null).items().getFirst();
+    assertThat(member.ownerUserId()).isEqualTo(ownerName);
+    assertThat(member.profileUserId()).isEqualTo(ownerName);
     assertThat(member.downloadUrl()).doesNotContain("quarantine").contains("versionId=");
     assertThat(http.send(HttpRequest.newBuilder(URI.create(member.downloadUrl())).GET().build(),
         HttpResponse.BodyHandlers.ofByteArray()).body()).isEqualTo(displayed);
     database.update("UPDATE moderation_jobs SET details='{}' WHERE media_asset_id=?::uuid AND stage='human_review'",file.mediaId());
-    assertThat(media.listProfileMedia(viewer(owner),owner.toString(),25,null).items()).isEmpty();
+    assertThat(media.listProfileMedia(viewer(owner),ownerName,25,null).items()).isEmpty();
     String key = "review/" + UUID.randomUUID();
     var path = java.nio.file.Files.write(java.nio.file.Files.createTempFile("unbound",".jpg"), displayed);
     var lost = storage.storeReviewCopy(false,key,path,preview.checksumSha256(),preview.contentType(),displayed.length);
@@ -379,9 +382,9 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     assertThat(count("SELECT count(*) FROM notifications WHERE user_id=? AND data->>'mediaId'=?", owner, document.mediaId())).isZero();
     assertThatThrownBy(() -> reviews.getModerationDetails(staff.toString(),document.mediaId(),UUID.randomUUID().toString()))
         .isInstanceOf(ApiException.class);
-    var approved=media.listProfileMedia(viewer(owner),owner.toString(),25,null).items();
+    var approved=media.listProfileMedia(viewer(owner),ownerName,25,null).items();
     assertThat(approved).extracting(MediaService.PublicMediaRecord::id).containsExactly(privateFile.mediaId());
-    assertThatThrownBy(() -> media.listProfileMedia(viewer(staff),owner.toString(),25,null)).isInstanceOf(ApiException.class);
+    assertThatThrownBy(() -> media.listProfileMedia(viewer(staff),ownerName,25,null)).isInstanceOf(ApiException.class);
     var range=HttpRequest.newBuilder(URI.create(approved.getFirst().downloadUrl())).header("Range","bytes=1-2").build();
     assertThat(http.send(range,HttpResponse.BodyHandlers.ofByteArray()).body()).containsExactly(20,30);
   }

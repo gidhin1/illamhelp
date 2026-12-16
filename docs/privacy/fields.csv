@@ -570,6 +570,7 @@ http,AdminOversightController.AuditTimelineEvent,targetUserId,audit
 http,AdminOversightController.AuditTimelineEvent,metadata,audit
 http,AdminOversightController.AuditTimelineEvent,createdAt,audit
 http,AdminOversightController.VerifyMemberRequest,verified,verification
+http,AdminOversightController.BadgeReceipt,verified,verification
 http,AdminOversightController.VerificationListRequest,status,verification
 http,AdminOversightController.VerificationListRequest,limit,operational
 http,AdminOversightController.VerificationListRequest,cursor,cursor

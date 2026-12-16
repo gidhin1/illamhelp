@@ -70,6 +70,30 @@ checks = [
     check("result limit", 1, limit="1"),
 ]
 
+# Test longitude separately from the north/south HTTP fixtures. At the equator,
+# moving by distance / 6371 radians in longitude alone covers exactly that distance.
+radius_fixture = f"""
+INSERT INTO jobs (seeker_user_id, category, title, description, location_text, location_latitude, location_longitude)
+SELECT '{owner}', 'radius-test', 'Boundary ' || km, 'Test geometry', 'Other district',
+       0, degrees(km::float8 / 6371)
+FROM (VALUES (0.999999), (1), (1.000001), (99.999999), (100), (100.000001)) distances(km);
+INSERT INTO jobs (seeker_user_id, category, title, description, location_text)
+VALUES ('{owner}', 'radius-test', 'No coordinates', 'Test missing position', 'Same district');
+DO $contract$
+BEGIN
+  BEGIN
+    UPDATE jobs SET location_latitude = 0 WHERE title = 'No coordinates';
+    RAISE EXCEPTION 'Incomplete job coordinates accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END $contract$;
+"""
+radius_checks = [
+    check("one kilometre inclusive", 2, category="'radius-test'", latitude="0", longitude="0", radiusKm="1"),
+    check("100 kilometres inclusive", 5, category="'radius-test'", latitude="0", longitude="0", radiusKm="100"),
+    check("no radius keeps unknown coordinates", 7, category="'radius-test'"),
+]
+
 # Unfiltered recency is the comparison control for the old-job fixture.
 recent_page = "SELECT title FROM jobs WHERE status='posted' AND visibility='public' ORDER BY created_at DESC, id DESC LIMIT 100"
 discovery_fixture = f"""
@@ -203,8 +227,9 @@ END $contract$;
 """
 subprocess.run(
     [*(sys.argv[1:] or ["psql"]), "-X", "-v", "ON_ERROR_STOP=1"],
-    input="BEGIN;\n" + baseline + fixture + "\n".join(checks) + discovery_fixture + lease_fixture + appeal_fixture + "ROLLBACK;\n",
+    input="BEGIN;\n" + baseline + fixture + "\n".join(checks) + radius_fixture + "\n".join(radius_checks)
+    + discovery_fixture + lease_fixture + appeal_fixture + "ROLLBACK;\n",
     text=True,
     check=True,
 )
-print(f"{len(checks)} PostgreSQL search fixtures plus screening lease recovery and appeal checks passed")
+print(f"{len(checks) + len(radius_checks)} PostgreSQL search fixtures plus screening lease recovery and appeal checks passed")

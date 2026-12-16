@@ -1,28 +1,29 @@
 import type { JSX } from "react";
 import {
-  contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, validateStopSharingReason
+  PeoplePager, contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, formatShareEnd, validateStopSharingReason
 } from "@illamhelp/shared-types";
 
 import {
-  AccessRequestRecord, ApiRequestError, AuthenticatedUser, canViewConsent, ConnectionRecord,
-  CONSENT_FIELDS, ConsentField, ConsentGrantRecord, formatDate, getProfileByUserId, grantConsent,
-  listConnections,
-  listConsentGrantsPage, listConsentRequestsPage, ProfileRecord, requestConsentAccess, resolveConsentRequest, revokeConsent
+  AccessRequestRecord, ApiRequestError, AuthenticatedUser, canViewConsent,
+  CONSENT_FIELDS, ConsentField, ConsentGrantRecord, formatDate, grantConsent,
+  relationshipPage,
+  listConsentGrantsPage, listConsentRequestsPage, requestConsentAccess, resolveConsentRequest, revokeConsent
 } from "../api";
 
 import {
   shouldForceSignOut, asError
 } from "../utils";
 
+import { watchContactSharing } from "../contact-refresh";
+import { contactPeople, ownerStopReason } from "../member-details";
 import { CONSENT_FIELD_LABELS } from "../constants";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, Pressable, ScrollView, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { useAppStyles } from "../theme-context";
 import { AppButton, Banner, CardSurface, InputField, SectionCard, SkeletonCard } from "../components";
 
 type ConsentView = "sharing" | "requests" | "ask" | "history";
 type Review = { id: string; action: "grant" | "decline" | "withdraw" };
-type Person = Pick<ProfileRecord, "displayName" | "city" | "area" | "serviceCategories">;
 
 function toOptionalIsoString(value: string): string | undefined {
   if (!value.trim()) return undefined;
@@ -48,8 +49,11 @@ export function ConsentScreen({
   const [grants, setGrants] = useState<ConsentGrantRecord[]>([]);
   const [requestsCursor, setRequestsCursor] = useState<string | null>(null);
   const [grantsCursor, setGrantsCursor] = useState<string | null>(null);
-  const [connections, setConnections] = useState<ConnectionRecord[]>([]);
-  const [profilesByUserId, setProfilesByUserId] = useState<Record<string, Person | null>>({});
+  const people = useMemo(() => new PeoplePager(
+    (cursor, signal) => relationshipPage("accepted", accessToken, cursor, signal), row => row.id
+  ), [accessToken]);
+  const accepted = useSyncExternalStore(people.subscribe, people.snapshot, people.snapshot);
+  const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -77,76 +81,20 @@ export function ConsentScreen({
 
   const [canViewConnectionId, setCanViewConnectionId] = useState("");
   const [canViewField, setCanViewField] = useState<ConsentField>("phone");
-  const [canViewResult, setCanViewResult] = useState<boolean | null>(null);
+  const [canViewResult, setCanViewResult] = useState<{ allowed: boolean; checkedAt: string } | null>(null);
   const currentUserId = user.publicUserId;
   const [activeView, setActiveView] = useState<ConsentView>("sharing");
-  const acceptedConnections = useMemo(
-    () => connections.filter((connection) => connection.status === "accepted"),
-    [connections]
-  );
-  const connectionPeople = useMemo(
-    () =>
-      acceptedConnections.map((connection) => ({
-        connectionId: connection.id,
-        memberId:
-          connection.userAId === currentUserId ? connection.userBId : connection.userAId
-      })),
-    [acceptedConnections, currentUserId]
-  );
-  const personName = useCallback(
-    (userId: string): string => profilesByUserId[userId]?.displayName || `Member ${userId}`,
-    [profilesByUserId]
-  );
-  const personMeta = useCallback(
-    (userId: string): string => {
-      const profile = profilesByUserId[userId];
-      if (!profile) return `Member ${userId}`;
-      return [
-        [profile.city, profile.area].filter(Boolean).join(", "),
-        profile.serviceCategories.slice(0, 2).join(", ")
-      ].filter(Boolean).join(" · ");
-    },
-    [profilesByUserId]
-  );
+  const connectionPeople = useMemo(() => contactPeople(accepted.items, currentUserId), [accepted.items, currentUserId]);
+  const labels = useMemo(() => new Map(connectionPeople.map(person => [person.memberId, person.label])), [connectionPeople]);
+  const personName = (id: string) => id === currentUserId ? `You (@${id})` : labels.get(id) ?? `@${id}`;
+  useEffect(() => {
+    if (accepted.error && shouldForceSignOut(accepted.error.message)) onSessionInvalid();
+  }, [accepted.error, onSessionInvalid]);
   const fieldsText = useCallback(
     (fields: ConsentField[]): string => fields.map((field) => CONSENT_FIELD_LABELS[field]).join(", "),
     []
   );
 
-  useEffect(() => {
-    const ids = Array.from(
-      new Set([
-        ...connectionPeople.map((connection) => connection.memberId),
-        ...requests.flatMap((request) => [request.requesterUserId, request.ownerUserId]),
-        ...grants.flatMap((grant) => [grant.ownerUserId, grant.granteeUserId])
-      ])
-    ).filter((userId) => !Object.hasOwn(profilesByUserId, userId));
-    if (ids.length === 0) return;
-
-    let cancelled = false;
-    void (async () => {
-      const entries = await Promise.all(
-        ids.map(async (userId) => {
-          try {
-            const { displayName, city, area, serviceCategories } = await getProfileByUserId(userId, accessToken);
-            return [userId, { displayName, city, area, serviceCategories }] as const;
-          } catch {
-            // Blocked members can still appear in history. Retry only on refresh.
-            return [userId, null] as const;
-          }
-        })
-      );
-      if (!cancelled) {
-        setProfilesByUserId((previous) => ({
-          ...previous,
-          ...Object.fromEntries(entries)
-        }));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [accessToken, connectionPeople, grants, profilesByUserId, requests]);
   const pendingIncomingRequests = useMemo(
     () =>
       requests.filter(
@@ -165,37 +113,43 @@ export function ConsentScreen({
     () => grants.filter((grant) => contactShareStatus(grant, now) === "active" && grant.granteeUserId === currentUserId),
     [grants, currentUserId, now]
   );
-  const privacyViews = useMemo(
-    () => [
-      { key: "sharing" as const, label: "Shared by you", count: activeOwnedGrants.length },
-      { key: "requests" as const, label: "Requests", count: pendingIncomingRequests.length },
-      { key: "ask" as const, label: "Request details", count: pendingSentRequests.length },
-      { key: "history" as const, label: "History", count: requests.length + grants.length }
-    ],
-    [activeOwnedGrants.length, pendingSentRequests.length, grants.length, pendingIncomingRequests.length, requests.length]
-  );
+  const privacyViews = [
+    { key: "sharing", label: "Shared by you", count: grantsCursor ? null : activeOwnedGrants.length },
+    { key: "requests", label: "Requests", count: requestsCursor ? null : pendingIncomingRequests.length },
+    { key: "ask", label: "Request details", count: requestsCursor ? null : pendingSentRequests.length },
+    { key: "history", label: "History", count: requestsCursor || grantsCursor ? null : requests.length + grants.length }
+  ] as const;
   const load = useCallback(async (): Promise<void> => {
     const current = ++revision.current;
     setLoading(true);
+    setLoaded(false);
     setError(null);
     setSuccess(null);
+    setReview(null);
+    setRevokeGrantId("");
+    setRevokeReason("");
+    setRequestConnectionId("");
+    setCanViewConnectionId("");
+    void people.load();
     setCanViewResult(null);
     setNow(Date.now());
     try {
-      const [requestPage, grantPage, connectionRows] = await Promise.all([
+      const [requestPage, grantPage] = await Promise.all([
         listConsentRequestsPage(accessToken),
-        listConsentGrantsPage(accessToken),
-        listConnections(accessToken)
+        listConsentGrantsPage(accessToken)
       ]);
       if (current !== revision.current) return;
-      setProfilesByUserId({});
+      setLoaded(true);
       setRequests(requestPage.items);
       setRequestsCursor(requestPage.nextCursor);
       setGrants(grantPage.items);
       setGrantsCursor(grantPage.nextCursor);
-      setConnections(connectionRows);
     } catch (requestError) {
       if (current !== revision.current) return;
+      setRequests([]);
+      setRequestsCursor(null);
+      setGrants([]);
+      setGrantsCursor(null);
       const message = asError(requestError, "Couldn’t load contact sharing. Refresh and try again.");
       setError(message);
       if (shouldForceSignOut(message)) {
@@ -204,7 +158,7 @@ export function ConsentScreen({
     } finally {
       if (current === revision.current) setLoading(false);
     }
-  }, [accessToken, onSessionInvalid]);
+  }, [accessToken, onSessionInvalid, people]);
 
   const loadMore = async (section: "requests" | "grants"): Promise<void> => {
     const cursor = section === "requests" ? requestsCursor : grantsCursor;
@@ -234,16 +188,16 @@ export function ConsentScreen({
     }
   };
 
+  const currentLoad = useRef<typeof load | null>(null);
   useEffect(() => {
-    if (!writing.current) void load();
-    const subscription = AppState.addEventListener("change", state => {
-      if (state === "active" && !writing.current) void load();
-    });
+    currentLoad.current = load;
+    const stop = watchContactSharing(people, load, () => writing.current);
     return () => {
       ++revision.current;
-      subscription.remove();
+      currentLoad.current = null;
+      stop();
     };
-  }, [load]);
+  }, [load, people]);
 
   const toggleRequestField = (field: ConsentField): void => {
     setRequestFields((previous) =>
@@ -276,7 +230,7 @@ export function ConsentScreen({
     try {
       await submit();
     } catch (requestError) {
-      if (requestError instanceof ApiRequestError && requestError.status === 409) {
+      if (requestError instanceof ApiRequestError && [403, 404, 409].includes(requestError.status)) {
         chooseReview(null);
         setRevokeGrantId("");
         setRevokeReason("");
@@ -284,7 +238,10 @@ export function ConsentScreen({
         setRequestsCursor(null);
         setGrants([]);
         setGrantsCursor(null);
-        await load();
+        // The command has finished. Recover with the current credentials even
+        // if the token rotated while the original request was in progress.
+        writing.current = false;
+        await currentLoad.current?.();
         setError(error => error ?? "This request has changed. Check your history for the latest status.");
         return;
       }
@@ -394,11 +351,58 @@ export function ConsentScreen({
         },
         accessToken
       );
-      setCanViewResult(result.allowed);
+      setCanViewResult({ allowed: result.allowed, checkedAt: new Date().toISOString() });
     });
   };
 
   const busy = loading || submitting;
+  const choosePerson = (mode: "request" | "check") => {
+    const request = mode === "request";
+    const selectedId = request ? requestConnectionId : canViewConnectionId;
+    return (
+      <>
+        <Text style={styles.fieldLabel}>Connected person</Text>
+        {accepted.loaded && !accepted.items.length && !accepted.nextCursor && !accepted.error ? (
+          <Text style={styles.cardBodyMuted}>No accepted connections yet.</Text>
+        ) : null}
+        <View style={styles.roleRow}>
+          {connectionPeople.map(item => {
+            const selected = selectedId === item.connectionId;
+            return (
+              <Pressable key={item.connectionId} style={[styles.roleChip, { minWidth: 0, maxWidth: "100%", borderRadius: 12 }, selected && styles.roleChipSelected]}
+                disabled={busy} accessibilityRole="radio" aria-checked={selected}
+                accessibilityLabel={`${request ? "Request details from" : "Check sharing for"} ${item.label}`}
+                testID={`consent-${request ? "request" : "can-view"}-owner-${item.memberId}`}
+                onPress={() => {
+                  if (request && !selected) {
+                    setRequestConnectionId(item.connectionId);
+                    setRequestPurpose("");
+                    setRequestFields(["phone"]);
+                  } else if (!request) {
+                    setCanViewConnectionId(item.connectionId);
+                    setCanViewResult(null);
+                  }
+                }}
+              >
+                <Text style={[styles.roleChipLabel, { flexShrink: 1 }, selected && styles.roleChipLabelSelected]}>{item.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        {accepted.loading && <Text style={styles.cardBodyMuted}>Loading connections…</Text>}
+        {accepted.error && <Banner tone="error" message={asError(accepted.error, "Couldn’t load connections. Try again.")} />}
+        {(accepted.nextCursor || accepted.error) && (
+          <AppButton label={accepted.error ? "Retry connections" : "Load more connections"} variant="secondary"
+            testID="consent-load-more-connections" disabled={busy || accepted.loading}
+            onPress={() => void people.load(!!accepted.nextCursor)} />
+        )}
+      </>
+    );
+  };
+  const moreShares = grantsCursor ? (
+    <AppButton label="Load more shares" variant="secondary" disabled={busy}
+      onPress={() => void loadMore("grants")} testID="consent-load-more-shares" />
+  ) : null;
   const moreRequests = requestsCursor ? (
     <AppButton label="Load more requests" variant="secondary" disabled={busy}
       onPress={() => void loadMore("requests")} testID="consent-load-more-requests" />
@@ -509,6 +513,7 @@ export function ConsentScreen({
       <View style={styles.privacyTaskTabs} accessibilityRole="tablist">
         {privacyViews.map((view) => {
           const selected = activeView === view.key;
+          const count = loaded ? view.count : null;
           return (
             <Pressable
               key={view.key}
@@ -524,21 +529,24 @@ export function ConsentScreen({
               }}
               disabled={submitting}
               accessibilityRole="tab"
-              accessibilityLabel={`${view.label}, ${view.count}`}
+              accessibilityLabel={count === null ? view.label : `${view.label}, ${count}`}
               accessibilityState={{ selected }}
               testID={`consent-view-${view.key}`}
             >
               <Text style={[styles.privacyTaskTabLabel, selected ? styles.privacyTaskTabLabelSelected : null]}>
                 {view.label}
               </Text>
-              <Text style={[styles.privacyTaskTabCount, selected ? styles.privacyTaskTabCountSelected : null]}>
-                {view.count}
-              </Text>
+              {count !== null && <Text style={[styles.privacyTaskTabCount, selected ? styles.privacyTaskTabCountSelected : null]}>
+                {count}
+              </Text>}
             </Pressable>
           );
         })}
       </View>
 
+      {!loaded && !loading ? (
+        <AppButton label="Retry contact sharing" variant="secondary" disabled={busy} onPress={() => void load()} />
+      ) : null}
       {activeView === "sharing" ? (
       <View style={styles.stackSmall}>
         <Text style={styles.cardTitle} accessibilityRole="header">People who can see your details</Text>
@@ -552,9 +560,9 @@ export function ConsentScreen({
         {activeOwnedGrants.map((grant) => (
           <CardSurface key={grant.id} variant="review">
             <Text style={styles.dataTitle}>{personName(grant.granteeUserId)}</Text>
-            <Text style={styles.dataMeta}>{personMeta(grant.granteeUserId)}</Text>
+            <Text style={styles.cardBody}>{grant.purpose}</Text>
             <Text style={styles.dataMeta}>Can see: {fieldsText(grant.grantedFields)}</Text>
-            <Text style={styles.dataMeta}>{grant.expiresAt ? `Ends ${formatDate(grant.expiresAt)}` : "Ends when you stop sharing"}</Text>
+            <Text style={styles.dataMeta}>{formatShareEnd(grant, now)}</Text>
             {revokeGrantId === grant.id ? (
               <View style={styles.stackSmall}>
                 <Text style={styles.cardBody}>They’ll lose access to the details in this share.</Text>
@@ -576,7 +584,7 @@ export function ConsentScreen({
             )}
           </CardSurface>
         ))}
-        {grantsCursor ? <AppButton label="Load more shares" variant="secondary" disabled={busy} onPress={() => void loadMore("grants")} /> : null}
+        {moreShares}
       </View>
       ) : null}
 
@@ -600,42 +608,7 @@ export function ConsentScreen({
         title="Request contact details"
         subtitle="Request only the details you need for the job or visit."
       >
-        <Text style={styles.fieldLabel}>Choose person</Text>
-        <View style={styles.roleRow}>
-          {connectionPeople.length === 0 ? (
-            <Text style={styles.cardBodyMuted}>No accepted connections yet.</Text>
-          ) : null}
-          {connectionPeople.map((item) => (
-            <Pressable
-              key={item.connectionId}
-              style={[
-                styles.roleChip,
-                requestConnectionId === item.connectionId ? styles.roleChipSelected : null
-              ]}
-              onPress={() => {
-                if (item.connectionId !== requestConnectionId) {
-                  setRequestConnectionId(item.connectionId);
-                  setRequestPurpose("");
-                  setRequestFields(["phone"]);
-                }
-              }}
-              disabled={busy}
-              testID={`consent-request-owner-${item.memberId}`}
-              accessibilityRole="radio"
-              accessibilityLabel={`Request details from ${personName(item.memberId)}`}
-              aria-checked={requestConnectionId === item.connectionId}
-            >
-              <Text
-                style={[
-                  styles.roleChipLabel,
-                  requestConnectionId === item.connectionId ? styles.roleChipLabelSelected : null
-                ]}
-              >
-                {personName(item.memberId)}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+        {choosePerson("request")}
         <InputField
           label="Why you need this"
           value={requestPurpose}
@@ -674,7 +647,7 @@ export function ConsentScreen({
           onPress={() => {
             void onRequestAccess();
           }}
-          disabled={busy || !requestFields.length || !requestConnectionId || requestPurpose.trim().length < 3}
+          disabled={busy || !requestFields.length || !connectionPeople.some(p => p.connectionId === requestConnectionId) || requestPurpose.trim().length < 3}
           testID="consent-request-submit"
         />
       </SectionCard>
@@ -688,17 +661,20 @@ export function ConsentScreen({
       )}
 
       <SectionCard title="People who shared with you">
-        {activeSharedWithMe.length === 0 ? (
-          <Text style={styles.cardBodyMuted}>No contact details are shared with you right now.</Text>
+        {loaded && activeSharedWithMe.length === 0 ? (
+          <Text style={styles.cardBodyMuted}>
+            {grantsCursor ? "No shares for you in these results. Load more shares to check earlier ones." : "No contact details are shared with you right now."}
+          </Text>
         ) : null}
         {activeSharedWithMe.map((grant) => (
           <View key={grant.id} style={styles.dataRow}>
             <Text style={styles.dataTitle}>{personName(grant.ownerUserId)}</Text>
-            <Text style={styles.dataMeta}>{personMeta(grant.ownerUserId)}</Text>
-            <Text style={styles.dataMeta}>Member ID: {grant.ownerUserId}</Text>
+            <Text style={styles.cardBody}>{grant.purpose}</Text>
+            <Text style={styles.dataMeta}>{formatShareEnd(grant, now)}</Text>
             <Text style={styles.dataMeta}>Shared with you: {fieldsText(grant.grantedFields)}</Text>
           </View>
         ))}
+        {moreShares}
       </SectionCard>
       </>
       ) : null}
@@ -706,36 +682,7 @@ export function ConsentScreen({
       {activeView === "history" ? (
       <>
       <SectionCard title="Check if a detail is shared">
-        <Text style={styles.fieldLabel}>Connected person</Text>
-        <View style={styles.roleRow}>
-          {connectionPeople.map((item) => (
-            <Pressable
-              key={`check-${item.connectionId}`}
-              style={[
-                styles.roleChip,
-                canViewConnectionId === item.connectionId ? styles.roleChipSelected : null
-              ]}
-              onPress={() => {
-                setCanViewConnectionId(item.connectionId);
-                setCanViewResult(null);
-              }}
-              disabled={busy}
-              testID={`consent-can-view-owner-${item.memberId}`}
-              accessibilityRole="radio"
-              accessibilityLabel={`Check sharing for ${personName(item.memberId)}`}
-              aria-checked={canViewConnectionId === item.connectionId}
-            >
-              <Text
-                style={[
-                  styles.roleChipLabel,
-                  canViewConnectionId === item.connectionId ? styles.roleChipLabelSelected : null
-                ]}
-              >
-                {personName(item.memberId)}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+        {choosePerson("check")}
         <View style={styles.roleRow}>
           {CONSENT_FIELDS.map((field) => (
             <Pressable
@@ -767,25 +714,21 @@ export function ConsentScreen({
           onPress={() => {
             void onCanView();
           }}
-          disabled={busy || canViewConnectionId.length === 0}
+          disabled={busy || !connectionPeople.some(p => p.connectionId === canViewConnectionId)}
           testID="consent-can-view-submit"
         />
-        {canViewResult !== null ? (
+        {canViewResult && connectionPeople.some(p => p.connectionId === canViewConnectionId) ? (
           <Banner
-            tone={canViewResult ? "success" : "info"}
-            message={
-              canViewResult
-                ? "This person has shared this detail with you."
-                : "This detail isn’t shared with you."
-            }
-            testID={canViewResult ? "consent-can-view-allowed-banner" : "consent-can-view-denied-banner"}
+            tone={canViewResult.allowed ? "success" : "info"}
+            message={`${canViewResult.allowed ? "Shared" : "Not shared"} when checked · ${formatContactDecisionTime(canViewResult.checkedAt)}`}
+            testID={canViewResult.allowed ? "consent-can-view-allowed-banner" : "consent-can-view-denied-banner"}
           />
         ) : null}
       </SectionCard>
 
       <SectionCard title="Recent requests and sharing">
         {loading ? <SkeletonCard /> : null}
-        {!loading && requests.length === 0 && grants.length === 0 ? (
+        {loaded && requests.length === 0 && grants.length === 0 && !requestsCursor && !grantsCursor ? (
           <Text style={styles.cardBodyMuted}>No contact sharing records yet.</Text>
         ) : null}
         {requests.map((request) => (
@@ -804,22 +747,24 @@ export function ConsentScreen({
           </View>
         ))}
         {moreRequests}
-        {grants.map((grant) => (
-          <View key={grant.id} style={styles.dataRow}>
-            <Text style={styles.dataTitle}>Shared details · {contactShareStatus(grant, now)}</Text>
-            <Text style={styles.dataMeta}>
-              {personName(grant.ownerUserId)} shared with {personName(grant.granteeUserId)}
-            </Text>
-            <Text style={styles.dataMeta}>
-              {personMeta(grant.granteeUserId)}
-            </Text>
-            <Text style={styles.dataMeta}>
-              Details: {grant.grantedFields.map((field) => CONSENT_FIELD_LABELS[field]).join(", ")}
-            </Text>
-            <Text style={styles.dataMeta}>Shared {formatDate(grant.grantedAt)}</Text>
-            {grant.revokedAt && <Text style={styles.dataMeta}>Stopped {formatContactDecisionTime(grant.revokedAt)}</Text>}
-          </View>
-        ))}
+        {grants.map((grant) => {
+          const reason = ownerStopReason(grant, currentUserId);
+          return (
+            <View key={grant.id} style={styles.dataRow} testID={`consent-history-grant-${grant.id}`}>
+              <Text style={styles.dataTitle}>Shared details · {contactShareStatus(grant, now)}</Text>
+              <Text style={styles.dataMeta}>
+                {personName(grant.ownerUserId)} shared with {personName(grant.granteeUserId)}
+              </Text>
+              <Text style={styles.cardBody}>{grant.purpose}</Text>
+              <Text style={styles.dataMeta}>
+                Details: {grant.grantedFields.map((field) => CONSENT_FIELD_LABELS[field]).join(", ")}
+              </Text>
+              <Text style={styles.dataMeta}>Shared {formatDate(grant.grantedAt)}</Text>
+              <Text style={styles.dataMeta}>{formatShareEnd(grant, now)}</Text>
+              {reason && <Text style={styles.cardBody}>Your reason for stopping · {reason}</Text>}
+            </View>
+          );
+        })}
         {grantsCursor ? (
           <AppButton
             label="Load more sharing history"

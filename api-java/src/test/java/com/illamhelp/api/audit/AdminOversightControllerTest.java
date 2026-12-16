@@ -46,7 +46,7 @@ class AdminOversightControllerTest {
     controller.verifyMember("u", new AdminOversightController.VerifyMemberRequest(true), jwt("staff"));
     verify(audit).logEvent("staff", "id", "member_verification_changed", null, Map.of("verified", true));
     controller.reviewVerification("r", new AdminOversightController.VerificationReviewRequest("approved", null), jwt("admin"));
-    verify(profiles).setVerified("u", true);
+    verify(profiles).setVerified("id", true);
     verify(verification).review("r", "admin", new VerificationService.ReviewVerificationInput("approved", null));
   }
 }

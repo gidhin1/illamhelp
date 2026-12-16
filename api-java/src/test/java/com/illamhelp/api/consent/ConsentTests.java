@@ -55,12 +55,13 @@ class ConsentTests {
   void usesOpaForActiveConsentGrant() {
     ConsentRepository repository = mock(ConsentRepository.class);
     OpaService opa = mock(OpaService.class);
+    when(repository.findUserIdByUsername("owner")).thenReturn("10000000-0000-4000-8000-000000000000");
     when(repository.activeGrant("10000000-0000-4000-8000-000000000000", "viewer"))
         .thenReturn(activeGrant("active", new String[]{"phone"}, null, "accepted"));
     when(opa.canViewPii(any())).thenReturn(true);
     ConsentService service = new ConsentService(repository, opa, mock(AuditService.class), mock(NotificationService.class));
 
-    assertThat(service.canView("viewer", new ConsentService.CanViewInput("10000000-0000-4000-8000-000000000000", "phone")).allowed())
+    assertThat(service.canView("viewer", new ConsentService.CanViewInput("owner", "phone")).allowed())
         .isTrue();
     verify(opa).canViewPii(any());
   }
@@ -112,7 +113,7 @@ class ConsentTests {
     assertThatThrownBy(() -> service.requestAccess("viewer", new ConsentService.RequestAccessInput(
         "owner", "connection", List.of("phone"), "Discuss service")))
         .isInstanceOf(ApiException.class)
-        .hasMessage("Mutual accepted connection is required before PII access request");
+        .hasMessage("This connection is unavailable. Refresh your connections before requesting contact details.");
   }
 
   @Test

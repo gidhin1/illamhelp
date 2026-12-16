@@ -40,7 +40,8 @@ public interface ConsentRepository extends JpaRepository<ConsentGrantEntity, UUI
 
   String GRANT_HISTORY = """
       SELECT g.id::text AS id, g.access_request_id::text AS "accessRequestId", g.owner_user_id::text AS "ownerUserId", g.grantee_user_id::text AS "granteeUserId",
-             g.connection_id::text AS "connectionId", g.granted_fields AS "grantedFields", g.purpose, g.status::text,
+             g.connection_id::text AS "connectionId", g.granted_fields AS "grantedFields", g.purpose,
+             effective_grant_status(g) AS status,
              g.granted_at::text AS "grantedAt", g.expires_at::text AS "expiresAt", g.revoked_at::text AS "revokedAt",
              CASE WHEN g.owner_user_id = cast(:userId as uuid) THEN g.revoke_reason END AS "revokeReason",
              owner.username AS "ownerPublicUserId", grantee.username AS "granteePublicUserId"
@@ -135,6 +136,7 @@ public interface ConsentRepository extends JpaRepository<ConsentGrantEntity, UUI
       WITH changed AS (
         UPDATE pii_consent_grants SET status = 'revoked', revoked_at = clock_timestamp(), revoke_reason = cast(:reason as text)
         WHERE id = cast(:grantId as uuid) AND owner_user_id = cast(:ownerUserId as uuid) AND status = 'active'
+          AND (expires_at IS NULL OR expires_at > clock_timestamp())
         RETURNING id, access_request_id, owner_user_id, grantee_user_id, connection_id, granted_fields, purpose,
                   status, granted_at, expires_at, revoked_at, revoke_reason
       )

@@ -96,6 +96,8 @@ export function AppNavigator({
       case "home":
         return (
           <HomeScreen
+            active={!focusedJobId}
+            onOpenJob={setFocusedJobId}
             accessToken={accessToken}
             onSessionInvalid={signOut}
             onNavigate={navigateTo}
@@ -161,14 +163,14 @@ export function AppNavigator({
       case "help":
         return <LegalHelpScreen onOpen={navigateTo} />;
       default:
-        return <HomeScreen accessToken={accessToken} onSessionInvalid={signOut} onNavigate={navigateTo} />;
+        return <HomeScreen active={!focusedJobId} onOpenJob={setFocusedJobId} accessToken={accessToken} onSessionInvalid={signOut} onNavigate={navigateTo} />;
     }
   };
 
   return (
     <MobileShell {...shellProps} currentRoute={currentRoute}>
       <View style={focusedJobId ? { display: "none" } : { flex: 1 }}>
-        {(!focusedJobId || currentRoute.startsWith("jobs-")) && renderRoute()}
+        {(!focusedJobId || currentRoute === "home" || currentRoute.startsWith("jobs-")) && renderRoute()}
       </View>
       {focusedJobId ? <JobsScreen key={focusedJobId} accessToken={accessToken} user={user} onSessionInvalid={signOut}
         focusedJobId={focusedJobId} onOpenJob={setFocusedJobId} onBack={() => setFocusedJobId(null)} /> : null}

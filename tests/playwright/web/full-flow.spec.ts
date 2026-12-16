@@ -420,7 +420,8 @@ async function selectOptionContaining(
 async function requestConsentAccessByUi(
   page: Page,
   ownerUserId: string,
-  purpose: string
+  purpose: string,
+  alternatePhone = false
 ): Promise<void> {
   await clickMainNav(page, "Privacy");
   await page.getByRole("navigation", { name: "Contact sharing tasks" })
@@ -429,6 +430,7 @@ async function requestConsentAccessByUi(
   const select = requestPanel.getByLabel("Who");
   await selectOptionContaining(select, ownerUserId);
   await requestPanel.getByLabel("Why").fill(purpose);
+  if (alternatePhone) await requestPanel.getByRole("checkbox", { name: "Alternate phone" }).check();
   await requestPanel.getByRole("button", { name: "Request contact details" }).click();
   await waitForSuccessMessage(page, "Contact request sent.");
 }
@@ -461,7 +463,7 @@ async function revokeConsentByUi(
   await clickMainNav(page, "Profile");
   await page.getByRole("link", { name: "Manage contact sharing" }).click();
   const target = page.getByRole("article").filter({ hasText: granteeUserId });
-  await expect(target.getByText("Can see: Phone number")).toBeVisible();
+  await expect(target.getByText(/^Can see: .*Phone number/)).toBeVisible();
   await target.getByRole("button", { name: "Review and stop sharing" }).click();
   await target.getByRole("button", { name: "Keep sharing" }).click();
   await expect(target.getByLabel("Reason for stopping")).toHaveCount(0);
@@ -487,6 +489,7 @@ async function assertConsentVisibility(
   await checkPanel.getByLabel("Contact detail").selectOption("phone");
   await checkPanel.getByRole("button", { name: "Check access" }).click();
   await waitForSuccessMessage(page, "Sharing check completed.");
+  await expect(checkPanel.getByText(/^Checked /)).toBeVisible();
 
   if (expected === "allowed") {
     await expect(page.getByText("This person has shared this detail with you.").first()).toBeVisible();
@@ -549,13 +552,15 @@ async function loginToAdminPortalByUi(page: Page, user: AdminPortalUser): Promis
   }, 10_000);
 }
 
-test("web UI full flow: auth -> jobs -> connections -> consent", async ({ browser }) => {
-  test.setTimeout(45_000);
+test("web UI full flow: auth -> jobs -> connections -> consent TC-CON-006-A TC-PRF-006-A", async ({ browser }) => {
+  test.setTimeout(75_000);
   const seeker = makeUser("seeker");
+  seeker.username = seeker.username.padEnd(40, "x");
   const provider = makeUser("provider");
   const webBaseUrl = process.env.PW_WEB_BASE_URL ?? "http://localhost:3100";
-  const seekerContext = await browser.newContext({ baseURL: webBaseUrl });
-  const providerContext = await browser.newContext({ baseURL: webBaseUrl });
+  const desktop = { width: 1440, height: 900 };
+  const seekerContext = await browser.newContext({ baseURL: webBaseUrl, viewport: desktop });
+  const providerContext = await browser.newContext({ baseURL: webBaseUrl, viewport: desktop });
   const seekerPage = await seekerContext.newPage();
   const providerPage = await providerContext.newPage();
 
@@ -567,6 +572,11 @@ test("web UI full flow: auth -> jobs -> connections -> consent", async ({ browse
   try {
     await registerByUi(seekerPage, seeker);
     const seekerUserId = await readCurrentUserId(seekerPage);
+    await seekerPage.getByRole("button", { name: "Edit profile", exact: true }).click();
+    await seekerPage.getByLabel("City", { exact: true }).fill("Kochi");
+    await seekerPage.getByTestId("profile-alt-phone-input").fill("+919000012345");
+    await seekerPage.getByRole("button", { name: "Save profile" }).click();
+    await waitForSuccessMessage(seekerPage, "Profile updated.");
 
     await createJobByUi(seekerPage, {
       category: "plumber",
@@ -602,19 +612,57 @@ test("web UI full flow: auth -> jobs -> connections -> consent", async ({ browse
     await seekerPage.getByRole("button", { name: "Assign job", exact: true }).click();
     await waitForSuccessMessage(seekerPage, "Job assigned.");
 
-    await requestConsentAccessByUi(providerPage, seekerUserId, requestPurpose);
+    await seekerPage.goto("/");
+    const recent = seekerPage.getByRole("region", { name: "Recent jobs" });
+    await seekerPage.setViewportSize({ width: 390, height: 844 });
+    await seekerPage.emulateMedia({ colorScheme: "dark" });
+    for (const name of ["Active", "City match"]) {
+      const filter = recent.getByRole("button", { name, exact: true });
+      await filter.click();
+      await expect(filter).toHaveAttribute("aria-pressed", "true");
+      await expect(recent.getByRole("heading", { name: jobTitle })).toBeVisible();
+    }
+    await expect.poll(() => seekerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await seekerPage.setViewportSize(desktop);
+    await seekerPage.emulateMedia({ colorScheme: "light" });
+
+    await requestConsentAccessByUi(providerPage, seekerUserId, requestPurpose, true);
     await grantConsentByUi(seekerPage, providerUserId, grantPurpose);
+    await providerPage.getByRole("button", { name: "Refresh", exact: true }).click();
     await assertConsentVisibility(providerPage, seekerUserId, "allowed");
+    await providerPage.getByRole("button", { name: /^Request details/ }).click();
+    const shared = providerPage.getByRole("article").filter({ hasText: grantPurpose });
+    await expect(shared).toContainText("Alternate phone");
+    await expect(shared).toContainText("Ends ");
+    await shared.getByRole("link", { name: "View shared details" }).click();
+    await providerPage.setViewportSize({ width: 390, height: 844 });
+    await expect(providerPage.getByText("Alternate phone: +919000012345", { exact: true })).toBeVisible();
+    await expect(providerPage.getByText("Rating: No rating yet", { exact: true })).toBeVisible();
+    await expect.poll(() => providerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await providerPage.setViewportSize(desktop);
     await revokeConsentByUi(seekerPage, providerUserId, "E2E revoke validation");
+    await providerPage.reload();
+    await expect(providerPage.getByRole("heading", { name: "Contact details" })).toBeVisible();
+    await expect(providerPage.getByText(/Alternate phone:/)).toHaveCount(0);
     await assertConsentVisibility(providerPage, seekerUserId, "denied");
 
     const pendingPurpose = "Confirm a follow-up visit";
     await requestConsentAccessByUi(providerPage, seekerUserId, pendingPurpose);
+    await seekerPage.getByRole("button", { name: /^Request details/ }).click();
+    const staleRequest = await cardByHeading(seekerPage, "Request contact details");
+    const recipient = staleRequest.getByLabel("Who");
+    await selectOptionContaining(recipient, providerUserId);
+    await staleRequest.getByLabel("Why").fill("Arrange another visit");
     const providerConnectionRow = await findConnectionRow(providerPage, seekerUserId);
     await providerConnectionRow.getByRole("button", { name: "Block" }).click();
     await providerConnectionRow.getByRole("button", { name: "Block person", exact: true }).click();
     await waitForSuccessMessage(providerPage, "Person blocked.");
     await expect(personCard(providerPage, seekerUserId)).toHaveCount(0);
+    await staleRequest.getByRole("button", { name: "Request contact details" }).click();
+    await expect(seekerPage.getByText(/This request has changed/)).toBeVisible();
+    await expect(staleRequest.getByText("Connect with someone in People first.")).toBeVisible();
+    await expect(recipient).toHaveValue("");
+    await expect(recipient).toBeDisabled();
     for (const member of [providerPage, seekerPage]) {
       await member.goto("/consent");
       const tasks = member.getByRole("navigation", { name: "Contact sharing tasks" });
@@ -622,6 +670,9 @@ test("web UI full flow: auth -> jobs -> connections -> consent", async ({ browse
       const closed = member.getByRole("row").or(member.getByRole("article")).filter({ hasText: pendingPurpose });
       await expect(closed.getByText("Closed", { exact: true })).toBeVisible();
       await expect(closed).not.toContainText(/blocked|declined|withdrawn/i);
+      const reason = member.getByText(/Reason for stopping: E2E revoke validation/);
+      if (member === seekerPage) await expect(reason.first()).toBeVisible();
+      else await expect(reason).toHaveCount(0);
       await tasks.getByRole("button", { name: member === seekerPage ? /^Requests to you/ : /^Request details/ }).click();
       await expect(member.getByRole("article").filter({ hasText: pendingPurpose })).toHaveCount(0);
     }
@@ -1137,7 +1188,7 @@ test("web E2E application lifecycle: withdrawal is final for an open job", async
   await expect(page.getByRole("button", { name: "Submit application" })).toHaveCount(0);
 });
 
-test("web E2E owner can cancel a posted job before assignment", async ({ page }) => {
+test("web E2E owner can cancel a posted job before assignment TC-PRF-003-A", async ({ page }) => {
   test.setTimeout(30_000);
   const seeker = makeUser("seeker");
   const jobTitle = `Cancel E2E ${Date.now().toString(36).slice(-5)}`;
@@ -1145,7 +1196,7 @@ test("web E2E owner can cancel a posted job before assignment", async ({ page })
   await registerByUi(page, seeker);
   await createJobByUi(page, {
     category: "cleaner",
-    locationText: "Doha",
+    locationText: "Pune",
     title: jobTitle,
     description: "Need help with a scheduled home cleaning service.",
     visibility: "public"
@@ -1154,7 +1205,9 @@ test("web E2E owner can cancel a posted job before assignment", async ({ page })
   const postedCard = jobCard(page, jobTitle);
   await expect(postedCard).toBeVisible();
   await postedCard.getByRole("button", { name: "Manage job" }).click();
-  await expect(page.getByRole("heading", { name: jobTitle }).first()).toBeVisible();
+  await expect(page).toHaveURL(/\/jobs\/[0-9a-f-]{36}$/i);
+  await expect(page.getByRole("heading", { name: jobTitle })).toBeVisible();
+  const detailUrl = page.url();
   await page.getByRole("button", { name: "Review cancellation" }).click();
   await expect(page.getByText("Cancel this booking? Work on this booking will end.")).toBeVisible();
   await page.getByRole("button", { name: "Keep booking" }).click();
@@ -1165,6 +1218,17 @@ test("web E2E owner can cancel a posted job before assignment", async ({ page })
   await page.getByRole("button", { name: "Cancel booking" }).click();
   await waitForSuccessMessage(page, "Booking cancelled.");
   await expect(page.getByText("cancelled").first()).toBeVisible();
+  await page.goto("/");
+  const recent = page.getByRole("region", { name: "Recent jobs" });
+  await expect(recent.getByRole("button", { name: "City match" })).toBeDisabled();
+  await recent.getByRole("button", { name: "Active", exact: true }).click();
+  await expect(recent.getByText("No active bookings in recent jobs")).toBeVisible();
+  await recent.getByRole("button", { name: "All", exact: true }).click();
+  const cancelled = recent.getByRole("article").filter({ hasText: jobTitle });
+  await expect(cancelled).toContainText("cancelled");
+  await cancelled.getByRole("link", { name: "View details" }).click();
+  await expect(page).toHaveURL(detailUrl);
+  await expect(page.getByRole("heading", { name: jobTitle })).toBeVisible();
 });
 
 async function postAndApply(owner: Page, worker: Page): Promise<string> {

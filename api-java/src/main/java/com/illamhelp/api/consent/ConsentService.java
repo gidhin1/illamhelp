@@ -55,7 +55,7 @@ public class ConsentService {
 
   @Transactional
   public AccessRequestRecord requestAccess(String requesterUserId, RequestAccessInput body) {
-    String ownerUserId = resolveInternalUserId(body.ownerUserId());
+    String ownerUserId = consentRepository.findUserIdByUsername(body.ownerUserId());
     String connectionId = body.connectionId();
     String[] requestedFields = textArray(body.requestedFields());
     String purpose = body.purpose() == null ? "contact_sharing" : body.purpose();
@@ -64,8 +64,8 @@ public class ConsentService {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Requester and owner must be different users");
     }
     if (!lockAcceptedPair(connectionId, ownerUserId, requesterUserId)) {
-      throw new ApiException(HttpStatus.BAD_REQUEST,
-          "Mutual accepted connection is required before PII access request");
+      throw new ApiException(HttpStatus.CONFLICT,
+          "This connection is unavailable. Refresh your connections before requesting contact details.");
     }
     ConsentRepository.AccessRequestRow request = consentRepository.insertAccessRequest(
         requesterUserId, ownerUserId, connectionId, requestedFields, purpose);
@@ -201,7 +201,8 @@ public class ConsentService {
     if (body.ownerUserId() == null || body.field() == null) {
       return new CanViewResponse(false);
     }
-    var allowed = allowedFields(viewerUserId, resolveInternalUserId(body.ownerUserId()), List.of(body.field()));
+    String ownerUserId = consentRepository.findUserIdByUsername(body.ownerUserId());
+    var allowed = allowedFields(viewerUserId, ownerUserId, List.of(body.field()));
     return new CanViewResponse(allowed.contains(body.field()));
   }
 
@@ -256,13 +257,6 @@ public class ConsentService {
 
   private int pageSize(Integer limit) {
     return limit == null ? 50 : Math.max(1, Math.min(limit, MAX_ARRAY_RESULTS));
-  }
-
-  private String resolveInternalUserId(String identifier) {
-    if (identifier.matches("(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")) {
-      return identifier;
-    }
-    return consentRepository.findUserIdByUsername(identifier);
   }
 
   private String[] textArray(Object value) {

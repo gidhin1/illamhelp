@@ -185,12 +185,9 @@ class DiscoverCandidates {
     return new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"Job search is temporarily unavailable. Try again.");
   }
 
-  private static final String DISTANCE_KM = """
-      12742 * asin(sqrt(least(1.0,
-        power(sin(radians(j.location_latitude - :lat) / 2), 2)
-        + cos(radians(:lat)) * cos(radians(j.location_latitude))
-        * power(sin(radians(j.location_longitude - :lon) / 2), 2))))
-      """;
+  private static final String DISTANCE_KM = "job_distance_km(j.location_latitude, j.location_longitude, :lat, :lon)";
+  private static final String RADIUS_LIMIT = "job_radius_limit_km(:radius)";
+  private static final String LATITUDE_BAND = "degrees(" + RADIUS_LIMIT + " / 6371.0)";
 
   private static final String NEIGHBORS = """
       WITH neighbors AS MATERIALIZED (
@@ -257,18 +254,16 @@ class DiscoverCandidates {
       params.put("words",intent.words().toArray(String[]::new));
     }
     if (filters.radiusKm()!=null) {
-      sql.append(" AND j.location_latitude BETWEEN :south AND :north AND j.location_longitude IS NOT NULL")
-          .append(" AND ").append(DISTANCE_KM).append(" <= :radius");
+      sql.append(" AND j.location_latitude BETWEEN :lat - ").append(LATITUDE_BAND)
+          .append(" AND :lat + ").append(LATITUDE_BAND).append(" AND j.location_longitude IS NOT NULL")
+          .append(" AND ").append(DISTANCE_KM).append(" <= ").append(RADIUS_LIMIT);
       if (source == Source.TRADE) {
-        sql.append(" AND ").append(DISTANCE_KM).append(" > rings.low * :radius")
-            .append(" AND ").append(DISTANCE_KM).append(" <= rings.high * :radius");
+        sql.append(" AND ").append(DISTANCE_KM).append(" > rings.low * ").append(RADIUS_LIMIT)
+            .append(" AND ").append(DISTANCE_KM).append(" <= rings.high * ").append(RADIUS_LIMIT);
       }
-      double band = Math.toDegrees(filters.radiusKm()/6371.0);
-      params.put("south",Math.nextDown(filters.latitude()-band));
-      params.put("north",Math.nextUp(filters.latitude()+band));
       params.put("lat",filters.latitude());
       params.put("lon",filters.longitude());
-      params.put("radius",Math.nextUp(filters.radiusKm()));
+      params.put("radius",filters.radiusKm());
     }
     if (source == Source.LEXICAL) {
       // Drive common terms from the posting index in page order. The inner

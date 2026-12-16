@@ -888,6 +888,17 @@ input, textarea, select {
   }
 }
 
+.recent-job-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
+
+.recent-job-filters button {
+  min-height: 44px;
+  padding-inline: var(--spacing-md);
+}
+
 .home-dashboard-header {
   position: sticky;
   top: 0;

@@ -7,6 +7,7 @@ import static org.mockito.Mockito.doThrow;
 
 import com.illamhelp.api.auth.MemberOnboarding;
 import com.illamhelp.api.media.MediaService;
+import com.illamhelp.api.profiles.ProfilesService;
 import com.illamhelp.api.common.CurrentUser;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -73,17 +74,55 @@ class StaffAuditHttpTest extends MemberHttpContract {
         HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
   }
 
-  private int changeBadge() throws Exception {
-    var change = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/admin/oversight/members/" + handle + "/verify"))
-        .header("Authorization","Bearer staff").header("Content-Type","application/json")
+  private HttpResponse<String> changeBadge(String token, String username) throws Exception {
+    var change = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/admin/oversight/members/" + username + "/verify"))
+        .header("Authorization","Bearer " + token).header("Content-Type","application/json")
         .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"verified\":true}")).build();
-    return HttpClient.newHttpClient().send(change,HttpResponse.BodyHandlers.discarding()).statusCode();
+    return HttpClient.newHttpClient().send(change,HttpResponse.BodyHandlers.ofString());
+  }
+
+  @Test void badgeReceiptContainsNoProfileAndTargetsOnlyThePublicName(
+      @Autowired ProfilesService profiles) throws Exception {
+    profiles.updateOwnProfile(owner.toString(), new ProfilesService.UpdateProfileRequest(
+        null, null, null, null, null, "private@example.test", "+910000000001", "+910000000002", "Private fixture lane"));
+    String username = staff.toString();
+    database.update("UPDATE users SET username=? WHERE id=?", username, owner);
+    assertThat(changeBadge("illamhelp-member-web", username).statusCode()).isEqualTo(403);
+    assertThat(changeBadge("staff", owner.toString()).statusCode()).isEqualTo(404);
+    assertThat(get("staff", "/admin/oversight/timeline?memberId=" + owner).statusCode()).isEqualTo(200);
+    var timeline = get("staff", "/admin/oversight/timeline?memberId=" + username);
+    assertThat(timeline.statusCode()).isEqualTo(200);
+    assertThat(json.readTree(timeline.body()).at("/member/userId").asText()).isEqualTo(owner.toString());
+    var response = changeBadge("staff", username);
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(json.readTree(response.body())).isEqualTo(json.createObjectNode().put("verified", true));
+    assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isTrue();
+    assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, staff)).isFalse();
+    assertThat(database.queryForObject("""
+        SELECT count(*) FROM audit_events WHERE actor_user_id=? AND target_user_id=?
+          AND event_type='member_verification_changed'
+        """, Integer.class, staff, owner)).isOne();
+  }
+
+  @Test void manualBadgeChangeRequiresAnExistingMemberProfile() throws Exception {
+    for (String role : List.of("admin", "support")) {
+      database.update("UPDATE users SET role=cast(? as user_role) WHERE id=?", role, owner);
+      assertThat(changeBadge("staff", handle).statusCode()).as(role).isEqualTo(404);
+    }
+    database.update("UPDATE users SET role='both' WHERE id=?", owner);
+    database.update("DELETE FROM profiles WHERE user_id=?", owner);
+    assertThat(changeBadge("staff", handle).statusCode()).isEqualTo(404);
+    assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isFalse();
+    assertThat(database.queryForObject("""
+        SELECT count(*) FROM audit_events WHERE actor_user_id=? AND target_user_id=?
+          AND event_type='member_verification_changed'
+        """, Integer.class, staff, owner)).isZero();
   }
 
   @Test void manualBadgeChangeRollsBackWhenItsAuditCannotBeWritten() throws Exception {
     doThrow(new IllegalStateException("fixture")).when(audit).logEvent(staff.toString(), owner.toString(),
         "member_verification_changed", null, Map.of("verified", true));
-    assertThat(changeBadge()).isEqualTo(500);
+    assertThat(changeBadge("staff", handle).statusCode()).isEqualTo(500);
     assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isFalse();
   }
 
@@ -127,7 +166,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
     assertThat(get("staff",queue).statusCode()).isEqualTo(200);
     assertThat(get("staff","/profiles/" + handle).statusCode()).isEqualTo(200);
     assertThat(get("staff","/admin/oversight/timeline?memberId=" + handle).statusCode()).isEqualTo(200);
-    assertThat(changeBadge()).isEqualTo(200);
+    assertThat(changeBadge("staff", handle).statusCode()).isEqualTo(200);
     UUID review = UUID.randomUUID();
     database.update("INSERT INTO verification_requests(id,user_id,document_type,notes) VALUES (?,?,'identity',?)",review,owner,notes);
     assertThat(send("staff",queue + "/" + review + "/review", json.writeValueAsString(Map.of("decision","rejected","notes",notes))).statusCode()).isEqualTo(201);
@@ -139,7 +178,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
           'human_review_pending','etag','etag',repeat('a',64),'approved','review/key','pin',repeat('b',64),'image/jpeg',3)
         """,media,owner,owner);
     database.update("INSERT INTO moderation_jobs(media_asset_id,stage,status) VALUES (?,'human_review','pending')",media);
-    memberMedia.listProfileMedia(CurrentUser.fromJwt(jwt), owner.toString(), 1, null);
+    memberMedia.listProfileMedia(CurrentUser.fromJwt(jwt), handle, 1, null);
     memberMedia.listJobMedia(CurrentUser.fromJwt(jwt), UUID.randomUUID().toString(), 1, null);
     moderation.listModerationQueue(staff.toString(),"human_review","pending",1,notes,false,null,null);
     when(storage.headObject("illamhelp-quarantine","private-object-key")).thenReturn(

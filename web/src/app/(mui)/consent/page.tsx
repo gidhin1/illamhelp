@@ -1,16 +1,18 @@
 "use client";
 
 import {
-  contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, formatUiError, validateStopSharingReason
+  contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, formatShareEnd, formatUiError, validateStopSharingReason
 } from "@illamhelp/shared-types";
 import { ActionControl, CheckboxInput } from "@illamhelp/ui-web";
 import { Dialog } from "@illamhelp/ui-web/dialog";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ColumnDef } from "@tanstack/react-table";
 
 import { PageShell } from "@/components/PageShell";
-import { PersonSummary, personLabel, type SummaryProfile } from "@/components/PersonSummary";
+import { contactAccessChanged, useContactMembers } from "@/lib/contact-members";
+import { PersonSummary } from "@/components/PersonSummary";
 import { RequireSession } from "@/components/session/RequireSession";
 import { useSession } from "@/components/session/SessionProvider";
 import { DataTable } from "@/components/ui/DataTable";
@@ -28,16 +30,11 @@ import {
 } from "@/components/ui/primitives";
 import {
   AccessRequestRecord,
-  ApiRequestError,
   canViewConsent,
-  ConnectionRecord,
   CONSENT_FIELDS,
   ConsentField,
   ConsentGrantRecord,
-  formatDate,
-  getProfileByUserId,
   grantConsent,
-  listConnections,
   listConsentGrantsPage,
   listConsentRequestsPage,
   requestConsentAccess,
@@ -76,8 +73,13 @@ function ContactSharing(): JSX.Element {
   const [grants, setGrants] = useState<ConsentGrantRecord[]>([]);
   const [requestsCursor, setRequestsCursor] = useState<string | null>(null);
   const [grantsCursor, setGrantsCursor] = useState<string | null>(null);
-  const [connections, setConnections] = useState<ConnectionRecord[]>([]);
-  const [profilesByUserId, setProfilesByUserId] = useState<Record<string, SummaryProfile | null>>({});
+  const currentUserId = user?.publicUserId ?? null;
+  const { people: connectionPeople, page: peoplePage, pager } = useContactMembers(accessToken, currentUserId);
+  const names = useMemo(() => new Map(connectionPeople.map(person => [person.memberId, person.name])), [connectionPeople]);
+  function person(id: string) {
+    const label = id === currentUserId ? "You" : names.get(id) || "Member";
+    return <PersonSummary userId={id} label={label} meta="" compact />;
+  }
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
 
@@ -106,136 +108,115 @@ function ContactSharing(): JSX.Element {
   }, []);
 
   const [checkConnectionId, setCheckConnectionId] = useState("");
+  const requestPerson = connectionPeople.find(item => item.connectionId === requestConnectionId);
+  const checkPerson = connectionPeople.find(item => item.connectionId === checkConnectionId);
   const [checkField, setCheckField] = useState<ConsentField>("phone");
-  const [checkResult, setCheckResult] = useState<boolean | null>(null);
+  const [checkResult, setCheckResult] = useState<{ allowed: boolean; checkedAt: string } | null>(null);
   const [activeView, setActiveView] = useState<PrivacyView>("sharing");
 
   const [submitting, setSubmitting] = useState(false);
 
-  const loadConsentData = useCallback(async (): Promise<void> => {
-    if (!accessToken) return;
+  // Discard late history pages, mutations and access checks from before a reset.
+  const generation = useRef(0);
+  const loadConsentData = useCallback(async (changed = false): Promise<void> => {
+    generation.current += 1;
+    const read = generation.current;
+    setRequests([]);
+    setRequestsCursor(null);
+    setGrants([]);
+    setGrantsCursor(null);
+    setRequestConnectionId("");
+    setRequestPurpose("");
+    setRequestFields(["phone"]);
+    setCheckConnectionId("");
+    setCheckField("phone");
     setCheckResult(null);
     setGrantRequestId("");
+    setGrantPurpose("");
+    setGrantExpiresAt("");
+    setGrantFields(["phone"]);
+    setDecision(null);
+    setDecisionError(null);
     setRevokeGrantId("");
+    setRevokeReason("");
+    setRevokeError(null);
+    setSubmitting(false);
+    setActionError(changed ? "This request has changed. Check your history for the latest status." : null);
+    setActionSuccess(null);
     setListLoading(true);
     setListError(null);
+    if (!accessToken) return;
     try {
-      const [requestPage, grantPage, connectionResult] = await Promise.all([
+      const [requestPage, grantPage] = await Promise.all([
         listConsentRequestsPage(accessToken),
-        listConsentGrantsPage(accessToken),
-        listConnections(accessToken)
+        listConsentGrantsPage(accessToken)
       ]);
-      setProfilesByUserId({});
+      if (generation.current !== read) return;
       setRequests(requestPage.items);
       setRequestsCursor(requestPage.nextCursor);
       setGrants(grantPage.items);
       setGrantsCursor(grantPage.nextCursor);
-      setConnections(connectionResult.items);
     } catch (requestError) {
-      setListError(formatUiError(requestError, "Couldn’t load contact sharing. Refresh and try again."));
+      if (generation.current === read) setListError(formatUiError(requestError, "Couldn’t load contact sharing. Refresh and try again."));
     } finally {
-      setListLoading(false);
+      if (generation.current === read) setListLoading(false);
     }
   }, [accessToken]);
 
+  function refresh(changed = false) {
+    pager.cancel();
+    void pager.load();
+    void loadConsentData(changed);
+  }
+
+  async function loadConnections(more: boolean) {
+    const read = generation.current;
+    await pager.load(more);
+    if (read === generation.current && contactAccessChanged(pager.snapshot().error)) refresh(true);
+  }
+
   const loadMoreRequests = async (): Promise<void> => {
     if (!accessToken || !requestsCursor || listLoading || submitting) return;
+    const read = generation.current;
     setListLoading(true);
     setListError(null);
     try {
       const page = await listConsentRequestsPage(accessToken, requestsCursor);
+      if (generation.current !== read) return;
       setRequests((previous) => [...previous, ...page.items]);
       setRequestsCursor(page.nextCursor);
     } catch (requestError) {
+      if (generation.current !== read) return;
+      if (contactAccessChanged(requestError)) return refresh(true);
       setListError(formatUiError(requestError, "Couldn’t load more requests. Try again."));
     } finally {
-      setListLoading(false);
+      if (generation.current === read) setListLoading(false);
     }
   };
 
   const loadMoreGrants = async (): Promise<void> => {
     if (!accessToken || !grantsCursor || listLoading || submitting) return;
+    const read = generation.current;
     setListLoading(true);
     setListError(null);
     try {
       const page = await listConsentGrantsPage(accessToken, grantsCursor);
+      if (generation.current !== read) return;
       setGrants((previous) => [...previous, ...page.items]);
       setGrantsCursor(page.nextCursor);
     } catch (requestError) {
+      if (generation.current !== read) return;
+      if (contactAccessChanged(requestError)) return refresh(true);
       setListError(formatUiError(requestError, "Couldn’t load more shares. Try again."));
     } finally {
-      setListLoading(false);
+      if (generation.current === read) setListLoading(false);
     }
   };
 
   useEffect(() => {
     void loadConsentData();
+    return () => { generation.current++; };
   }, [loadConsentData]);
-
-  const currentUserId = user?.publicUserId ?? null;
-  const acceptedConnections = useMemo(
-    () => connections.filter((connection) => connection.status === "accepted"),
-    [connections]
-  );
-  
-  const connectionPeople = useMemo(
-    () =>
-      acceptedConnections.map((connection) => {
-        const memberId =
-          connection.userAId === currentUserId ? connection.userBId : connection.userAId;
-        return { connectionId: connection.id, memberId };
-      }),
-    [acceptedConnections, currentUserId]
-  );
-
-  useEffect(() => {
-    if (!accessToken) return;
-    const ids = Array.from(
-      new Set([
-        ...connectionPeople.map((connection) => connection.memberId),
-        ...requests.flatMap((request) => [request.requesterUserId, request.ownerUserId]),
-        ...grants.flatMap((grant) => [grant.ownerUserId, grant.granteeUserId])
-      ])
-    ).filter((userId) => userId && !Object.hasOwn(profilesByUserId, userId));
-    if (ids.length === 0) return;
-
-    let cancelled = false;
-    void (async () => {
-      const entries = await Promise.all(
-        ids.map(async (userId) => {
-          try {
-            // The sharing list needs a name and context, never the contact values.
-            const profile = await getProfileByUserId(userId, accessToken);
-            const { displayName, city, area, serviceCategories } = profile;
-            return [userId, { userId: profile.userId, displayName, city, area, serviceCategories }] as const;
-          } catch {
-            return [userId, null] as const;
-          }
-        })
-      );
-      if (!cancelled) {
-        setProfilesByUserId((previous) => ({
-          ...previous,
-          ...Object.fromEntries(entries)
-        }));
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [accessToken, connectionPeople, grants, profilesByUserId, requests]);
-
-  const memberOptionLabel = useCallback(
-    (userId: string): string => {
-      const profile = profilesByUserId[userId];
-      if (!profile) return `IllamHelp member (${userId})`;
-      const location = profile ? [profile.city, profile.area].filter(Boolean).join(", ") : "";
-      const context = [location, profile?.serviceCategories.slice(0, 1).join(", ")].filter(Boolean).join(" · ");
-      return context ? `${personLabel(profile)} (${context})` : personLabel(profile);
-    },
-    [profilesByUserId]
-  );
 
   const pendingIncomingRequests = useMemo(
     () => requests.filter((request) => request.status === "pending" && request.ownerUserId === currentUserId),
@@ -259,48 +240,46 @@ function ContactSharing(): JSX.Element {
       {
         key: "sharing" as const,
         label: "Shared by you",
-        count: activeOwnedGrants.length
+        partial: !!grantsCursor, count: activeOwnedGrants.length
       },
       {
         key: "requests" as const,
         label: "Requests to you",
-        count: pendingIncomingRequests.length
+        partial: !!requestsCursor, count: pendingIncomingRequests.length
       },
       {
         key: "ask" as const,
         label: "Request details",
-        count: pendingOutgoingRequests.length
+        partial: !!requestsCursor, count: pendingOutgoingRequests.length
       },
       {
         key: "history" as const,
         label: "History",
-        count: requests.length + grants.length
+        partial: !!requestsCursor || !!grantsCursor, count: requests.length + grants.length
       }
     ],
-    [activeOwnedGrants.length, pendingOutgoingRequests.length, grants.length, pendingIncomingRequests.length, requests.length]
+    [activeOwnedGrants.length, pendingOutgoingRequests.length, grants.length, pendingIncomingRequests.length, requests.length, requestsCursor, grantsCursor]
   );
 
   function fieldList(fields: ConsentField[]): string {
     return fields.map((field) => CONSENT_FIELD_LABELS[field]).join(", ");
   }
 
-  const withSubmission = async (action: () => Promise<void>, showError = setActionError): Promise<void> => {
+  const withSubmission = async <T,>(action: () => Promise<T>, apply: (result: T) => void, showError = setActionError): Promise<void> => {
     if (submitting || listLoading) return;
+    const read = generation.current;
     setSubmitting(true);
     setActionError(null);
     setActionSuccess(null);
     try {
-      await action();
+      const result = await action();
+      if (generation.current === read) apply(result);
     } catch (requestError) {
-      if (requestError instanceof ApiRequestError && requestError.statusCode === 409) {
-        setDecision(null);
-        setActionError("This request has changed. Check your history for the latest status.");
-        await loadConsentData();
-      } else {
-        showError(formatUiError(requestError, "We couldn’t confirm the update. Try again with the same choices."));
-      }
+      if (generation.current !== read) return;
+      if (contactAccessChanged(requestError)) return refresh(true);
+      showError(formatUiError(requestError, "We couldn’t confirm the update. Try again with the same choices."));
     } finally {
-      setSubmitting(false);
+      if (generation.current === read) setSubmitting(false);
     }
   };
 
@@ -308,17 +287,17 @@ function ContactSharing(): JSX.Element {
     event.preventDefault();
     if (!accessToken) return;
     await withSubmission(async () => {
-      const selectedConnection = connectionPeople.find((connection) => connection.connectionId === requestConnectionId);
-      if (!selectedConnection) throw new Error("Select a connected person first.");
-      const created = await requestConsentAccess(
+      if (!requestPerson) throw new Error("Select a connected person first.");
+      return requestConsentAccess(
         {
-          ownerUserId: selectedConnection.memberId,
-          connectionId: selectedConnection.connectionId,
+          ownerUserId: requestPerson.memberId,
+          connectionId: requestPerson.connectionId,
           requestedFields: requestFields,
           purpose: requestPurpose.trim()
         },
         accessToken
       );
+    }, created => {
       setRequests((previous) => [created, ...previous.filter((item) => item.id !== created.id)]);
       setActionSuccess(created.status === "pending" ? "Contact request sent." : "This request has already been resolved. Check History.");
       setRequestPurpose("");
@@ -327,6 +306,23 @@ function ContactSharing(): JSX.Element {
   };
 
   const busy = submitting || listLoading;
+  const morePeople = (
+    <div className="stack" aria-live="polite">
+      {peoplePage.loading && <p className="muted-text">Loading connections…</p>}
+      {peoplePage.error ? (
+        <>
+          <Banner tone="error">{formatUiError(peoplePage.error, "Couldn’t load connections. Try again.")}</Banner>
+          <Button type="button" variant="secondary" disabled={busy} onClick={() => void loadConnections(Boolean(peoplePage.nextCursor))}>
+            Retry connections
+          </Button>
+        </>
+      ) : peoplePage.nextCursor ? (
+        <Button type="button" variant="secondary" disabled={busy || peoplePage.loading} onClick={() => void loadConnections(true)}>
+          Load more connections
+        </Button>
+      ) : peoplePage.loaded && !connectionPeople.length ? <p className="muted-text">Connect with someone in People first.</p> : null}
+    </div>
+  );
   const declining = decision?.ownerUserId === currentUserId;
   const decisionLabel = declining ? "Decline request" : "Withdraw request";
   const otherMember = decision && (declining ? decision.requesterUserId : decision.ownerUserId);
@@ -334,8 +330,7 @@ function ContactSharing(): JSX.Element {
   const confirmDecision = async (): Promise<void> => {
     if (!accessToken || !decision) return;
     setDecisionError(null);
-    await withSubmission(async () => {
-      const result = await resolveConsentRequest(decision.id, declining ? "decline" : "withdraw", accessToken);
+    await withSubmission(() => resolveConsentRequest(decision.id, declining ? "decline" : "withdraw", accessToken), result => {
       setRequests((previous) => previous.map((request) => request.id === result.id ? result : request));
       if (grantRequestId === result.id) setGrantRequestId("");
       setDecision(null);
@@ -351,7 +346,7 @@ function ContactSharing(): JSX.Element {
       if (grantExpiresAt.trim() && (!expiresAt || Date.parse(expiresAt) <= Date.now())) {
         throw new Error("Choose a future end date and time, or leave it blank.");
       }
-      const grant = await grantConsent(
+      return grantConsent(
         grantRequestId.trim(),
         {
           grantedFields: grantFields,
@@ -360,6 +355,7 @@ function ContactSharing(): JSX.Element {
         },
         accessToken
       );
+    }, grant => {
       setGrants((previous) => [grant, ...previous.filter((item) => item.id !== grant.id)]);
       setRequests((previous) =>
         previous.map((request) =>
@@ -384,8 +380,7 @@ function ContactSharing(): JSX.Element {
       setNow(Date.now());
       return;
     }
-    await withSubmission(async () => {
-      const updated = await revokeConsent(grant.id, { reason: revokeReason.trim() }, accessToken);
+    await withSubmission(() => revokeConsent(grant.id, { reason: revokeReason.trim() }, accessToken), updated => {
       setGrants((previous) => previous.map((item) => item.id === updated.id ? updated : item));
       setRevokeGrantId("");
       setRevokeReason("");
@@ -398,15 +393,13 @@ function ContactSharing(): JSX.Element {
     if (!accessToken) return;
     setCheckResult(null);
     await withSubmission(async () => {
-      const selectedConnection = connectionPeople.find(
-        (connection) => connection.connectionId === checkConnectionId
-      );
-      if (!selectedConnection) throw new Error("Select a connected person first.");
-      const result = await canViewConsent(
-        { ownerUserId: selectedConnection.memberId, field: checkField },
+      if (!checkPerson) throw new Error("Select a connected person first.");
+      return canViewConsent(
+        { ownerUserId: checkPerson.memberId, field: checkField },
         accessToken
       );
-      setCheckResult(result.allowed);
+    }, result => {
+      setCheckResult({ allowed: result.allowed, checkedAt: new Date().toISOString() });
       setActionSuccess("Sharing check completed.");
     });
   };
@@ -431,9 +424,9 @@ function ContactSharing(): JSX.Element {
       header: "People",
       cell: ({ row }) => (
         <div className="stack" style={{ gap: "8px" }}>
-          <PersonSummary userId={row.original.requesterUserId} profile={profilesByUserId[row.original.requesterUserId]} compact />
+          {person(row.original.requesterUserId)}
           <span className="muted-text">asked to view details from</span>
-          <PersonSummary userId={row.original.ownerUserId} profile={profilesByUserId[row.original.ownerUserId]} compact />
+          {person(row.original.ownerUserId)}
         </div>
       ),
     },
@@ -449,7 +442,7 @@ function ContactSharing(): JSX.Element {
     {
       accessorKey: "createdAt",
       header: "Date",
-      cell: ({ row }) => formatDate(row.original.createdAt).split(",")[0],
+      cell: ({ row }) => formatContactDecisionTime(row.original.createdAt),
     }
   ];
 
@@ -457,16 +450,27 @@ function ContactSharing(): JSX.Element {
     {
       accessorKey: "status",
       header: "Status",
-      cell: ({ row }) => <StatusLabel tone="success">{contactShareStatus(row.original, now).replaceAll("_", " ")}</StatusLabel>,
+      cell: ({ row }) => {
+        const status = contactShareStatus(row.original, now);
+        return (
+          <div className="privacy-decision-status">
+            <StatusLabel tone={status === "active" ? "success" : "neutral"}>{status}</StatusLabel>
+            <span className="muted-text">{formatShareEnd(row.original, now)}</span>
+            {status === "revoked" && row.original.ownerUserId === currentUserId && row.original.revokeReason && (
+              <span>Reason for stopping: {row.original.revokeReason}</span>
+            )}
+          </div>
+        );
+      },
     },
     {
       id: "parties",
       header: "People",
       cell: ({ row }) => (
         <div className="stack" style={{ gap: "8px" }}>
-          <PersonSummary userId={row.original.granteeUserId} profile={profilesByUserId[row.original.granteeUserId]} compact />
-          <span className="muted-text">can view details shared by</span>
-          <PersonSummary userId={row.original.ownerUserId} profile={profilesByUserId[row.original.ownerUserId]} compact />
+          {person(row.original.granteeUserId)}
+          <span className="muted-text">received details from</span>
+          {person(row.original.ownerUserId)}
         </div>
       ),
     },
@@ -482,7 +486,7 @@ function ContactSharing(): JSX.Element {
     {
       accessorKey: "grantedAt",
       header: "Shared",
-      cell: ({ row }) => formatDate(row.original.grantedAt).split(",")[0],
+      cell: ({ row }) => formatContactDecisionTime(row.original.grantedAt),
     }
   ];
 
@@ -504,7 +508,7 @@ function ContactSharing(): JSX.Element {
           const reviewing = incoming && request.id === grantRequestId;
           return (
             <Card key={request.id} as="article" variant="record" className="stack">
-              <PersonSummary userId={member} profile={profilesByUserId[member]} compact />
+              {person(member)}
               <div>
                 <p>{incoming ? "Asking for" : "You requested"}: {fieldList(request.requestedFields)}</p>
                 <p className="muted-text">{request.purpose}</p>
@@ -575,7 +579,7 @@ function ContactSharing(): JSX.Element {
             title="Contact sharing"
             subtitle="Request contact details from a connection, or choose what to share with them."
             actions={
-              <Button type="button" variant="ghost" disabled={busy} onClick={() => void loadConsentData()}>
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => refresh()}>
                 Refresh
               </Button>
             }
@@ -590,7 +594,7 @@ function ContactSharing(): JSX.Element {
               {decision && otherMember && (
                 <Dialog open titleId="contact-decision" onClose={() => { if (!busy) setDecision(null); }}>
                   <h2 id="contact-decision">{decisionLabel}?</h2>
-                  <PersonSummary userId={otherMember} profile={profilesByUserId[otherMember]} compact />
+                  {person(otherMember)}
                   <div>
                     <p>{fieldList(decision.requestedFields)}</p>
                     <p className="muted-text">{decision.purpose}</p>
@@ -621,7 +625,9 @@ function ContactSharing(): JSX.Element {
                       onClick={() => setActiveView(view.key)}
                     >
                       <span>{view.label}</span>
-                      <strong>{view.count}</strong>
+                      {!listError && !listLoading && (!view.partial || view.count > 0) && (
+                        <strong>{view.count}{view.partial ? " loaded" : ""}</strong>
+                      )}
                     </ActionControl>
                   );
                 })}
@@ -635,9 +641,9 @@ function ContactSharing(): JSX.Element {
                       <h3>People who can see your details</h3>
                       <p className="muted-text">Stop sharing as soon as the visit or job is complete.</p>
                     </div>
-                    <StatusLabel tone={activeOwnedGrants.length > 0 ? "warning" : "success"}>
-                      {activeOwnedGrants.length > 0 ? "Active sharing" : "Shared by you"}
-                    </StatusLabel>
+                    {!listLoading && !listError && activeOwnedGrants.length > 0 && (
+                      <StatusLabel tone="warning">Active sharing</StatusLabel>
+                    )}
                   </div>
 
                   {listLoading ? <Skeleton lines={3} /> : null}
@@ -650,9 +656,10 @@ function ContactSharing(): JSX.Element {
                   <div className="privacy-person-list" aria-label="Active contact sharing">
                     {activeOwnedGrants.map((grant) => (
                       <Card key={grant.id} as="article" variant="record" className="stack">
-                        <PersonSummary userId={grant.granteeUserId} profile={profilesByUserId[grant.granteeUserId]} compact />
+                        {person(grant.granteeUserId)}
                         <p className="privacy-card-detail">Can see: {fieldList(grant.grantedFields)}</p>
-                        <p className="privacy-card-detail">{grant.expiresAt ? `Ends ${formatDate(grant.expiresAt)}` : "Ends when you stop sharing"}</p>
+                        <p className="privacy-card-detail">{grant.purpose}</p>
+                        <p className="muted-text">{formatShareEnd(grant, now)}</p>
                         {revokeGrantId === grant.id ? (
                           <form className="stack privacy-action-form" onSubmit={(event) => void onRevoke(event, grant)}>
                             <p>They’ll lose access to the details in this share.</p>
@@ -691,9 +698,9 @@ function ContactSharing(): JSX.Element {
                       <h3>Requests to see your details</h3>
                       <p className="muted-text">Approve only the details needed for the visit or job.</p>
                     </div>
-                    <StatusLabel tone={pendingIncomingRequests.length > 0 ? "warning" : "success"}>
-                      {pendingIncomingRequests.length} pending
-                    </StatusLabel>
+                    {!listLoading && !listError && pendingIncomingRequests.length > 0 && (
+                      <StatusLabel tone="warning">{pendingIncomingRequests.length} pending{requestsCursor ? " in these results" : ""}</StatusLabel>
+                    )}
                   </div>
 
                   {listLoading ? <Skeleton lines={3} /> : null}
@@ -718,15 +725,16 @@ function ContactSharing(): JSX.Element {
                 <div className="privacy-request-grid">
                   <form className="stack" onSubmit={onRequestAccess}>
                     <Field label="Who" hint="Select the person whose details you need">
-                      <SelectInput value={requestConnectionId} onChange={(e) => setRequestConnectionId(e.target.value)} required>
+                      <SelectInput value={requestConnectionId} disabled={busy || !connectionPeople.length} onChange={(e) => setRequestConnectionId(e.target.value)} required>
                         <option value="">Select connected person...</option>
                         {connectionPeople.map((item) => (
-                          <option key={item.connectionId} value={item.connectionId}>{memberOptionLabel(item.memberId)}</option>
+                          <option key={item.connectionId} value={item.connectionId}>{item.label}</option>
                         ))}
                       </SelectInput>
                     </Field>
+                    {morePeople}
                     <Field label="Why" hint="Explain the reason for needing these details">
-                      <TextInput value={requestPurpose} onChange={(e) => setRequestPurpose(e.target.value)} placeholder="e.g. Address for the visit" required minLength={3} />
+                      <TextInput value={requestPurpose} onChange={(e) => setRequestPurpose(e.target.value)} placeholder="e.g. Address for the visit" required minLength={3} maxLength={200} />
                     </Field>
                     <fieldset className="check-fieldset">
                       <legend className="field-label">Details to request</legend>
@@ -740,7 +748,7 @@ function ContactSharing(): JSX.Element {
                         ))}
                       </div>
                     </fieldset>
-                    <Button type="submit" disabled={busy || requestFields.length === 0 || requestConnectionId.length === 0}>
+                    <Button type="submit" disabled={busy || requestFields.length === 0 || !requestPerson}>
                       {submitting ? "Sending request..." : "Request contact details"}
                     </Button>
                   </form>
@@ -761,12 +769,20 @@ function ContactSharing(): JSX.Element {
                     <h4>People who shared with you</h4>
                     {activeSharedWithMe.map((grant) => (
                       <Card key={grant.id} as="article" variant="record" className="stack">
-                        <PersonSummary userId={grant.ownerUserId} profile={profilesByUserId[grant.ownerUserId]} compact />
+                        {person(grant.ownerUserId)}
                         <span className="privacy-card-detail">Shared with you: {fieldList(grant.grantedFields)}</span>
+                        <p className="privacy-card-detail">{grant.purpose}</p>
+                        <p className="muted-text">{formatShareEnd(grant, now)}</p>
+                        <Link href={`/profile/${encodeURIComponent(grant.ownerUserId)}`}>View shared details</Link>
                       </Card>
                     ))}
                   </div>
                 ) : null}
+                {grantsCursor && <div>
+                  <Button type="button" variant="secondary" disabled={busy} onClick={() => void loadMoreGrants()}>
+                    Load more shares
+                  </Button>
+                </div>}
               </Card>
               ) : null}
 
@@ -778,24 +794,26 @@ function ContactSharing(): JSX.Element {
                   <p className="muted-text" style={{ fontSize: "0.9rem" }}>Choose a person and a detail to check whether they’ve shared it with you.</p>
                   <form className="stack" onSubmit={onCanView}>
                     <Field label="Connected person">
-                      <SelectInput value={checkConnectionId} disabled={busy} onChange={(e) => { setCheckResult(null); setCheckConnectionId(e.target.value); }} required>
+                      <SelectInput value={checkConnectionId} disabled={busy || !connectionPeople.length} onChange={(e) => { setCheckResult(null); setCheckConnectionId(e.target.value); }} required>
                         <option value="">Select connection...</option>
                         {connectionPeople.map((item) => (
-                          <option key={item.connectionId} value={item.connectionId}>{memberOptionLabel(item.memberId)}</option>
+                          <option key={item.connectionId} value={item.connectionId}>{item.label}</option>
                         ))}
                       </SelectInput>
                     </Field>
+                    {morePeople}
                     <Field label="Contact detail">
                       <SelectInput value={checkField} disabled={busy} onChange={(e) => { setCheckResult(null); setCheckField(e.target.value as ConsentField); }}>
                         {CONSENT_FIELDS.map((field) => <option key={field} value={field}>{CONSENT_FIELD_LABELS[field]}</option>)}
                       </SelectInput>
                     </Field>
-                    <Button type="submit" variant="ghost" disabled={busy || checkConnectionId.length === 0}>
+                    <Button type="submit" variant="ghost" disabled={busy || !checkPerson}>
                       {submitting ? "Checking sharing..." : "Check access"}
                     </Button>
-                    {checkResult !== null && (
-                      <Banner tone={checkResult ? "success" : "info"}>
-                        {checkResult ? "This person has shared this detail with you." : "This detail isn’t shared with you."}
+                    {checkPerson && checkResult !== null && (
+                      <Banner tone={checkResult.allowed ? "success" : "info"}>
+                        <span>{checkResult.allowed ? "This person has shared this detail with you." : "This detail isn’t shared with you."}</span>
+                        {" "}<time dateTime={checkResult.checkedAt}>Checked {formatContactDecisionTime(checkResult.checkedAt)}</time>
                       </Banner>
                     )}
                   </form>
@@ -805,32 +823,32 @@ function ContactSharing(): JSX.Element {
               <div className="stack" style={{ gap: "var(--spacing-3xl)", marginTop: "var(--spacing-xl)" }}>
                 <div>
                   <h3 style={{ fontFamily: "var(--font-display)", marginBottom: "var(--spacing-md)" }}>Request history</h3>
-                  {listLoading ? (
+                  {listLoading && !requests.length ? (
                     <Skeleton lines={3} />
                   ) : requests.length > 0 ? (
                     <>
-                      <DataTable ariaLabel="Access requests" columns={requestColumns} data={requests} />
+                      <DataTable ariaLabel="Access requests" columns={requestColumns} data={requests} manualPagination />
                       {moreRequests}
                     </>
-                  ) : (
+                  ) : listError ? null : (
                     <EmptyState title="No detail requests" body="Requests to share contact details will appear here." />
                   )}
                 </div>
 
                 <div>
                   <h3 style={{ fontFamily: "var(--font-display)", marginBottom: "var(--spacing-md)" }}>Sharing history</h3>
-                  {listLoading ? (
+                  {listLoading && !grants.length ? (
                     <Skeleton lines={3} />
                   ) : grants.length > 0 ? (
                     <>
-                      <DataTable ariaLabel="Contact sharing history" columns={grantColumns} data={grants} />
+                      <DataTable ariaLabel="Contact sharing history" columns={grantColumns} data={grants} manualPagination />
                       {grantsCursor ? (
                         <div style={{ display: "flex", justifyContent: "center", marginTop: "var(--spacing-md)" }}>
-                          <Button type="button" variant="secondary" onClick={() => void loadMoreGrants()}>Load more sharing history</Button>
+                          <Button type="button" variant="secondary" disabled={busy} onClick={() => void loadMoreGrants()}>Load more sharing history</Button>
                         </div>
                       ) : null}
                     </>
-                  ) : (
+                  ) : listError ? null : (
                     <EmptyState title="No sharing history" body="Records of shared contact details will appear here." />
                   )}
                 </div>

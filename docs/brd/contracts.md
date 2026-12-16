@@ -49,7 +49,7 @@ Paths in the following tables include the API prefix. A named record links conce
 | `GET /api/jobs/mine/posted` | Poster, Paging | Own posted inventory and applicant counts. Unknown counts remain unknown. |
 | `GET /api/jobs/mine/assigned` | Worker, Paging | Assigned cards. |
 | `GET /api/jobs/mine/applications` | Applicant, Paging | Own applications with a nullable job summary. A lost audience leaves the application ID, state and submission time visible to the applicant. |
-| `GET /api/jobs/search` | Member, SearchJobsRequest | List of authorized job records. Distinct from Discover. |
+| `GET /api/jobs/search` | Member, SearchJobsRequest | List of authorized job records. Both search paths use the same inclusive radius check in DSC-003. |
 | `GET /api/jobs/{id}` | Authorized viewer, canonical job UUID | JobRecord or neutral unavailability. Only the owner of an accepted job gets UTC `assignmentRevokeUntil` and `serverNow` on detail. Both fields are null otherwise. |
 | `POST /api/jobs` | Poster, CreateJobRequest | 201 posted job. |
 | `POST /api/jobs/{id}/apply` | Eligible non-owner, optional ApplyJobRequest | 201 application. One per worker and job. |
@@ -85,20 +85,20 @@ Fetch the next page on demand. A null `nextCursor` marks the end. The signed cur
 | `GET /api/people/workers` | Member, Search | Eligible worker candidates for requested terms and place. |
 | `GET /api/people/incoming` | Recipient, People paging | Pending incoming invitations. |
 | `GET /api/people/sent` | Sender, People paging | Pending outgoing invitations. |
-| `GET /api/people/accepted` | Participant, People paging | Accepted connections. |
+| `GET /api/people/accepted` | Participant, People paging | Accepted connections only. Contact selection uses this cursor independently from sharing histories. |
 | `GET /api/connections` | Participant, limit and cursor | ConnectionListResponse. Preserve the distinction between invitation and relationship IDs. |
 | `POST /api/connections/request` | Sender, ConnectionRequest | 201 current invitation or relationship outcome. |
 | `POST /api/connections/{id}/accept` | Recipient, invitation ID | 201 accepted relationship. |
 | `POST /api/connections/{id}/decline` | Recipient declines or sender withdraws, invitation ID | 201 declined record. |
 | `POST /api/connections/{id}/block` | Participant, relationship ID | 201 blocked relationship. Recheck sharing, jobs and media. |
 | `GET /api/consent/requests` | Participant, limit and cursor | Access request history. `resolvedAt` is null while pending and records the decision time for either participant. A block closes pending requests as `closed` without exposing the reason or triggering an alert. |
-| `GET /api/consent/grants` | Participant, limit and cursor | Disclosure permissions and lifecycle. Only the grant owner sees the note they entered on revocation. Automated revocations expose no reason in member history or replays. |
-| `POST /api/consent/request-access` | Requester in an accepted connection, RequestAccessRequest, command key | 201 pending request. Notify the contact owner once. |
+| `GET /api/consent/grants` | Participant, limit and cursor | Grant history reports active, revoked or expired. Expiry at or before the read time takes precedence unless the grant was revoked earlier. Only active and unexpired grants on accepted connections can authorize a field. Only the grant owner sees the note they entered on revocation. Automated revocations expose no reason in member history or replays. |
+| `POST /api/consent/request-access` | Requester in an accepted connection, RequestAccessRequest, command key | 201 pending request. Notify the contact owner once. A stale or mismatched connection returns 409. Refresh the recipient list and history. |
 | `POST /api/consent/{requestId}/decline` | Contact owner, command key, no body | 200 AccessRequestRecord with `rejected` and a decision time. Notify the requester once. Malformed ID returns 400, an absent or unrelated request returns 404, the wrong participant returns 403 and a stale decision returns 409. |
 | `POST /api/consent/{requestId}/withdraw` | Requester, command key, no body | 200 AccessRequestRecord with `cancelled` and a decision time. Notify the owner once. Malformed ID returns 400, an absent or unrelated request returns 404, the wrong participant returns 403 and a stale decision returns 409. |
 | `POST /api/consent/{requestId}/grant` | Contact owner, GrantAccessRequest, command key | 201 permission for a nonempty requested subset. Notify the recipient once. A malformed or past expiry returns 400. A non-owner receives 403. A prior block, resolved request, conflicting active grant or expiry while waiting for the connection returns 409. |
 | `POST /api/consent/{grantId}/revoke` | Contact owner, RevokeAccessRequest, command key | 201 stopped access. Preserve the first reason and time. Notify the recipient once. A non-owner receives 404. A fresh command for an already revoked grant returns 409. |
-| `POST /api/consent/can-view` | Viewer, CanViewRequest, no command key required | 201 Boolean decision wrapped in a response. Returns no contact value. |
+| `POST /api/consent/can-view` | Viewer, CanViewRequest, no command key required | 201 Boolean decision for a public username and field. A UUID-shaped name is a username. Returns no contact value. |
 
 The five contact writes use the `Idempotency-Key` header described in INT-002. A duplicate delivery returns the current authorized request or grant. Replaying an approval after revocation must return the revoked state. A changed target or payload under the same actor, operation and key returns 409. Keep contact values, purposes and revocation reasons out of notifications.
 
@@ -110,16 +110,16 @@ The five contact writes use the `Idempotency-Key` header described in INT-002. A
 |---|---|---|
 | `GET /api/profiles/me` | Self | ProfileRecord and own contact data. |
 | `PATCH /api/profiles/me` | Self, UpdateProfileRequest | Current profile. Test omission and clearing separately. |
-| `GET /api/profiles/me/dashboard` | Self | Profile, counts and recent jobs. |
-| `GET /api/profiles/{userId}` | Eligible viewer, member identifier | Viewer-specific fields. Audit staff access. |
+| `GET /api/profiles/me/dashboard` | Self | One snapshot of profile, counts and three latest own posts ordered by creation then ID descending. See PRF-002 for the scope of totalConnections, pendingConnections, consentRequests, activeConsentGrants, totalJobs and totalMedia. |
+| `GET /api/profiles/{userId}` | Eligible viewer, public username | Viewer-specific fields. Audit staff access using the resolved account. Unknown or blocked profiles return 404. |
 | `GET /api/profiles/me/verification` | Self | Latest verification or null. |
 | `POST /api/profiles/me/verification` | Self, SubmitVerificationRequest | 201 verification record. One active request per subject. |
 | `GET /api/notifications` | Self, unreadOnly defaults false, limit and cursor | Items, cursor and unread total from one snapshot. Malformed cursor returns 400. |
 | `GET /api/notifications/unread-count` | Self | Current unexpired unread number. The [90-day visibility rule](alert-delivery.md) applies to all four inbox methods. |
 | `PATCH /api/notifications/{id}/read` | Recipient | First read time preserved. Malformed ID returns 400. Expired, foreign and missing IDs return 404. |
 | `PATCH /api/notifications/read-all` | Recipient | Updated count scoped to that account. |
-| `GET /api/admin/oversight/timeline` | Staff, TimelineRequest | Member and independent pages of requests, grants and activity. Supply both section and cursor to continue one collection. Unknown member returns 404. |
-| `PATCH /api/admin/oversight/members/{userId}/verify` | Staff, required verified flag | Current response is the target's own profile and can include full contacts. Replace it with a minimal acknowledgment and a dedicated privilege and reason check before release. |
+| `GET /api/admin/oversight/timeline` | Staff, TimelineRequest | Look up a public username or exact staff investigation subject ID. A matching username takes precedence. Page requests, grants and activity independently. The [effective grant status](../../infra/db/migrations/V0001__baseline.sql#L892) is shared with member history. Supply both section and cursor to continue one collection. Unknown member returns 404. |
+| `PATCH /api/admin/oversight/members/{userId}/verify` | Staff, public username and required verified flag | Return only BadgeReceipt after an audited change. Unknown username returns 404. Dedicated privilege and justification remain release requirements. |
 | `GET /api/admin/oversight/verifications` | Staff, VerificationListRequest | Search by member or request across all matching rows, filter by status and sort by time and ID before paging. Return the full matching total. |
 | `POST /api/admin/oversight/verifications/{id}/review` | Staff, VerificationReviewRequest | 201 decision and reviewer record. |
 
@@ -167,12 +167,12 @@ Read annotated limits together with each service's validations in [membership](m
 | Record and source | Declared fields and constraints |
 |---|---|
 | [ProfilesController.SubmitVerificationRequest](../../api-java/src/main/java/com/illamhelp/api/profiles/ProfilesController.java#L76) | `documentType` ! [Size(max = 50)] String, `documentMediaIds` [Size(min = 1)] List&lt;! String&gt;, `notes` [Size(max = 500)] String |
-| [ProfilesService.UpdateProfileRequest](../../api-java/src/main/java/com/illamhelp/api/profiles/ProfilesService.java#L221) | `firstName` [Size(min = 2 max = 80)] String, `lastName` [Size(max = 80)] String, `city` [Size(max = 80)] String, `area` [Size(max = 80)] String, `serviceCategories` [Size(max = 20)] String[], `email` email [Size(max = 120)] String, `phone` [Size(min = 8 max = 20)] format String, `alternatePhone` [Size(min = 8 max = 20)] format String, `fullAddress` [Size(min = 5 max = 240)] String |
-| [ProfilesService.ProfileContact](../../api-java/src/main/java/com/illamhelp/api/profiles/ProfilesService.java#L234) | `email` String, `phone` String, `alternatePhone` String, `fullAddress` String, `emailMasked` String, `phoneMasked` String |
-| [ProfilesService.ProfileRecord](../../api-java/src/main/java/com/illamhelp/api/profiles/ProfilesService.java#L238) | `userId` String, `firstName` String, `lastName` String, `displayName` String, `city` String, `area` String, `serviceCategories` String[], `ratingAverage` Double, `ratingCount` Integer, `verified` Boolean, `contact` ProfileContact, `visibility` Map&lt;String,Boolean&gt; |
-| [ProfilesService.DashboardMetrics](../../api-java/src/main/java/com/illamhelp/api/profiles/ProfilesService.java#L243) | `totalJobs` int, `totalConnections` int, `pendingConnections` int, `consentRequests` int, `activeConsentGrants` int, `totalMedia` int |
-| [ProfilesService.RecentJobRecord](../../api-java/src/main/java/com/illamhelp/api/profiles/ProfilesService.java#L247) | `id` String, `title` String, `category` String, `status` String, `locationText` String, `createdAt` String |
-| [ProfilesService.DashboardResponse](../../api-java/src/main/java/com/illamhelp/api/profiles/ProfilesService.java#L251) | `profile` ProfileRecord, `metrics` DashboardMetrics, `recentJobs` List&lt;RecentJobRecord&gt; |
+| [ProfilesService.UpdateProfileRequest](../../api-java/src/main/java/com/illamhelp/api/profiles/ProfilesService.java#L220) | `firstName` [Size(min = 2 max = 80)] String, `lastName` [Size(max = 80)] String, `city` [Size(max = 80)] String, `area` [Size(max = 80)] String, `serviceCategories` [Size(max = 20)] String[], `email` email [Size(max = 120)] String, `phone` [Size(min = 8 max = 20)] format String, `alternatePhone` [Size(min = 8 max = 20)] format String, `fullAddress` [Size(min = 5 max = 240)] String |
+| [ProfilesService.ProfileContact](../../api-java/src/main/java/com/illamhelp/api/profiles/ProfilesService.java#L233) | `email` String, `phone` String, `alternatePhone` String, `fullAddress` String, `emailMasked` String, `phoneMasked` String |
+| [ProfilesService.ProfileRecord](../../api-java/src/main/java/com/illamhelp/api/profiles/ProfilesService.java#L237) | `userId` String, `firstName` String, `lastName` String, `displayName` String, `city` String, `area` String, `serviceCategories` String[], `ratingAverage` Double, `ratingCount` Integer, `verified` Boolean, `contact` ProfileContact, `visibility` Map&lt;String,Boolean&gt; |
+| [ProfilesService.DashboardMetrics](../../api-java/src/main/java/com/illamhelp/api/profiles/ProfilesService.java#L242) | `totalJobs` int, `totalConnections` int, `pendingConnections` int, `consentRequests` int, `activeConsentGrants` int, `totalMedia` int |
+| [ProfilesService.RecentJobRecord](../../api-java/src/main/java/com/illamhelp/api/profiles/ProfilesService.java#L246) | `id` String, `title` String, `category` String, `status` String, `locationText` String, `createdAt` String |
+| [ProfilesService.DashboardResponse](../../api-java/src/main/java/com/illamhelp/api/profiles/ProfilesService.java#L250) | `profile` ProfileRecord, `metrics` DashboardMetrics, `recentJobs` List&lt;RecentJobRecord&gt; |
 | [VerificationService.VerificationRecord](../../api-java/src/main/java/com/illamhelp/api/profiles/VerificationService.java#L151) | `id` String, `userId` String, `documentMediaIds` List&lt;String&gt;, `documentType` String, `notes` String, `status` String, `reviewerUserId` String, `reviewerNotes` String, `reviewedAt` String, `createdAt` String, `updatedAt` String |
 | [VerificationService.VerificationPage](../../api-java/src/main/java/com/illamhelp/api/profiles/VerificationService.java#L156) | `items` List&lt;VerificationRecord&gt;, `limit` int, `nextCursor` String, `total` long |
 | [NotificationService.NotificationRecord](../../api-java/src/main/java/com/illamhelp/api/notifications/NotificationService.java#L100) | `id` String, `userId` String, `type` String, `title` String, `body` String, `data` Map&lt;String,Object&gt;, `read` boolean, `readAt` String, `createdAt` String |
@@ -217,24 +217,25 @@ Read annotated limits together with each service's validations in [membership](m
 | [ConsentController.GrantAccessRequest](../../api-java/src/main/java/com/illamhelp/api/consent/ConsentController.java#L120) | `grantedFields` ! [Size(min = 1)] List&lt;! format String&gt;, `expiresAt` String, `purpose` ! [Size(min = 3 max = 200)] String |
 | [ConsentController.RevokeAccessRequest](../../api-java/src/main/java/com/illamhelp/api/consent/ConsentController.java#L126) | `reason` ! [Size(min = 3 max = 300)] String |
 | [ConsentController.CanViewRequest](../../api-java/src/main/java/com/illamhelp/api/consent/ConsentController.java#L129) | `ownerUserId` ! [Size(min = 3 max = 40)] String, `field` ! format String |
-| [ConsentService.ConsentPage](../../api-java/src/main/java/com/illamhelp/api/consent/ConsentService.java#L351) | `items` List&lt;T&gt;, `limit` int, `nextCursor` String |
-| [ConsentService.CanViewResponse](../../api-java/src/main/java/com/illamhelp/api/consent/ConsentService.java#L366) | `allowed` boolean |
-| [ConsentService.AccessRequestRecord](../../api-java/src/main/java/com/illamhelp/api/consent/ConsentService.java#L369) | `id` String, `requesterUserId` String, `ownerUserId` String, `connectionId` String, `requestedFields` List&lt;String&gt;, `purpose` String, `status` String, `createdAt` String, `resolvedAt` String or null |
-| [ConsentService.GrantRecord](../../api-java/src/main/java/com/illamhelp/api/consent/ConsentService.java#L374) | `id` String, `accessRequestId` String, `ownerUserId` String, `granteeUserId` String, `connectionId` String, `grantedFields` List&lt;String&gt;, `purpose` String, `status` String, `grantedAt` String, `expiresAt` String, `revokedAt` String, `revokeReason` String |
+| [ConsentService.ConsentPage](../../api-java/src/main/java/com/illamhelp/api/consent/ConsentService.java#L345) | `items` List&lt;T&gt;, `limit` int, `nextCursor` String |
+| [ConsentService.CanViewResponse](../../api-java/src/main/java/com/illamhelp/api/consent/ConsentService.java#L360) | `allowed` boolean |
+| [ConsentService.AccessRequestRecord](../../api-java/src/main/java/com/illamhelp/api/consent/ConsentService.java#L363) | `id` String, `requesterUserId` String, `ownerUserId` String, `connectionId` String, `requestedFields` List&lt;String&gt;, `purpose` String, `status` String, `createdAt` String, `resolvedAt` String or null |
+| [ConsentService.GrantRecord](../../api-java/src/main/java/com/illamhelp/api/consent/ConsentService.java#L368) | `id` String, `accessRequestId` String, `ownerUserId` String, `granteeUserId` String, `connectionId` String, `grantedFields` List&lt;String&gt;, `purpose` String, `status` String, `grantedAt` String, `expiresAt` String, `revokedAt` String, `revokeReason` String |
 
 ### Staff oversight
 
 | Record and source | Declared fields and constraints |
 |---|---|
-| [AdminOversightController.TimelineRequest](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L136) | `memberId` ! String, `limit` [Min(1)] [Max(200)] Integer, `section` format String, `cursor` String |
-| [AdminOversightController.TimelineResponse](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L140) | `member` MemberRecord, `accessRequests` List&lt;AccessRequestRecord&gt;, `consentGrants` List&lt;ConsentGrantRecord&gt;, `auditEvents` List&lt;AuditTimelineEvent&gt;, `limit` int, `nextAccessRequestsCursor` String, `nextConsentGrantsCursor` String, `nextAuditEventsCursor` String |
-| [AdminOversightController.MemberRecord](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L145) | `userId` String, `publicUserId` String, `role` String, `createdAt` String, `updatedAt` String |
-| [AdminOversightController.AccessRequestRecord](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L148) | `id` String, `requesterUserId` String, `ownerUserId` String, `requestedFields` Object, `purpose` String, `status` String, `createdAt` String, `resolvedAt` String |
-| [AdminOversightController.ConsentGrantRecord](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L152) | `id` String, `ownerUserId` String, `granteeUserId` String, `grantedFields` Object, `purpose` String, `status` String, `grantedAt` String, `expiresAt` String, `revokedAt` String, `revokeReason` String |
-| [AdminOversightController.AuditTimelineEvent](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L156) | `id` String, `eventType` String, `purpose` String, `actorUserId` String, `targetUserId` String, `metadata` Object, `createdAt` String |
-| [AdminOversightController.VerifyMemberRequest](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L160) | `verified` ! Boolean |
-| [AdminOversightController.VerificationListRequest](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L163) | `status` format String, `limit` [Min(1)] [Max(100)] Integer, `cursor` String, `query` [Size(max = 100)] String, `newestFirst` Boolean |
-| [AdminOversightController.VerificationReviewRequest](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L169) | `decision` ! format String, `notes` [Size(max = 1000)] String |
+| [AdminOversightController.TimelineRequest](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L140) | `memberId` ! String, `limit` [Min(1)] [Max(200)] Integer, `section` format String, `cursor` String |
+| [AdminOversightController.TimelineResponse](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L144) | `member` MemberRecord, `accessRequests` List&lt;AccessRequestRecord&gt;, `consentGrants` List&lt;ConsentGrantRecord&gt;, `auditEvents` List&lt;AuditTimelineEvent&gt;, `limit` int, `nextAccessRequestsCursor` String, `nextConsentGrantsCursor` String, `nextAuditEventsCursor` String |
+| [AdminOversightController.MemberRecord](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L149) | `userId` String, `publicUserId` String, `role` String, `createdAt` String, `updatedAt` String |
+| [AdminOversightController.AccessRequestRecord](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L152) | `id` String, `requesterUserId` String, `ownerUserId` String, `requestedFields` Object, `purpose` String, `status` String, `createdAt` String, `resolvedAt` String |
+| [AdminOversightController.ConsentGrantRecord](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L156) | `id` String, `ownerUserId` String, `granteeUserId` String, `grantedFields` Object, `purpose` String, `status` String, `grantedAt` String, `expiresAt` String, `revokedAt` String, `revokeReason` String |
+| [AdminOversightController.AuditTimelineEvent](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L160) | `id` String, `eventType` String, `purpose` String, `actorUserId` String, `targetUserId` String, `metadata` Object, `createdAt` String |
+| [AdminOversightController.VerifyMemberRequest](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L164) | `verified` ! Boolean |
+| [AdminOversightController.BadgeReceipt](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L167) | `verified` boolean |
+| [AdminOversightController.VerificationListRequest](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L170) | `status` format String, `limit` [Min(1)] [Max(100)] Integer, `cursor` String, `query` [Size(max = 100)] String, `newestFirst` Boolean |
+| [AdminOversightController.VerificationReviewRequest](../../api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java#L176) | `decision` ! format String, `notes` [Size(max = 1000)] String |
 
 ## Media RPCs and direct transfer
 
@@ -246,7 +247,7 @@ The [protobuf file](../../api-java/src/main/protobuf/media/media.proto) owns fie
 | `MediaService.CompleteUpload` | `media_id` string, `etag` string | `MediaAsset` | Confirm object identity and schedule checks. |
 | `MediaService.RequestMediaReview` | `media_id` string | `MediaAsset` | Reopen an eligible technical decision once. |
 | `MediaService.ListMyMedia` | `limit` int32, `cursor` string | `MediaPage` | List the owner’s media and review outcomes. |
-| `MediaService.ListProfileMedia` | `profile_user_id` string, `limit` int32, `cursor` string | `DownloadableMediaPage` | Check profile audience for approved playback. |
+| `MediaService.ListProfileMedia` | `profile_user_id` string, `limit` int32, `cursor` string | `DownloadableMediaPage` | Resolve the public username and return public owner and profile names only. Check profile audience for approved playback. |
 | `MediaService.ListJobMedia` | `job_id` string, `limit` int32, `cursor` string | `DownloadableMediaPage` | Recheck the job audience before playback. |
 | `MediaService.ListVerificationDocuments` | `limit` int32, `cursor` string | `MediaPage` | List the owner’s private evidence. |
 | `AdminMediaService.ListModerationQueue` | `stage` string, `status` string, `limit` int32, `query` string, `newest_first` bool, `cursor` string, `purpose` string | `ModerationQueuePage` | Filter staff work and expose decision evidence. |
@@ -324,7 +325,7 @@ Each link opens the defining table. This abbreviated dictionary names every stor
 | [people_name_postings](../../infra/db/migrations/V0001__baseline.sql#L727) | Directory retrieval by member name. | `source`, `place`, `term`, `user_id` → connection_search_documents |
 | [people_worker_postings](../../infra/db/migrations/V0001__baseline.sql#L734) | Directory retrieval by trade and place. | `source`, `term`, `place`, `user_id` → connection_search_documents |
 
-The [job_search_projection](../../infra/db/migrations/V0001__baseline.sql#L374) view emits a limited public, posted document or inactive tombstone for each head. The [people_public_members](../../infra/db/migrations/V0001__baseline.sql#L772) view selects member roles and excludes deletion markers. Functions that use it must still apply viewer visibility and block rules. Search fields on jobs are supplemented by [derived posting fields](../../infra/db/migrations/V0001__baseline.sql#L532). Match results against the original record before returning a decision.
+The [job_search_projection](../../infra/db/migrations/V0001__baseline.sql#L374) view emits a limited public, posted document or inactive tombstone for each head. The [people_public_members](../../infra/db/migrations/V0001__baseline.sql#L772) view selects member roles and excludes deletion markers. Functions that use it must still apply viewer visibility and block rules. Search fields on jobs are supplemented by [derived posting fields](../../infra/db/migrations/V0001__baseline.sql#L556). [Distance functions](../../infra/db/migrations/V0001__baseline.sql#L877) share the 6,371 km spherical radius and one-micrometre boundary allowance between search and Discover. Match results against the original record before returning a decision.
 
 ## Integration and background work
 

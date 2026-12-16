@@ -45,11 +45,17 @@ public class MediaService {
     return mediaPage(items, pageSize, MediaService::mediaAssetRecord);
   }
 
-  public MediaPage<PublicMediaRecord> listProfileMedia(AuthenticatedUser viewer, String profileUserId, Integer limit,
+  public MediaPage<PublicMediaRecord> listProfileMedia(AuthenticatedUser viewer, String username, Integer limit,
       String cursorValue) {
+    if (username == null || username.isBlank()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "profileUserId is required");
+    }
     int pageSize = pageSize(limit);
     CursorPages.Cursor cursor = CursorPages.decode(cursorValue);
-    String internalProfileUserId = resolveInternalUserId(profileUserId);
+    String internalProfileUserId = mediaAssetRepository.findInternalUserIdByUsername(username);
+    if (internalProfileUserId == null) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Profile unavailable");
+    }
     mediaAccessPolicy.requireCanViewProfileMedia(viewer, internalProfileUserId);
     List<Map<String, Object>> rows = mediaAssetRepository.listApprovedForProfile(internalProfileUserId,
         cursor.createdAt(), cursor.id(), pageSize + 1);
@@ -257,13 +263,6 @@ public class MediaService {
 
   static String normalizeEtag(String etag) {
     return etag == null || etag.isBlank() ? null : etag.replace("\"", "").trim().toLowerCase();
-  }
-
-  private String resolveInternalUserId(String identifier) {
-    if (identifier != null && identifier.matches("(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")) {
-      return identifier;
-    }
-    return mediaAssetRepository.findInternalUserIdByUsername(identifier);
   }
 
   private int pageSize(Integer limit) {

@@ -15,6 +15,7 @@ import { MediaPreviewList } from "../MediaPreviewList";
 import { AppButton, Banner, SectionCard } from "../components";
 import { useAppStyles, useAppTheme } from "../theme-context";
 import { asError, shouldForceSignOut } from "../utils";
+import { profileRating, visibleContacts } from "../member-details";
 
 function createLocalStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
   return StyleSheet.create({
@@ -96,6 +97,7 @@ export function PublicProfileScreen({
   const [error, setError] = useState<string | null>(null);
   const [requestMessage, setRequestMessage] = useState<string | null>(null);
   const [requestLoading, setRequestLoading] = useState(false);
+  const contacts = profile && visibleContacts(profile);
 
   const profileMedia = useMemo(
     () => approvedMedia(mediaAssets.filter((asset) => asset.purpose === "profile")),
@@ -185,7 +187,7 @@ export function PublicProfileScreen({
       {error ? <Banner tone="error" message={error} testID="public-profile-error" /> : null}
       {requestMessage ? <Banner tone="success" message={requestMessage} testID="public-profile-success" /> : null}
       {loading ? <Text style={styles.cardBodyMuted}>Loading profile...</Text> : null}
-      {profile ? (
+      {profile && contacts ? (
         <>
           <View style={localStyles.hero}>
             <Text style={styles.pill}>Member details</Text>
@@ -199,6 +201,7 @@ export function PublicProfileScreen({
               </View>
               <View style={{ flex: 1, gap: 4 }}>
                 <Text style={localStyles.name}>{profile.displayName}</Text>
+                {profile.verified && <Text style={styles.pill}>Verified</Text>}
                 <Text style={localStyles.meta}>Member ID: {profile.userId}</Text>
                 <Text style={localStyles.meta}>{profileLocation(profile)}</Text>
                 <Text style={localStyles.meta}>
@@ -231,12 +234,11 @@ export function PublicProfileScreen({
 
           <SectionCard title="Contact details">
             <View style={localStyles.detailList}>
-              <Text style={styles.dataMeta}>Email: {profile.contact.email ?? profile.contact.emailMasked ?? "Not shared"}</Text>
-              <Text style={styles.dataMeta}>Phone: {profile.contact.phone ?? profile.contact.phoneMasked ?? "Not shared"}</Text>
-              <Text style={styles.dataMeta}>Address: {profile.contact.fullAddress ?? "Not shared"}</Text>
-              <Text style={styles.dataMeta}>
-                Rating: {profile.ratingAverage ? `${profile.ratingAverage.toFixed(1)} (${profile.ratingCount})` : "No rating yet"}
-              </Text>
+              <Text selectable style={styles.dataMeta} testID="member-email">Email · {contacts.email}</Text>
+              <Text selectable style={styles.dataMeta} testID="member-phone">Phone · {contacts.phone}</Text>
+              <Text selectable style={styles.dataMeta} testID="member-alternate-phone">Alternate phone · {contacts.alternatePhone}</Text>
+              <Text selectable style={styles.dataMeta} testID="member-address">Address · {contacts.fullAddress}</Text>
+              <Text style={styles.dataMeta} testID="member-rating">Rating · {profileRating(profile)}</Text>
             </View>
           </SectionCard>
 
