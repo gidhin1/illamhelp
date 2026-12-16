@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -76,8 +77,27 @@ public class JobsController {
 
   @GetMapping("/jobs/{id}/applications")
   public ApplicantRoster.Page listApplications(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
-      @ModelAttribute JobListsController.Paging page) {
-    return roster.page(UUID.fromString(CurrentUser.fromJwt(jwt).userId()), jobId(id), page.limit(), page.cursor());
+      @ModelAttribute JobListsController.Paging page, @RequestParam(defaultValue = "false") boolean shortlistedOnly) {
+    return roster.page(UUID.fromString(CurrentUser.fromJwt(jwt).userId()), jobId(id), page.limit(), page.cursor(), shortlistedOnly);
+  }
+
+  @PostMapping("/jobs/applications/{applicationId}/shortlist")
+  @ResponseStatus(HttpStatus.CREATED)
+  public JobsService.ApplicationRecord shortlist(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID applicationId,
+      @RequestHeader("Idempotency-Key") String key) {
+    return changeShortlist(CurrentUser.fromJwt(jwt).userId(), applicationId.toString(), key, true);
+  }
+
+  @PostMapping("/jobs/applications/{applicationId}/unshortlist")
+  @ResponseStatus(HttpStatus.CREATED)
+  public JobsService.ApplicationRecord unshortlist(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID applicationId,
+      @RequestHeader("Idempotency-Key") String key) {
+    return changeShortlist(CurrentUser.fromJwt(jwt).userId(), applicationId.toString(), key, false);
+  }
+
+  private JobsService.ApplicationRecord changeShortlist(String actor, String id, String key, boolean add) {
+    return commands.run(actor, add ? "jobs.shortlist" : "jobs.unshortlist", key, id, null,
+        () -> jobsService.changeShortlist(id, actor, add), result -> jobsService.replayShortlist(result, actor, add));
   }
 
   @PostMapping("/jobs/applications/{applicationId}/accept")

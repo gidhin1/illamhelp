@@ -17,7 +17,7 @@ The [wrapper](../scripts/run-with-e2e-admin-env.sh) provisions temporary staff c
 
 ## What the run covers
 
-- Health, member identity, job posting, filtered search, application, assignment, booking, payment acknowledgements and close.
+- Health, member identity, job posting, filtered search, application, private shortlist and removal, assignment, booking, payment acknowledgements and close.
 - Connections, profile visibility, field requests, approval, permission checks before and after revocation and blocking.
 - Verification submission, staff review, member alerts and the staff timeline. Check [ClamAV readiness](../infra/README.md#diagnose-and-restart) and enable the local moderation worker before running. With the `e2e` tag and no `MEDIA_ID`, the helper requests a ticket, uploads the [synthetic PNG](../tests/playwright/fixtures/verification-document.png) and waits up to two minutes for its screened private copy. Supplying a screened document ID owned by the test member skips this setup.
 

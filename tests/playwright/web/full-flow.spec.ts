@@ -125,6 +125,9 @@ async function openJobsSection(
   section: "discover" | "posted" | "assigned"
 ): Promise<void> {
   await clickMainNav(page, "Jobs");
+  // Wait for the main navigation to settle before reading the active workspace tab.
+  await expect(page).toHaveURL(/\/jobs\/discover(?:[?#].*)?$/);
+  await expect(page.getByRole("heading", { name: /Discover jobs|Jobs from people/i }).first()).toBeVisible();
 
   const labels = {
     discover: "Discover",
@@ -625,6 +628,96 @@ test("web UI full flow: auth -> jobs -> connections -> consent", async ({ browse
   } finally {
     await seekerContext.close();
     await providerContext.close();
+  }
+});
+
+test("TC-APP-006-A only the job owner sees the shortlist", async ({ browser, baseURL }) => {
+  test.setTimeout(75_000);
+  const ownerContext = await browser.newContext({ baseURL });
+  const owner = await ownerContext.newPage();
+  const worker = await browser.newPage({ baseURL });
+  const title = `Tap repair ${Date.now().toString(36)}`;
+  try {
+    await registerByUi(owner, makeUser("seeker"));
+    await createJobByUi(owner, {
+      category: "plumber", locationText: "Pune", title, visibility: "public",
+      description: "Repair a leaking kitchen tap and check the fittings."
+    });
+    await registerByUi(worker, makeUser("provider"));
+    await openJobsSection(worker, "discover");
+    await jobCard(worker, title).getByRole("link", { name: "View details", exact: true }).click();
+    await worker.getByRole("button", { name: "Submit application" }).click();
+    await expect(worker.getByText(/Application submitted on/)).toBeVisible();
+
+    await openPostedJobDetail(owner, title);
+    const applicants = owner.locator("#job-applicants");
+    const button = (name: string) => applicants.getByRole("button", { name, exact: true });
+    await expect(applicants.getByText("Only you can see your shortlist. Applicants won’t be notified.")).toBeVisible();
+    await owner.context().setOffline(true);
+    try {
+      await button("Add to shortlist").click();
+      await expect(applicants.getByRole("alert")).toContainText("try again");
+      await expect(button("Remove from shortlist")).toHaveCount(0);
+    } finally {
+      await owner.context().setOffline(false);
+    }
+    await button("Add to shortlist").click();
+    await expect(button("Remove from shortlist")).toBeVisible();
+
+    for (const width of [1366, 390]) {
+      for (const colorScheme of ["light", "dark"] as const) {
+        await owner.setViewportSize({ width, height: 844 });
+        await owner.emulateMedia({ colorScheme });
+        await owner.reload();
+        await expect(owner.locator("html")).toHaveAttribute("data-theme", colorScheme);
+        await expect(button("All applicants")).toHaveAttribute("aria-pressed", "true");
+        await button("Shortlist").click();
+        await expect(button("Shortlist")).toHaveAttribute("aria-pressed", "true");
+        await expect(applicants.getByText("Showing 1 of 1 applicant")).toBeVisible();
+        await expect(button("Remove from shortlist")).toBeVisible();
+        await expect(button("Review assignment")).toBeVisible();
+        await expect(button("Reject applicant")).toBeVisible();
+        expect(await owner.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth))
+          .toBeLessThanOrEqual(1);
+      }
+    }
+
+    await worker.reload();
+    await expect(worker.getByText(/Application submitted on/)).toBeVisible();
+    await expect(worker.getByText(/shortlist/i)).toHaveCount(0);
+    await worker.goto("/jobs/applications");
+    const application = jobCard(worker, title);
+    await expect(application.getByText(/Application submitted ·/)).toBeVisible();
+    await expect(worker.getByText(/shortlist/i)).toHaveCount(0);
+    await button("Remove from shortlist").click();
+    await expect(applicants.getByText("Your shortlist is empty")).toBeVisible();
+    await button("All applicants").click();
+    await button("Add to shortlist").click();
+    await expect(button("Remove from shortlist")).toBeVisible();
+    await button("Shortlist").click();
+    await button("Review assignment").click();
+    const otherTab = await ownerContext.newPage();
+    await otherTab.goto(owner.url());
+    const reject = otherTab.getByRole("button", { name: "Reject applicant" });
+    await expect(reject).toBeVisible();
+    await application.getByRole("button", { name: "Withdraw application" }).click();
+    await expect(application.getByText(/Application withdrawn ·/)).toBeVisible();
+    await button("Assign job").click();
+    await expect(owner.getByText(/This application may have changed/)).toBeVisible();
+    await expect(button("Assign job")).toHaveCount(0);
+    await expect(button("Shortlist")).toHaveAttribute("aria-pressed", "true");
+    await expect(applicants.getByText("Your shortlist is empty")).toBeVisible();
+    await reject.click();
+    await expect(otherTab.getByText(/This application may have changed/)).toBeVisible();
+    await expect(otherTab.getByText("withdrawn", { exact: true })).toBeVisible();
+    await expect(reject).toHaveCount(0);
+    await otherTab.close();
+    await button("All applicants").click();
+    await expect(applicants.getByText("withdrawn", { exact: true })).toBeVisible();
+    await expect(button("Add to shortlist")).toHaveCount(0);
+  } finally {
+    await ownerContext.close();
+    await worker.close();
   }
 });
 

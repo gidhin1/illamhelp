@@ -4,7 +4,7 @@ vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 
 import { needsPageRestart } from "@illamhelp/shared-types";
-import { listJobApplications, listJobInventory, listPublicApprovedMediaPage, resolveConsentRequest } from "./api";
+import { listJobApplications, listJobInventory, listPublicApprovedMediaPage, resolveConsentRequest, setApplicantShortlisted } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -64,6 +64,27 @@ it("reports an expired continuation separately from an interrupted request", asy
   const restart = await listJobApplications("job", "poster", "expired").catch(needsPageRestart);
   expect(restart).toBe(true);
   expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the Android shortlist filter on continuation and refreshes from page one after a conflict", async () => {
+  const first = { items: [{ id: "a", status: "shortlisted" }], total: 2, limit: 1, nextCursor: "next/a" };
+  const last = { ...first, items: [{ id: "b", status: "shortlisted" }], nextCursor: null };
+  const send = vi.fn()
+    .mockResolvedValueOnce(Response.json(first)).mockResolvedValueOnce(Response.json(last))
+    .mockResolvedValueOnce(Response.json({ message: "Changed." }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...last, total: 1 }));
+  vi.stubGlobal("fetch", send);
+  const load = (cursor?: string) => listJobApplications("job", "owner", cursor, undefined, true);
+  const page = await load();
+  await expect(load(page.nextCursor!)).resolves.toEqual(last);
+  await expect(setApplicantShortlisted("a", false, "owner")).rejects.toMatchObject({ status: 409 });
+  await expect(load()).resolves.toMatchObject({ total: 1 });
+  const url = "http://10.0.2.2:4000/api/jobs/job/applications?shortlistedOnly=true";
+  expect(send.mock.calls.map(([path]) => path)).toEqual([
+    url, url + "&cursor=next%2Fa", "http://10.0.2.2:4000/api/jobs/applications/a/unshortlist", url
+  ]);
+  expect(send.mock.calls[2][1].headers.get("Idempotency-Key")).toBeTruthy();
+  for (const [, options] of send.mock.calls) expect(options.headers.get("Authorization")).toBe("Bearer owner");
 });
 
 it("cancels the pending page when the owner leaves the job", async () => {

@@ -25,6 +25,7 @@ import {
   resolveConsentRequest,
   revokeConsent,
   searchPeople,
+  setJobApplicationShortlisted,
   updateMyProfile
 } from "./api";
 
@@ -53,6 +54,27 @@ describe("web API client", () => {
     expect(key).toMatch(/^\d{10}\.[a-f0-9-]{36}$/);
     expect(headers[1].get("Idempotency-Key")).toBe(key);
     expect(headers[1].get("Authorization")).toBe("Bearer renewed-token");
+  });
+
+  it("retries the same shortlist command after a lost reply and uses a new key for removal", async () => {
+    const request = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(jsonResponse({ status: "shortlisted" }, 201))
+      .mockResolvedValueOnce(jsonResponse({ status: "applied" }, 201));
+    vi.stubGlobal("fetch", request);
+    const update = (add: boolean) => setJobApplicationShortlisted("application", add, WEB_SESSION);
+    await expect(update(true)).rejects.toThrow();
+    await expect(update(true)).resolves.toEqual({ status: "shortlisted" });
+    await expect(update(false)).resolves.toEqual({ status: "applied" });
+    const paths = ["shortlist", "shortlist", "unshortlist"];
+    const keys = request.mock.calls.map(([path, options], index) => {
+      expect(path).toBe(`/api/member/jobs/applications/application/${paths[index]}`);
+      expect(options.method).toBe("POST");
+      return options.headers.get("Idempotency-Key");
+    });
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).toBeTruthy();
+    expect(keys[2]).not.toBe(keys[0]);
   });
 
   it("reads a job by ID in one authenticated request", async () => {

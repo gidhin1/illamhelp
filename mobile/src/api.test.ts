@@ -29,6 +29,7 @@ import {
   resolveConsentRequest,
   revokeConsent,
   searchPeople,
+  setApplicantShortlisted,
   updateMyProfile
 } from "./api";
 
@@ -80,6 +81,27 @@ describe("mobile API client", () => {
     const [url, options] = fetchMock.mock.calls[0];
     expect(url).toBe("http://localhost:4000/api/jobs/job/applications");
     expect(new Headers(options.headers).get("Authorization")).toBe("Bearer worker-token");
+  });
+
+  it("retries a private shortlist change with the same key and a fresh owner session on iPhone", async () => {
+    const send = vi.fn()
+      .mockRejectedValueOnce(new Error("lost response"))
+      .mockResolvedValueOnce(jsonResponse({ id: "a", status: "shortlisted" }, 201))
+      .mockResolvedValueOnce(jsonResponse({ id: "a", status: "applied" }, 201));
+    vi.stubGlobal("fetch", send);
+    await expect(setApplicantShortlisted("a", true, "first")).rejects.toThrow("lost response");
+    await expect(setApplicantShortlisted("a", true, "owner")).resolves.toMatchObject({ status: "shortlisted" });
+    await expect(setApplicantShortlisted("a", false, "owner")).resolves.toMatchObject({ status: "applied" });
+    const [[url, first], [retryUrl, retry], [removeUrl, remove]] = send.mock.calls;
+    expect(url).toBe("http://localhost:4000/api/jobs/applications/a/shortlist");
+    expect(retryUrl).toBe(url);
+    expect(removeUrl).toBe("http://localhost:4000/api/jobs/applications/a/unshortlist");
+    expect(retry.headers.get("Authorization")).toBe("Bearer owner");
+    expect(first.headers.get("Idempotency-Key")).toBeTruthy();
+    expect(retry.headers.get("Idempotency-Key")).toBe(first.headers.get("Idempotency-Key"));
+    expect(remove.headers.get("Idempotency-Key")).not.toBe(first.headers.get("Idempotency-Key"));
+    expect(send.mock.calls.every(([, options]) => options.method === "POST" && !options.body)).toBe(true);
+    expect(trackEvent).not.toHaveBeenCalled();
   });
 
   it("refreshes with a refresh token and preserves the rejection status", async () => {

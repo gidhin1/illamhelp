@@ -136,6 +136,7 @@ CREATE TABLE jobs (
   visibility job_visibility NOT NULL DEFAULT 'public',
   assigned_provider_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   accepted_application_id UUID,
+  shortlist_changed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT jobs_location_latitude_range
@@ -158,6 +159,21 @@ CREATE TABLE job_applications (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (job_id, provider_user_id)
 );
+
+-- Invalidate the owner's filtered cursor even when a previously delivered row changes.
+-- Neither the public job time nor the applicant's submission time tracks private marks.
+CREATE FUNCTION invalidate_shortlist() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.status = 'shortlisted' OR NEW.status = 'shortlisted' THEN
+    UPDATE jobs SET shortlist_changed_at = clock_timestamp()
+      WHERE id = OLD.job_id AND status = 'posted';
+  END IF;
+  RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER application_shortlist_changed AFTER UPDATE OF status OR DELETE ON job_applications
+  FOR EACH ROW EXECUTE FUNCTION invalidate_shortlist();
 
 ALTER TABLE jobs
   ADD CONSTRAINT jobs_accepted_application_id_fk
@@ -609,7 +625,7 @@ CREATE INDEX idx_jobs_category_trgm ON jobs USING GIN (lower(category) gin_trgm_
 CREATE INDEX idx_jobs_location_text_trgm ON jobs USING GIN (lower(location_text) gin_trgm_ops);
 CREATE INDEX idx_job_applications_job_newest ON job_applications (job_id, created_at DESC, id DESC);
 CREATE INDEX idx_job_applications_job_intake ON job_applications (job_id, intake_order DESC);
-CREATE INDEX idx_job_applications_job_status_created_at_desc ON job_applications (job_id, status, created_at DESC);
+CREATE INDEX idx_job_applications_job_status_created_at_desc ON job_applications (job_id, status, created_at DESC, id DESC);
 CREATE INDEX idx_connections_users ON connections (user_a_id, user_b_id);
 CREATE INDEX idx_connections_user_a_requested_at_desc ON connections (user_a_id, requested_at DESC, id DESC);
 CREATE INDEX idx_connections_user_b_requested_at_desc ON connections (user_b_id, requested_at DESC, id DESC);

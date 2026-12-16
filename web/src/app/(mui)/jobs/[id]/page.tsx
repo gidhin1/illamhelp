@@ -44,6 +44,7 @@ import {
   PublicMediaAssetRecord,
   rejectJobApplication,
   revokeJobAssignment,
+  setJobApplicationShortlisted,
   startBooking,
   withdrawJobApplication
 } from "@/lib/api";
@@ -124,7 +125,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
 
   const [job, setJob] = useState<JobRecord | null>(null);
   const {
-    page: applicationPage, error: applicantError, loading: applicantsLoading,
+    page: applicationPage, error: applicantError, loading: applicantsLoading, shortlistedOnly,
     load: loadApplicants, reset: resetApplicants, record: recordApplication
   } = useJobApplications(jobId, accessToken);
   const applications = applicationPage?.items ?? [];
@@ -147,6 +148,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
   const [decisionReason, setDecisionReason] = useState("");
   const [assigningId, setAssigningId] = useState<string | null>(null);
   const [assignmentError, setAssignmentError] = useState<string | null>(null);
+  const [shortlistErrorId, setShortlistErrorId] = useState<string | null>(null);
   const [bookingDecision, setBookingDecision] = useState<"cancel" | "revoke" | null>(null);
   const [bookingReason, setBookingReason] = useState("");
   const [bookingError, setBookingError] = useState<string | null>(null);
@@ -179,7 +181,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     }
   }, [accessToken]);
 
-  const loadJobContext = useCallback(async (reusePending = false): Promise<void> => {
+  const loadJobContext = useCallback(async (reusePending = false, shortlist = false): Promise<void> => {
     if (!accessToken || !user?.publicUserId || !jobId) {
       return;
     }
@@ -188,6 +190,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     resetApplicants();
     setPreviewRequest(null);
     setAssigningId(null);
+    setShortlistErrorId(null);
     firstNewIndex.current = null;
     const generation = ++loadGeneration.current;
     const pending = reusePending && pendingDetail.current?.token === accessToken
@@ -200,7 +203,9 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       const owner = foundJob.seekerUserId === user?.publicUserId;
       setJob(foundJob);
       void refreshJobMedia(jobId, owner);
-      if (owner || foundJob.status === "posted") await loadApplicants();
+      if (owner || foundJob.status === "posted") {
+        await loadApplicants(undefined, owner && foundJob.status === "posted" && shortlist);
+      }
     } catch (requestError) {
       if (generation !== loadGeneration.current) return;
       setJob(null);
@@ -344,11 +349,28 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     });
   };
 
+  const runApplicantAction = async (key: string, action: () => Promise<void>, showError = setActionError) => {
+    if (!isOwner || job?.status !== "posted" || applicantsLoading || actionLoading) return;
+    setShortlistErrorId(null);
+    await runAction(key, async () => {
+      try {
+        await action();
+      } catch (failure) {
+        // Keep the user's input and confirmation on validation or network failures.
+        if (!(failure instanceof ApiRequestError) || ![401, 403, 404, 409].includes(failure.statusCode)) throw failure;
+        setAssignmentError(null);
+        setDecisionReason("");
+        await loadJobContext(false, shortlistedOnly);
+        setActionError("This application may have changed. Check the latest details before trying again.");
+      }
+    }, showError);
+  };
+
   const onAcceptApplicant = async (application: JobApplicationRecord): Promise<void> => {
     if (!accessToken || !job || job.status !== "posted" || !isOwner || actionLoading) return;
     if (assigningId !== application.id || !isPendingApplication(application.status)) return;
     setAssignmentError(null);
-    await runAction(`accept-${application.id}`, async () => {
+    await runApplicantAction(`accept-${application.id}`, async () => {
       const accepted = await acceptJobApplication(application.id, accessToken);
       setJob((previous) => previous?.id === job.id
         ? { ...previous, status: "accepted", assignedProviderUserId: accepted.providerUserId }
@@ -359,17 +381,34 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     }, setAssignmentError);
   };
 
+  function filterApplicants(shortlist: boolean) {
+    if (actionLoading || applicantsLoading) return;
+    setAssigningId(null);
+    setShortlistErrorId(null);
+    setDecisionReason("");
+    firstNewIndex.current = null;
+    void loadApplicants(undefined, shortlist);
+  }
+
+  const onShortlist = async (application: JobApplicationRecord): Promise<void> => {
+    if (!accessToken || !isPendingApplication(application.status)) return;
+    await runApplicantAction(`shortlist-${application.id}`, async () => {
+      const updated = await setJobApplicationShortlisted(application.id, application.status === "applied", accessToken);
+      await recordApplication(updated);
+    }, () => setShortlistErrorId(application.id));
+  };
+
   const onRejectApplicant = async (applicationId: string): Promise<void> => {
     if (!accessToken) {
       return;
     }
-    await runAction(`reject-${applicationId}`, async () => {
+    await runApplicantAction(`reject-${applicationId}`, async () => {
       const updated = await rejectJobApplication(
         applicationId,
         { reason: decisionReason.trim() || undefined },
         accessToken
       );
-      recordApplication(updated);
+      await recordApplication(updated);
       setDecisionReason("");
       setActionSuccess("Applicant rejected.");
     });
@@ -566,11 +605,11 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                   </Card>
 
                   <div className="stack">
-                    {applicantError && !applicationPage ? (
-                      <Card id={isOwner ? "job-applicants" : "job-application"} variant="action" className="stack">
+                    {!isOwner && applicantError && !applicationPage ? (
+                      <Card id="job-application" variant="action" className="stack">
                         <Banner tone="error">{applicantError}</Banner>
                         <Button variant="secondary" onClick={() => void loadJobContext()}>
-                          {isOwner ? "Refresh applicants" : "Retry application details"}
+                          Retry application details
                         </Button>
                       </Card>
                     ) : null}
@@ -613,19 +652,36 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                       </Card>
                     ) : null}
 
-                    {!loading && applicationPage && isOwner ? (
+                    {!loading && isOwner ? (
                       <Card variant="review" className="stack" id="job-applicants">
                         <div className="job-mobile-title-row">
                           <h2>Applicants</h2>
                           <span className="data-meta" role="status">
-                            Showing {applications.length} of {applicationPage.total} {applicationPage.total === 1 ? "applicant" : "applicants"}
+                            {applicationPage
+                              ? `Showing ${applications.length} of ${applicationPage.total} ${applicationPage.total === 1 ? "applicant" : "applicants"}`
+                              : applicantsLoading ? "Loading applicants…" : null}
                           </span>
                         </div>
+                        {job.status === "posted" ? (
+                          <div className="job-task-copy">
+                            <div className="applicant-filters" role="group" aria-label="Filter applicants">
+                              <Button type="button" variant={shortlistedOnly ? "secondary" : "primary"}
+                                disabled={!!actionLoading || applicantsLoading} aria-pressed={!shortlistedOnly}
+                                onClick={() => { if (shortlistedOnly) filterApplicants(false); }}>All applicants</Button>
+                              <Button type="button" variant={shortlistedOnly ? "primary" : "secondary"}
+                                disabled={!!actionLoading || applicantsLoading} aria-pressed={shortlistedOnly}
+                                onClick={() => { if (!shortlistedOnly) filterApplicants(true); }}>Shortlist</Button>
+                            </div>
+                            <p className="field-hint">Only you can see your shortlist. Applicants won’t be notified.</p>
+                          </div>
+                        ) : null}
                         {job.assignedProviderUserId ? <p>Assigned to {profilesByUserId[job.assignedProviderUserId]?.displayName || job.assignedProviderUserId}</p> : null}
-                        {applications.length === 0 ? (
+                        {!applicationPage ? null : applications.length === 0 ? (
                           <EmptyState
-                            title="No applications yet"
-                            body="When people apply, review their profiles and messages here."
+                            title={shortlistedOnly ? "Your shortlist is empty" : "No applications yet"}
+                            body={shortlistedOnly
+                              ? "Choose All applicants to add someone to your shortlist."
+                              : "When people apply, review their profiles and messages here."}
                           />
                         ) : (
                           <div className="card-row-list" ref={applicantsList}>
@@ -637,12 +693,12 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                                     <h3>{application.providerUserId}</h3>
                                     <div className="data-meta">Applied {formatDate(application.createdAt)}</div>
                                   </div>
-                                  <StatusLabel tone="info">{application.status.replaceAll("_", " ")}</StatusLabel>
+                                  <StatusLabel tone={application.status === "shortlisted" ? "success" : "info"}>{application.status.replaceAll("_", " ")}</StatusLabel>
                                 </div>
                                 {application.message ? (
                                   <p>{application.message}</p>
                                 ) : null}
-                                <div className="job-action-row">
+                                <div className="applicant-actions">
                                   <Button
                                     type="button"
                                     variant="ghost"
@@ -657,6 +713,15 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                                   </Button>
                                   {job.status === "posted" && isPendingApplication(application.status) && assigningId !== application.id ? (
                                     <>
+                                      <Button
+                                        type="button"
+                                        variant="secondary"
+                                        disabled={!!actionLoading || applicantsLoading}
+                                        loading={actionLoading === `shortlist-${application.id}`}
+                                        onClick={() => void onShortlist(application)}
+                                      >
+                                        {application.status === "shortlisted" ? "Remove from shortlist" : "Add to shortlist"}
+                                      </Button>
                                       <Button
                                         type="button"
                                         disabled={!!actionLoading || applicantsLoading}
@@ -675,6 +740,9 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                                     </>
                                   ) : null}
                                 </div>
+                                {shortlistErrorId === application.id ? (
+                                  <Banner tone="error">Couldn’t update your shortlist. Check your connection and try again.</Banner>
+                                ) : null}
                                 {job.status === "posted" && isPendingApplication(application.status) && assigningId === application.id ? (
                                   <div className="stack job-review-panel">
                                     <p>Assign this job to {application.providerUserId}? Other pending applications for this job will close.</p>
@@ -692,7 +760,10 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                           </div>
                         )}
                         {applicantError ? <Banner tone="error">{applicantError}</Banner> : null}
-                        {applicationPage.nextCursor ? (
+                        {applicantError && !applicationPage ? (
+                          <Button type="button" variant="secondary" onClick={() => filterApplicants(shortlistedOnly)}>Refresh applicants</Button>
+                        ) : null}
+                        {applicationPage?.nextCursor ? (
                           <Button
                             type="button"
                             variant="secondary"
@@ -700,7 +771,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                             onClick={() => {
                               if (!applicationPage.nextCursor) return;
                               firstNewIndex.current = applications.length;
-                              void loadApplicants(applicationPage.nextCursor);
+                              void loadApplicants(applicationPage.nextCursor, shortlistedOnly);
                             }}
                           >
                             {applicantsLoading ? "Loading applicants…" : applicantError ? "Retry loading more applicants" : "Load more applicants"}

@@ -58,6 +58,7 @@ sql,jobs,status,job
 sql,jobs,visibility,job
 sql,jobs,assigned_provider_user_id,job
 sql,jobs,accepted_application_id,job
+sql,jobs,shortlist_changed_at,application
 sql,jobs,created_at,job
 sql,jobs,updated_at,job
 sql,job_applications,id,application

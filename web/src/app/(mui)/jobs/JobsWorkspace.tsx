@@ -352,8 +352,8 @@ function MemberJobs({ section }: { section: JobListSection }) {
         const mediaOpen = openMediaJobId === job?.id;
         const application = applicationStatus && (
           <div className="stack">
-            <p>Application {applicationStatus}{submittedAt ? ` · ${formatDate(submittedAt)}` : ""}</p>
-            {(applicationStatus === "applied" || applicationStatus === "shortlisted") && (
+            <p>Application {applicationStatus === "applied" ? "submitted" : applicationStatus}{submittedAt ? ` · ${formatDate(submittedAt)}` : ""}</p>
+            {applicationStatus === "applied" && (
               <div><p className="field-hint">Withdrawal is final for this job.</p>
                 <Button variant="secondary" disabled={!!jobActionLoadingId} onClick={() => void onWithdraw(id)}>Withdraw application</Button>
               </div>

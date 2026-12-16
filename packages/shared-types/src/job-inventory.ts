@@ -10,7 +10,8 @@ export interface JobListEntry {
   id: string;
   job: JobCard | null;
   applicantCount?: number | null;
-  applicationStatus?: JobApplicationDto["status"];
+  // Only an owner's applicant roster can expose the private shortlist.
+  applicationStatus?: Exclude<JobApplicationDto["status"], "shortlisted">;
   submittedAt?: string;
 }
 export type DiscoverSort = "newest" | "recommended";
@@ -35,10 +36,13 @@ export type ApplicantPage<T = JobApplicationDto> = Pick<Page<T>, "items" | "next
 };
 
 export function readApplicants<T = JobApplicationDto>(
-  jobId: string, cursor: string | undefined, request: <R>(path: string) => Promise<R>
+  jobId: string, cursor: string | undefined, request: <R>(path: string) => Promise<R>, shortlistedOnly = false
 ): Promise<ApplicantPage<T>> {
-  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-  return request<ApplicantPage<T>>(`/jobs/${encodeURIComponent(jobId)}/applications${query}`);
+  const params = new URLSearchParams();
+  if (shortlistedOnly) params.set("shortlistedOnly", "true");
+  if (cursor) params.set("cursor", cursor);
+  const query = params.toString();
+  return request<ApplicantPage<T>>(`/jobs/${encodeURIComponent(jobId)}/applications${query ? "?" + query : ""}`);
 }
 
 // Replaying a page refreshes the status in place without inflating the loaded count.
@@ -70,7 +74,7 @@ export async function readJobInventory(
     return { ...page, items: page.items.map(row => ({ ...row, id: row.job.id })) };
   }
   if (section === "applications") {
-    const page = await request<Page<{ id: string; status: JobApplicationDto["status"]; createdAt: string; job: JobCard | null }>>(path);
+    const page = await request<Page<{ id: string; status: NonNullable<JobListEntry["applicationStatus"]>; createdAt: string; job: JobCard | null }>>(path);
     return { ...page, items: page.items.map(row => ({
       id: row.id, job: row.job, applicationStatus: row.status, submittedAt: row.createdAt
     })) };

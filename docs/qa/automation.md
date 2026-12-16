@@ -98,6 +98,13 @@ For the last command, use an isolated local API and Keycloak realm. The [browser
 
 ### Applicant and telemetry fixtures
 
+For the private shortlist, run `ApplicantRosterHttpTest` and `JobDetailHttpTest` with the PostgreSQL contract fixtures. In the isolated local environment, run the two UI-only journeys below. Each creates its own owner, worker and job through the app. The mobile suite exercises Expo Web. Keep real Android and iPhone runs separate.
+
+```sh
+corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts tests/playwright/web/full-flow.spec.ts --grep TC-APP-006-A --retries=0 --trace off
+corepack pnpm exec playwright test -c tests/playwright/playwright.mobile.config.ts tests/playwright/mobile/mobile-full-flow.spec.ts --grep TC-APP-006-A --retries=0 --trace off
+```
+
 Use a fresh local database named `illamhelp_applicants_local` with the current Flyway schema, its own local identity realm and the project’s API configuration. Use a loopback-only PostgreSQL container with the `postgres` role. Set the API’s allowed origins to the test web and Expo URLs. Never point the fixture at a shared account database. The [seed helper](../../tests/fixtures/applicant_review.py) requires an empty users table, registers two posters through the local API and seeds 101 tied submissions for each job. Keep the generated account file private.
 
 ```sh

@@ -1,0 +1,34 @@
+meta {
+  name: Jobs Application Unshortlist
+  type: http
+  seq: 7
+  tags: [
+    e2e
+  ]
+}
+
+post {
+  url: {{baseUrl}}/jobs/applications/{{applicationId}}/unshortlist
+  body: none
+  auth: none
+}
+
+headers {
+  Idempotency-Key: {{$timestamp}}.{{$guid}}
+  Authorization: Bearer {{seekerAccessToken}}
+}
+
+tests {
+  test("jobs application unshortlist returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("jobs application unshortlist returns the selected application as applied", function () {
+    expect(res.body.id).to.equal(bru.getEnvVar("applicationId"));
+    expect(res.body.status).to.equal("applied");
+  });
+}
+
+script:post-response {
+  bru.runner.setNextRequest("Jobs Application Accept");
+}

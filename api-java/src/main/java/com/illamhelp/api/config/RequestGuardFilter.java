@@ -62,7 +62,7 @@ public class RequestGuardFilter extends OncePerRequestFilter {
         new Rule("auth-register", "POST", Pattern.compile("^/api/auth/register$"),
             properties.authRateLimitWindowMs(), properties.authRateLimitMax(),
             "Too many authentication attempts. Try again shortly."),
-        new Rule("jobs-write", "POST", Pattern.compile("^/api/jobs(?:$|/[^/]+/apply$|/[^/]+/booking/(?:start|complete|payment-done|payment-received|close|revoke-assignment|cancel)$|/applications/[^/]+/(?:accept|reject|withdraw)$)"),
+        new Rule("jobs-write", "POST", Pattern.compile("^/api/jobs(?:$|/[^/]+/apply$|/[^/]+/booking/(?:start|complete|payment-done|payment-received|close|revoke-assignment|cancel)$|/applications/[^/]+/(?:accept|reject|withdraw|shortlist|unshortlist)$)"),
             properties.jobsWriteRateLimitWindowMs(), properties.jobsWriteRateLimitMax(),
             "Too many job write operations. Please slow down and try again."),
         new Rule("connections-write", "POST", Pattern.compile("^/api/connections/(?:request|[^/]+/(?:accept|decline|block))$"),

@@ -168,6 +168,34 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       """, nativeQuery = true)
   Map<String, Object> applicationByParticipant(@Param("id") String id, @Param("actor") String actor);
 
+  // A private mark must never advance the time shown to the applicant.
+  @Modifying
+  @Query(value = """
+      UPDATE job_applications a SET status = cast(:desired as application_status)
+      FROM jobs j WHERE a.id = cast(:id as uuid) AND j.id = a.job_id
+        AND j.seeker_user_id = cast(:actor as uuid) AND j.status = 'posted'
+        AND a.status = cast(:expected as application_status)
+        AND (:desired = 'applied' OR job_audience_allows(j.seeker_user_id, a.provider_user_id, j.visibility))
+      """, nativeQuery = true)
+  int changeShortlist(@Param("id") String id, @Param("actor") String actor,
+      @Param("expected") String expected, @Param("desired") String desired);
+
+  @Query(value = """
+      SELECT a.id, a.job_id AS "jobId", a.status::text, a.message,
+             a.created_at AS "createdAt", a.updated_at AS "updatedAt",
+             coalesce(nullif(trim(u.username), ''), 'member_' || substring(md5(u.id::text) FROM 1 FOR 10)) AS "providerUserId"
+      FROM job_applications a JOIN jobs j ON j.id = a.job_id JOIN users u ON u.id = a.provider_user_id
+      WHERE a.id = cast(:id as uuid) AND j.seeker_user_id = cast(:actor as uuid) AND j.status = 'posted'
+        AND a.status = cast(:desired as application_status)
+        AND (:desired = 'applied' OR job_audience_allows(j.seeker_user_id, a.provider_user_id, j.visibility))
+      """, nativeQuery = true)
+  Map<String, Object> shortlistResult(@Param("id") String id, @Param("actor") String actor, @Param("desired") String desired);
+
+  @Modifying
+  @Query(value = "UPDATE job_applications SET status = 'applied' WHERE job_id = cast(:job as uuid) AND status = 'shortlisted'",
+      nativeQuery = true)
+  void clearShortlist(@Param("job") String job);
+
   @Query(value = """
       WITH assigned AS (
         UPDATE jobs j SET status = 'accepted'::job_status,

@@ -412,10 +412,23 @@ export function listJobApplications(
   jobId: string,
   accessToken: string,
   cursor?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  shortlistedOnly = false
 ) {
   return readApplicants<JobApplicationRecord>(jobId, cursor, <T>(path: string) =>
-    apiRequest<T>(path, { signal }, accessToken));
+    apiRequest<T>(path, { signal }, accessToken), shortlistedOnly);
+}
+
+export function setJobApplicationShortlisted(
+  applicationId: string,
+  shortlisted: boolean,
+  accessToken: string
+): Promise<JobApplicationRecord> {
+  return apiRequest<JobApplicationRecord>(
+    `/jobs/applications/${encodeURIComponent(applicationId)}/${shortlisted ? "shortlist" : "unshortlist"}`,
+    { method: "POST" },
+    accessToken
+  );
 }
 
 export function acceptJobApplication(

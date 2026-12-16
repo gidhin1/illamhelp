@@ -3293,6 +3293,24 @@ input, textarea, select {
   gap: 0.625rem;
 }
 
+.applicant-filters,
+.applicant-actions {
+  display: grid;
+  gap: var(--spacing-sm);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+
+.applicant-filters {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  margin-block-end: var(--spacing-sm);
+}
+
+.applicant-filters button,
+.applicant-actions button {
+  min-block-size: 44px;
+  overflow-wrap: anywhere;
+}
+
 .job-decision {
   padding-block-start: 0.75rem;
   border-block-start: 1px solid var(--line);

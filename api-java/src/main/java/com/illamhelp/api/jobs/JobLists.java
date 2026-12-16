@@ -180,7 +180,7 @@ public class JobLists {
   public Page<Application> applications(UUID actor, Integer limit, String cursor) {
     var query = new Query(actor, "applications", limit, cursor);
     var rows = query.select(APPLICATIONS, "a").query((rs, n) -> new Application(
-        rs.getObject("application_id", UUID.class), rs.getString("application_status"),
+        rs.getObject("application_id", UUID.class), JobsService.applicantStatus(rs.getString("application_status")),
         rs.getTimestamp("submitted").toInstant(), rs.getObject("id") == null ? null : card(rs, "view_details"))).list();
     return query.page(rows);
   }

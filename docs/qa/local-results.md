@@ -1,12 +1,30 @@
 # Local verification record
 
+## Private applicant shortlist
+
+**16 December 2026 · Branch `codex/contact-sharing-safety` after `cee6472` · Local fixtures**
+
+The owner chose a private shortlist for [APP-006](../brd/marketplace.md). The applicant still sees “Application submitted”. Adding or removing someone leaves the job open and sends no alert. The checks below cover [TC-APP-006-A](cases/marketplace.md) and the [two command contracts](cases/contracts.md).
+
+| Check | Observed result |
+|---|---|
+| [Applicant roster](../../api-java/src/test/java/com/illamhelp/api/jobs/ApplicantRosterHttpTest.java) and [job detail](../../api-java/src/test/java/com/illamhelp/api/jobs/JobDetailHttpTest.java) | All 17 tests passed on fresh PostgreSQL. With 101 tied applications, the owner reached both selected workers and a same-size swap invalidated an old filtered cursor. Non-owners could neither filter nor change the list. Own history, detail, duplicate Apply and replay were unchanged. No mark reached the staff timeline. A blocked applicant could be removed but could not be added again. |
+| Stale actions | A committed withdrawal won against competing actions. Cancelling an unassigned job cleared marks. A stale rejection or assignment returned 409 without sending an alert. After losing ownership, the former owner could no longer replay the private result. |
+| [Member web](../../tests/playwright/web/full-flow.spec.ts) | Chromium, WebKit and Firefox each passed the shortlist case without retries at 1366 × 844 and 390 × 844 in both themes. The owner retried offline, filtered and removed a mark. Two owner tabs attempted stale assignment and rejection after the worker withdrew. The controls cleared and the owner saw the current decision. |
+| [Expo Web](../../tests/playwright/mobile/mobile-full-flow.spec.ts) | The mobile journey passed without retries. It checked offline retry, filter changes, a rejected invalid reason, the worker’s history and empty alerts, and dismissal of a stale assignment confirmation. Physical Android and iPhone checks remain open. |
+| [Bruno](../../bruno/README.md) | A local job-only run passed 20 assertions across ten requests from Apply through shortlisting, removal, assignment and closing the job. The run stopped before the relationship workflow. |
+
+The repository test command passed 290 Java tests with four conditional skips and 182 JavaScript and TypeScript tests across five packages. The skipped runtime identity check passed separately on a temporary Keycloak realm. Two FFmpeg checks and one live ClamAV and OCR check still require their local tools. The production web build and all 94 QA tooling tests passed. The catalogue maps 449 identifiers to 678 cases and 26 controls. The data register covers 710 fields.
+
+APP-007 remains open. After an unassigned post is cancelled, active applications still show `applied` against an unavailable job. The final outcome and notification policy for affected applicants still need a product decision. These local results do not close GAT-005.
+
 ## Contact requests and access
 
 **16 December 2026 · Branch `codex/contact-sharing-safety` based on `8135ca4` · Disposable local fixtures**
 
 TC-CON-003-A, TC-CON-007-A and TC-CON-008-A covered decline, withdrawal, retry, stale approval and loss of access. The final targeted run passed 31 API tests across consent, admission and revocation on fresh PostgreSQL and isolated storage. An interrupted run exposed a clock mismatch. Both the initial expiry check and the conditional grant now use PostgreSQL time. Blocking or reaching expiry during a lock wait prevented approval. Replay created no duplicate grant or notice.
 
-Chromium passed three member journeys including the contact decision at desktop and phone widths in both themes. WebKit passed two journeys and the Expo web build passed two. These runs exercised synthetic accounts, offline recovery and a second session acting on a pending request. They do not establish native device coverage. A Firefox run interrupted by host clock jumps was inconclusive.
+Chromium passed three member journeys including the contact decision at desktop and phone widths in both themes. WebKit and Firefox each passed two journeys. Expo Web passed two. These runs exercised synthetic accounts, offline recovery and a second session acting on a pending request. They do not establish native device coverage. The original Firefox run was interrupted by host clock jumps. Both journeys passed on the isolated Firefox runner.
 
 ## Staff queues and audit history
 

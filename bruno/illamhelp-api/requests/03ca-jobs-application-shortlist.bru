@@ -1,0 +1,34 @@
+meta {
+  name: Jobs Application Shortlist
+  type: http
+  seq: 7
+  tags: [
+    e2e
+  ]
+}
+
+post {
+  url: {{baseUrl}}/jobs/applications/{{applicationId}}/shortlist
+  body: none
+  auth: none
+}
+
+headers {
+  Idempotency-Key: {{$timestamp}}.{{$guid}}
+  Authorization: Bearer {{seekerAccessToken}}
+}
+
+tests {
+  test("jobs application shortlist returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("jobs application shortlist returns the selected application as shortlisted", function () {
+    expect(res.body.id).to.equal(bru.getEnvVar("applicationId"));
+    expect(res.body.status).to.equal("shortlisted");
+  });
+}
+
+script:post-response {
+  bru.runner.setNextRequest("Jobs Application Unshortlist");
+}

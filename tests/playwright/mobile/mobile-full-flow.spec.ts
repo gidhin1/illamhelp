@@ -55,6 +55,98 @@ test("mobile full flow covers primary functional routes from authenticated shell
   await expect(page.getByText("Discover work")).toBeVisible();
 });
 
+test("TC-APP-006-A mobile owners can retry and filter a private shortlist while the applicant can still withdraw", async ({ browser, baseURL }) => {
+  test.setTimeout(90_000);
+  const owner = await browser.newPage({ baseURL, colorScheme: "dark" });
+  const worker = await browser.newPage({ baseURL, colorScheme: "light" });
+  try {
+    const title = `Repair sink ${Date.now().toString(36)}`;
+    await registerAccount(owner);
+    await owner.getByTestId("home-post-job").click();
+    await owner.getByLabel("Category").fill("plumber");
+    await owner.getByLabel("Title").fill(title);
+    await owner.getByLabel("Description").fill("Repair a leaking kitchen sink.");
+    await owner.getByLabel("Location", { exact: true }).fill("Pune");
+    await owner.getByRole("button", { name: "Post job" }).click();
+    await expect(owner.getByText("Job posted.")).toBeVisible();
+
+    await registerAccount(worker);
+    await worker.getByTestId("tab-jobs-discover").click();
+    await worker.getByLabel("Keywords").fill(title);
+    await worker.getByRole("button", { name: "Find jobs" }).click();
+    const job = worker.getByTestId(/^jobs-inventory-/).filter({ hasText: title });
+    await job.getByRole("button", { name: "View job details" }).click();
+    await worker.getByRole("button", { name: "Apply for job" }).click();
+    await worker.getByRole("button", { name: "Submit application" }).click();
+    await expect(worker.getByText("Application submitted.", { exact: true })).toBeVisible();
+
+    await owner.getByTestId("jobs-posted-review").click();
+    await expect(owner.getByText("Only you can see your shortlist. Applicants won’t be notified.")).toBeVisible();
+    const add = owner.getByRole("button", { name: "Add to shortlist", exact: true });
+    const remove = owner.getByRole("button", { name: "Remove from shortlist", exact: true });
+    const shortlist = owner.getByRole("button", { name: "Shortlist", exact: true });
+    await expect(add).toBeEnabled();
+    await owner.context().setOffline(true);
+    try {
+      await add.click();
+      await expect(owner.getByText(/Couldn’t confirm this change/)).toBeVisible();
+      await expect(remove).toHaveCount(0);
+    } finally {
+      await owner.context().setOffline(false);
+    }
+    await add.click();
+    await expect(remove).toBeVisible();
+    await shortlist.click();
+    await expect(owner.getByTestId("jobs-applicants-count")).toHaveText("Showing 1 of 1 shortlisted applicant");
+    await remove.click();
+    await expect(owner.getByTestId("jobs-applicants-empty")).toContainText("Your shortlist is empty");
+    await owner.getByRole("button", { name: "All applicants" }).click();
+    await add.click();
+    await expect(remove).toBeVisible();
+    await shortlist.click();
+    await expect(owner.getByTestId("jobs-applicants-count")).toHaveText("Showing 1 of 1 shortlisted applicant");
+    // A rejected reason is a correctable input error. Keep both draft and filter.
+    const reason = owner.getByLabel("Decision reason (optional)", { exact: true });
+    await reason.fill("x");
+    await owner.getByRole("button", { name: "Reject applicant" }).click();
+    const actionError = owner.getByTestId("jobs-action-error-banner");
+    await expect(actionError).toBeVisible();
+    await expect(actionError).not.toContainText("This application may have changed");
+    await expect(reason).toHaveValue("x");
+    await expect(owner.getByTestId("jobs-applicants-count")).toHaveText("Showing 1 of 1 shortlisted applicant");
+    await reason.clear();
+    await owner.getByRole("button", { name: "Review assignment" }).click();
+    const assign = owner.getByRole("button", { name: "Assign job", exact: true });
+    await expect(assign).toBeEnabled();
+
+    await openDrawer(worker);
+    await worker.getByTestId("drawer-nav-alerts").click();
+    await expect(worker.getByTestId("notifications-empty")).toContainText("No alerts yet");
+    await openDrawer(worker);
+    await openJobsSubmenu(worker);
+    await worker.getByTestId("drawer-nav-jobs-applications").click();
+    await expect(worker.getByText(/^Application submitted ·/)).toBeVisible();
+    await expect(worker.getByText(/shortlist/i)).toHaveCount(0);
+    await worker.getByRole("button", { name: "View job details" }).click();
+    await expect(worker.getByText("Application submitted", { exact: true })).toBeVisible();
+    await expect(worker.getByText(/shortlist/i)).toHaveCount(0);
+    await worker.getByRole("button", { name: "Withdraw application" }).click();
+    await expect(worker.getByText("Application withdrawn.", { exact: true })).toBeVisible();
+
+    // The owner still has a confirmation open. A late assignment must never undo withdrawal.
+    await assign.click();
+    await expect(actionError).toContainText("This application may have changed");
+    await expect(assign).toHaveCount(0);
+    await expect(owner.getByTestId("jobs-applicants-empty")).toContainText("Your shortlist is empty");
+    await owner.getByRole("button", { name: "All applicants" }).click();
+    await expect(owner.getByTestId(/^jobs-applicant-card-/)).toContainText("withdrawn");
+    await expect(add).toHaveCount(0);
+    await expect(remove).toHaveCount(0);
+  } finally {
+    await Promise.all([owner.close(), worker.close()]);
+  }
+});
+
 test("mobile settings change appearance and open Help and FAQ before signing out", async ({ page }) => {
   await registerAccount(page);
 

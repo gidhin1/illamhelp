@@ -214,7 +214,7 @@ class JobsTests {
     JobsService service = new JobsService(repository, audit, mock(NotificationService.class),
         mock(JobsSearchService.class), properties());
     when(repository.applicationWithJob("a")).thenReturn(Map.of("job_id", "j", "provider_user_id", "p",
-        "seeker_user_id", "owner", "status", "applied"));
+        "seeker_user_id", "owner", "status", "applied", "job_status", "posted"));
     when(repository.setApplicationStatus("a", "rejected")).thenReturn(Map.of("providerUserId", "p"));
     when(repository.findPublicUserId("p")).thenReturn("provider");
 

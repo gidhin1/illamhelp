@@ -18,6 +18,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -34,6 +36,7 @@ class ApplicantRosterHttpTest extends MemberHttpContract {
   private final UUID job = UUID.randomUUID();
   private final UUID second = UUID.randomUUID();
   private final String path = "/jobs/" + job + "/applications";
+  private final String shortlist = path + "?shortlistedOnly=true";
 
   @BeforeEach void setup() {
     member(poster, "roster_owner", "Owner");
@@ -82,6 +85,16 @@ class ApplicantRosterHttpTest extends MemberHttpContract {
     var result = get(actor, uri);
     assertThat(result.statusCode()).as(result.body()).isEqualTo(200);
     return json.readTree(result.body());
+  }
+
+  private JsonNode command(String actor, String uri, String key) throws Exception {
+    var result = send(actor, uri, "{}", key);
+    assertThat(result.statusCode()).as(result.body()).isEqualTo(201);
+    return json.readTree(result.body());
+  }
+
+  private String actions(int ordinal) {
+    return "/jobs/applications/" + new UUID(0, ordinal) + "/";
   }
 
   private void assertRestart(String actor, String uri) throws Exception {
@@ -166,15 +179,164 @@ class ApplicantRosterHttpTest extends MemberHttpContract {
     assertThat(read(OWNER, path).path("total").asInt()).isEqualTo(2);
   }
 
+  @Test void onlyTheOwnerCanObserveShortlistingEvenThroughApplyReplayAndHistory() throws Exception {
+    String apply = "/jobs/" + job + "/apply";
+    String applyKey = newCommandKey();
+    JsonNode submitted = command(APPLICANT, apply, applyKey);
+    String actions = "/jobs/applications/" + submitted.get("id").asText() + "/";
+    JsonNode own = read(APPLICANT, path);
+    JsonNode history = read(APPLICANT, "/jobs/mine/applications");
+    JsonNode detail = read(APPLICANT, "/jobs/" + job);
+    assertThat(own.at("/items/0/status").asText()).isEqualTo("applied");
+    assertThat(history.at("/items/0/status").asText()).isEqualTo("applied");
+    assertThat(detail.path("status").asText()).isEqualTo("posted");
+    assertThat(get(APPLICANT, shortlist).statusCode()).isEqualTo(403);
+    assertThat(read(OWNER, shortlist).path("total").asInt()).isZero();
+    JsonNode marked = command(OWNER, actions + "shortlist", newCommandKey());
+    assertThat(marked.path("status").asText()).isEqualTo("shortlisted");
+    assertThat(marked.path("providerUserId").asText()).isEqualTo("roster_first");
+    assertThat(read(OWNER, path).at("/items/0/status").asText()).isEqualTo("shortlisted");
+    for (String actor : new String[]{APPLICANT, OTHER}) {
+      var denied = get(actor, shortlist);
+      assertThat(denied.statusCode()).isEqualTo(403);
+      assertThat(denied.body()).doesNotContain("roster_first", "total", submitted.get("id").asText());
+      for (String action : new String[]{"shortlist", "unshortlist"}) {
+        assertThat(post(actor, actions + action).statusCode()).isEqualTo(403);
+      }
+    }
+    assertThat(read(APPLICANT, path)).isEqualTo(own);
+    assertThat(read(APPLICANT, "/jobs/mine/applications")).isEqualTo(history);
+    assertThat(read(APPLICANT, "/jobs/" + job)).isEqualTo(detail);
+    assertThat(command(APPLICANT, apply, applyKey)).isEqualTo(submitted);
+    assertThat(command(APPLICANT, apply, newCommandKey())).isEqualTo(submitted);
+    assertThat(command(OWNER, actions + "unshortlist", newCommandKey()).path("status").asText()).isEqualTo("applied");
+    assertThat(read(APPLICANT, path)).isEqualTo(own);
+    assertThat(database.queryForList("SELECT type FROM notifications WHERE user_id IN (?,?,?)",
+        String.class, poster, worker, other)).containsExactly("job_application_received");
+    assertThat(database.queryForList("SELECT event_type FROM audit_events WHERE actor_user_id IN (?,?,?)",
+        String.class, poster, worker, other)).containsExactly("job_application_submitted");
+  }
+
+  @Test void shortlistFiltersBeforePagingAndCursorsCannotCrossViews() throws Exception {
+    seed(101);
+    command(OWNER, actions(1) + "shortlist", newCommandKey());
+    command(OWNER, actions(4) + "shortlist", newCommandKey());
+    var first = read(OWNER, shortlist + "&limit=1");
+    assertThat(first.path("total").asInt()).isEqualTo(2);
+    assertThat(first.at("/items/0/id").asText()).isEqualTo(new UUID(0, 4).toString());
+    String cursor = first.get("nextCursor").textValue();
+    assertThat(cursor).isNotBlank();
+    String next = shortlist + "&cursor=" + cursor;
+    var last = read(OWNER, next);
+    assertThat(last.path("items").size()).isOne();
+    assertThat(last.at("/items/0/id").asText()).isEqualTo(new UUID(0, 1).toString());
+    assertThat(last.path("nextCursor").isNull()).isTrue();
+    var all = read(OWNER, path + "?limit=1");
+    assertThat(all.path("total").asInt()).isEqualTo(101);
+    assertRestart(OWNER, path + "?cursor=" + cursor);
+    assertRestart(OWNER, shortlist + "&cursor=" + all.get("nextCursor").asText());
+    assertThat(get(APPLICANT, next).statusCode()).isIn(400, 403);
+    // Swap a delivered row for another above the cursor. Counts and remaining rows are identical.
+    command(OWNER, actions(4) + "unshortlist", newCommandKey());
+    command(OWNER, actions(5) + "shortlist", newCommandKey());
+    assertRestart(OWNER, next);
+    var refreshed = read(OWNER, shortlist + "&limit=1");
+    command(OWNER, actions(1) + "unshortlist", newCommandKey());
+    assertRestart(OWNER, shortlist + "&cursor=" + refreshed.path("nextCursor").asText());
+    assertRestart(OWNER, next);
+    assertThat(read(OWNER, shortlist).path("total").asInt()).isOne();
+  }
+
+  @Test void shortlistRetriesAreBoundToTheApplicantAndCannotUndoANewerDecision() throws Exception {
+    seed(2);
+    String add = actions(1) + "shortlist";
+    String remove = actions(1) + "unshortlist";
+    assertThat(post(OWNER, "/jobs/applications/" + UUID.randomUUID() + "/shortlist").statusCode()).isEqualTo(404);
+    assertThat(send(OWNER, add, "{}", null).statusCode()).isEqualTo(400);
+    assertThat(post(OWNER, remove).statusCode()).isEqualTo(409);
+    String addKey = newCommandKey(), removeKey = newCommandKey();
+    JsonNode marked = command(OWNER, add, addKey);
+    assertThat(command(OWNER, add, addKey)).isEqualTo(marked);
+    assertThat(send(OWNER, actions(2) + "shortlist", "{}", addKey).statusCode()).isEqualTo(409);
+    assertThat(post(OWNER, add).statusCode()).isEqualTo(409);
+    JsonNode removed = command(OWNER, remove, removeKey);
+    assertThat(command(OWNER, remove, removeKey)).isEqualTo(removed);
+    assertThat(send(OWNER, add, "{}", addKey).statusCode()).isEqualTo(409);
+    assertThat(read(OWNER, shortlist).path("total").asInt()).isZero();
+    String reselectKey = newCommandKey();
+    command(OWNER, add, reselectKey);
+    assertThat(send(OWNER, remove, "{}", removeKey).statusCode()).isEqualTo(409);
+    assertThat(read(OWNER, shortlist).path("total").asInt()).isOne();
+    database.update("UPDATE jobs SET seeker_user_id=? WHERE id=?", other, job);
+    var lostAccess = send(OWNER, add, "{}", reselectKey);
+    assertThat(lostAccess.statusCode()).isEqualTo(409);
+    assertThat(lostAccess.body()).doesNotContain("roster_first", "First applicant");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"withdraw,withdrawn", "reject,rejected", "accept,accepted"})
+  void finalDecisionsEndShortlistingAndPreventStaleReplay(String action, String outcome) throws Exception {
+    seed(2);
+    String addKey = newCommandKey();
+    String add = actions(1) + "shortlist";
+    command(OWNER, add, addKey);
+    if (action.equals("accept")) command(OWNER, actions(2) + "shortlist", newCommandKey());
+    String actor = action.equals("withdraw") ? APPLICANT : OWNER;
+    assertThat(command(actor, actions(1) + action, newCommandKey()).path("status").asText()).isEqualTo(outcome);
+    assertThat(read(APPLICANT, path).at("/items/0/status").asText()).isEqualTo(outcome);
+    if (action.equals("accept")) {
+      assertThat(read(OWNER, path).at("/items/0/status").asText()).isEqualTo("rejected");
+    }
+    assertThat(read(OWNER, shortlist).path("total").asInt()).isZero();
+    assertThat(send(OWNER, add, "{}", addKey).statusCode()).isEqualTo(409);
+    assertThat(post(OWNER, add).statusCode()).isEqualTo(409);
+    assertThat(post(OWNER, actions(1) + "unshortlist").statusCode()).isEqualTo(409);
+  }
+
+  @Test void cancellingAnUnassignedPostClearsThePrivateMark() throws Exception {
+    seed(1);
+    command(OWNER, actions(1) + "shortlist", newCommandKey());
+    command(OWNER, "/jobs/" + job + "/booking/cancel", newCommandKey());
+    assertThat(post(OWNER, actions(1) + "reject").statusCode()).isEqualTo(409);
+    assertThat(post(OWNER, actions(1) + "accept").statusCode()).isEqualTo(409);
+    assertThat(database.queryForObject("SELECT count(*) FROM notifications WHERE user_id=?", Long.class, worker)).isZero();
+    assertThat(read(OWNER, shortlist).path("total").asInt()).isZero();
+    assertThat(read(APPLICANT, path).at("/items/0/status").asText()).isEqualTo("applied");
+    assertThat(post(OWNER, actions(1) + "shortlist").statusCode()).isEqualTo(409);
+  }
+
+  @Test void shortlistingRequiresACurrentAudienceAndAnOpenJob() throws Exception {
+    seed(2);
+    String add = actions(1) + "shortlist";
+    database.update("UPDATE jobs SET visibility='connections_only' WHERE id=?", job);
+    assertThat(post(OWNER, add).statusCode()).isEqualTo(409);
+    database.update("UPDATE jobs SET visibility='public' WHERE id=?", job);
+    String key = newCommandKey();
+    command(OWNER, add, key);
+    database.update("""
+        INSERT INTO connections(user_a_id,user_b_id,requested_by_user_id,status,decided_at)
+        VALUES (?, ?, ?, 'blocked', now())
+        """, worker, poster, worker);
+    assertThat(send(OWNER, add, "{}", key).statusCode()).isEqualTo(409);
+    command(OWNER, actions(1) + "unshortlist", newCommandKey());
+    assertThat(read(OWNER, shortlist).path("total").asInt()).isZero();
+    assertThat(send(OWNER, add, "{}", key).statusCode()).isEqualTo(409);
+    assertThat(post(OWNER, add).statusCode()).isEqualTo(409);
+    database.update("UPDATE connections SET user_a_id=user_b_id, user_b_id=user_a_id WHERE requested_by_user_id=?", worker);
+    assertThat(post(OWNER, add).statusCode()).isEqualTo(409);
+    database.update("UPDATE jobs SET status='cancelled' WHERE id=?", job);
+    assertThat(post(OWNER, actions(2) + "shortlist").statusCode()).isEqualTo(409);
+  }
+
   @Test void fetchingAnotherPageDoesNotExtendTheOriginalDeadline(
       @Autowired JdbcClient db, @Autowired JobRepository jobs) {
     seed(3);
     var start = Instant.parse("2026-12-15T10:00:00Z");
-    var first = at(db, jobs, start).page(poster, job, 1, null);
-    var secondPage = at(db, jobs, start.plusSeconds(599)).page(poster, job, 1, first.nextCursor());
+    var first = at(db, jobs, start).page(poster, job, 1, null, false);
+    var secondPage = at(db, jobs, start.plusSeconds(599)).page(poster, job, 1, first.nextCursor(), false);
     assertThat(secondPage.nextCursor()).isNotBlank();
     var expired = at(db, jobs, start.plusSeconds(600));
-    assertThatThrownBy(() -> expired.page(poster, job, 1, secondPage.nextCursor()))
+    assertThatThrownBy(() -> expired.page(poster, job, 1, secondPage.nextCursor(), false))
         .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("PAGE_RESTART_REQUIRED"));
   }
 

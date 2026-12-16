@@ -142,7 +142,7 @@ public class JobsService {
       var existing = jobRepository.ownApplication(jobId, userId);
       if (existing != null && !existing.isEmpty()) {
         var previous = applicationRecord(existing);
-        if (List.of("applied", "shortlisted").contains(previous.status())) return previous;
+        if ("applied".equals(previous.status())) return previous;
         throw new ApiException(HttpStatus.CONFLICT, "Your application is final. Choose another job.");
       }
       throw new ApiException(HttpStatus.CONFLICT, "Job is no longer open for applications");
@@ -166,16 +166,38 @@ public class JobsService {
   }
 
   @Transactional
+  public ApplicationRecord changeShortlist(String id, String actor, boolean add) {
+    // Serialize against assignment, rejection, cancellation and withdrawal on this job.
+    var application = applicationWithJob(id);
+    if (!actor.equals(String.valueOf(application.get("seeker_user_id")))) {
+      throw new ApiException(HttpStatus.FORBIDDEN, "Only the job owner can manage applicants.");
+    }
+    if (jobRepository.changeShortlist(id, actor, add ? "applied" : "shortlisted", add ? "shortlisted" : "applied") != 1) {
+      throw new ApiException(HttpStatus.CONFLICT, "This application has changed. Refresh the applicant list.");
+    }
+    // The owner-scoped command receipt records the action. No peer event or staff timeline entry.
+    return replayShortlist(id, actor, add);
+  }
+
+  public ApplicationRecord replayShortlist(String id, String actor, boolean add) {
+    var result = jobRepository.shortlistResult(id, actor, add ? "shortlisted" : "applied");
+    if (result == null || result.isEmpty()) {
+      throw new ApiException(HttpStatus.CONFLICT, "Refresh the applicant list to see the current decision.", "COMMAND_SUPERSEDED");
+    }
+    return ownerApplicationRecord(result);
+  }
+
+  @Transactional
   public ApplicationRecord acceptApplication(String applicationId, String seekerUserId) {
     Map<String, Object> application = applicationWithJob(applicationId);
     if (!seekerUserId.equals(String.valueOf(application.get("seeker_user_id")))) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Only job owner can accept applications");
+      throw new ApiException(HttpStatus.FORBIDDEN, "Only job owner can accept applications");
     }
     if (!List.of("applied", "shortlisted").contains(String.valueOf(application.get("status")))) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Only active applications can be accepted");
+      throw new ApiException(HttpStatus.CONFLICT, "Only active applications can be accepted");
     }
     if (!"posted".equals(String.valueOf(application.get("job_status")))) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Job is no longer open for acceptance");
+      throw new ApiException(HttpStatus.CONFLICT, "Job is no longer open for acceptance");
     }
 
     String jobId = String.valueOf(application.get("job_id"));
@@ -196,17 +218,20 @@ public class JobsService {
   public ApplicationRecord rejectApplication(String applicationId, String seekerUserId, String reason) {
     Map<String, Object> application = applicationWithJob(applicationId);
     if (!seekerUserId.equals(String.valueOf(application.get("seeker_user_id")))) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Only job owner can reject applications");
+      throw new ApiException(HttpStatus.FORBIDDEN, "Only job owner can reject applications");
     }
     String status = String.valueOf(application.get("status"));
     if ("rejected".equals(status)) {
       return publicApplicationRecord(jobRepository.applicationById(applicationId));
     }
     if ("withdrawn".equals(status)) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Cannot reject an application already withdrawn");
+      throw new ApiException(HttpStatus.CONFLICT, "Cannot reject an application already withdrawn");
     }
     if ("accepted".equals(status)) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Accepted application cannot be rejected directly");
+      throw new ApiException(HttpStatus.CONFLICT, "Accepted application cannot be rejected directly");
+    }
+    if (!"posted".equals(String.valueOf(application.get("job_status")))) {
+      throw new ApiException(HttpStatus.CONFLICT, "This job is no longer open. Refresh the job.");
     }
     Map<String, Object> updated = setApplicationStatus(applicationId, "rejected");
     requireChanged(updated, "Application is no longer active");
@@ -347,6 +372,7 @@ public class JobsService {
       jobRepository.updateAcceptedApplicationStatus(String.valueOf(job.get("accepted_application_id")), nextStatus);
     }
     Map<String, Object> updated = setJobStatus(jobId, String.valueOf(job.get("status")), "cancelled");
+    if ("posted".equals(String.valueOf(job.get("status")))) jobRepository.clearShortlist(jobId);
     Object targetValue = actorUserId.equals(String.valueOf(job.get("seeker_user_id")))
         ? job.get("assigned_provider_user_id")
         : job.get("seeker_user_id");
@@ -389,7 +415,11 @@ public class JobsService {
   }
 
   private Map<String, Object> applicationWithJob(String applicationId) {
-    return jobRepository.applicationWithJob(applicationId);
+    var application = jobRepository.applicationWithJob(applicationId);
+    if (application == null || application.isEmpty()) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Application unavailable");
+    }
+    return application;
   }
 
   private String normalizedReason(String reason) {
@@ -450,12 +480,24 @@ public class JobsService {
         string(job, "updatedAt"));
   }
 
+  static String applicantStatus(String status) {
+    return "shortlisted".equals(status) ? "applied" : status;
+  }
+
   static ApplicationRecord applicationRecord(Map<String, Object> application) {
+    return applicationRecord(application, applicantStatus(string(application, "status")));
+  }
+
+  private static ApplicationRecord ownerApplicationRecord(Map<String, Object> application) {
+    return applicationRecord(application, string(application, "status"));
+  }
+
+  private static ApplicationRecord applicationRecord(Map<String, Object> application, String status) {
     return new ApplicationRecord(
         string(application, "id"),
         string(application, "jobId"),
         string(application, "providerUserId"),
-        string(application, "status"),
+        status,
         string(application, "message"),
         string(application, "createdAt"),
         string(application, "updatedAt"));

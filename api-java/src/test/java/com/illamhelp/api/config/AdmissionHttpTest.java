@@ -94,6 +94,13 @@ class AdmissionHttpTest extends MemberHttpContract {
     }
   }
 
+  @Test void shortlistUsesTheSameProtectedLaneAsOtherApplicationDecisions() {
+    for (String action : new String[]{"shortlist", "unshortlist", "accept", "reject", "withdraw"}) {
+      String path = "/api/jobs/applications/" + UUID.randomUUID() + "/" + action;
+      assertThat(capacity.httpLane("POST", path)).isEqualTo(RequestCapacity.Lane.BOOKING);
+    }
+  }
+
   @Test void contactMutationsShareCapacityAndMemberBudgetAcrossDevices() throws Exception {
     UUID memberId = UUID.randomUUID();
     try {
