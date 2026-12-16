@@ -58,7 +58,7 @@ public interface VerificationRequestRepository extends JpaRepository<Verificatio
       WHERE (cast(:status as text) IS NULL OR v.status = cast(:status as verification_status))
         AND (:query = '' OR position(cast(:query as text) IN lower(concat_ws(' ',
           v.user_id, u.username, v.id, v.status, replace(v.status::text, '_', ' '), v.document_type,
-          array_to_string(v.document_media_ids, ' ')))) > 0)
+          replace(v.document_type, '_', ' '), array_to_string(v.document_media_ids, ' ')))) > 0)
       """;
 
   @Query(value = "SELECT count(*) " + VERIFICATION_MATCHES, nativeQuery = true)

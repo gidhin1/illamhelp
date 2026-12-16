@@ -1,5 +1,20 @@
 # Local verification record
 
+## Staff queues and audit history
+
+**16 December 2026 · Branch `codex/staff-review-checks` based on `9781459` · Local build `local-dbbfe33b51a2`**
+
+The first sign-in stopped because the local realm lacked the staff client. The successful run used a separate Keycloak realm with staff MFA, fresh PostgreSQL, isolated Redis and disposable storage. Chromium passed all four [staff cases](cases/screens.md) at 1366 × 844 and 390 × 844 in light and dark themes. The private QA dashboard records 16 passes across four variants with no skips or retries.
+
+| Case | Observed result |
+|---|---|
+| TC-SCR-041-A | The dashboard showed 108 uploads, 106 pending, one approved and one rejected. The first five IDs matched the queue. Going back offline cleared the preview and showed unavailable counts. Retry and reload restored the summary. All six shortcuts opened the expected areas. |
+| TC-SCR-042-A | Reviewers reached upload 106, filtered by status and purpose, changed sort order and checked approval controls for missing and safe previews. The unit suite exercised the 250 ms delay and discarded a stale response. |
+| TC-SCR-044-A | Search found a page-two document before and after loading more. Both orders matched all 101 pending IDs. The displayed “Utility bill” label now finds the request under review. API checks matched it to `utility_bill` with the same rows and count. Switching scope cleared the protected preview. |
+| TC-SCR-047-A | Staff reached older requests, grants and events, then switched to a 64-character ID and tried a missing member. No prior history remained. Database counts increased by 24 attributed timeline reads and four missing-member events. Review queue totals stayed unchanged. |
+
+All four [staff paging API tests](../../api-java/src/test/java/com/illamhelp/api/StaffPagingHttpTest.java) and 18 admin unit tests passed. These browser checks used synthetic records and submitted no review decisions. Entitlement sign-off, deployment performance and physical-device checks remain separate.
+
 ## Personal data and processors
 
 **16 December 2026 · Branch `codex/dat-001-privacy-register` based on `5e03c03` · Source declarations and synthetic fixtures**

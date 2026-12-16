@@ -3,6 +3,8 @@ import { expect, Locator, Page, test } from "@playwright/test";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 
+import { checkAuditScope } from "./staff-audit";
+import { checkVerificationScope } from "./staff-verification";
 import { openSignedOutMemberHome, E2eUser, makeUser, parseMemberId } from "../utils/flow-helpers";
 
 const adminBaseUrl = process.env.PW_ADMIN_BASE_URL ?? "http://localhost:3103";
@@ -766,38 +768,85 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
 
     for (const width of [1366, 390]) {
       for (const colorScheme of ["light", "dark"] as const) {
-        test("TC-SCR-042-A staff backlog, protected previews and timeline at " + width + "px in " + colorScheme + " mode", async ({}, testInfo) => {
+        const variant = " staff backlog at " + width + "px in " + colorScheme + " mode";
+        const capture = async (name: string) => {
+          if (process.env.PW_CAPTURE_DISPLAY === "true") {
+            await page.screenshot({ path: test.info().outputPath(name + ".png"), fullPage: false });
+          }
+        };
+        const fits = async () => expect(await page.evaluate(() =>
+          document.documentElement.scrollWidth - document.documentElement.clientWidth
+        )).toBeLessThanOrEqual(1);
+
+        const start = async () => {
           test.setTimeout(90_000);
           await page.setViewportSize({ width, height: 844 });
           await page.emulateMedia({ colorScheme });
           await gotoAdminHome(page);
-          const capture = async (name: string) => {
-            if (process.env.PW_CAPTURE_DISPLAY === "true") {
-              await page.screenshot({ path: testInfo.outputPath(name + ".png"), fullPage: false });
-            }
-          };
           await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
-          const fits = async () => expect(await page.evaluate(() =>
-            document.documentElement.scrollWidth - document.documentElement.clientWidth
-          )).toBeLessThanOrEqual(1);
-          const closeCompact = async () => {
-            if (width < 1024) await page.getByRole("button", { name: "Back to queue", exact: true }).click();
-          };
+        };
 
-          await expect(page.getByTestId("dashboard-pending-count")).toHaveText(/^\d+$/);
-          expect(Number(await page.getByTestId("dashboard-pending-count").textContent())).toBeGreaterThanOrEqual(106);
+        test("TC-SCR-041-A dashboard recovery" + variant, async () => {
+          await start();
           const dashboard = page.getByTestId("dashboard-pending-list");
-          await expect(dashboard.getByText(/^Media ID:/)).toHaveCount(5);
-          const firstIds = await dashboard.getByText(/^Media ID:/).allTextContents();
+          const totals = page.getByText(/^(?:\d+|Unavailable)(?:Total items|Pending|Approved|Rejected)$/);
+          const checkSummary = async () => {
+            await expect(totals).toHaveText(["108Total items", "106Pending", "1Approved", "1Rejected"]);
+            await expect(dashboard.getByText(/^Media ID:/)).toHaveText(
+              [1, 2, 3, 4, 5].map(index => `Media ID: ${fixtureId(200, index)}`)
+            );
+          };
+          await checkSummary();
           await fits();
           await capture("dashboard");
+
+          // Return to the cached page offline. The queue must not look empty.
           await page.getByRole("link", { name: "Review pending media" }).click();
           const uploads = page.getByRole("region", { name: "Moderation queue" });
+          await expect(uploads).toBeVisible();
+          await page.context().setOffline(true);
+          try {
+            await page.goBack();
+            await expect(page.getByRole("button", { name: "Retry dashboard" })).toBeVisible();
+            await expect(totals).toHaveText([
+              "UnavailableTotal items", "UnavailablePending", "UnavailableApproved", "UnavailableRejected"
+            ]);
+            await expect(dashboard.getByText(/^Media ID:/)).toHaveCount(0);
+            await expect(page.getByText("No pending media reviews")).toHaveCount(0);
+            await fits();
+          } finally {
+            await page.context().setOffline(false);
+          }
+          await page.getByRole("button", { name: "Retry dashboard" }).click();
+          await checkSummary();
+          await page.reload();
+          await checkSummary();
+
+          for (const [label, destination] of [
+            ["Review uploads", "/moderation"], ["Open moderation queue", "/moderation"],
+            ["View media queue", "/moderation"], ["Review verification requests", "/verifications"],
+            ["Search member activity", "/audit"]
+          ]) {
+            await page.getByRole("link", { name: label, exact: true }).click();
+            await expect(page).toHaveURL(adminBaseUrl + destination);
+            await gotoAdminHome(page);
+            await checkSummary();
+          }
+          const firstIds = await dashboard.getByText(/^Media ID:/).allTextContents();
+          await page.getByRole("link", { name: "Review pending media" }).click();
           for (const [index, id] of firstIds.entries()) {
             await expect(uploads.getByRole("button").nth(index)).toHaveAttribute("data-testid",
               `moderation-review-${id.replace(/^Media ID: /, "")}`);
           }
+        });
 
+        test("TC-SCR-042-A protected media" + variant, async () => {
+          await start();
+          await page.getByRole("link", { name: "Review pending media" }).click();
+          const uploads = page.getByRole("region", { name: "Moderation queue" });
+          const closeCompact = async () => {
+            if (width < 1024) await page.getByRole("button", { name: "Back to queue", exact: true }).click();
+          };
           const search = page.getByTestId("moderation-queue-search");
           const count = page.getByTestId("moderation-queue-count");
           const row = (index: number) => page.getByTestId(`moderation-review-${fixtureId(200, index)}`);
@@ -846,74 +895,17 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
             await page.getByTestId("moderation-status-filter").selectOption(state);
             await expect(count).toHaveText(state === "pending" ? "Showing 1 of 1 upload" : "Showing 0 of 0 uploads");
           }
+        });
 
-          await clickAdminNav(page, "Verifications");
-          const find = page.getByTestId("verification-queue-search");
-          const verifications = page.getByTestId("verification-queue-count");
-          const first = page.getByTestId(`verification-review-${fixtureId(400, 1)}`);
-          await page.getByTestId("verification-sort-order").selectOption("newest");
-          await find.fill("staffqa");
-          await expect(verifications).toHaveText("Showing 100 of 101 requests");
-          await expect(first).toHaveCount(0);
-          await find.fill(fixtureId(500, 1));
-          await expect(verifications).toHaveText("Showing 1 of 1 request");
-          await expect(first).toBeVisible();
-          await find.fill("staffqa");
-          await page.getByRole("button", { name: "Load more requests" }).click();
-          await expect(verifications).toHaveText("Showing 101 of 101 requests");
-          const approve = page.getByRole("button", { name: "Approve verification", exact: true });
-          const reject = page.getByRole("button", { name: "Reject verification", exact: true });
-          const preview = page.getByRole("button", { name: "Preview document" });
-          const notes = page.getByLabel("Decision notes");
-          await page.getByTestId(`verification-review-${fixtureId(400, 3)}`).click();
-          await preview.click();
-          await expect(page.getByText(/no safe preview/i)).toBeVisible();
-          await notes.fill("Supply another document.");
-          await expect(approve).toBeDisabled();
-          await expect(reject).toBeDisabled();
-          await closeCompact();
-          await page.getByTestId(`verification-review-${fixtureId(400, 2)}`).click();
-          await preview.click();
-          await expect(page.getByText(/document failed screening/i)).toBeVisible();
-          await expect(approve).toBeDisabled();
-          await notes.fill(" 1234567 ");
-          await expect(reject).toBeDisabled();
-          await notes.fill("Supply a new copy of your passport.");
-          await expect(reject).toBeEnabled();
-          await expect(approve).toBeDisabled();
-          await closeCompact();
-          await first.click();
-          await expect(notes).toHaveValue("");
-          await expect(approve).toBeDisabled();
-          await page.getByRole("button", { name: "Preview document" }).click();
-          await expect(approve).toBeEnabled();
-          await fits();
-          await capture("private-document");
-          await closeCompact();
-          await page.getByRole("button", { name: "All statuses" }).click();
-          await expect(page.getByRole("img", { name: "Private verification document preview", includeHidden: true })).toHaveCount(0);
+        test("TC-SCR-044-A verification search and previews" + variant, async () => {
+          await start();
+          await checkVerificationScope(page, width, capture);
+        });
 
-          await clickAdminNav(page, "Audit contact sharing");
-          const member = page.getByTestId("timeline-member-id");
-          await member.fill("staffqa000");
-          await page.getByTestId("timeline-search").click();
-          await expect(page.getByTestId("timeline-member-summary")).toContainText("staffqa000");
-          for (const [id, name] of [["access-requests", "requests"], ["consent-grants", "grants"], ["audit-events", "events"]]) {
-            const section = page.getByTestId(`timeline-${id}`);
-            const older = section.getByRole("button", { name: `Load older ${name}` });
-            await expect(section.getByRole("status")).toHaveText("1–10 · 10 per page · 100 per request");
-            for (let i = 0; i < 10; i++) await older.click();
-            await expect(section.getByRole("status")).toHaveText(/^101–\d+ · 10 per page · 100 per request$/);
-            await section.getByRole("button", { name: `Newer ${name}` }).click();
-            await expect(section.getByRole("status")).toHaveText("91–100 · 10 per page · 100 per request");
-          }
+        test("TC-SCR-047-A audit history and member isolation" + variant, async () => {
+          await start();
+          await checkAuditScope(page, width, capture);
           await fits();
-          await capture("timeline");
-          await member.fill("staffqa_missing_member");
-          await expect(page.getByTestId("timeline-member-summary")).toHaveCount(0);
-          await page.getByTestId("timeline-search").click();
-          await expect(page.getByRole("alert")).toBeVisible();
-          await expect(page.getByTestId("timeline-audit-events")).toHaveCount(0);
         });
       }
     }

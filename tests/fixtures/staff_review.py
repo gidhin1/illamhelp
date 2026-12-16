@@ -67,7 +67,7 @@ def provision():
         versions[bucket + "_etag"] = source["etag"]
     sql(db, SEED, source_hash=hashlib.sha256(SOURCE).hexdigest(), source_size=len(SOURCE),
         review_hash=hashlib.sha256(REVIEW).hexdigest(), review_size=len(REVIEW), **versions)
-    print("Provisioned 106 pending media, 101 verification requests and 101 entries per staffqa000 history.")
+    print("Provisioned 108 uploads, 102 verification requests and 101 entries per staffqa000 history.")
 
 
 SEED = """
@@ -83,6 +83,7 @@ SELECT n, pg_temp.fixture_id(100, n) AS member, lpad(n::text,3,'0') AS label,
 FROM generate_series(0,106) n;
 INSERT INTO users (id, role, username)
 SELECT member, 'both', 'staffqa'||label FROM members;
+INSERT INTO users (id, role, username) VALUES (pg_temp.fixture_id(100,107), 'both', 'staffqa'||repeat('x',57));
 INSERT INTO profiles (user_id, first_name, last_name, city)
 SELECT member, 'Staff QA', label, 'Pune' FROM members;
 INSERT INTO jobs (id, seeker_user_id, category, title, description, location_text)
@@ -99,12 +100,23 @@ SELECT pg_temp.fixture_id(200,n), member, CASE WHEN n%2=1 THEN member END,
        member||'/'||pg_temp.fixture_id(200,n), 'image/jpeg', :source_size, :'source_hash',
        'human_review_pending', stamp
 FROM members WHERE n>0;
+-- Processed records keep the dashboard totals distinct from its pending queue.
+INSERT INTO media_assets (id, owner_user_id, profile_user_id, purpose, kind, bucket_name,
+                          object_key, content_type, file_size_bytes, checksum_sha256, state, created_at)
+SELECT pg_temp.fixture_id(201,n), member, member, 'profile', 'image', 'illamhelp-quarantine',
+       member||'/'||pg_temp.fixture_id(201,n), 'image/jpeg', :source_size, :'source_hash',
+       (CASE WHEN n=103 THEN 'approved' ELSE 'rejected' END)::media_state, stamp
+FROM members WHERE n IN (103,104);
+INSERT INTO moderation_jobs (id, media_asset_id, stage, status, created_at, completed_at)
+SELECT pg_temp.fixture_id(301,n), pg_temp.fixture_id(201,n), 'human_review',
+       (CASE WHEN n=103 THEN 'approved' ELSE 'rejected' END)::moderation_status, stamp, now()
+FROM members WHERE n IN (103,104);
 INSERT INTO media_assets (id, owner_user_id, profile_user_id, purpose, kind, bucket_name,
                           object_key, content_type, file_size_bytes, checksum_sha256, state, created_at)
 SELECT pg_temp.fixture_id(500,n), member, member, 'verification_document', 'image', 'illamhelp-quarantine',
        member||'/'||pg_temp.fixture_id(500,n), 'image/jpeg', :source_size, :'source_hash',
        (CASE WHEN n=1 THEN 'approved' WHEN n=2 THEN 'rejected' ELSE 'scanning' END)::media_state, stamp
-FROM members WHERE n BETWEEN 1 AND 101;
+FROM members WHERE n BETWEEN 1 AND 102;
 UPDATE media_assets a SET completion_etag=f.etag, screened_etag=f.etag, screened_sha256=a.checksum_sha256,
     review_bucket=f.bucket, review_key='review/'||a.id, review_version=f.version, review_sha256=:'review_hash',
     review_content_type='image/jpeg', review_size_bytes=:review_size
@@ -114,9 +126,11 @@ FROM (VALUES (pg_temp.fixture_id(200,106), :'approved_etag', 'illamhelp-approved
 INSERT INTO moderation_jobs (id, media_asset_id, stage, status, created_at)
 SELECT pg_temp.fixture_id(300,n), pg_temp.fixture_id(200,n), 'human_review', 'pending', stamp
 FROM members WHERE n>0;
-INSERT INTO verification_requests (id, user_id, document_media_ids, document_type, created_at)
-SELECT pg_temp.fixture_id(400,n), member, ARRAY[pg_temp.fixture_id(500,n)], 'passport', stamp
-FROM members WHERE n BETWEEN 1 AND 101;
+INSERT INTO verification_requests (id, user_id, document_media_ids, document_type, status, created_at)
+SELECT pg_temp.fixture_id(400,n), member, ARRAY[pg_temp.fixture_id(500,n)],
+       CASE WHEN n=102 THEN 'utility_bill' ELSE 'passport' END,
+       (CASE WHEN n=102 THEN 'under_review' ELSE 'pending' END)::verification_status, stamp
+FROM members WHERE n BETWEEN 1 AND 102;
 
 INSERT INTO connections (id,user_a_id,user_b_id,requested_by_user_id,status,decided_at)
 SELECT pg_temp.fixture_id(901,n), pg_temp.fixture_id(100,0), member, member, 'accepted', stamp

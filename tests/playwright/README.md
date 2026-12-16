@@ -54,14 +54,18 @@ browser checks use visible sign-in, sign-out, and consent controls.
 
 ## Staff queue and preview checks
 
-The four opt-in `staff backlog` cases cover 1366 and 390 px in light and dark
-themes. They check tied timestamps, search and paging across 106 pending
-uploads and 101 verification requests, missing and valid protected previews,
-and independent history pages for `staffqa000`. The safe job photo and private
-document use synthetic JPEGs with distinct quarantine and review bytes.
+The opt-in `staff backlog` group runs four cases at 1366 and 390 px in light
+and dark themes, for 16 Chromium checks. The dashboard case takes the browser
+offline on Back, reconnects and retries. The remaining cases exercise 108
+uploads (106 pending), 102 verifications (101 pending), protected previews and
+three independent histories with 101 entries each. The safe job photo and
+private document use synthetic JPEGs with distinct quarantine and review bytes.
 
 Use an isolated local test stack with Keycloak, Redis and the media gRPC-Web
-proxy pointing at the test API. Prepare a **fresh disposable PostgreSQL
+proxy pointing at the test API. Confirm the test realm has the `illamhelp-staff`
+client and staff MFA from the [development bootstrap](../../scripts/keycloak-dev-bootstrap.sh).
+The temporary staff account alone cannot supply a missing client.
+Prepare a **fresh disposable PostgreSQL
 container** with database `staff_review_fixture`, user `postgres`, and an empty
 user table after Flyway runs. Export `STAFF_FIXTURE_DB_CONTAINER` with its
 container name or ID. Start a shell from the repository root with the temporary
