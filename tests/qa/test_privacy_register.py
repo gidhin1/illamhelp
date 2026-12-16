@@ -1,10 +1,11 @@
 """DAT-001 evidence integrity and IND-002 first-collection review."""
 import csv
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import shutil
 import unittest
+from unittest.mock import patch
 
 from scripts import privacy_register as register
 
@@ -13,6 +14,10 @@ class RegisterTest(unittest.TestCase):
     def setUp(self):
         self.data = register.load(register.ROOT / "docs/privacy")
         self.day = date(2026, 12, 16)
+        self.now = datetime(2026, 12, 16, 12, tzinfo=timezone.utc)
+        clock = patch.object(register, "datetime")
+        self.addCleanup(clock.stop)
+        clock.start().now.side_effect = lambda zone: self.now.astimezone(zone)
 
     def test_inventory_and_pending_decisions(self):
         register.validate(self.data)
@@ -36,6 +41,13 @@ class RegisterTest(unittest.TestCase):
     def test_future_review_cannot_clear_an_earlier_collection_date(self):
         self.data["obligations"]["manager"]["reviewed"] = "2026-12-17"
         self.assertIn("commencement-recheck/manager", set(register.blockers(self.data, self.day)))
+
+    def test_review_becomes_current_at_midnight_in_india(self):
+        self.now = datetime(2026, 12, 15, 18, 29, 59, tzinfo=timezone.utc)
+        issue = "commencement-recheck/manager"
+        self.assertIn(issue, set(register.blockers(self.data, self.day)))
+        self.now += timedelta(seconds=1)
+        self.assertNotIn(issue, set(register.blockers(self.data, self.day)))
 
     def test_an_individual_omission_cannot_hide_behind_other_blockers(self):
         for row in self.data["classes"].values():

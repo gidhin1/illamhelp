@@ -1,10 +1,11 @@
 """Check DAT-001 coverage or list first-collection blockers. No external I/O."""
 import argparse
 import csv
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 import re
 import sys
+from zoneinfo import ZoneInfo
 
 if __package__:
     from .privacy_fields import inventory
@@ -117,6 +118,7 @@ def applicable(tables, when):
 
 
 def blockers(tables, when):
+    cutoff = min(when, datetime.now(ZoneInfo("Asia/Kolkata")).date())
     for key, row in tables["controls"].items():
         if row["reference"] == "pending":
             yield f"control/{key}"
@@ -128,7 +130,7 @@ def blockers(tables, when):
             yield f"processor/{key}"
     for key in applicable(tables, when):
         row = tables["obligations"][key]
-        if not date.fromisoformat(row["starts"]) <= date.fromisoformat(row["reviewed"]) <= min(when, date.today()):
+        if not date.fromisoformat(row["starts"]) <= date.fromisoformat(row["reviewed"]) <= cutoff:
             yield f"commencement-recheck/{key}"
 
 
