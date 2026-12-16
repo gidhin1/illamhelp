@@ -236,13 +236,6 @@ class DiscoverCandidates {
       }
     }
     String from = source == Source.CONNECTION ? " FROM heads JOIN jobs j ON j.id=heads.job_id " : " FROM jobs j ";
-    String order = "j";
-    if (source == Source.LEXICAL) {
-      from = " FROM job_discover_postings term JOIN jobs j ON j.id=term.job_id AND term.kind='word' AND term.term=:anchor ";
-      // Start from a single indexed term head. All other query words remain mandatory.
-      params.put("anchor",intent.words().stream().max(Comparator.comparingInt(String::length)).orElseThrow());
-      order = "term";
-    }
     StringBuilder sql = new StringBuilder("SELECT ").append(select).append(from).append(JobLists.DISCOVER_ELIGIBILITY);
     if (authority) {
       sql.append(" AND j.id IN (:ids)");
@@ -277,8 +270,15 @@ class DiscoverCandidates {
       params.put("lon",filters.longitude());
       params.put("radius",Math.nextUp(filters.radiusKm()));
     }
-    String time = order + ".created_at";
-    String id = order.equals("term") ? "term.job_id" : "j.id";
+    if (source == Source.LEXICAL) {
+      // Drive common terms from the posting index in page order. The inner
+      // lookup is for a single primary key. Only eligible jobs count toward :take.
+      params.put("anchor",intent.words().stream().max(Comparator.comparingInt(String::length)).orElseThrow());
+      sql = new StringBuilder("SELECT hit.* FROM job_discover_postings term CROSS JOIN LATERAL (")
+          .append(sql).append(" AND j.id=term.job_id LIMIT 1) hit WHERE term.kind='word' AND term.term=:anchor");
+    }
+    String time = source == Source.LEXICAL ? "term.created_at" : "j.created_at";
+    String id = source == Source.LEXICAL ? "term.job_id" : "j.id";
     if (after != null) {
       sql.append(" AND (").append(time).append(",").append(id).append(") < (:afterTime,:afterId)");
       params.put("afterTime",OffsetDateTime.ofInstant(after.createdAt(),ZoneOffset.UTC));
