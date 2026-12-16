@@ -2,6 +2,27 @@
 
 [Master plan](../../TEST_PLAN.md) · [Fixture guardrails](fixtures.md) · [Execution](execution.md) · [Dated local results](local-results.md)
 
+## Personal data and processors
+
+Run from the repository root with Python 3.10 or later. CI discovers the [field](../../tests/qa/test_privacy_fields.py), [documentary](../../tests/qa/test_privacy_register.py), [processor exit](../../tests/qa/test_processor_exit.py) and [rights and breach](../../tests/qa/test_privacy_drills.py) tests through the existing QA suite. They use source declarations and synthetic fixtures.
+
+```sh
+python3 -B scripts/privacy_register.py
+python3 -B -m unittest discover -s tests/qa -p 'test_privacy*.py'
+python3 -B -m unittest discover -s tests/qa -p 'test_processor_exit.py'
+```
+
+The [register](../privacy/README.md) must match the reviewed schema, HTTP records, messages, copies and controls. An invalid register exits 1. Reconcile every new class, processing boundary and copy before accepting changes. Repeat the manual review of nested values, logs, deployed processors and key custody.
+
+Run the separate first-collection check for the intended India date. These dates exercise the source review and future transition.
+
+```sh
+python3 -B scripts/privacy_register.py --collection 2026-12-16
+python3 -B scripts/privacy_register.py --collection 2027-05-13
+```
+
+Exit 2 means collection is blocked. An exit of 0 still requires independent review of the actual evidence, deployed controls and sign-offs. Preserve full results in restricted storage. Record TC-DAT-001-A, TC-DAT-006-A, TC-IND-002-A and TC-IND-002-B separately. Omit any pass credit for unperformed supplier, legal or operational steps.
+
 ## Staff backlog and media safety
 
 Follow the [isolated staff fixture](../../tests/playwright/README.md) for a dedicated fresh database and versioned storage. Use `PW_STAFF_REVIEW_FIXTURE=true` and the `staff backlog` filter only with this fixture. The [browser group](../../tests/playwright/admin/admin-e2e.spec.ts) checks totals, older requests and grants, late-page search, document previews and failed lookups in two themes at two widths. Its named result is TC-SCR-042-A. Evaluate the other screen cases against their own acceptance criteria before marking them passed.

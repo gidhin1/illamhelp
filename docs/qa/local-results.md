@@ -1,5 +1,22 @@
 # Local verification record
 
+## Personal data and processors
+
+**16 December 2026 · Branch `codex/dat-001-privacy-register` based on `5e03c03` · Source declarations and synthetic fixtures**
+
+The [register](../privacy/README.md) and [reproduction steps](automation.md#personal-data-and-processors) cover the following checks. GAT-001 and GAT-008 remain open.
+
+| Case | Observed locally | Still required |
+|---|---|---|
+| [TC-DAT-001-A](cases/governance.md) | 708 fields, 32 classes, 113 additional copy and transport records and 26 processing boundaries reconciled. Checks rejected missing, duplicate, orphaned, misclassified sample fields and invalid retention bounds. | Inspect deployed payloads and logs, sign authority and retention decisions and prove disposal, hold and restoration. |
+| TC-DAT-006-A | Two mock custodians isolated two tenants. Export reconciled, repeated termination revoked access and deleted the intended records. Forbidden transfers, inconsistent exports and missing receipts failed. | Validate real operators, contracts, onward recipients, locations, recovery copies and provider exit. |
+| TC-IND-002-A | Tested the day before and day of each commencement phase. The collection command returned 2 with 60 outstanding items on 16 December 2026. The 13 May 2027 scenario flagged seven additional commencement reviews. | Recheck the proposed launch date, jurisdiction and amendments with counsel. |
+| TC-IND-002-B | Removing a channel, owner or drill reference independently blocked documentary readiness. Synthetic assisted rights and breach exercises covered scoped holds, separate clocks, late escalation and an unaffected control. | Test staffed routes, signed procedures, deputies and actual response times using approved test destinations. |
+
+The 60 open checks comprise 31 data-class schedules, 17 unverified boundaries and 12 evidence references. The approval check is intentionally separate from the 93 passing QA framework tests, including 30 register and rehearsal tests. Three media and four capacity tests also passed. These results give no automatic operational case credit.
+
+For ANA-005, isolated Chromium and WebKit checks covered an account switch before opt-in and a failed withdrawal write in two tabs. All 56 web tests passed with disposable Redis. When both writing and removing the stored grant fail, this tab stops collecting and warns the user. Other tabs and reloads still require verification under that storage restriction.
+
 ## Safe media and staff queues
 
 **15 December 2026 · Branch `codex/media-safety-staff-queues` based on `45579ed` · Synthetic local evidence**
@@ -14,7 +31,7 @@
 
 The pinned ClamAV image ran with a read-only local signature snapshot on an ARM Mac using AMD64 emulation. The benign small stream and a synthetic 80.15 MiB MP4 returned clean. The MP4 reply took 8.58 seconds after streaming. Zero-filled 99 and 100 MiB stress streams exceeded a 24-second probe deadline. The app allows 15 seconds for the reply and keeps timeouts private. A separate CLI run took 120.24 seconds for 100 MiB. Recheck worst-case latency, current definitions and the upload ceiling on target hardware before closing GAT-006.
 
-The frozen API build passed Maven verification with 268 passes, four environment skips and 89.42% line coverage. Two video skips were covered in the separate encoder run. The combined live WebP, ClamAV and OCR check and the runtime identity rehearsal were skipped. Fresh PostgreSQL contracts, S3 version pinning and range expiry, workspace lint and type checks, 161 Vitest tests, the admin production build and 63 QA framework tests passed. No release gate was signed off.
+The frozen API build passed Maven verification with 268 passes, four environment skips and 89.42% line coverage. Dedicated runs subsequently covered all four skips. The encoder suite passed 15 tests, the live WebP, ClamAV and English and Malayalam OCR suite passed eight, and the disposable realm and restricted storage identity rehearsal passed two. Fresh PostgreSQL contracts, S3 version pinning and range expiry, workspace lint and type checks, 161 Vitest tests, the admin production build and 63 QA framework tests passed. No release gate was signed off.
 
 ## Applicant review and analytics
 

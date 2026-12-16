@@ -2,7 +2,7 @@
 
 [Business requirements](../../BUSINESS_REQUIREMENTS.md) · [Screen checks](screens.md) · [Interface and data register](contracts.md) · [Service objectives](service-quality.md) · [Operating obligations](governance.md)
 
-**Current decision: hold public release.** This assessment reviewed source, policy, fixtures and existing evidence. The [local checks](../qa/local-results.md#applicant-review-and-analytics) cover selected workflows. Independent security assessment, signed device qualification, legal review and hosted acceptance remain open. Each gate starts open. Prior results can inform a test design. Only a result matching the proposed environment, artifact, population and configuration can close a release gate.
+**Current decision: hold public release.** This assessment reviewed source, policy, fixtures and existing evidence. The [local checks](../qa/local-results.md) cover selected workflows. Independent security assessment, signed device qualification, legal review and hosted acceptance remain open. Each gate starts open. Prior results can inform a test design. Only a result matching the proposed environment, artifact, population and configuration can close a release gate.
 
 ## Scope of the review
 
@@ -14,8 +14,8 @@
 | [Screens and shared controls](screens.md) | 62 | 12 | 0 | 0 | 0 | 74 |
 | [Interfaces](contracts.md) | 4 | 5 | 5 | 0 | 0 | 14 |
 | [Service quality](service-quality.md) | 15 | 20 | 13 | 8 | 1 | 57 |
-| [Governance](governance.md) | 0 | 5 | 30 | 7 | 0 | 42 |
-| **Detailed rows** | **191** | **80** | **78** | **27** | **5** | **381** |
+| [Governance](governance.md) | 0 | 8 | 27 | 7 | 0 | 42 |
+| **Detailed rows** | **191** | **83** | **75** | **27** | **5** | **381** |
 
 Rows include controls, workflows and screen checks at different levels of detail. Several apply to the same capability. Counts cannot be used as a completion percentage. The nine business outcomes, twelve owner decisions, eight future opportunities, gate register and cases below sit outside this count.
 
@@ -24,7 +24,7 @@ The inventory covers the member and staff applications, API, shared packages, me
 | Baseline comparison | Inventory at the reviewed commit | Recheck when changing scope |
 |---|---|---|
 | Web and native navigation | 22 member pages, five staff pages, two missing-page handlers, four web route handlers, 12 signed-in native destinations and 13 native screen source files | Compare file-system routes and native navigation cases with SCR rows. Inspect dialogs, cards, links and shared controls separately. |
-| Application contract | 60 active HTTP method and path combinations after expanding People modes, 63 documented Java record shapes, 11 media RPCs and 22 media messages | Compare controller prefixes, method mappings, validation, response audiences and protobuf field names. The eight retired HTTP media paths returning 410 are excluded from the active count. |
+| Application contract | 60 active HTTP method and path combinations after expanding People modes, 64 documented Java record shapes, 11 media RPCs and 22 media messages | Compare controller prefixes, method mappings, validation, response audiences and protobuf field names. The eight retired HTTP media paths returning 410 are excluded from the active count. |
 | Data contract | 26 tables, two views and 14 enumerated types | Compare the fresh schema, columns, allowed values, keys, deletion behavior and projection rebuilds to the [data dictionary](contracts.md#storage-vocabulary). |
 
 ## Business traceability

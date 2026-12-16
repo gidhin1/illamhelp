@@ -1,8 +1,8 @@
 # IllamHelp master test plan
 
-**India · Pre-production · 15 December 2026 · Test design for review**
+**India · Pre-production · 16 December 2026 · Test design for review**
 
-The baseline is the [business requirements](BUSINESS_REQUIREMENTS.md) and eight annexes in this checkout, including the [applicant review and analytics checks](docs/qa/local-results.md#applicant-review-and-analytics). The objective is to establish whether an eligible person can find work, hire, share private information, obtain help and leave safely on every supported client. A second objective is to prove that staff can operate, contain failures and recover the service at the agreed cost and load.
+The baseline is the [business requirements](BUSINESS_REQUIREMENTS.md) and eight annexes in this checkout, including the [personal data register and collection checks](docs/privacy/README.md). The objective is to establish whether an eligible person can find work, hire, share private information, obtain help and leave safely on every supported client. A second objective is to prove that staff can operate, contain failures and recover the service at the agreed cost and load.
 
 **Release assessment remains on hold.** The catalogue maps 674 test designs to 449 BRD identifiers, including 381 detailed rows, nine outcomes, twelve decisions, eight future opportunities, sixteen gates and 23 integrated scenarios. One row can have several execution variants. A mapped requirement establishes design coverage. It does not prove that the software meets it. See the [dated run record](docs/qa/local-results.md) for the limited checks actually performed.
 

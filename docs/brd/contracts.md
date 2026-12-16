@@ -312,7 +312,7 @@ Each link opens the defining table. This abbreviated dictionary names every stor
 | [people_name_postings](../../infra/db/migrations/V0001__baseline.sql#L702) | Directory retrieval by member name. | `source`, `place`, `term`, `user_id` → connection_search_documents |
 | [people_worker_postings](../../infra/db/migrations/V0001__baseline.sql#L709) | Directory retrieval by trade and place. | `source`, `term`, `place`, `user_id` → connection_search_documents |
 
-The [job_search_projection](../../infra/db/migrations/V0001__baseline.sql#L320) view emits a limited public, posted document or inactive tombstone for each head. The [people_public_members](../../infra/db/migrations/V0001__baseline.sql#L717) view selects member roles and excludes deletion markers. Functions that use it must still apply viewer visibility and block rules. Search fields on jobs are supplemented by [derived posting fields](../../infra/db/migrations/V0001__baseline.sql#L502). Match results against the original record before returning a decision.
+The [job_search_projection](../../infra/db/migrations/V0001__baseline.sql#L350) view emits a limited public, posted document or inactive tombstone for each head. The [people_public_members](../../infra/db/migrations/V0001__baseline.sql#L747) view selects member roles and excludes deletion markers. Functions that use it must still apply viewer visibility and block rules. Search fields on jobs are supplemented by [derived posting fields](../../infra/db/migrations/V0001__baseline.sql#L532). Match results against the original record before returning a decision.
 
 ## Integration and background work
 
