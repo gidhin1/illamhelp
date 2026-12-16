@@ -79,19 +79,44 @@ class DiscoverCandidatesHttpTest extends MemberHttpContract {
     System.out.printf("P06 recall %s %d/%d%n",name,result.cards().size(),expected.size());
   }
 
-  @Test void comparesTheShortlistWithExhaustiveEligibleMarkets() {
+  @Test void comparesTheShortlistWithExhaustiveEligibleMarkets() throws Exception {
     market();
     // Plan the recall queries against the freshly loaded market.
     database.execute("ANALYZE jobs, job_discover_postings, connections, job_applications");
     recall("dense named area",filter(null,null,"पुणे"),"j.location_label='Poona'");
     recall("transliterated trade",filter(null,"plambar","Pune"),"j.category='plumber' AND j.location_label='Poona'");
     recall("Malayalam sparse area",filter(null,null,"കൊച്ചി"),"j.location_label='Cochin'");
-    recall("national multi-word",filter("valve repair",null,null),"j.title='Valve repair'");
+    var common = filter("valve repair",null,null);
+    recall("national multi-word",common,"j.title='Valve repair'");
+    checkCommonTermPlan(common);
     recall("national rare term",filter("tap",null,null),"j.title='Tap leak'");
     recall("typo",filter(null,"plumbr",null),"j.category='plumber'");
     recall("India-wide browse",filter(null,null,null),"true");
     recall("private address",filter("sealedaddress",null,null),"false");
     recall("private description",filter("sealeddescription",null,null),"false");
+  }
+
+  // The rare "tap" case has fewer than 100 eligible posts. A common word must
+  // stop early even when many more than one page of postings match the query.
+  private void checkCommonTermPlan(JobLists.Filters filters) throws Exception {
+    var intent = candidates.resolve(viewer, filters);
+    var query = candidates.statement(DiscoverCandidates.Source.LEXICAL, viewer, filters, intent, null, null, null, 100);
+    String plan = jdbc.sql("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query.sql())
+        .params(query.params()).query(String.class).single();
+    var report = json.readTree(plan).get(0);
+    var tree = report.path("Plan");
+    Set<String> indexes = new java.util.TreeSet<>();
+    long examined = scanRows(tree, indexes, null);
+    // Count postings separately. The access checks can add scans of other tables
+    // depending on the amount of unrelated data in the integration database.
+    long postings = scanRows(tree, indexes, "job_discover_postings");
+    System.out.printf("Discover common term ids=%d postings=%d scan_rows=%d blocks=%d ms=%s indexes=%s%n",
+        tree.path("Actual Rows").asInt(), postings, examined,
+        tree.path("Shared Hit Blocks").asInt() + tree.path("Shared Read Blocks").asInt(),
+        report.path("Execution Time"), indexes);
+    assertThat(tree.path("Actual Rows").asInt()).isEqualTo(100);
+    assertThat(indexes).contains("job_discover_postings_pkey", "jobs_pkey");
+    assertThat(postings).isBetween(100L, 250L);
   }
 
   @Test void ambiguousPlaceRequiresQualificationAndAnEditedJobLeavesItsOldTermHead() throws Exception {
@@ -213,7 +238,7 @@ class DiscoverCandidatesHttpTest extends MemberHttpContract {
       var report = json.readTree(planText).get(0);
       var tree = report.path("Plan");
       Set<String> indexes = new java.util.TreeSet<>();
-      long examined = scanRows(tree,indexes);
+      long examined = scanRows(tree, indexes, null);
       var hits=candidates.fetch(source,viewer,filters,intent,null);
       assertThat(hits.size()).isPositive().isLessThanOrEqualTo(source.cap);
       System.out.printf("P06 plan %s ids=%d scan_rows=%d blocks=%d ms=%s indexes=%s%n",source,hits.size(),
@@ -228,14 +253,15 @@ class DiscoverCandidatesHttpTest extends MemberHttpContract {
   }
 
   // EXPLAIN per-node counters are per-loop rounded averages. Count scan nodes only.
-  private long scanRows(JsonNode node,Set<String> indexes) {
+  private long scanRows(JsonNode node, Set<String> indexes, String relation) {
     if (node.has("Index Name")) indexes.add(node.path("Index Name").asText());
     long rows = 0;
-    if (node.path("Node Type").asText().endsWith("Scan") && node.has("Relation Name")) {
+    if (node.path("Node Type").asText().endsWith("Scan") && node.has("Relation Name")
+        && (relation == null || relation.equals(node.path("Relation Name").asText()))) {
       rows = node.path("Actual Loops").asLong() * (node.path("Actual Rows").asLong() +
           node.path("Rows Removed by Filter").asLong() + node.path("Rows Removed by Index Recheck").asLong());
     }
-    for (var child:node.path("Plans")) rows+=scanRows(child,indexes);
+    for (var child:node.path("Plans")) rows+=scanRows(child, indexes, relation);
     return rows;
   }
 }
