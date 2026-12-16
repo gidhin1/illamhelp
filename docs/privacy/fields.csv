@@ -58,6 +58,7 @@ sql,jobs,status,job
 sql,jobs,visibility,job
 sql,jobs,assigned_provider_user_id,job
 sql,jobs,accepted_application_id,job
+sql,jobs,shortlist_changed_at,application
 sql,jobs,created_at,job
 sql,jobs,updated_at,job
 sql,job_applications,id,application
@@ -420,6 +421,8 @@ http,JobsService.JobRecord,visibility,job
 http,JobsService.JobRecord,status,job
 http,JobsService.JobRecord,assignedProviderUserId,job
 http,JobsService.JobRecord,acceptedApplicationId,job
+http,JobsService.JobRecord,assignmentRevokeUntil,job
+http,JobsService.JobRecord,serverNow,job
 http,JobsService.JobRecord,createdAt,job
 http,JobsService.JobRecord,updatedAt,job
 http,JobsService.ApplicationRecord,id,application
@@ -443,6 +446,10 @@ http,JobsService.CreateJobRequest,locationLatitude,location
 http,JobsService.CreateJobRequest,locationLongitude,location
 http,JobsService.ApplyJobRequest,message,application
 http,JobsService.ReasonRequest,reason,job
+http,JobsService.CancelBookingRequest,applicationId,application
+http,JobsService.CancelBookingRequest,reason,job
+http,JobsService.RevokeAssignmentRequest,applicationId,application
+http,JobsService.RevokeAssignmentRequest,reason,job
 http,PeopleController.Search,q,discovery
 http,PeopleController.Search,area,discovery
 http,PeopleController.Search,widerArea,discovery
@@ -507,6 +514,7 @@ http,ConsentService.AccessRequestRecord,requestedFields,access-request
 http,ConsentService.AccessRequestRecord,purpose,access-request
 http,ConsentService.AccessRequestRecord,status,access-request
 http,ConsentService.AccessRequestRecord,createdAt,access-request
+http,ConsentService.AccessRequestRecord,resolvedAt,access-request
 http,ConsentService.GrantRecord,id,grant
 http,ConsentService.GrantRecord,accessRequestId,grant
 http,ConsentService.GrantRecord,ownerUserId,grant

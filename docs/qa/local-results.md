@@ -1,5 +1,51 @@
 # Local verification record
 
+## Application outcomes, contact access and alerts
+
+**16 December 2026 · Local branch `codex/contact-sharing-safety` based on `8135ca4` · Fresh disposable services**
+
+The owner selected **Job cancelled** for active applications when an open post is cancelled. Existing withdrawals and rejections stay final. The [inbox table](../brd/alert-delivery.md) documents 23 published event types and one reserved type. Its 90-day visibility default is proposed for product review. It does not set a deletion schedule.
+
+| Coverage | Local evidence |
+|---|---|
+| [TC-CON-003-A, TC-CON-007-A, TC-CON-008-A](cases/marketplace.md) | Decline and withdrawal survived retries and stale approvals. [Access checks](../../api-java/src/test/java/com/illamhelp/api/AccessRevocationHttpTest.java) paused policy evaluation during revocation, block, expiry and replacement. Profile and permission reads withheld fields when the original grant was lost. |
+| [TC-APP-006-A, TC-APP-007-A](cases/marketplace.md) | Private shortlist and application history reconciled after assignment or open-post cancellation. Each affected applicant received one notice. Losers could neither identify the winner from the notice nor infer the booking state through booking commands. A stale withdrawal refreshed the final outcome. |
+| [TC-BKG-008-A, TC-LST-005-A](cases/marketplace.md) | [Member command tests](../../api-java/src/test/java/com/illamhelp/api/MemberCommandHttpTest.java) covered competing assignments, Start against Revoke or Cancel, replacement, past deadline, stale cancellation after completion, retries, opposing invitations and transaction rollback. The SQL rollback removed alerts, application changes and the receipt. Repeating the original command succeeded once. The independent sessions were simulated locally. |
+| [TC-ALT-002-A through TC-ALT-006-A](cases/membership.md) | Checked private recipients, connection withdrawal, contact decisions, concurrent verification and moderation outcomes, technical rejection, completion, payment acknowledgements and closure. Read tests covered foreign and expired IDs, malformed input and concurrent updates. Web and Expo Web restored counts after offline retry, remote reads and account changes. |
+| Browser checks | Seven [Chromium journeys](../../tests/playwright/web/full-flow.spec.ts), five each on WebKit and Firefox and six [Expo Web journeys](../../tests/playwright/mobile/mobile-full-flow.spec.ts) passed with retries disabled. Corrected duplicate mobile test selectors and an account-switch timing issue. The final alert test explicitly signs out from the loaded inbox before creating another account. The browser runs used the packaged API before the additional post-completion 409 guard, which passed in the final HTTP suite. |
+| API and database | The job-only Bruno sequence passed 20 assertions in ten requests. The [point lookup](../../tests/postgres/profile_job_detail.py) used the job primary key on PostgreSQL 18 with 1,000 and 100,000 jobs. Warm medians were 0.0775 ms and 0.0445 ms on these local fixtures. These timings do not predict production capacity. |
+| Repository checks | The full suite passed 307 Java tests with four conditional skips, plus 206 JavaScript and TypeScript tests across five packages. The temporary Keycloak identity check passed separately. The two FFmpeg tests and one live ClamAV and OCR check lacked local prerequisites. Production web build, workspace lint and type checks passed. All 95 QA tooling tests passed. The catalogue covers 449 requirement IDs, 678 test designs and 26 controls. The privacy register covers 716 fields. |
+
+PR review added separate checks for a private revocation note, a block during sharing and a replacement alert arriving while the unread total stays constant. All 68 focused Java tests passed on a fresh database. The alert follow-up passed 67 mobile, 43 shared and 8 focused web tests.
+
+The [private readiness project](https://github.com/users/gidhin1/projects/1) tracks review separately. Remote CI, real Android and iPhone runs, and approval of the [inbox rules](../brd/alert-delivery.md) remain outstanding. This evidence does not close GAT-004, GAT-005, GAT-006 or GAT-009.
+
+## Private applicant shortlist
+
+**16 December 2026 · Branch `codex/contact-sharing-safety` after `cee6472` · Local fixtures**
+
+The owner chose a private shortlist for [APP-006](../brd/marketplace.md). The applicant still sees “Application submitted”. Adding or removing someone leaves the job open and sends no alert. The checks below cover [TC-APP-006-A](cases/marketplace.md) and the [two command contracts](cases/contracts.md).
+
+| Check | Observed result |
+|---|---|
+| [Applicant roster](../../api-java/src/test/java/com/illamhelp/api/jobs/ApplicantRosterHttpTest.java) and [job detail](../../api-java/src/test/java/com/illamhelp/api/jobs/JobDetailHttpTest.java) | All 17 tests passed on fresh PostgreSQL. With 101 tied applications, the owner reached both selected workers and a same-size swap invalidated an old filtered cursor. Non-owners could neither filter nor change the list. Own history, detail, duplicate Apply and replay were unchanged. No mark reached the staff timeline. A blocked applicant could be removed but could not be added again. |
+| Stale actions | A committed withdrawal won against competing actions. Cancelling an unassigned job cleared marks. A stale rejection or assignment returned 409 without sending an alert. After losing ownership, the former owner could no longer replay the private result. |
+| [Member web](../../tests/playwright/web/full-flow.spec.ts) | Chromium, WebKit and Firefox each passed the shortlist case without retries at 1366 × 844 and 390 × 844 in both themes. The owner retried offline, filtered and removed a mark. Two owner tabs attempted stale assignment and rejection after the worker withdrew. The controls cleared and the owner saw the current decision. |
+| [Expo Web](../../tests/playwright/mobile/mobile-full-flow.spec.ts) | The mobile journey passed without retries. It checked offline retry, filter changes, a rejected invalid reason, the worker’s history and empty alerts, and dismissal of a stale assignment confirmation. Physical Android and iPhone checks remain open. |
+| [Bruno](../../bruno/README.md) | A local job-only run passed 20 assertions across ten requests from Apply through shortlisting, removal, assignment and closing the job. The run stopped before the relationship workflow. |
+
+The repository test command passed 290 Java tests with four conditional skips and 182 JavaScript and TypeScript tests across five packages. The skipped runtime identity check passed separately on a temporary Keycloak realm. Two FFmpeg checks and one live ClamAV and OCR check still require their local tools. The production web build and all 94 QA tooling tests passed. The catalogue maps 449 identifiers to 678 cases and 26 controls. The data register covers 710 fields.
+
+This shortlist run preceded the owner’s decision on cancellation. The later [application and alert checks](#application-outcomes-contact-access-and-alerts) cover that decision.
+
+## Contact requests and access
+
+**16 December 2026 · Branch `codex/contact-sharing-safety` based on `8135ca4` · Disposable local fixtures**
+
+TC-CON-003-A, TC-CON-007-A and TC-CON-008-A covered decline, withdrawal, retry, stale approval and loss of access. The final targeted run passed 31 API tests across consent, admission and revocation on fresh PostgreSQL and isolated storage. An interrupted run exposed a clock mismatch. Both the initial expiry check and the conditional grant now use PostgreSQL time. Blocking or reaching expiry during a lock wait prevented approval. Replay created no duplicate grant or notice.
+
+Chromium passed three member journeys including the contact decision at desktop and phone widths in both themes. WebKit and Firefox each passed two journeys. Expo Web passed two. These runs exercised synthetic accounts, offline recovery and a second session acting on a pending request. They do not establish native device coverage. The original Firefox run was interrupted by host clock jumps. Both journeys passed on the isolated Firefox runner.
+
 ## Staff queues and audit history
 
 **16 December 2026 · Branch `codex/staff-review-checks` based on `9781459` · Local build `local-dbbfe33b51a2`**

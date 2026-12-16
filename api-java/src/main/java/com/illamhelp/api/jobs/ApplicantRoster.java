@@ -36,14 +36,19 @@ public class ApplicantRoster {
   }
 
   // A continuation rechecks ownership and reads current decisions without locking or recounting.
-  public Page page(UUID actor, UUID job, Integer requested, String cursor) {
+  public Page page(UUID actor, UUID job, Integer requested, String cursor, boolean shortlistedOnly) {
     int limit = requested == null ? 20 : requested;
     if (limit < 1 || limit > 100) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Application limit must be between 1 and 100.");
     }
-    String scope = actor + "/applicants/" + job + "/";
-    Window window = cursor == null ? first(actor, job) : resume(scope, cursor);
+    // Bind filtered pages to the exact membership. A change above the cursor (even a
+    // same-size swap) must also restart the list. The unfiltered intake stays stable.
+    String selection = shortlistedOnly ? " AND a.status = 'shortlisted'" : "";
+    String stamp = shortlistedOnly ? shortlistStamp(actor, job) : "";
+    String scope = actor + "/applicants/" + job + "/" + (shortlistedOnly ? "shortlist/" + stamp + "/" : "all/");
+    Window window = cursor == null ? first(actor, job, selection) : resume(scope, cursor);
     if (window == null) {
+      if (shortlistedOnly) return new Page(List.of(), 0, null, limit);
       var own = jobs.ownApplication(job.toString(), actor.toString());
       if (own == null || own.isEmpty()) return new Page(List.of(), 0, null, limit);
       return new Page(List.of(JobsService.applicationRecord(own)), 1, null, limit);
@@ -56,7 +61,7 @@ public class ApplicantRoster {
         WHERE a.job_id = :job AND a.intake_order <= (
           SELECT intake_order FROM job_applications WHERE id = :anchor AND job_id = :job)
           AND EXISTS (SELECT FROM jobs WHERE id = :job AND seeker_user_id = :actor)
-        """ + seek + " ORDER BY a.created_at DESC, a.id DESC LIMIT :fetch")
+        """ + selection + seek + " ORDER BY a.created_at DESC, a.id DESC LIMIT :fetch")
         .param("job", job).param("actor", actor).param("anchor", window.anchor()).param("fetch", limit + 1);
     if (window.after() != null) {
       query.param("time", window.after().createdAt().atOffset(ZoneOffset.UTC)).param("id", window.after().id());
@@ -65,6 +70,7 @@ public class ApplicantRoster {
         r.getString("id"), job.toString(), r.getString("provider"), r.getString("status"), r.getString("message"),
         r.getTimestamp("created_at").toInstant().toString(), r.getTimestamp("updated_at").toInstant().toString())).list();
     // A removed applicant or lost ownership must not produce a misleading final count.
+    if (shortlistedOnly && !stamp.equals(shortlistStamp(actor, job))) throw ScopedListCursor.invalid();
     if (hits.size() != Math.min(limit + 1, window.total() - window.delivered())) throw ScopedListCursor.invalid();
     if (hits.size() <= limit) return new Page(hits, window.total(), null, limit);
     var last = hits.get(limit - 1);
@@ -76,7 +82,15 @@ public class ApplicantRoster {
     return new Page(hits.subList(0, limit), window.total(), next, limit);
   }
 
-  private Window first(UUID actor, UUID job) {
+  private String shortlistStamp(UUID actor, UUID job) {
+    return db.sql("""
+        SELECT coalesce(extract(epoch FROM shortlist_changed_at)::text, 'empty')
+        FROM jobs WHERE id = :job AND seeker_user_id = :actor
+        """).param("job", job).param("actor", actor).query(String.class).optional()
+        .orElseThrow(() -> new ApiException(HttpStatus.FORBIDDEN, "Only the job owner can filter applicants."));
+  }
+
+  private Window first(UUID actor, UUID job, String selection) {
     // IDs can be allocated out of commit order. Wait for earlier Apply commands (FOR SHARE),
     // then take a new READ COMMITTED snapshot. Release the lock before the count or joins.
     UUID anchor = fence.execute(status -> {
@@ -93,7 +107,7 @@ public class ApplicantRoster {
         WHERE a.job_id = :job AND a.intake_order <= (
           SELECT intake_order FROM job_applications WHERE id = :anchor AND job_id = :job)
           AND EXISTS (SELECT FROM jobs WHERE id = :job AND seeker_user_id = :actor)
-        """).param("job", job).param("actor", actor).param("anchor", anchor).query(Long.class).single();
+        """ + selection).param("job", job).param("actor", actor).param("anchor", anchor).query(Long.class).single();
     return new Window(total, anchor, 0, null, cursors.now().plusSeconds(ScopedListCursor.TTL_SECONDS));
   }
 

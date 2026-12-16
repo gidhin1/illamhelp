@@ -1,8 +1,10 @@
 import directoryCards from "../../../tests/postgres/fixtures/people-search-response.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WEB_SESSION } from "./member-session";
 
 import {
   ApiRequestError,
+  cancelBooking,
   canViewConsent,
   completeMediaUpload,
   createMediaUploadTicket,
@@ -10,6 +12,7 @@ import {
   formatDate,
   getJob,
   getProfileByUserId,
+  grantConsent,
   listConnections,
   listConsentRequests,
   listConsentRequestsPage,
@@ -20,7 +23,11 @@ import {
   markAllNotificationsRead,
   register,
   requestConsentAccess,
+  resolveConsentRequest,
+  revokeConsent,
+  revokeJobAssignment,
   searchPeople,
+  setJobApplicationShortlisted,
   updateMyProfile
 } from "./api";
 
@@ -51,6 +58,69 @@ describe("web API client", () => {
     expect(headers[1].get("Authorization")).toBe("Bearer renewed-token");
   });
 
+  it("retries the same shortlist command after a lost reply and uses a new key for removal", async () => {
+    const request = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(jsonResponse({ status: "shortlisted" }, 201))
+      .mockResolvedValueOnce(jsonResponse({ status: "applied" }, 201));
+    vi.stubGlobal("fetch", request);
+    const update = (add: boolean) => setJobApplicationShortlisted("application", add, WEB_SESSION);
+    await expect(update(true)).rejects.toThrow();
+    await expect(update(true)).resolves.toEqual({ status: "shortlisted" });
+    await expect(update(false)).resolves.toEqual({ status: "applied" });
+    const paths = ["shortlist", "shortlist", "unshortlist"];
+    const keys = request.mock.calls.map(([path, options], index) => {
+      expect(path).toBe(`/api/member/jobs/applications/application/${paths[index]}`);
+      expect(options.method).toBe("POST");
+      return options.headers.get("Idempotency-Key");
+    });
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).toBeTruthy();
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it("binds a retry to the same accepted application, keeping a replacement assignment distinct", async () => {
+    const request = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(jsonResponse({ status: "posted" }))
+      .mockResolvedValueOnce(jsonResponse({ status: "posted" }));
+    vi.stubGlobal("fetch", request);
+    const revoke = (applicationId: string) => revokeJobAssignment("job", { applicationId }, WEB_SESSION);
+    await expect(revoke("original")).rejects.toThrow();
+    await revoke("original");
+    await revoke("replacement");
+    const keys = request.mock.calls.map(([path, options], index) => {
+      expect(path).toBe("/api/member/jobs/job/booking/revoke-assignment");
+      expect(options.method).toBe("POST");
+      expect(JSON.parse(options.body)).toEqual({ applicationId: index < 2 ? "original" : "replacement" });
+      return options.headers.get("Idempotency-Key");
+    });
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).toBeTruthy();
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it("cancels only the reviewed assignment, including a null assignment for an open posting", async () => {
+    const request = vi.fn().mockResolvedValueOnce(jsonResponse({ status: "cancelled" }))
+      .mockResolvedValueOnce(jsonResponse({ message: "Booking changed" }, 409))
+      .mockResolvedValueOnce(jsonResponse({ status: "cancelled" }));
+    vi.stubGlobal("fetch", request);
+    const cancel = (applicationId: string | null) => cancelBooking("job", { applicationId, reason: "Plans changed" }, WEB_SESSION);
+    await cancel(null);
+    await expect(cancel("original")).rejects.toMatchObject({ statusCode: 409 });
+    await cancel("replacement");
+    const keys = request.mock.calls.map(([path, options], index) => {
+      expect(path).toBe("/api/member/jobs/job/booking/cancel");
+      expect(options.method).toBe("POST");
+      expect(JSON.parse(options.body)).toEqual({
+        applicationId: [null, "original", "replacement"][index], reason: "Plans changed"
+      });
+      return options.headers.get("Idempotency-Key");
+    });
+    expect(keys.every(Boolean)).toBe(true);
+    expect(new Set(keys).size).toBe(3);
+  });
+
   it("reads a job by ID in one authenticated request", async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ id: "job-id" }));
     vi.stubGlobal("fetch", fetchMock);
@@ -60,6 +130,44 @@ describe("web API client", () => {
     const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("http://localhost:4000/api/jobs/job-id");
     expect(new Headers(options.headers).get("Authorization")).toBe("Bearer member-token");
+  });
+
+  it("retries each contact action with its own key through the member proxy", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const commands = [
+      ["request-access", () => requestConsentAccess({
+        ownerUserId: "owner", connectionId: "connection", requestedFields: ["email"], purpose: "Plan visit"
+      }, WEB_SESSION)],
+      ["request/grant", () => grantConsent("request", { grantedFields: ["email"], purpose: "Plan visit" }, WEB_SESSION)],
+      ["request/decline", () => resolveConsentRequest("request", "decline", WEB_SESSION)],
+      ["request/withdraw", () => resolveConsentRequest("request", "withdraw", WEB_SESSION)],
+      ["grant/revoke", () => revokeConsent("grant", { reason: "Visit finished" }, WEB_SESSION)]
+    ] as const;
+    const keys = new Set<string>();
+    for (const [path, send] of commands) {
+      fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(jsonResponse({ id: "current", resolvedAt: "2026-12-16T12:00:00Z" }));
+      await expect(send()).rejects.toThrow("Failed to fetch");
+      await expect(send()).resolves.toMatchObject({ id: "current" });
+      const [first, retry] = fetchMock.mock.calls.slice(-2);
+      const key = first[1].headers.get("Idempotency-Key");
+      expect(key).toMatch(/^\d{10}\.[a-f0-9-]{36}$/);
+      keys.add(key);
+      expect(retry[0]).toBe(`/api/member/consent/${path}`);
+      expect(retry[1].method).toBe("POST");
+      expect(retry[1].headers.get("Idempotency-Key")).toBe(key);
+      expect(retry[1].headers.has("Authorization")).toBe(false);
+      expect(retry[1].body).toBe(first[1].body);
+    }
+    expect(keys.size).toBe(commands.length);
+  });
+
+  it("surfaces a final contact decision conflict instead of retrying automatically", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ message: "Request already resolved." }, 409));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(resolveConsentRequest("old", "decline", "token")).rejects.toMatchObject({ statusCode: 409 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("sends bearer authentication and keyset pagination for jobs", async () => {
@@ -241,7 +349,9 @@ describe("web API client", () => {
       method: "POST",
       body: JSON.stringify({ ownerUserId: "owner", field: "email" })
     });
+    expect(fetchMock.mock.calls[0][1].headers.has("Idempotency-Key")).toBe(false);
     expect(fetchMock.mock.calls[1][0]).toBe("http://localhost:4000/api/consent/request-access");
+    expect(fetchMock.mock.calls[1][1].headers.has("Idempotency-Key")).toBe(true);
     expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: "POST" });
     expect(fetchMock.mock.calls[3][0]).toBe("http://localhost:9091/media.MediaService/CompleteUpload");
     expect(fetchMock.mock.calls[4][1]).toMatchObject({ method: "PATCH" });

@@ -3,8 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+vi.mock("./analytics", () => ({ trackEvent: vi.fn() }));
 
+import { trackEvent } from "./analytics";
 import {
+  cancelBooking,
   canViewConsent,
   completeMediaUpload,
   createMediaUploadTicket,
@@ -12,6 +15,8 @@ import {
   formatDate,
   getJob,
   getProfileByUserId,
+  getUnreadNotificationCount,
+  grantConsent,
   listConnections,
   listConnectionsPage,
   listConsentRequests,
@@ -23,7 +28,10 @@ import {
   refreshSession,
   register,
   requestConsentAccess,
+  resolveConsentRequest,
+  revokeConsent,
   searchPeople,
+  setApplicantShortlisted,
   updateMyProfile
 } from "./api";
 
@@ -37,6 +45,7 @@ function jsonResponse(payload: unknown, status = 200): Response {
 describe("mobile API client", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.clearAllMocks();
   });
 
   it("reuses the posting key after a lost reply with the current member token", async () => {
@@ -52,6 +61,23 @@ describe("mobile API client", () => {
     expect(key).toMatch(/^\d{10}\.[a-f0-9-]{36}$/);
     expect(headers[1].get("Idempotency-Key")).toBe(key);
     expect(headers[1].get("Authorization")).toBe("Bearer renewed-token");
+  });
+
+  it("includes the iPhone cancellation target in the retry identity, even for a posting without a worker", async () => {
+    const send = vi.fn().mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce(jsonResponse({ message: "Assignment changed." }, 409))
+      .mockResolvedValueOnce(jsonResponse({ status: "cancelled" }));
+    vi.stubGlobal("fetch", send);
+    const posted = { applicationId: null, reason: "No longer needed." };
+    const assigned = { ...posted, applicationId: "9dce24d7-66e8-4ba5-99c3-f96c623b8b45" };
+    await expect(cancelBooking("job", posted, "owner")).rejects.toThrow("offline");
+    await expect(cancelBooking("job", posted, "owner")).rejects.toMatchObject({ status: 409 });
+    await expect(cancelBooking("job", assigned, "owner")).resolves.toMatchObject({ status: "cancelled" });
+    const [[, first], [, second], [, third]] = send.mock.calls;
+    expect(JSON.parse(first.body)).toEqual(posted);
+    expect(JSON.parse(third.body)).toEqual(assigned);
+    expect(second.headers.get("Idempotency-Key")).toBe(first.headers.get("Idempotency-Key"));
+    expect(third.headers.get("Idempotency-Key")).not.toBe(first.headers.get("Idempotency-Key"));
   });
 
   it("reads a job by ID in one authenticated request", async () => {
@@ -74,6 +100,27 @@ describe("mobile API client", () => {
     const [url, options] = fetchMock.mock.calls[0];
     expect(url).toBe("http://localhost:4000/api/jobs/job/applications");
     expect(new Headers(options.headers).get("Authorization")).toBe("Bearer worker-token");
+  });
+
+  it("retries a private shortlist change with the same key and a fresh owner session on iPhone", async () => {
+    const send = vi.fn()
+      .mockRejectedValueOnce(new Error("lost response"))
+      .mockResolvedValueOnce(jsonResponse({ id: "a", status: "shortlisted" }, 201))
+      .mockResolvedValueOnce(jsonResponse({ id: "a", status: "applied" }, 201));
+    vi.stubGlobal("fetch", send);
+    await expect(setApplicantShortlisted("a", true, "first")).rejects.toThrow("lost response");
+    await expect(setApplicantShortlisted("a", true, "owner")).resolves.toMatchObject({ status: "shortlisted" });
+    await expect(setApplicantShortlisted("a", false, "owner")).resolves.toMatchObject({ status: "applied" });
+    const [[url, first], [retryUrl, retry], [removeUrl, remove]] = send.mock.calls;
+    expect(url).toBe("http://localhost:4000/api/jobs/applications/a/shortlist");
+    expect(retryUrl).toBe(url);
+    expect(removeUrl).toBe("http://localhost:4000/api/jobs/applications/a/unshortlist");
+    expect(retry.headers.get("Authorization")).toBe("Bearer owner");
+    expect(first.headers.get("Idempotency-Key")).toBeTruthy();
+    expect(retry.headers.get("Idempotency-Key")).toBe(first.headers.get("Idempotency-Key"));
+    expect(remove.headers.get("Idempotency-Key")).not.toBe(first.headers.get("Idempotency-Key"));
+    expect(send.mock.calls.every(([, options]) => options.method === "POST" && !options.body)).toBe(true);
+    expect(trackEvent).not.toHaveBeenCalled();
   });
 
   it("refreshes with a refresh token and preserves the rejection status", async () => {
@@ -141,6 +188,58 @@ describe("mobile API client", () => {
     })));
 
     await expect(listConsentRequests("token")).resolves.toEqual([{ id: "request-1" }]);
+  });
+
+  it("does not count a resolved request or stopped share returned on retry as new sharing", async () => {
+    const send = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ id: "request", status: "cancelled" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "grant", status: "revoked" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "grant", status: "active", expiresAt: "2020-01-01T00:00:00Z" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "grant", status: "active" }));
+    vi.stubGlobal("fetch", send);
+    const purpose = "Agree a date";
+    const payload = { grantedFields: ["phone" as const], purpose };
+    await requestConsentAccess({ connectionId: "pair", ownerUserId: "owner", requestedFields: ["phone"], purpose }, "token");
+    await grantConsent("request", payload, "token");
+    await grantConsent("expired", payload, "token");
+    expect(trackEvent).not.toHaveBeenCalled();
+    await grantConsent("active", payload, "token");
+    expect(trackEvent).toHaveBeenCalledExactlyOnceWith("consent_granted", { surface: "mobile", field_count: 1 });
+  });
+
+  it.each([
+    ["request-access", (token: string) => requestConsentAccess({
+      ownerUserId: "owner", connectionId: "pair", requestedFields: ["email"], purpose: "Arrange a visit"
+    }, token)],
+    ["r%2F1/grant", (token: string) => grantConsent("r/1", { grantedFields: ["email"], purpose: "Arrange a visit" }, token)],
+    ["r%2F1/decline", (token: string) => resolveConsentRequest("r/1", "decline", token)],
+    ["r%2F1/withdraw", (token: string) => resolveConsentRequest("r/1", "withdraw", token)],
+    ["g%2F1/revoke", (token: string) => revokeConsent("g/1", { reason: "Visit ended" }, token)]
+  ] as const)("keeps the same contact action on a lost reply and token renewal for %s", async (path, act) => {
+    const send = vi.fn()
+      .mockRejectedValueOnce(new Error("Network request failed"))
+      .mockResolvedValueOnce(jsonResponse({ id: "confirmed" }));
+    vi.stubGlobal("fetch", send);
+    await expect(act("first-token")).rejects.toThrow();
+    await expect(act("renewed-token")).resolves.toMatchObject({ id: "confirmed" });
+    const [[url, original], [retryUrl, retry]] = send.mock.calls;
+    expect(url).toBe(`http://localhost:4000/api/consent/${path}`);
+    expect(retryUrl).toBe(url);
+    expect(retry).toMatchObject({ method: "POST", body: original.body });
+    const key = original.headers.get("Idempotency-Key");
+    expect(key).toMatch(/^\d{10}\.[a-f0-9-]{36}$/);
+    expect(retry.headers.get("Idempotency-Key")).toBe(key);
+    expect(retry.headers.get("Authorization")).toBe("Bearer renewed-token");
+  });
+
+  it.each([undefined, null, -1, 1.5, "0"])("does not treat an invalid count (%s) as an empty iPhone inbox", async unreadCount => {
+    const send = vi.fn().mockResolvedValueOnce(jsonResponse({ unreadCount }))
+      .mockResolvedValueOnce(jsonResponse({ items: [], unreadCount }))
+      .mockResolvedValueOnce(jsonResponse({ unreadCount: 0 }));
+    vi.stubGlobal("fetch", send);
+    await expect(getUnreadNotificationCount("user")).rejects.toThrow("Unread count unavailable");
+    await expect(listNotifications({}, "user")).rejects.toThrow("Unread count unavailable");
+    await expect(getUnreadNotificationCount("user")).resolves.toEqual({ unreadCount: 0 });
   });
 
   it("passes notification filters and exposes server errors", async () => {
@@ -254,6 +353,7 @@ describe("mobile API client", () => {
       method: "POST",
       body: JSON.stringify({ ownerUserId: "owner", field: "phone" })
     });
+    expect(fetchMock.mock.calls[0][1].headers.has("Idempotency-Key")).toBe(false);
     expect(fetchMock.mock.calls[1][0]).toBe("http://localhost:4000/api/consent/request-access");
     expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: "POST" });
     expect(fetchMock.mock.calls[3][0]).toBe("http://localhost:9091/media.MediaService/CompleteUpload");

@@ -1,8 +1,11 @@
 package com.illamhelp.api.consent;
 
+import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.CommandReceipts;
 import com.illamhelp.api.common.CurrentUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.List;
@@ -13,15 +16,27 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.RequestParam;
 
 @RestController
 public class ConsentController {
-  private final ConsentService service;
+  private static final String ID = "(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$";
 
-  public ConsentController(ConsentService service) {
+  private static String reference(String id) {
+    if (!id.matches(ID)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid contact request or grant ID. Refresh your sharing list.");
+    }
+    return id;
+  }
+
+  private final ConsentService service;
+  private final CommandReceipts commands;
+
+  public ConsentController(ConsentService service, CommandReceipts commands) {
+    this.commands = commands;
     this.service = service;
   }
 
@@ -42,25 +57,51 @@ public class ConsentController {
   @PostMapping("/consent/request-access")
   @ResponseStatus(HttpStatus.CREATED)
   public ConsentService.AccessRequestRecord requestAccess(@AuthenticationPrincipal Jwt jwt,
-      @Valid @RequestBody RequestAccessRequest request) {
-    return service.requestAccess(CurrentUser.fromJwt(jwt).userId(),
-        new ConsentService.RequestAccessInput(
-            request.ownerUserId(), request.connectionId(), request.requestedFields(), request.purpose()));
+      @Valid @RequestBody RequestAccessRequest request, @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "consent.request", key, null, request,
+        () -> service.requestAccess(actor, new ConsentService.RequestAccessInput(
+            request.ownerUserId(), request.connectionId(), request.requestedFields(), request.purpose())),
+        id -> service.replayRequest(actor, id));
+  }
+
+  @PostMapping("/consent/{requestId}/decline")
+  public ConsentService.AccessRequestRecord decline(@AuthenticationPrincipal Jwt jwt, @PathVariable String requestId,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "consent.decline", key, reference(requestId), null,
+        () -> service.resolve(actor, requestId, ConsentService.Decision.DECLINE),
+        id -> service.replayRequest(actor, id));
+  }
+
+  @PostMapping("/consent/{requestId}/withdraw")
+  public ConsentService.AccessRequestRecord withdraw(@AuthenticationPrincipal Jwt jwt, @PathVariable String requestId,
+      @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "consent.withdraw", key, reference(requestId), null,
+        () -> service.resolve(actor, requestId, ConsentService.Decision.WITHDRAW),
+        id -> service.replayRequest(actor, id));
   }
 
   @PostMapping("/consent/{requestId}/grant")
   @ResponseStatus(HttpStatus.CREATED)
   public ConsentService.GrantRecord grant(@AuthenticationPrincipal Jwt jwt, @PathVariable String requestId,
-      @Valid @RequestBody GrantAccessRequest request) {
-    return service.grant(CurrentUser.fromJwt(jwt).userId(), requestId,
-        new ConsentService.GrantAccessInput(request.grantedFields(), request.expiresAt(), request.purpose()));
+      @Valid @RequestBody GrantAccessRequest request, @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "consent.grant", key, reference(requestId), request,
+        () -> service.grant(actor, requestId, new ConsentService.GrantAccessInput(
+            request.grantedFields(), request.expiresAt(), request.purpose())),
+        id -> service.replayGrant(actor, id));
   }
 
   @PostMapping("/consent/{grantId}/revoke")
   @ResponseStatus(HttpStatus.CREATED)
   public ConsentService.GrantRecord revoke(@AuthenticationPrincipal Jwt jwt, @PathVariable String grantId,
-      @Valid @RequestBody RevokeAccessRequest request) {
-    return service.revoke(CurrentUser.fromJwt(jwt).userId(), grantId, new ConsentService.RevokeAccessInput(request.reason()));
+      @Valid @RequestBody RevokeAccessRequest request, @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    return commands.run(actor, "consent.revoke", key, reference(grantId), request,
+        () -> service.revoke(actor, grantId, new ConsentService.RevokeAccessInput(request.reason())),
+        id -> service.replayGrant(actor, id));
   }
 
   @PostMapping("/consent/can-view")
@@ -71,13 +112,13 @@ public class ConsentController {
 
   public record RequestAccessRequest(
       @NotBlank @Size(min = 3, max = 40) String ownerUserId,
-      @NotBlank @Pattern(regexp = "^[0-9a-fA-F-]{36}$") String connectionId,
-      @Size(min = 1) List<@Pattern(regexp = "phone|alternate_phone|email|full_address") String> requestedFields,
+      @NotBlank @Pattern(regexp = ID) String connectionId,
+      @NotNull @Size(min = 1) List<@NotNull @Pattern(regexp = "phone|alternate_phone|email|full_address") String> requestedFields,
       @NotBlank @Size(min = 3, max = 200) String purpose) {
   }
 
   public record GrantAccessRequest(
-      @Size(min = 1) List<@Pattern(regexp = "phone|alternate_phone|email|full_address") String> grantedFields,
+      @NotNull @Size(min = 1) List<@NotNull @Pattern(regexp = "phone|alternate_phone|email|full_address") String> grantedFields,
       String expiresAt,
       @NotBlank @Size(min = 3, max = 200) String purpose) {
   }

@@ -1,0 +1,28 @@
+meta {
+  name: Consent Decline
+  type: http
+  seq: 10
+  tags: [
+    manual
+  ]
+}
+
+post {
+  url: {{baseUrl}}/consent/{{requestId}}/decline
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{providerAccessToken}}
+  Idempotency-Key: {{$timestamp}}.{{$guid}}
+}
+
+tests {
+  test("decline resolves only the selected pending request", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.body.id).to.equal(bru.getVar("requestId") || bru.getEnvVar("requestId"));
+    expect(res.body.status).to.equal("rejected");
+    expect(Number.isFinite(Date.parse(res.body.resolvedAt))).to.equal(true);
+  });
+}

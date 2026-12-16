@@ -1,11 +1,70 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 
-import { needsPageRestart } from "@illamhelp/shared-types";
-import { listJobApplications, listJobInventory, listPublicApprovedMediaPage } from "./api";
+import { needsPageRestart, revokeRemainingMs } from "@illamhelp/shared-types";
+import { cancelBooking, getJob, listJobApplications, listJobInventory, listPublicApprovedMediaPage, resolveConsentRequest, revokeJobAssignment, setApplicantShortlisted } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([null, "9dce24d7-66e8-4ba5-99c3-f96c623b8b45"])(
+  "keeps Android cancellation bound to the reviewed application (%s) on a stale confirmation",
+  async applicationId => {
+    const replacement = { id: "job", status: "accepted", acceptedApplicationId: "replacement" };
+    const send = vi.fn()
+      .mockResolvedValueOnce(Response.json({ message: "Assignment changed." }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json(replacement));
+    vi.stubGlobal("fetch", send);
+    await expect(cancelBooking("job", { applicationId }, "owner")).rejects.toMatchObject({ status: 409 });
+    await expect(getJob("job", "owner")).resolves.toEqual(replacement);
+    expect(send).toHaveBeenCalledTimes(2);
+    const [url, request] = send.mock.calls[0];
+    expect(url).toBe("http://10.0.2.2:4000/api/jobs/job/booking/cancel");
+    expect(request.method).toBe("POST");
+    expect(JSON.parse(request.body)).toEqual({ applicationId });
+    expect(request.headers.get("Idempotency-Key")).toBeTruthy();
+  }
+);
+
+it("uses the server deadline and only revokes the assignment confirmed on Android", async () => {
+  const first = {
+    id: "job", acceptedApplicationId: "assignment", status: "accepted",
+    serverNow: "2026-12-16T15:04:58Z", assignmentRevokeUntil: "2026-12-16T15:05:00Z"
+  };
+  const send = vi.fn().mockResolvedValueOnce(Response.json(first))
+    .mockResolvedValueOnce(Response.json({ code: "ASSIGNMENT_REVOKE_EXPIRED" }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...first, serverNow: first.assignmentRevokeUntil }));
+  vi.stubGlobal("fetch", send);
+  const job = await getJob("job", "owner");
+  expect(revokeRemainingMs(job, 250)).toBe(1_750);
+  expect(revokeRemainingMs(job, 2_000)).toBe(0);
+  await expect(revokeJobAssignment(job.id, { applicationId: job.acceptedApplicationId! }, "owner"))
+    .rejects.toMatchObject({ status: 409, code: "ASSIGNMENT_REVOKE_EXPIRED" });
+  const [url, request] = send.mock.calls[1];
+  expect(url).toBe("http://10.0.2.2:4000/api/jobs/job/booking/revoke-assignment");
+  expect(JSON.parse(request.body)).toEqual({ applicationId: "assignment" });
+  expect(request.headers.get("Idempotency-Key")).toBeTruthy();
+  expect(revokeRemainingMs(await getJob("job", "owner"))).toBe(0);
+});
+
+it.each([["decline", "rejected"], ["withdraw", "cancelled"]] as const)(
+  "keeps a %s conflict distinct from a confirmed contact decision on Android", async (decision, status) => {
+    const final = { id: "pending", status, resolvedAt: "2026-12-16T12:00:00Z" };
+    const send = vi.fn()
+      .mockResolvedValueOnce(Response.json({ message: "Already resolved." }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json(final));
+    vi.stubGlobal("fetch", send);
+    await expect(resolveConsentRequest("stale", decision, "token")).rejects.toMatchObject({ status: 409 });
+    await expect(resolveConsentRequest("pending", decision, "token")).resolves.toEqual(final);
+    const [[, previous], [url, current]] = send.mock.calls;
+    expect(url).toBe(`http://10.0.2.2:4000/api/consent/pending/${decision}`);
+    expect(current).toMatchObject({ method: "POST", body: "{}" });
+    expect(current.headers.get("Authorization")).toBe("Bearer token");
+    expect(current.headers.get("Idempotency-Key")).toBeTruthy();
+    expect(current.headers.get("Idempotency-Key")).not.toBe(previous.headers.get("Idempotency-Key"));
+  }
+);
 
 it("routes Android API and media requests to the emulator host", async () => {
   const fetchMock = vi.fn().mockImplementation(async () => new Response(
@@ -45,6 +104,27 @@ it("reports an expired continuation separately from an interrupted request", asy
   const restart = await listJobApplications("job", "poster", "expired").catch(needsPageRestart);
   expect(restart).toBe(true);
   expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the Android shortlist filter on continuation and refreshes from page one after a conflict", async () => {
+  const first = { items: [{ id: "a", status: "shortlisted" }], total: 2, limit: 1, nextCursor: "next/a" };
+  const last = { ...first, items: [{ id: "b", status: "shortlisted" }], nextCursor: null };
+  const send = vi.fn()
+    .mockResolvedValueOnce(Response.json(first)).mockResolvedValueOnce(Response.json(last))
+    .mockResolvedValueOnce(Response.json({ message: "Changed." }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...last, total: 1 }));
+  vi.stubGlobal("fetch", send);
+  const load = (cursor?: string) => listJobApplications("job", "owner", cursor, undefined, true);
+  const page = await load();
+  await expect(load(page.nextCursor!)).resolves.toEqual(last);
+  await expect(setApplicantShortlisted("a", false, "owner")).rejects.toMatchObject({ status: 409 });
+  await expect(load()).resolves.toMatchObject({ total: 1 });
+  const url = "http://10.0.2.2:4000/api/jobs/job/applications?shortlistedOnly=true";
+  expect(send.mock.calls.map(([path]) => path)).toEqual([
+    url, url + "&cursor=next%2Fa", "http://10.0.2.2:4000/api/jobs/applications/a/unshortlist", url
+  ]);
+  expect(send.mock.calls[2][1].headers.get("Idempotency-Key")).toBeTruthy();
+  for (const [, options] of send.mock.calls) expect(options.headers.get("Authorization")).toBe("Bearer owner");
 });
 
 it("cancels the pending page when the owner leaves the job", async () => {

@@ -133,7 +133,7 @@ function createShellStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
       top: -4,
       right: -8,
       minWidth: 18,
-      height: 18,
+      minHeight: 18,
       borderRadius: 9,
       backgroundColor: colors.errorText,
       alignItems: "center",
@@ -316,7 +316,7 @@ export function MobileShell({
   currentRoute: MobileRouteKey;
   drawerOpen: boolean;
   jobsExpanded: boolean;
-  unreadAlertsCount: number;
+  unreadAlertsCount: number | null | undefined;
   user: AuthenticatedUser;
   themePreference: ThemePreference;
   setThemePreference: (preference: ThemePreference) => void;
@@ -601,6 +601,8 @@ export function MobileShell({
                         testID={`drawer-nav-${item.key}`}
                         accessibilityRole="button"
                         accessibilityLabel={item.label}
+                        accessibilityHint={item.key !== "alerts" || unreadAlertsCount === undefined ? undefined
+                          : unreadAlertsCount === null ? "Unread count unavailable" : `${unreadAlertsCount} unread`}
                         accessibilityState={{ selected: active }}
                       >
                         <View style={[styles.drawerIconShell, active ? styles.drawerIconShellActive : null]}>
@@ -609,13 +611,18 @@ export function MobileShell({
                             size={22}
                             color={active ? theme.colors.brand : theme.colors.ink}
                           />
-                          {item.key === "alerts" && unreadAlertsCount > 0 ? (
+                          {item.key === "alerts" && typeof unreadAlertsCount === "number" && unreadAlertsCount > 0 ? (
                             <View style={styles.badge}>
-                              <Text style={styles.badgeLabel}>{Math.min(unreadAlertsCount, 99)}</Text>
+                              <Text style={styles.badgeLabel} testID="alerts-badge">{unreadAlertsCount > 99 ? "99+" : unreadAlertsCount}</Text>
                             </View>
                           ) : null}
                         </View>
-                        <Text style={styles.drawerItemLabel}>{item.label}</Text>
+                        {item.key === "alerts" && unreadAlertsCount === null ? (
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.drawerItemLabel}>{item.label}</Text>
+                            <Text style={styles.profileHandle} testID="alerts-badge-unavailable">Unread count unavailable</Text>
+                          </View>
+                        ) : <Text style={styles.drawerItemLabel}>{item.label}</Text>}
                       </Pressable>
                     );
                   })}

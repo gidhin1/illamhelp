@@ -1,13 +1,36 @@
+function contactTime(value: string): number {
+  // PostgreSQL returns short UTC offsets that some mobile engines cannot parse.
+  const iso = value.replace(" ", "T").replace(/(\.\d{3})\d+/, "$1");
+  return Date.parse(/[+-]\d{2}$/.test(iso.slice(10)) ? `${iso}:00` : iso);
+}
+
+export function contactRequestStatusLabel(status: string): string {
+  switch (status) {
+    case "pending": return "Pending";
+    case "approved": return "Approved";
+    case "rejected": return "Declined";
+    case "cancelled": return "Withdrawn";
+    case "closed": return "Closed";
+    default: return "Unavailable";
+  }
+}
+
+export function formatContactDecisionTime(value: string | null): string {
+  if (!value) return "";
+  const time = contactTime(value);
+  if (!Number.isFinite(time)) return "";
+  return new Date(time).toLocaleString("en-IN", {
+    day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit"
+  });
+}
+
 export function contactShareStatus(
   share: { status: string; expiresAt?: string | null },
   now: number
 ): string {
   if (share.status !== "active" || !share.expiresAt) return share.status;
 
-  // The grants endpoint can return PostgreSQL's timestamp spelling with a short UTC offset.
-  const datePart = share.expiresAt.replace(" ", "T");
-  const offset = datePart.slice(10).match(/[+-]\d{2}$/)?.[0];
-  const expiry = Date.parse(offset ? `${datePart}:00` : datePart);
+  const expiry = contactTime(share.expiresAt);
   return Number.isFinite(expiry) && expiry <= now ? "expired" : share.status;
 }
 

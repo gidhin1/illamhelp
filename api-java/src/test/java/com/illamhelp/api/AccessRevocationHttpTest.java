@@ -18,15 +18,22 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @EnabledIfEnvironmentVariable(named="PEOPLE_TEST_DB_PORT", matches="[0-9]+")
 class AccessRevocationHttpTest extends MemberHttpContract {
@@ -82,11 +89,14 @@ class AccessRevocationHttpTest extends MemberHttpContract {
 
   @Test void laterProfileReadsAndNotificationLinksRecheckTheGrantAndBlock() throws Exception {
     profiles.upsertFromRegistration(owner.toString(), "Owner", "Member", "private@example.test", null);
-    String request = send(ANDROID,"/consent/request-access", """
+    var request = send(ANDROID,"/consent/request-access", """
         {"ownerUserId":"%s","connectionId":"%s","requestedFields":["email"],"purpose":"Arrange the booking"}
-        """.formatted(ownerName,edge)).body();
-    var grant = send(WEB,"/consent/"+json.readTree(request).get("id").asText()+"/grant",
-        "{\"grantedFields\":[\"email\"],\"purpose\":\"Arrange the booking\"}");
+        """.formatted(ownerName,edge));
+    assertThat(request.statusCode()).isEqualTo(201);
+    String grantPath = "/consent/" + json.readTree(request.body()).get("id").asText() + "/grant";
+    String grantBody = "{\"grantedFields\":[\"email\"],\"purpose\":\"Arrange the booking\"}";
+    String grantKey = newCommandKey();
+    var grant = send(WEB, grantPath, grantBody, grantKey);
     assertThat(grant.statusCode()).isEqualTo(201);
     String path="/profiles/"+ownerName;
     when(policy.canViewPii(any())).thenReturn(true);
@@ -96,11 +106,83 @@ class AccessRevocationHttpTest extends MemberHttpContract {
     when(policy.canViewPii(any())).thenReturn(true);
     var revoke=send(WEB,"/consent/"+json.readTree(grant.body()).get("id").asText()+"/revoke","{\"reason\":\"Job finished\"}");
     assertThat(revoke.statusCode()).isEqualTo(201);
+    var replay = send(WEB, grantPath, grantBody, grantKey);
+    assertThat(replay.statusCode()).isEqualTo(201);
+    assertThat(json.readTree(replay.body())).isEqualTo(json.readTree(revoke.body()));
+    assertThat(json.readTree(replay.body()).path("status").asText()).isEqualTo("revoked");
     assertThat(get(IOS,"/notifications").body()).contains("consent_grant_received").doesNotContain("private@example.test");
     assertThat(json.readTree(get(IOS,path).body()).at("/contact/email").isNull()).isTrue();
     assertThat(post(WEB,"/connections/"+edge+"/block").statusCode()).isEqualTo(201);
     assertThat(get(ANDROID,path).statusCode()).isEqualTo(404);
     assertThat(get(IOS,"/profiles/"+owner).statusCode()).isEqualTo(404);
+  }
+
+  private String shareEmailAndPhone() throws Exception {
+    var request = send(ANDROID, "/consent/request-access", """
+        {"ownerUserId":"%s","connectionId":"%s","requestedFields":["email","phone"],"purpose":"Arrange the booking"}
+        """.formatted(ownerName, edge));
+    assertThat(request.statusCode()).isEqualTo(201);
+    var grant = send(WEB, "/consent/" + json.readTree(request.body()).get("id").asText() + "/grant", """
+        {"grantedFields":["email","phone"],"purpose":"Arrange the booking"}
+        """);
+    assertThat(grant.statusCode()).isEqualTo(201);
+    return json.readTree(grant.body()).get("id").asText();
+  }
+
+  @ParameterizedTest @ValueSource(strings = {"revoke", "block", "expire", "replace"})
+  void stalePolicyResponseCannotAuthorizeAnyFieldAfterSharingChanges(String change) throws Exception {
+    profiles.upsertFromRegistration(owner.toString(), "Owner", "Member", "private@example.test", "+919000000012");
+    String grant = shareEmailAndPhone();
+    var entered = new CountDownLatch(1);
+    var resume = new CountDownLatch(1);
+    when(policy.canViewPii(any())).thenAnswer(call -> {
+      assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+      Map<String, Object> input = call.getArgument(0);
+      // Email was already allowed on profile reads. Pause the next field while the owner acts.
+      if ("phone".equals(input.get("field"))) {
+        entered.countDown();
+        assertThat(resume.await(8, TimeUnit.SECONDS)).isTrue();
+      }
+      return true;
+    });
+    boolean direct = change.equals("replace");
+    String check = "{\"ownerUserId\":\"" + ownerName + "\",\"field\":\"phone\"}";
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      var read = pool.submit(() -> direct ? send(ANDROID, "/consent/can-view", check) : get(IOS, "/profiles/" + ownerName));
+      try {
+        assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+        switch (change) {
+          case "block" -> assertThat(post(WEB, "/connections/" + edge + "/block").statusCode()).isEqualTo(201);
+          case "expire" -> database.update("UPDATE pii_consent_grants SET expires_at=clock_timestamp() WHERE id=?",
+              UUID.fromString(grant));
+          default -> {
+            var revoke = send(WEB, "/consent/" + grant + "/revoke", "{\"reason\":\"Job finished\"}");
+            assertThat(revoke.statusCode()).isEqualTo(201);
+            if (direct) assertThat(shareEmailAndPhone()).isNotEqualTo(grant);
+          }
+        }
+      } finally {
+        resume.countDown();
+      }
+      var result = read.get(10, TimeUnit.SECONDS);
+      assertThat(result.body()).doesNotContain("private@example.test", "+919000000012");
+      assertThat(database.queryForObject("""
+          SELECT count(*) FROM audit_events WHERE actor_user_id=? AND target_user_id=?
+            AND event_type='pii_access_checked' AND metadata->>'allowed'='true'
+          """, Integer.class, viewer, owner)).isZero();
+      if (direct) {
+        assertThat(result.statusCode()).isEqualTo(201);
+        assertThat(json.readTree(result.body()).get("allowed").asBoolean()).isFalse();
+        assertThat(json.readTree(send(ANDROID, "/consent/can-view", check).body()).get("allowed").asBoolean()).isTrue();
+      } else if (change.equals("block")) {
+        assertThat(result.statusCode()).isEqualTo(404);
+      } else {
+        assertThat(result.statusCode()).isEqualTo(200);
+        var profile = json.readTree(result.body());
+        assertThat(profile.at("/contact/email").isNull()).isTrue();
+        assertThat(profile.at("/contact/phone").isNull()).isTrue();
+      }
+    }
   }
 
   @Test void policyOrAccountChangesApplyToTheNextRequest() throws Exception {

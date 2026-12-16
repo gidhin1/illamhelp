@@ -125,6 +125,9 @@ async function openJobsSection(
   section: "discover" | "posted" | "assigned"
 ): Promise<void> {
   await clickMainNav(page, "Jobs");
+  // Wait for the main navigation to settle before reading the active workspace tab.
+  await expect(page).toHaveURL(/\/jobs\/discover(?:[?#].*)?$/);
+  await expect(page.getByRole("heading", { name: /Discover jobs|Jobs from people/i }).first()).toBeVisible();
 
   const labels = {
     discover: "Discover",
@@ -438,8 +441,8 @@ async function grantConsentByUi(
   await clickMainNav(page, "Privacy");
   await page.getByRole("button", { name: /Requests/i }).click();
   const grantPanel = await cardByHeading(page, "Requests to see your details");
-  const select = grantPanel.getByLabel("Choose a request to approve");
-  await selectOptionContaining(select, requesterUserId);
+  await grantPanel.getByRole("article").filter({ hasText: requesterUserId })
+    .getByRole("button", { name: "Review details" }).click();
   await grantPanel.getByLabel("Why are you sharing?").fill(purpose);
   const endsTomorrow = await page.evaluate(() => {
     const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -605,14 +608,202 @@ test("web UI full flow: auth -> jobs -> connections -> consent", async ({ browse
     await revokeConsentByUi(seekerPage, providerUserId, "E2E revoke validation");
     await assertConsentVisibility(providerPage, seekerUserId, "denied");
 
+    const pendingPurpose = "Confirm a follow-up visit";
+    await requestConsentAccessByUi(providerPage, seekerUserId, pendingPurpose);
     const providerConnectionRow = await findConnectionRow(providerPage, seekerUserId);
     await providerConnectionRow.getByRole("button", { name: "Block" }).click();
     await providerConnectionRow.getByRole("button", { name: "Block person", exact: true }).click();
     await waitForSuccessMessage(providerPage, "Person blocked.");
     await expect(personCard(providerPage, seekerUserId)).toHaveCount(0);
+    for (const member of [providerPage, seekerPage]) {
+      await member.goto("/consent");
+      const tasks = member.getByRole("navigation", { name: "Contact sharing tasks" });
+      await tasks.getByRole("button", { name: /^History/ }).click();
+      const closed = member.getByRole("row").or(member.getByRole("article")).filter({ hasText: pendingPurpose });
+      await expect(closed.getByText("Closed", { exact: true })).toBeVisible();
+      await expect(closed).not.toContainText(/blocked|declined|withdrawn/i);
+      await tasks.getByRole("button", { name: member === seekerPage ? /^Requests to you/ : /^Request details/ }).click();
+      await expect(member.getByRole("article").filter({ hasText: pendingPurpose })).toHaveCount(0);
+    }
   } finally {
     await seekerContext.close();
     await providerContext.close();
+  }
+});
+
+test("TC-APP-006-A only the job owner sees the shortlist", async ({ browser, baseURL }) => {
+  test.setTimeout(75_000);
+  const ownerContext = await browser.newContext({ baseURL });
+  const owner = await ownerContext.newPage();
+  const worker = await browser.newPage({ baseURL });
+  const title = `Tap repair ${Date.now().toString(36)}`;
+  try {
+    await registerByUi(owner, makeUser("seeker"));
+    await createJobByUi(owner, {
+      category: "plumber", locationText: "Pune", title, visibility: "public",
+      description: "Repair a leaking kitchen tap and check the fittings."
+    });
+    await registerByUi(worker, makeUser("provider"));
+    await openJobsSection(worker, "discover");
+    await jobCard(worker, title).getByRole("link", { name: "View details", exact: true }).click();
+    await worker.getByRole("button", { name: "Submit application" }).click();
+    await expect(worker.getByText(/Application submitted on/)).toBeVisible();
+
+    await openPostedJobDetail(owner, title);
+    const applicants = owner.locator("#job-applicants");
+    const button = (name: string) => applicants.getByRole("button", { name, exact: true });
+    await expect(applicants.getByText("Only you can see your shortlist. Applicants won’t be notified.")).toBeVisible();
+    await owner.context().setOffline(true);
+    try {
+      await button("Add to shortlist").click();
+      await expect(applicants.getByRole("alert")).toContainText("try again");
+      await expect(button("Remove from shortlist")).toHaveCount(0);
+    } finally {
+      await owner.context().setOffline(false);
+    }
+    await button("Add to shortlist").click();
+    await expect(button("Remove from shortlist")).toBeVisible();
+
+    for (const width of [1366, 390]) {
+      for (const colorScheme of ["light", "dark"] as const) {
+        await owner.setViewportSize({ width, height: 844 });
+        await owner.emulateMedia({ colorScheme });
+        await owner.reload();
+        await expect(owner.locator("html")).toHaveAttribute("data-theme", colorScheme);
+        await expect(button("All applicants")).toHaveAttribute("aria-pressed", "true");
+        await button("Shortlist").click();
+        await expect(button("Shortlist")).toHaveAttribute("aria-pressed", "true");
+        await expect(applicants.getByText("Showing 1 of 1 applicant")).toBeVisible();
+        await expect(button("Remove from shortlist")).toBeVisible();
+        await expect(button("Review assignment")).toBeVisible();
+        await expect(button("Reject applicant")).toBeVisible();
+        expect(await owner.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth))
+          .toBeLessThanOrEqual(1);
+      }
+    }
+
+    await worker.reload();
+    await expect(worker.getByText(/Application submitted on/)).toBeVisible();
+    await expect(worker.getByText(/shortlist/i)).toHaveCount(0);
+    await worker.goto("/jobs/applications");
+    const application = jobCard(worker, title);
+    await expect(application.getByText(/Application submitted ·/)).toBeVisible();
+    await expect(worker.getByText(/shortlist/i)).toHaveCount(0);
+    await button("Remove from shortlist").click();
+    await expect(applicants.getByText("Your shortlist is empty")).toBeVisible();
+    await button("All applicants").click();
+    await button("Add to shortlist").click();
+    await expect(button("Remove from shortlist")).toBeVisible();
+    await button("Shortlist").click();
+    await button("Review assignment").click();
+    const otherTab = await ownerContext.newPage();
+    await otherTab.goto(owner.url());
+    const reject = otherTab.getByRole("button", { name: "Reject applicant" });
+    await expect(reject).toBeVisible();
+    await application.getByRole("button", { name: "Withdraw application" }).click();
+    await expect(application.getByText(/Application withdrawn ·/)).toBeVisible();
+    await button("Assign job").click();
+    await expect(owner.getByText(/This application may have changed/)).toBeVisible();
+    await expect(button("Assign job")).toHaveCount(0);
+    await expect(button("Shortlist")).toHaveAttribute("aria-pressed", "true");
+    await expect(applicants.getByText("Your shortlist is empty")).toBeVisible();
+    await reject.click();
+    await expect(otherTab.getByText(/This application may have changed/)).toBeVisible();
+    await expect(otherTab.getByText("withdrawn", { exact: true })).toBeVisible();
+    await expect(reject).toHaveCount(0);
+    await otherTab.close();
+    await button("All applicants").click();
+    await expect(applicants.getByText("withdrawn", { exact: true })).toBeVisible();
+    await expect(button("Add to shortlist")).toHaveCount(0);
+  } finally {
+    await ownerContext.close();
+    await worker.close();
+  }
+});
+
+test("TC-CON-003-A decline and withdraw contact requests without a stale approval", async ({ browser, baseURL }) => {
+  test.setTimeout(90_000);
+  const requester = await browser.newPage({ baseURL });
+  const owner = await browser.newPage({ baseURL });
+  try {
+    await registerByUi(requester, makeUser("both"));
+    const sender = await readCurrentUserId(requester);
+    await registerByUi(owner, makeUser("both"));
+    const receiver = await readCurrentUserId(owner);
+    await sendConnectionRequestByUi(requester, receiver);
+    const invitation = await findConnectionRow(owner, sender);
+    await invitation.getByRole("button", { name: "Accept request" }).click();
+    await waitForSuccessMessage(owner, "Connection accepted.");
+    const tasks = (page: Page) => page.getByRole("navigation", { name: "Contact sharing tasks" });
+    const fits = async (page: Page) =>
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+
+    for (const withdrawing of [false, true]) {
+      const purpose = withdrawing ? "Arrange the second visit" : "Arrange the first visit";
+      const label = withdrawing ? "Withdraw request" : "Decline request";
+      const actor = withdrawing ? requester : owner;
+      const status = withdrawing ? "Withdrawn" : "Declined";
+      for (const page of [owner, requester]) {
+        const colorScheme = page === actor ? "dark" : "light";
+        await page.setViewportSize({ width: page === owner ? 390 : 1366, height: 844 });
+        await page.emulateMedia({ colorScheme });
+        await page.goto("/consent");
+        await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+      }
+      await tasks(requester).getByRole("button", { name: /^Request details/ }).click();
+      await selectOptionContaining(requester.getByLabel("Who"), receiver);
+      await requester.getByLabel("Why").fill(purpose);
+      await requester.getByRole("button", { name: "Request contact details" }).click();
+      await waitForSuccessMessage(requester, "Contact request sent.");
+      await owner.reload();
+      await tasks(owner).getByRole("button", { name: /^Requests to you/ }).click();
+      const incoming = owner.getByRole("article").filter({ hasText: purpose });
+      const outgoing = requester.getByRole("article").filter({ hasText: purpose });
+      await expect(incoming.getByRole("button", { name: "Decline request" })).toBeVisible();
+      await expect(incoming.getByRole("button", { name: "Withdraw request" })).toHaveCount(0);
+      await expect(outgoing.getByRole("button", { name: "Withdraw request" })).toBeVisible();
+      await expect(outgoing.getByRole("button", { name: "Decline request" })).toHaveCount(0);
+      await incoming.getByRole("button", { name: "Review details" }).click();
+      await expect(incoming.getByRole("checkbox")).toHaveCount(1);
+      await expect(incoming.getByLabel("Phone number")).toBeChecked();
+      const action = (withdrawing ? outgoing : incoming).getByRole("button", { name: label, exact: true });
+      await action.click();
+      const dialog = actor.getByRole("dialog", { name: label + "?" });
+      await expect(dialog).toContainText(withdrawing ? receiver : sender);
+      await expect(dialog).toContainText(purpose);
+      await fits(actor);
+      await dialog.getByRole("button", { name: "Keep request" }).click();
+      await action.click();
+      const confirm = dialog.getByRole("button", { name: label, exact: true });
+      if (withdrawing) {
+        await actor.context().setOffline(true);
+        try {
+          await confirm.click();
+          await expect(dialog.getByRole("alert")).toContainText("Try again with the same choices");
+        } finally {
+          await actor.context().setOffline(false);
+        }
+      }
+      await confirm.click();
+      await waitForSuccessMessage(actor, withdrawing ? "Request withdrawn." : "Request declined.");
+      if (withdrawing) {
+        await incoming.getByRole("button", { name: "Share selected details" }).click();
+        await expect(owner.getByRole("alert").filter({ hasText: "This request has changed" })).toBeVisible();
+        await expect(incoming).toHaveCount(0);
+      }
+      for (const page of [owner, requester]) {
+        await page.reload();
+        await tasks(page).getByRole("button", { name: /^History/ }).click();
+        const record = page.getByRole("row").or(page.getByRole("article")).filter({ hasText: purpose });
+        await expect(record).toHaveCount(1);
+        await expect(record.getByText(status, { exact: true })).toBeVisible();
+        await expect(record.getByText(/^Resolved .*\d{1,2}:\d{2}/)).toBeVisible();
+        await expect(page.getByText("No sharing history", { exact: true })).toBeVisible();
+        await fits(page);
+      }
+    }
+  } finally {
+    await Promise.all([owner.close(), requester.close()]);
   }
 });
 
@@ -974,4 +1165,172 @@ test("web E2E owner can cancel a posted job before assignment", async ({ page })
   await page.getByRole("button", { name: "Cancel booking" }).click();
   await waitForSuccessMessage(page, "Booking cancelled.");
   await expect(page.getByText("cancelled").first()).toBeVisible();
+});
+
+async function postAndApply(owner: Page, worker: Page): Promise<string> {
+  const title = `Tap inspection ${Date.now().toString(36)}`;
+  await createJobByUi(owner, {
+    category: "plumber", locationText: "Pune", title, visibility: "public",
+    description: "Check the kitchen tap and inspect its fittings."
+  });
+  await applyToPosting(worker, title);
+  return title;
+}
+
+async function applyToPosting(worker: Page, title: string) {
+  await worker.goto("/jobs/discover");
+  await jobCard(worker, title).getByRole("link", { name: "View details", exact: true }).click();
+  await worker.getByRole("button", { name: "Submit application" }).click();
+  await expect(worker.getByText(/Application submitted on/)).toBeVisible();
+}
+
+async function assignWorker(owner: Page, title: string, worker: E2eUser) {
+  await openPostedJobDetail(owner, title);
+  const card = owner.getByRole("article", { name: worker.username, exact: true });
+  await card.getByRole("button", { name: "Review assignment" }).click();
+  await card.getByRole("button", { name: "Assign job", exact: true }).click();
+  await waitForSuccessMessage(owner, "Job assigned.");
+  await expect(owner.getByRole("button", { name: "Review revocation" })).toBeVisible();
+}
+
+test("TC-APP-007-A cancellation ends the application and sends one private notice", async ({ browser, baseURL }) => {
+  test.setTimeout(60_000);
+  const owner = await browser.newPage({ baseURL });
+  const worker = await browser.newPage({ baseURL });
+  try {
+    await registerByUi(owner, makeUser("seeker"));
+    await registerByUi(worker, makeUser("provider"));
+    const title = await postAndApply(owner, worker);
+    await openPostedJobDetail(owner, title);
+    await owner.getByRole("button", { name: "Add to shortlist" }).click();
+    await expect(owner.getByRole("button", { name: "Remove from shortlist" })).toBeVisible();
+    await worker.goto("/jobs/applications");
+    await expect(worker.getByRole("button", { name: "Withdraw application" })).toBeVisible();
+    await owner.getByRole("button", { name: "Review cancellation" }).click();
+    await owner.getByLabel("Cancel reason (optional)").fill("Private fixture reason");
+    await owner.getByRole("button", { name: "Cancel booking" }).click();
+    await waitForSuccessMessage(owner, "Booking cancelled.");
+    await expect(owner.locator("#job-applicants").getByText("Job cancelled", { exact: true })).toBeVisible();
+    // A stale page must reconcile the conflict without losing the cancellation notice.
+    await worker.getByRole("button", { name: "Withdraw application" }).click();
+    await expect(worker.getByText(/^Job cancelled ·/)).toBeVisible();
+    await expect(worker.getByRole("button", { name: "Withdraw application" })).toHaveCount(0);
+    await expect(worker.getByTestId("nav-notifications-unread-badge")).toHaveText("1");
+    await worker.goto("/notifications");
+    await expect(worker.getByTestId("alerts-unread-count")).toHaveText("1 unread");
+    await expect(worker.getByRole("heading", { name: "Job cancelled" })).toHaveCount(1);
+    await expect(worker.getByText(/Private fixture reason|shortlist/i)).toHaveCount(0);
+  } finally {
+    await Promise.all([owner.close(), worker.close()]);
+  }
+});
+
+test("TC-BKG-008-A revocation needs new applicants and keeps the other worker's result final", async ({ browser, baseURL }) => {
+  test.setTimeout(75_000);
+  const owner = await browser.newPage({ baseURL });
+  const chosen = await browser.newPage({ baseURL });
+  const other = await browser.newPage({ baseURL });
+  const provider = makeUser("provider");
+  try {
+    await registerByUi(owner, makeUser("seeker"));
+    await registerByUi(chosen, provider);
+    await registerByUi(other, makeUser("provider"));
+    const title = await postAndApply(owner, chosen);
+    await applyToPosting(other, title);
+    await assignWorker(owner, title, provider);
+    await expect(owner.getByText(/You can revoke this assignment until/)).toBeVisible();
+    await other.goto("/notifications");
+    await expect(other.getByRole("heading", { name: "Application not selected" })).toHaveCount(1);
+    await expect(other.getByText(provider.username)).toHaveCount(0);
+    await owner.getByRole("button", { name: "Review revocation" }).click();
+    await expect(owner.getByText(/need new applicants/i)).toBeVisible();
+    await owner.getByRole("button", { name: "Revoke assignment", exact: true }).click();
+    await expect(owner.getByText(/Job reopened. Wait for new applications/)).toBeVisible();
+    await expect(owner.getByRole("button", { name: "Review assignment" })).toHaveCount(0);
+    await owner.goto("/notifications");
+    await expect(owner.getByText("Wait for new applications before assigning this job again.")).toBeVisible();
+    await chosen.goto("/notifications");
+    await expect(chosen.getByRole("heading", { name: "Assignment revoked" })).toHaveCount(1);
+    for (const worker of [chosen, other]) {
+      await worker.goto("/jobs/applications");
+      await expect(worker.getByText(/^Application rejected ·/)).toBeVisible();
+      await expect(worker.getByRole("button", { name: "Withdraw application" })).toHaveCount(0);
+    }
+  } finally {
+    await Promise.all([owner.close(), chosen.close(), other.close()]);
+  }
+});
+
+test("TC-ALT-006-A payment alerts and unread badges reconcile across accounts after offline retry", async ({ browser, baseURL }) => {
+  test.setTimeout(90_000);
+  const owner = await browser.newPage({ baseURL });
+  const worker = await browser.newPage({ baseURL });
+  const otherDevice = await browser.newPage({ baseURL });
+  const provider = makeUser("provider");
+  try {
+    await registerByUi(owner, makeUser("seeker"));
+    await registerByUi(worker, provider);
+    const title = await postAndApply(owner, worker);
+    await assignWorker(owner, title, provider);
+    await owner.getByRole("button", { name: "Review revocation" }).click();
+    await openAssignedJobDetail(worker, title);
+    await worker.getByRole("button", { name: "Start job" }).click();
+    await waitForSuccessMessage(worker, "Job started.");
+    await owner.getByRole("button", { name: "Revoke assignment", exact: true }).click();
+    await expect(owner.getByText(/This assignment changed or the time to revoke it ended/)).toBeVisible();
+    await expect(owner.getByRole("button", { name: "Review revocation" })).toHaveCount(0);
+    await owner.getByRole("button", { name: "Mark work complete" }).click();
+    await waitForSuccessMessage(owner, "Work marked complete.");
+    await owner.getByRole("button", { name: "Mark as paid" }).click();
+    await waitForSuccessMessage(owner, "Payment marked as paid.");
+
+    await loginByUi(otherDevice, provider);
+    await otherDevice.setViewportSize({ width: 390, height: 844 });
+    await otherDevice.emulateMedia({ colorScheme: "dark" });
+    await worker.goto("/notifications");
+    await otherDevice.goto("/notifications");
+    const badge = worker.getByTestId("nav-notifications-unread-badge");
+    const count = worker.getByTestId("alerts-unread-count");
+    await expect(count).toHaveText("3 unread");
+    await expect(badge).toHaveText("3");
+    await expect(otherDevice.getByTestId("alerts-unread-count")).toHaveText("3 unread");
+    for (const name of ["Work marked complete", "Owner marked payment as sent"]) {
+      await expect(worker.getByRole("heading", { name, exact: true })).toHaveCount(1);
+    }
+    await worker.context().setOffline(true);
+    try {
+      await worker.getByRole("button", { name: "Refresh alerts" }).click();
+      await expect(count).toHaveText("Unread count unavailable");
+      await expect(badge).toHaveAccessibleName(/Unread count unavailable/);
+      await otherDevice.getByRole("button", { name: "Mark as read", exact: true }).first().click();
+      await expect(otherDevice.getByTestId("alerts-unread-count")).toHaveText("2 unread");
+      expect(await otherDevice.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    } finally {
+      await worker.context().setOffline(false);
+    }
+    await worker.getByRole("button", { name: "Refresh alerts" }).click();
+    await expect(count).toHaveText("2 unread");
+    await expect(badge).toHaveText("2");
+    await worker.getByRole("button", { name: "Mark all as read" }).click();
+    await expect(count).toHaveText("0 unread");
+    await expect(badge).toHaveCount(0);
+    await otherDevice.getByRole("button", { name: "Refresh alerts" }).click();
+    await expect(otherDevice.getByTestId("alerts-unread-count")).toHaveText("0 unread");
+    await openAssignedJobDetail(worker, title);
+    await worker.getByRole("button", { name: "Confirm payment received" }).click();
+    await waitForSuccessMessage(worker, "Payment marked as received.");
+    await owner.goto("/notifications");
+    await expect(owner.getByRole("heading", { name: "Provider confirmed payment" })).toHaveCount(1);
+    // Sign out from the hydrated inbox before navigating to the next account.
+    await owner.getByRole("button", { name: "Sign out", exact: true }).click();
+    await expect(owner.getByRole("link", { name: "Sign in", exact: true }).first()).toBeVisible();
+    await expect(owner.getByRole("heading", { name: "Provider confirmed payment" })).toHaveCount(0);
+    await registerByUi(owner, makeUser("both"));
+    await owner.goto("/notifications");
+    await expect(owner.getByTestId("alerts-unread-count")).toHaveText("0 unread");
+    await expect(owner.getByTestId("nav-notifications-unread-badge")).toHaveCount(0);
+    await expect(owner.getByRole("article")).toHaveCount(0);
+  } finally {
+    await Promise.all([owner.close(), worker.close(), otherDevice.close()]);
+  }
 });

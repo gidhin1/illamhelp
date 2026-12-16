@@ -98,16 +98,14 @@ class ProfileTests {
     when(repository.findInternalUserIdByUsername("member")).thenReturn("owner");
     ProfileRepository.ProfileRow ownerRow = profileRow();
     when(repository.profileRow("owner")).thenReturn(ownerRow);
-    when(consent.canView(eq("viewer"), any(ConsentService.CanViewInput.class)))
-        .thenReturn(new ConsentService.CanViewResponse(false));
-    when(consent.canView("viewer", new ConsentService.CanViewInput("owner", "email")))
-        .thenReturn(new ConsentService.CanViewResponse(true));
+    var fields = List.of("email", "phone", "alternate_phone", "full_address");
+    when(consent.allowedFields("viewer", "owner", fields)).thenReturn(java.util.Set.of("email"));
 
     ProfilesService.ProfileContact contact = service.getProfileForViewer("member", "viewer").contact();
 
     assertThat(contact.email()).isEqualTo("email@example.com");
     assertThat(contact.phone()).isNull();
-    verify(consent).canView("viewer", new ConsentService.CanViewInput("owner", "phone"));
+    verify(consent).allowedFields("viewer", "owner", fields);
   }
 
   @Test

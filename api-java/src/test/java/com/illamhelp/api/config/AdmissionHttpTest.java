@@ -43,6 +43,7 @@ class AdmissionHttpTest extends MemberHttpContract {
     props.add("spring.grpc.server.enabled", () -> true);
     props.add("spring.grpc.server.address", () -> "127.0.0.1:0");
     props.add("illamhelp.search-rate-limit-max", () -> 2);
+    props.add("illamhelp.consent-write-rate-limit-max", () -> 1);
     props.add("illamhelp.redis-rate-limit-enabled", () -> System.getenv("REDIS_URL") != null);
   }
 
@@ -72,7 +73,6 @@ class AdmissionHttpTest extends MemberHttpContract {
                 assertThat(e.getStatus().getCode()).isEqualTo(Status.Code.RESOURCE_EXHAUSTED));
         assertThat(post(WEB, "/jobs/" + job + "/booking/cancel").statusCode()).isEqualTo(201);
         assertThat(post(WEB, "/jobs/" + job + "/apply").statusCode()).isEqualTo(503);
-        assertThat(capacity.httpLane("POST", "/api/consent/id/revoke")).isEqualTo(RequestCapacity.Lane.CONTACT);
         assertThat(get(WEB,"/health/live").statusCode()).isEqualTo(200);
         assertThat(post(WEB, "/auth/refresh").statusCode()).isEqualTo(400);
         assertThat(post(WEB, "/auth/logout").statusCode()).isEqualTo(400);
@@ -91,6 +91,37 @@ class AdmissionHttpTest extends MemberHttpContract {
       channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
       database.update("DELETE FROM jobs WHERE seeker_user_id=?", id);
       database.update("DELETE FROM users WHERE id=?", id);
+    }
+  }
+
+  @Test void shortlistUsesTheSameProtectedLaneAsOtherApplicationDecisions() {
+    for (String action : new String[]{"shortlist", "unshortlist", "accept", "reject", "withdraw"}) {
+      String path = "/api/jobs/applications/" + UUID.randomUUID() + "/" + action;
+      assertThat(capacity.httpLane("POST", path)).isEqualTo(RequestCapacity.Lane.BOOKING);
+    }
+  }
+
+  @Test void contactMutationsShareCapacityAndMemberBudgetAcrossDevices() throws Exception {
+    UUID memberId = UUID.randomUUID();
+    try {
+      member(memberId, "contact_" + memberId.toString().substring(0, 8), "Owner");
+      identity(memberId, WEB);
+      identity(memberId, IOS);
+      String request = "/consent/" + UUID.randomUUID() + "/";
+      assertThat(capacity.httpLane("POST", "/api/consent/request-access")).isEqualTo(RequestCapacity.Lane.CONTACT);
+      // Even a malformed request consumes this member's single write allowance.
+      assertThat(post(WEB, "/consent/request-access").statusCode()).isEqualTo(400);
+      for (String action : new String[]{"decline", "withdraw", "grant", "revoke"}) {
+        String path = request + action;
+        assertThat(capacity.httpLane("POST", "/api" + path)).isEqualTo(RequestCapacity.Lane.CONTACT);
+        var limited = post(IOS, path);
+        assertThat(limited.statusCode()).as(action).isEqualTo(429);
+        assertThat(limited.headers().firstValue("Retry-After")).isPresent();
+      }
+      assertThat(capacity.httpLane("POST", "/api/consent/can-view")).isEqualTo(RequestCapacity.Lane.GENERAL);
+      assertThat(post(IOS, "/consent/can-view").statusCode()).isEqualTo(400);
+    } finally {
+      database.update("DELETE FROM users WHERE id=?", memberId);
     }
   }
 

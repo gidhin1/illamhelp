@@ -13,6 +13,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.TestPropertySource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @TestPropertySource(properties = "illamhelp.job-search-provider=postgresql")
 @EnabledIfEnvironmentVariable(named = "PEOPLE_TEST_DB_PORT", matches = "[0-9]+")
@@ -145,8 +147,9 @@ class JobDetailHttpTest extends MemberHttpContract {
     }
   }
 
-  @Test
-  void aWithdrawalCommittingDuringAssignmentCannotBeReopened() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {"accept", "shortlist"})
+  void anOwnerDecisionCannotReopenAConcurrentWithdrawal(String action) throws Exception {
     UUID poster = UUID.randomUUID();
     UUID worker = UUID.randomUUID();
     UUID job = UUID.randomUUID();
@@ -172,7 +175,7 @@ class JobDetailHttpTest extends MemberHttpContract {
             result.next();
             blocker = result.getInt(1);
           }
-          var accepting = executor.submit(() -> post(ownerToken, "/jobs/applications/" + application + "/accept"));
+          var decision = executor.submit(() -> post(ownerToken, "/jobs/applications/" + application + "/" + action));
           long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
           boolean overlapping = false;
           while (System.nanoTime() < deadline && !overlapping) {
@@ -182,8 +185,8 @@ class JobDetailHttpTest extends MemberHttpContract {
             if (!overlapping) Thread.sleep(20);
           }
           writer.commit();
-          assertThat(overlapping).as("assignment waited for the uncommitted withdrawal").isTrue();
-          assertThat(accepting.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(409);
+          assertThat(overlapping).as("%s waited for the uncommitted withdrawal", action).isTrue();
+          assertThat(decision.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(409);
         }
       }
       assertThat(database.queryForObject("SELECT status::text FROM jobs WHERE id=?", String.class, job)).isEqualTo("posted");

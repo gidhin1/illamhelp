@@ -5,6 +5,7 @@ import { BackHandler, View } from "react-native";
 import type { ThemePreference } from "@illamhelp/shared-types";
 
 import { AuthenticatedUser } from "../api";
+import { watchUnreadCount } from "../alert-refresh";
 import { MobileShell } from "./MobileShell";
 import type { MobileRouteKey } from "./registry";
 import { HomeScreen } from "../screens/HomeScreen";
@@ -23,9 +24,7 @@ export function AppNavigator({
   accessToken,
   user,
   focusedJobId, setFocusedJobId,
-  unreadAlertsCount,
   signOut,
-  setUnreadAlertsCount,
   themePreference,
   setThemePreference
 }: {
@@ -33,9 +32,7 @@ export function AppNavigator({
   setFocusedJobId: (id: string | null) => void;
   accessToken: string;
   user: AuthenticatedUser;
-  unreadAlertsCount: number;
   signOut: () => void;
-  setUnreadAlertsCount: (count: number) => void;
   themePreference: ThemePreference;
   setThemePreference: (preference: ThemePreference) => void;
 }): JSX.Element {
@@ -43,6 +40,14 @@ export function AppNavigator({
   const [jobsExpanded, setJobsExpanded] = useState(false);
   const [currentRoute, setCurrentRoute] = useState<MobileRouteKey>("home");
   const [selectedProfileUserId, setSelectedProfileUserId] = useState<string | null>(null);
+  const [unreadAlertsCount, setUnreadAlertsCount] = useState<number | null>();
+  const inboxVisible = currentRoute === "alerts" && !focusedJobId;
+
+  useEffect(() => {
+    if (!drawerOpen || inboxVisible) return;
+    setUnreadAlertsCount(undefined);
+    return watchUnreadCount(accessToken, setUnreadAlertsCount, true);
+  }, [accessToken, drawerOpen, inboxVisible]);
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -144,6 +149,7 @@ export function AppNavigator({
           <NotificationsScreen
             accessToken={accessToken}
             onSessionInvalid={signOut}
+            unreadCount={unreadAlertsCount}
             onUnreadCountChange={setUnreadAlertsCount}
             onOpen={(route, jobId) => jobId ? setFocusedJobId(jobId) : navigateTo(route)}
           />

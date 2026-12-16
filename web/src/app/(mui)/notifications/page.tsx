@@ -1,90 +1,30 @@
 "use client";
 
-import { alertCategory, alertDestination, formatUiError } from "@illamhelp/shared-types";
+import { alertCategory, alertDestination } from "@illamhelp/shared-types";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useAlerts } from "@/lib/use-alerts";
 
 import { PageShell } from "@/components/PageShell";
 import { RequireSession } from "@/components/session/RequireSession";
 import { useSession } from "@/components/session/SessionProvider";
 import { Banner, Button, EmptyState, SectionHeader, Skeleton, StatusLabel } from "@/components/ui/primitives";
-import { formatDate, listNotifications, markAllNotificationsRead, markNotificationRead, type NotificationRecord } from "@/lib/api";
+import { formatDate } from "@/lib/api";
 
 export default function NotificationsPage(): JSX.Element {
-    const { accessToken } = useSession();
-    const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
-    const [unreadCount, setUnreadCount] = useState<number>();
-    const [nextCursor, setNextCursor] = useState<string | null>(null);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const [showUnreadOnly, setShowUnreadOnly] = useState(false);
-    const [updating, setUpdating] = useState<string | null>(null);
+    const { user } = useSession();
+    return <AlertsInbox key={user?.userId} />;
+}
 
-    const load = useCallback(async (cursor?: string): Promise<void> => {
-        if (!accessToken) return;
-        setLoading(true);
-        setError(null);
-        try {
-            const result = await listNotifications({ unreadOnly: showUnreadOnly, limit: 50, cursor }, accessToken);
-            setNotifications((previous) => cursor ? [...previous, ...result.items] : result.items);
-            setUnreadCount(result.unreadCount);
-            setNextCursor(result.nextCursor);
-        } catch (err) {
-            setError(formatUiError(err, "Couldn’t load alerts. Refresh to try again."));
-        } finally {
-            setLoading(false);
-        }
-    }, [accessToken, showUnreadOnly]);
-
-    useEffect(() => { void load(); }, [load]);
-
-    const busy = loading || !!updating;
-    const markRead = async (notification: NotificationRecord): Promise<void> => {
-        if (!accessToken || busy || notification.read) return;
-        setUpdating(notification.id);
-        setError(null);
-        try {
-            const updated = await markNotificationRead(notification.id, accessToken);
-            setNotifications((previous) => showUnreadOnly
-                ? previous.filter((item) => item.id !== updated.id)
-                : previous.map((item) => item.id === updated.id ? updated : item));
-            setUnreadCount((previous) => Math.max(0, (previous ?? 0) - 1));
-        } catch (err) {
-            setError(formatUiError(err, "Couldn’t mark this alert as read. Try again."));
-        } finally {
-            setUpdating(null);
-        }
-    };
-
-    const markAllRead = async (): Promise<void> => {
-        if (!accessToken || busy || !unreadCount) return;
-        setUpdating("all");
-        setError(null);
-        try {
-            const { updated } = await markAllNotificationsRead(accessToken);
-            setNotifications((previous) => showUnreadOnly ? [] : previous.map((item) => ({ ...item, read: true })));
-            setUnreadCount((previous) => Math.max(0, (previous ?? 0) - updated));
-            await load();
-        } catch (err) {
-            setError(formatUiError(err, "Couldn’t mark all alerts as read. Try again."));
-        } finally {
-            setUpdating(null);
-        }
-    };
-
-    const chooseFilter = (unread: boolean): void => {
-        if (busy || unread === showUnreadOnly) return;
-        setLoading(true);
-        setShowUnreadOnly(unread);
-        setNotifications([]);
-        setNextCursor(null);
-    };
+function AlertsInbox(): JSX.Element {
+    const { user, accessToken } = useSession();
+    const { notifications, unreadCount, nextCursor, loading, error, stale, showUnreadOnly,
+        updating, busy, load, markRead, chooseFilter } = useAlerts(user?.userId, accessToken);
 
     return (
         <PageShell unreadCount={unreadCount}>
             <section className="section">
                 <div className="container stack alerts-feed">
-                    <SectionHeader title="Alerts" subtitle="Updates about jobs, connections, contact sharing, and verification." />
+                    <SectionHeader title="Alerts" subtitle="Updates about jobs, connections, contact sharing, verification and uploads." />
                     <RequireSession>
                         <div className="stack">
                             <div className="alerts-toolbar">
@@ -94,13 +34,14 @@ export default function NotificationsPage(): JSX.Element {
                                 </div>
                                 <div className="alert-actions">
                                     {unreadCount !== undefined ? (
-                                        <span role="status" data-testid="alerts-unread-count">{unreadCount} unread</span>
+                                        <span role="status" data-testid="alerts-unread-count">{unreadCount === null ? "Unread count unavailable" : `${unreadCount} unread`}</span>
                                     ) : null}
-                                    {unreadCount ? <Button type="button" variant="ghost" disabled={busy} onClick={() => void markAllRead()}>{updating === "all" ? "Marking alerts…" : "Mark all as read"}</Button> : null}
+                                    {unreadCount ? <Button type="button" variant="ghost" disabled={busy} onClick={() => void markRead()}>{updating === "all" ? "Marking alerts…" : "Mark all as read"}</Button> : null}
                                     <Button type="button" variant="ghost" disabled={busy} onClick={() => void load()}>Refresh alerts</Button>
                                 </div>
                             </div>
                             {error ? <Banner tone="error">{error}</Banner> : null}
+                            {stale && !error ? <p role="status">Alerts changed. Refresh to see the latest updates.</p> : null}
                             {loading && !notifications.length ? <Skeleton lines={4} /> : null}
                             {!loading && !error && !notifications.length ? (
                                 <EmptyState title={showUnreadOnly ? "No unread alerts" : "No alerts yet"}

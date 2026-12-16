@@ -23,16 +23,20 @@ class ConsentTests {
   @Test
   void controllerDelegatesActorAndBody() {
     ConsentService service = mock(ConsentService.class);
-    ConsentController controller = new ConsentController(service);
+    ConsentController controller = new ConsentController(service, com.illamhelp.api.TestFixtures.directCommands());
     controller.requestAccess(jwt("owner"), new ConsentController.RequestAccessRequest(
-        "member", "connection-id", List.of("phone"), "Discuss service"));
-    controller.grant(jwt("owner"), "r1", new ConsentController.GrantAccessRequest(
-        List.of("phone"), null, "Discuss service"));
-    controller.revoke(jwt("owner"), "g1", new ConsentController.RevokeAccessRequest("No longer needed"));
+        "member", "connection-id", List.of("phone"), "Discuss service"), "key");
+    controller.grant(jwt("owner"), "10000000-0000-4000-8000-000000000001", new ConsentController.GrantAccessRequest(
+        List.of("phone"), null, "Discuss service"), "key");
+    controller.revoke(jwt("owner"), "20000000-0000-4000-8000-000000000001", new ConsentController.RevokeAccessRequest("No longer needed"), "key");
+    controller.decline(jwt("owner"), "10000000-0000-4000-8000-000000000002", "key");
+    controller.withdraw(jwt("viewer"), "10000000-0000-4000-8000-000000000003", "key");
+    verify(service).resolve("owner", "10000000-0000-4000-8000-000000000002", ConsentService.Decision.DECLINE);
+    verify(service).resolve("viewer", "10000000-0000-4000-8000-000000000003", ConsentService.Decision.WITHDRAW);
     verify(service).requestAccess("owner", new ConsentService.RequestAccessInput(
         "member", "connection-id", List.of("phone"), "Discuss service"));
-    verify(service).grant("owner", "r1", new ConsentService.GrantAccessInput(List.of("phone"), null, "Discuss service"));
-    verify(service).revoke("owner", "g1", new ConsentService.RevokeAccessInput("No longer needed"));
+    verify(service).grant("owner", "10000000-0000-4000-8000-000000000001", new ConsentService.GrantAccessInput(List.of("phone"), null, "Discuss service"));
+    verify(service).revoke("owner", "20000000-0000-4000-8000-000000000001", new ConsentService.RevokeAccessInput("No longer needed"));
   }
 
   @Test
@@ -41,7 +45,6 @@ class ConsentTests {
     AuditService audit = mock(AuditService.class);
     ConsentService service = new ConsentService(repository, mock(OpaService.class), audit, mock(NotificationService.class));
     when(repository.findUserIdByUsername("owner")).thenReturn("owner-id");
-    when(repository.activeGrant("owner-id", "viewer", "phone")).thenReturn(List.of());
 
     assertThat(service.canView("viewer", new ConsentService.CanViewInput("owner", "phone")).allowed()).isFalse();
     verify(audit).logEvent("viewer", "owner-id", "pii_access_checked", "consent_read_path",
@@ -52,14 +55,29 @@ class ConsentTests {
   void usesOpaForActiveConsentGrant() {
     ConsentRepository repository = mock(ConsentRepository.class);
     OpaService opa = mock(OpaService.class);
-    when(repository.activeGrant("10000000-0000-4000-8000-000000000000", "viewer", "phone"))
-        .thenReturn(List.of(activeGrant("active", new String[]{"phone"}, null, "accepted")));
+    when(repository.activeGrant("10000000-0000-4000-8000-000000000000", "viewer"))
+        .thenReturn(activeGrant("active", new String[]{"phone"}, null, "accepted"));
     when(opa.canViewPii(any())).thenReturn(true);
     ConsentService service = new ConsentService(repository, opa, mock(AuditService.class), mock(NotificationService.class));
 
     assertThat(service.canView("viewer", new ConsentService.CanViewInput("10000000-0000-4000-8000-000000000000", "phone")).allowed())
         .isTrue();
     verify(opa).canViewPii(any());
+  }
+
+  @Test
+  void policyCannotAddAnUnsharedFieldOrRetainOneThatDisappearsBeforeDisclosure() {
+    var repository = mock(ConsentRepository.class);
+    var opa = mock(OpaService.class);
+    var service = new ConsentService(repository, opa, mock(AuditService.class), mock(NotificationService.class));
+    when(repository.activeGrant("owner", "viewer"))
+        .thenReturn(activeGrant("active", List.of("email", "phone"), null, "accepted"))
+        .thenReturn(activeGrant("active", List.of("phone"), null, "accepted"));
+    when(opa.canViewPii(any())).thenReturn(true);
+
+    assertThat(service.allowedFields("viewer", "owner", List.of("email", "phone", "full_address")))
+        .containsExactly("phone");
+    verify(opa, org.mockito.Mockito.times(2)).canViewPii(any());
   }
 
   @Test
@@ -73,7 +91,7 @@ class ConsentTests {
   void connectionBlockRevokesAndAuditsEveryActiveGrant() {
     ConsentRepository repository = mock(ConsentRepository.class);
     AuditService audit = mock(AuditService.class);
-    when(repository.revokeActiveForConnection("c", "blocked")).thenReturn(List.of(
+    when(repository.revokeActiveForConnection("c")).thenReturn(List.of(
         revokedGrant("g", "owner", "viewer")));
     ConsentService service = new ConsentService(repository, mock(OpaService.class), audit, mock(NotificationService.class));
 
@@ -133,6 +151,7 @@ class ConsentTests {
     ConsentService service = new ConsentService(repository, mock(OpaService.class), audit, notifications);
     when(repository.findAccessRequest("request")).thenReturn(accessRequestCore(
         "request", "viewer", "owner", "connection", new String[]{"phone"}, "Discuss service", "pending"));
+    when(repository.connectionForConsent("connection")).thenReturn(connectionForConsent("owner", "viewer", "accepted"));
     when(repository.grantPendingRequest(org.mockito.ArgumentMatchers.eq("request"), org.mockito.ArgumentMatchers.eq("owner"),
         any(String[].class), org.mockito.ArgumentMatchers.eq("Discuss service"), org.mockito.ArgumentMatchers.isNull()))
         .thenReturn(null);
@@ -206,6 +225,7 @@ class ConsentTests {
       @Override public String getPurpose() { return purpose; }
       @Override public String getStatus() { return status; }
       @Override public String getCreatedAt() { return createdAt; }
+      @Override public String getResolvedAt() { return null; }
       @Override public String getRequesterPublicUserId() { return requesterPublicUserId; }
       @Override public String getOwnerPublicUserId() { return ownerPublicUserId; }
     };
@@ -222,6 +242,7 @@ class ConsentTests {
   private static ConsentRepository.ActiveGrantRow activeGrant(
       String grantStatus, Object grantedFields, String expiresAt, String relationshipStatus) {
     return new ConsentRepository.ActiveGrantRow() {
+      @Override public String getGrantId() { return "grant"; }
       @Override public String getGrantStatus() { return grantStatus; }
       @Override public Object getGrantedFields() { return grantedFields; }
       @Override public String getExpiresAt() { return expiresAt; }

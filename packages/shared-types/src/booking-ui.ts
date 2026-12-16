@@ -9,7 +9,7 @@ export const bookingActions = {
   "payment-received": { label: "Confirm payment received", success: "Payment marked as received." },
   close: { label: "Close job", success: "Job closed." },
   cancel: { label: "Cancel booking", success: "Booking cancelled." },
-  revoke: { label: "Revoke assignment", success: "Assignment revoked." }
+  revoke: { label: "Revoke assignment", success: "Job reopened. Wait for new applications before assigning it again." }
 } satisfies Record<BookingAction, { label: string; success: string }>;
 
 const bookingProgress = {
@@ -23,7 +23,17 @@ const bookingProgress = {
   cancelled: { label: "Booking cancelled", next: "This booking has ended." }
 } satisfies Record<JobDto["status"], { label: string; next: string }>;
 
-export function bookingControls(status: JobDto["status"], role: "owner" | "provider") {
+// Use the server's clock for both ends. A device's wall clock may be minutes out.
+export function revokeRemainingMs(
+  job: { assignmentRevokeUntil?: string | null; serverNow?: string | null },
+  elapsedMs = 0
+): number {
+  if (!job.assignmentRevokeUntil || !job.serverNow || !Number.isFinite(elapsedMs) || elapsedMs < 0) return 0;
+  const remaining = Date.parse(job.assignmentRevokeUntil) - Date.parse(job.serverNow) - elapsedMs;
+  return Number.isFinite(remaining) ? Math.max(0, remaining) : 0;
+}
+
+export function bookingControls(status: JobDto["status"], role: "owner" | "provider", remainingMs = 0) {
   const owner = role === "owner";
   const ownerActions: Partial<Record<JobDto["status"], BookingAction>> = {
     in_progress: "complete", completed: "payment-done", payment_received: "close"
@@ -37,7 +47,7 @@ export function bookingControls(status: JobDto["status"], role: "owner" | "provi
     ...bookingProgress[status],
     primary,
     canCancel: status === "posted" || status === "accepted" || status === "in_progress",
-    canRevoke: owner && status === "accepted"
+    canRevoke: owner && status === "accepted" && remainingMs > 0 && Number.isFinite(remainingMs)
   };
 }
 
@@ -47,7 +57,7 @@ export const bookingConfirmation = {
     reason: "Cancel reason (optional)"
   },
   revoke: {
-    prompt: "Revoke this assignment? The current provider will be removed and the job will reopen.",
+    prompt: "Revoke this assignment? The job will reopen. You’ll need new applicants to assign it again.",
     reason: "Assignment revoke reason (optional)"
   }
 };

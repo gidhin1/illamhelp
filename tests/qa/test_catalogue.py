@@ -1,6 +1,7 @@
 """Regressions for test-design integrity. No services or member data required."""
 import csv
 import io
+import re
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -23,6 +24,18 @@ class DesignTest(unittest.TestCase):
         for name, data in [("traceability.csv", qa.trace(self.requirements, self.cases)),
                            ("standards.csv", qa.reverse(self.requirements, self.cases))]:
             self.assertEqual((qa.QA / name).read_text(encoding="utf-8"), qa.as_csv(data))
+
+    def test_alert_delivery_table_covers_each_published_type_once(self):
+        schema = (qa.ROOT / "infra/db/migrations/V0001__baseline.sql").read_text()
+        enum = schema.split("CREATE TYPE notification_type AS ENUM (", 1)[1].split(");", 1)[0]
+        types = re.findall(r"'(\w+)'", enum)
+        types.remove("system_announcement")  # Reserved, no publisher.
+        ledger = (qa.BRD / "alert-delivery.md").read_text()
+        entries = [line.strip("|").split("|") for line in ledger.splitlines() if line.startswith("| `")]
+        self.assertCountEqual([cells[0].strip(" `") for cells in entries], types)
+        for cells in entries:
+            self.assertEqual(len(cells), 6)
+            self.assertTrue(all(field.strip() for field in cells))
 
     def test_browser_assertions_preserve_all_variants(self):
         named = qa.named_assertions(self.cases)

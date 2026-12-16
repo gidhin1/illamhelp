@@ -7,7 +7,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.nio.ByteBuffer;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import jakarta.validation.constraints.Email;
@@ -47,7 +46,7 @@ public class ProfilesService {
   }
 
   public ProfileRecord getOwnProfile(String userId) {
-    return profile(userId, Map.of("email", true, "phone", true, "alternatePhone", true, "fullAddress", true));
+    return profile(profileRepository.profileRow(userId), Map.of("email", true, "phone", true, "alternatePhone", true, "fullAddress", true));
   }
 
   public ProfileRecord getProfileForViewer(String targetUserId, String viewerUserId) {
@@ -58,12 +57,14 @@ public class ProfilesService {
     if (targetUserId.equals(viewerUserId)) {
       return getOwnProfile(targetUserId);
     }
-    Map<String, Boolean> visibility = new LinkedHashMap<>();
-    visibility.put("email", canView(targetUserId, viewerUserId, "email"));
-    visibility.put("phone", canView(targetUserId, viewerUserId, "phone"));
-    visibility.put("alternatePhone", canView(targetUserId, viewerUserId, "alternate_phone"));
-    visibility.put("fullAddress", canView(targetUserId, viewerUserId, "full_address"));
-    return profile(targetUserId, visibility);
+    var row = profileRepository.profileRow(targetUserId);
+    var allowed = consentService.allowedFields(viewerUserId, targetUserId,
+        List.of("email", "phone", "alternate_phone", "full_address"));
+    if (profileRepository.blocked(targetUserId, viewerUserId)) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Profile unavailable");
+    }
+    return profile(row, Map.of("email", allowed.contains("email"), "phone", allowed.contains("phone"),
+        "alternatePhone", allowed.contains("alternate_phone"), "fullAddress", allowed.contains("full_address")));
   }
 
   public DashboardResponse dashboard(String userId) {
@@ -119,8 +120,7 @@ public class ProfilesService {
     return getOwnProfile(internalUserId);
   }
 
-  private ProfileRecord profile(String userId, Map<String, Boolean> visibility) {
-    ProfileRepository.ProfileRow row = profileRepository.profileRow(userId);
+  private ProfileRecord profile(ProfileRepository.ProfileRow row, Map<String, Boolean> visibility) {
     if (row == null || row.getFirstName() == null) {
       throw new ApiException(HttpStatus.NOT_FOUND, "Profile not found");
     }
@@ -151,10 +151,6 @@ public class ProfilesService {
       return identifier;
     }
     return profileRepository.findInternalUserIdByUsername(identifier);
-  }
-
-  private boolean canView(String ownerUserId, String viewerUserId, String field) {
-    return consentService.canView(viewerUserId, new ConsentService.CanViewInput(ownerUserId, field)).allowed();
   }
 
   private boolean visible(Map<String, Boolean> visibility, String field) {

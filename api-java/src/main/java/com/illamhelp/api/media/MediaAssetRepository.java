@@ -402,9 +402,11 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
       """, nativeQuery = true)
   boolean canAttachJobMedia(@Param("userId") String userId, @Param("jobId") String jobId);
 
+  // A queue lease protects one job, not other jobs for the same upload. Recheck and lock
+  // the asset in the short decision transaction before changing state or notifying its owner.
   @Query(value = """
       SELECT owner_user_id AS "ownerUserId", kind::text, content_type AS "contentType", file_size_bytes AS "fileSizeBytes"
-      FROM media_assets WHERE id = cast(:id as uuid)
+      FROM media_assets WHERE id = cast(:id as uuid) AND state = 'scanning' FOR UPDATE
       """, nativeQuery = true)
   Map<String, Object> findTechnicalMedia(@Param("id") String mediaId);
 
@@ -439,7 +441,7 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
       SELECT owner_user_id AS "ownerUserId", object_key AS "objectKey", bucket_name AS "bucketName",
              content_type AS "contentType", purpose::text, kind::text, file_size_bytes AS "fileSizeBytes",
              checksum_sha256 AS "checksumSha256", completion_etag AS "completionEtag"
-      FROM media_assets WHERE id = cast(:id as uuid) AND state='scanning'
+      FROM media_assets WHERE id = cast(:id as uuid) AND state = 'scanning' FOR UPDATE
       """, nativeQuery = true)
   Map<String, Object> findAiMedia(@Param("id") String mediaId);
 

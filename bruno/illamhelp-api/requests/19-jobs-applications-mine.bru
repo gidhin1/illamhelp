@@ -28,7 +28,7 @@ tests {
     const row = res.body.items.find((item) => item.id === applicationId);
     expect(row).to.not.equal(undefined);
     expect(row.job.id).to.equal(bru.getVar("jobId") || bru.getEnvVar("jobId"));
-    expect(row.status).to.be.oneOf(["applied", "accepted", "shortlisted", "rejected", "withdrawn"]);
+    expect(row.status).to.be.oneOf(["applied", "accepted", "rejected", "withdrawn", "cancelled"]);
   });
 }
 

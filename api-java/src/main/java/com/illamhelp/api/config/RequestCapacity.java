@@ -19,8 +19,8 @@ class RequestCapacity {
   private static final Pattern APPLY = Pattern.compile("/api/jobs/[^/]+/apply");
   private static final Pattern BOOKING = Pattern.compile(
       "/api/jobs/(?:[^/]+/booking/(?:start|complete|payment-done|payment-received|close|revoke-assignment|cancel)"
-          + "|applications/[^/]+/(?:accept|reject|withdraw))");
-  private static final Pattern CONTACT = Pattern.compile("/api/consent/[^/]+/(?:grant|revoke)");
+          + "|applications/[^/]+/(?:accept|reject|withdraw|shortlist|unshortlist))");
+  static final Pattern CONTACT = Pattern.compile("^/api/consent/(?:request-access|[^/]+/(?:grant|revoke|decline|withdraw))$");
   private final EnumMap<Lane, Semaphore> slots = new EnumMap<>(Lane.class);
   private final MeterRegistry metrics;
   private final AtomicLong nextWarning = new AtomicLong();

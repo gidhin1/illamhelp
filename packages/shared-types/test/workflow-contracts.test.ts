@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { alertCategory, alertDestination } from "../src/alerts-ui";
-import { bookingControls } from "../src/booking-ui";
-import { contactShareStatus, validateStopSharingReason } from "../src/contact-sharing";
+import { alertCategory, alertDestination, alertPageChanged } from "../src/alerts-ui";
+import { bookingControls, revokeRemainingMs } from "../src/booking-ui";
+import { contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, validateStopSharingReason } from "../src/contact-sharing";
 import { validateApplicationMessage } from "../src/job-application";
 import { canEmailLegalContact, filterFaqEntries, legalSectionId } from "../src/legal-ui";
 import { formatUiError } from "../src/ui-errors";
@@ -9,6 +9,16 @@ import { readyVerificationDocuments, verificationStatus } from "../src/verificat
 import type { JobDto } from "../src/index";
 
 describe("member workflow contracts", () => {
+  it("detects changed IDs, read flags and expired rows without invalidating unchanged pages", () => {
+    const first = { id: "a", read: false };
+    const rows = [first, { id: "b", read: true }];
+    const page = { items: [first], unreadCount: 1, nextCursor: "next" };
+    expect(alertPageChanged(rows, 1, page)).toBe(false);
+    expect(alertPageChanged(rows, 1, { ...page, items: [{ id: "c", read: false }] })).toBe(true);
+    expect(alertPageChanged(rows, 1, { ...page, items: [{ ...first, read: true }] })).toBe(true);
+    expect(alertPageChanged(rows, 1, { ...page, nextCursor: null })).toBe(true);
+  });
+
   it.each([
     ["posted", undefined, undefined, true, false],
     ["accepted", undefined, "start", true, true],
@@ -21,10 +31,29 @@ describe("member workflow contracts", () => {
   ] satisfies [JobDto["status"], string | undefined, string | undefined, boolean, boolean][])(
     "exposes the right actions for both participants when a booking is %s",
     (status, ownerAction, providerAction, canCancel, canRevoke) => {
-      expect(bookingControls(status, "owner")).toMatchObject({ primary: ownerAction, canCancel, canRevoke });
-      expect(bookingControls(status, "provider")).toMatchObject({ primary: providerAction, canCancel, canRevoke: false });
+      expect(bookingControls(status, "owner", 60_000)).toMatchObject({ primary: ownerAction, canCancel, canRevoke });
+      expect(bookingControls(status, "provider", 60_000)).toMatchObject({ primary: providerAction, canCancel, canRevoke: false });
     }
   );
+
+  it("expires assignment controls using server time and elapsed request time", () => {
+    const window = { assignmentRevokeUntil: "2026-12-16T12:30:00+05:30", serverNow: "2026-12-16T06:59:58Z" };
+    expect(revokeRemainingMs(window, 750)).toBe(1250);
+    expect(bookingControls("accepted", "owner", revokeRemainingMs(window, 1999)).canRevoke).toBe(true);
+    for (const elapsed of [2000, 2001, NaN, -1]) expect(revokeRemainingMs(window, elapsed)).toBe(0);
+    expect(revokeRemainingMs({ ...window, serverNow: "bad" })).toBe(0);
+    expect(bookingControls("accepted", "owner").canRevoke).toBe(false);
+  });
+
+  it("routes outcomes to recipient-owned lists without trusting target URLs", () => {
+    for (const type of ["job_application_cancelled", "job_application_rejected"]) {
+      expect(alertDestination(type, { jobId: "other" })?.href).toBe("/jobs/applications");
+    }
+    for (const type of ["job_payment_done", "job_booking_closed", "job_booking_completed"]) {
+      expect(alertDestination(type, { href: "//external" })?.href).toBe("/jobs/assigned");
+    }
+    expect(alertDestination("job_payment_received", { jobId: "../other" })?.href).toBe("/jobs/posted");
+  });
 
   it.each([["  ", true], ["  abc ", false], ["  abcd ", true], ["a".repeat(500), true], ["a".repeat(501), false]])(
     "validates trimmed job application length",
@@ -40,6 +69,16 @@ describe("member workflow contracts", () => {
     }
     expect(validateStopSharingReason("  OK ")).toMatch(/3 characters/);
     expect(validateStopSharingReason("  End ")).toBeNull();
+  });
+
+  it("distinguishes a refusal from a withdrawal and shows only valid decision times", () => {
+    expect(["pending", "approved", "rejected", "cancelled", "closed"].map(contactRequestStatusLabel))
+      .toEqual(["Pending", "Approved", "Declined", "Withdrawn", "Closed"]);
+    expect(formatContactDecisionTime(null)).toBe("");
+    expect(formatContactDecisionTime("not a date")).toBe("");
+    const stamp = formatContactDecisionTime("2026-06-29 14:45:12.987654+00");
+    expect(stamp).toContain("2026");
+    expect(stamp).toEqual(formatContactDecisionTime("2026-06-29T20:15:12.987+05:30"));
   });
 
   it("routes an applicant alert to its job and falls back when the job reference is missing or malformed", () => {

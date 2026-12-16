@@ -1,4 +1,4 @@
-import { memberCommands } from "@illamhelp/shared-types";
+import { contactShareStatus, memberCommands } from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { readApplicants, readJobInventory, type ApplicantPage, type JobListSection, type JobFilters } from "@illamhelp/shared-types";
 import { Platform } from "react-native";
@@ -69,6 +69,8 @@ export interface JobRecord {
     | "cancelled";
   assignedProviderUserId: string | null;
   acceptedApplicationId: string | null;
+  assignmentRevokeUntil: string | null;
+  serverNow: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -77,7 +79,7 @@ export interface JobApplicationRecord {
   id: string;
   jobId: string;
   providerUserId: string;
-  status: "applied" | "shortlisted" | "accepted" | "rejected" | "withdrawn";
+  status: "applied" | "shortlisted" | "accepted" | "rejected" | "withdrawn" | "cancelled";
   message: string | null;
   createdAt: string;
   updatedAt: string;
@@ -148,8 +150,9 @@ export interface AccessRequestRecord {
   connectionId: string;
   requestedFields: ConsentField[];
   purpose: string;
-  status: "pending" | "approved" | "rejected" | "cancelled";
+  status: "pending" | "approved" | "rejected" | "cancelled" | "closed";
   createdAt: string;
+  resolvedAt: string | null;
 }
 
 export interface ConsentGrantRecord {
@@ -303,7 +306,8 @@ async function apiRequest<T>(
   options: RequestInit = {},
   accessToken?: string
 ): Promise<T> {
-  if (options.method === "POST" && (path === "/jobs" || path.startsWith("/jobs/") || path.startsWith("/connections/"))) {
+  const contactWrite = path.startsWith("/consent/") && path !== "/consent/can-view";
+  if (options.method === "POST" && (path === "/jobs" || path.startsWith("/jobs/") || path.startsWith("/connections/") || contactWrite)) {
     return memberCommands.send(path, String(options.body ?? ""), async () => (await import("expo-crypto")).randomUUID(), key => {
       const headers = new Headers(options.headers);
       headers.set("Idempotency-Key", key);
@@ -513,10 +517,24 @@ export function listJobApplications(
   jobId: string,
   accessToken: string,
   cursor?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  shortlistedOnly = false
 ): Promise<ApplicantPage<JobApplicationRecord>> {
-  return readApplicants<JobApplicationRecord>(jobId, cursor, <T>(path: string) =>
-    apiRequest<T>(path, { signal: signal as RequestInit["signal"] }, accessToken)
+  return readApplicants<JobApplicationRecord>(
+    jobId, cursor, <T>(path: string) => apiRequest<T>(path, { signal: signal as RequestInit["signal"] }, accessToken),
+    shortlistedOnly
+  );
+}
+
+export function setApplicantShortlisted(
+  applicationId: string,
+  shortlisted: boolean,
+  accessToken: string
+): Promise<JobApplicationRecord> {
+  return apiRequest<JobApplicationRecord>(
+    `/jobs/applications/${encodeURIComponent(applicationId)}/${shortlisted ? "shortlist" : "unshortlist"}`,
+    { method: "POST" },
+    accessToken
   );
 }
 
@@ -613,7 +631,7 @@ export function closeBooking(jobId: string, accessToken: string): Promise<JobRec
 
 export function revokeJobAssignment(
   jobId: string,
-  payload: { reason?: string },
+  payload: { applicationId: string; reason?: string },
   accessToken: string
 ): Promise<JobRecord> {
   return apiRequest<JobRecord>(
@@ -628,7 +646,7 @@ export function revokeJobAssignment(
 
 export function cancelBooking(
   jobId: string,
-  payload: { reason?: string },
+  payload: { applicationId: string | null; reason?: string },
   accessToken: string
 ): Promise<JobRecord> {
   return apiRequest<JobRecord>(
@@ -808,12 +826,25 @@ export function requestConsentAccess(
     },
     accessToken
   ).then((request) => {
+    if (request.status !== "pending") return request;
     trackEvent("consent_requested", {
       surface: "mobile",
       field_count: payload.requestedFields.length
     });
     return request;
   });
+}
+
+export function resolveConsentRequest(
+  requestId: string,
+  decision: "decline" | "withdraw",
+  accessToken: string
+): Promise<AccessRequestRecord> {
+  return apiRequest<AccessRequestRecord>(
+    `/consent/${encodeURIComponent(requestId)}/${decision}`,
+    { method: "POST", body: "{}" },
+    accessToken
+  );
 }
 
 export function grantConsent(
@@ -826,13 +857,14 @@ export function grantConsent(
   accessToken: string
 ): Promise<ConsentGrantRecord> {
   return apiRequest<ConsentGrantRecord>(
-    `/consent/${requestId}/grant`,
+    `/consent/${encodeURIComponent(requestId)}/grant`,
     {
       method: "POST",
       body: JSON.stringify(payload)
     },
     accessToken
   ).then((grant) => {
+    if (contactShareStatus(grant, Date.now()) !== "active") return grant;
     trackEvent("consent_granted", {
       surface: "mobile",
       field_count: payload.grantedFields.length
@@ -847,7 +879,7 @@ export function revokeConsent(
   accessToken: string
 ): Promise<ConsentGrantRecord> {
   return apiRequest<ConsentGrantRecord>(
-    `/consent/${grantId}/revoke`,
+    `/consent/${encodeURIComponent(grantId)}/revoke`,
     {
       method: "POST",
       body: JSON.stringify(payload)
@@ -1008,7 +1040,8 @@ export interface NotificationListResponse {
 
 export function listNotifications(
   params: { unreadOnly?: boolean; limit?: number; cursor?: string },
-  accessToken: string
+  accessToken: string,
+  signal?: AbortSignal
 ): Promise<NotificationListResponse> {
   const query = new URLSearchParams();
   if (params.unreadOnly) {
@@ -1022,13 +1055,23 @@ export function listNotifications(
   }
   const queryString = query.toString();
   const path = queryString ? `/notifications?${queryString}` : "/notifications";
-  return apiRequest<NotificationListResponse>(path, {}, accessToken);
+  return apiRequest<NotificationListResponse>(path, { signal: signal as RequestInit["signal"] }, accessToken)
+    .then(checkUnreadCount);
+}
+
+function checkUnreadCount<T extends { unreadCount: number }>(response: T): T {
+  if (!Number.isSafeInteger(response?.unreadCount) || response.unreadCount < 0) {
+    throw new Error("Unread count unavailable.");
+  }
+  return response;
 }
 
 export function getUnreadNotificationCount(
-  accessToken: string
+  accessToken: string,
+  signal?: AbortSignal
 ): Promise<{ unreadCount: number }> {
-  return apiRequest<{ unreadCount: number }>("/notifications/unread-count", {}, accessToken);
+  return apiRequest<{ unreadCount: number }>("/notifications/unread-count",
+    { signal: signal as RequestInit["signal"] }, accessToken).then(checkUnreadCount);
 }
 
 export function markNotificationRead(

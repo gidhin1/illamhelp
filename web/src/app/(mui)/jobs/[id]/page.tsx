@@ -1,9 +1,11 @@
 "use client";
 
+import { useRevokeWindow } from "@/lib/use-revoke-window";
+import { refreshAlertCount } from "@/lib/use-alerts";
 import { backToList } from "@/lib/list-return";
 import { useJobApplications } from "@/lib/use-job-applications";
 
-import { applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, formatUiError, validateApplicationMessage, type BookingAction } from "@illamhelp/shared-types";
+import { applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, revokeRemainingMs, formatUiError, validateApplicationMessage, type BookingAction } from "@illamhelp/shared-types";
 import { Dialog } from "@illamhelp/ui-web/dialog";
 
 import { LinkButton } from "@/components/ui/LinkButton";
@@ -44,6 +46,7 @@ import {
   PublicMediaAssetRecord,
   rejectJobApplication,
   revokeJobAssignment,
+  setJobApplicationShortlisted,
   startBooking,
   withdrawJobApplication
 } from "@/lib/api";
@@ -123,8 +126,9 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
   const { accessToken, user } = useSession();
 
   const [job, setJob] = useState<JobRecord | null>(null);
+  const { sync: syncRevokeWindow, remainingMs, requestedAt } = useRevokeWindow();
   const {
-    page: applicationPage, error: applicantError, loading: applicantsLoading,
+    page: applicationPage, error: applicantError, loading: applicantsLoading, shortlistedOnly,
     load: loadApplicants, reset: resetApplicants, record: recordApplication
   } = useJobApplications(jobId, accessToken);
   const applications = applicationPage?.items ?? [];
@@ -147,7 +151,10 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
   const [decisionReason, setDecisionReason] = useState("");
   const [assigningId, setAssigningId] = useState<string | null>(null);
   const [assignmentError, setAssignmentError] = useState<string | null>(null);
-  const [bookingDecision, setBookingDecision] = useState<"cancel" | "revoke" | null>(null);
+  const [shortlistErrorId, setShortlistErrorId] = useState<string | null>(null);
+  const [bookingDecision, setBookingDecision] = useState<{
+    action: "cancel" | "revoke"; applicationId: string | null;
+  } | null>(null);
   const [bookingReason, setBookingReason] = useState("");
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [bookingSuccess, setBookingSuccess] = useState<string | null>(null);
@@ -158,7 +165,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadGeneration = useRef(0);
-  const pendingDetail = useRef<{ token: string; request: Promise<JobRecord> } | null>(null);
+  const pendingDetail = useRef<{ token: string; startedAt: number; request: Promise<JobRecord> } | null>(null);
 
   const refreshJobMedia = useCallback(async (id: string, owner: boolean): Promise<void> => {
     if (!accessToken) return;
@@ -179,7 +186,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     }
   }, [accessToken]);
 
-  const loadJobContext = useCallback(async (reusePending = false): Promise<void> => {
+  const loadJobContext = useCallback(async (reusePending = false, shortlist = false): Promise<void> => {
     if (!accessToken || !user?.publicUserId || !jobId) {
       return;
     }
@@ -188,19 +195,25 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     resetApplicants();
     setPreviewRequest(null);
     setAssigningId(null);
+    setBookingDecision(null);
+    setBookingReason("");
+    setShortlistErrorId(null);
     firstNewIndex.current = null;
     const generation = ++loadGeneration.current;
     const pending = reusePending && pendingDetail.current?.token === accessToken
       ? pendingDetail.current
-      : { token: accessToken, request: getJob(jobId, accessToken) };
+      : { token: accessToken, startedAt: performance.now(), request: getJob(jobId, accessToken) };
     pendingDetail.current = pending;
     try {
       const foundJob = await pending.request;
       if (generation !== loadGeneration.current) return;
       const owner = foundJob.seekerUserId === user?.publicUserId;
+      syncRevokeWindow(foundJob, pending.startedAt);
       setJob(foundJob);
       void refreshJobMedia(jobId, owner);
-      if (owner || foundJob.status === "posted") await loadApplicants();
+      if (owner || foundJob.status === "posted") {
+        await loadApplicants(undefined, owner && foundJob.status === "posted" && shortlist);
+      }
     } catch (requestError) {
       if (generation !== loadGeneration.current) return;
       setJob(null);
@@ -211,7 +224,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       if (pendingDetail.current === pending) pendingDetail.current = null;
       if (generation === loadGeneration.current) setLoading(false);
     }
-  }, [accessToken, jobId, loadApplicants, refreshJobMedia, resetApplicants, user?.publicUserId]);
+  }, [accessToken, jobId, loadApplicants, refreshJobMedia, resetApplicants, syncRevokeWindow, user?.publicUserId]);
 
   useEffect(() => {
     const generation = loadGeneration;
@@ -338,17 +351,42 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       return;
     }
     await runAction("withdraw", async () => {
-      const updated = await withdrawJobApplication(application.id, accessToken);
-      recordApplication(updated);
-      setActionSuccess("Application withdrawn.");
+      try {
+        const updated = await withdrawJobApplication(application.id, accessToken);
+        recordApplication(updated);
+        setActionSuccess("Application withdrawn.");
+      } catch (failure) {
+        if (!(failure instanceof ApiRequestError) || ![403, 404, 409].includes(failure.statusCode)) throw failure;
+        refreshAlertCount();
+        await loadJobContext();
+        setActionError("This application changed. Check My applications for the latest decision.");
+      }
     });
+  };
+
+  const runApplicantAction = async (key: string, action: () => Promise<void>, showError = setActionError) => {
+    if (!isOwner || job?.status !== "posted" || applicantsLoading || actionLoading) return;
+    setShortlistErrorId(null);
+    await runAction(key, async () => {
+      try {
+        await action();
+      } catch (failure) {
+        // Keep the user's input and confirmation on validation or network failures.
+        if (!(failure instanceof ApiRequestError) || ![401, 403, 404, 409].includes(failure.statusCode)) throw failure;
+        refreshAlertCount();
+        setAssignmentError(null);
+        setDecisionReason("");
+        await loadJobContext(false, shortlistedOnly);
+        setActionError("This application may have changed. Check the latest details before trying again.");
+      }
+    }, showError);
   };
 
   const onAcceptApplicant = async (application: JobApplicationRecord): Promise<void> => {
     if (!accessToken || !job || job.status !== "posted" || !isOwner || actionLoading) return;
     if (assigningId !== application.id || !isPendingApplication(application.status)) return;
     setAssignmentError(null);
-    await runAction(`accept-${application.id}`, async () => {
+    await runApplicantAction(`accept-${application.id}`, async () => {
       const accepted = await acceptJobApplication(application.id, accessToken);
       setJob((previous) => previous?.id === job.id
         ? { ...previous, status: "accepted", assignedProviderUserId: accepted.providerUserId }
@@ -359,24 +397,61 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     }, setAssignmentError);
   };
 
+  function filterApplicants(shortlist: boolean) {
+    if (actionLoading || applicantsLoading) return;
+    setAssigningId(null);
+    setShortlistErrorId(null);
+    setDecisionReason("");
+    firstNewIndex.current = null;
+    void loadApplicants(undefined, shortlist);
+  }
+
+  const onShortlist = async (application: JobApplicationRecord): Promise<void> => {
+    if (!accessToken || !isPendingApplication(application.status)) return;
+    await runApplicantAction(`shortlist-${application.id}`, async () => {
+      const updated = await setJobApplicationShortlisted(application.id, application.status === "applied", accessToken);
+      await recordApplication(updated);
+    }, () => setShortlistErrorId(application.id));
+  };
+
   const onRejectApplicant = async (applicationId: string): Promise<void> => {
     if (!accessToken) {
       return;
     }
-    await runAction(`reject-${applicationId}`, async () => {
+    await runApplicantAction(`reject-${applicationId}`, async () => {
       const updated = await rejectJobApplication(
         applicationId,
         { reason: decisionReason.trim() || undefined },
         accessToken
       );
-      recordApplication(updated);
+      await recordApplication(updated);
       setDecisionReason("");
       setActionSuccess("Applicant rejected.");
     });
   };
 
+  const booking = !loading && job && (isOwner || isAssignedProvider)
+    ? bookingControls(job.status, isOwner ? "owner" : "provider", remainingMs)
+    : null;
+
+  useEffect(() => {
+    if (job?.status !== "accepted" || loading || actionLoading) return;
+    const resume = () => {
+      if (document.visibilityState !== "visible") return;
+      void loadJobContext();
+    };
+    document.addEventListener("visibilitychange", resume);
+    return () => document.removeEventListener("visibilitychange", resume);
+  }, [job?.status, loadJobContext, loading, actionLoading]);
+
+  const applicationId = job?.acceptedApplicationId ?? null;
+  const decision = bookingDecision?.applicationId === applicationId ? bookingDecision.action : null;
+  const activeBookingDecision = decision === "cancel" && booking?.canCancel ||
+    decision === "revoke" && booking?.canRevoke ? decision : null;
+
   const onLifecycleAction = async (action: BookingAction): Promise<void> => {
-    if (!job || !accessToken) return;
+    if (!job || !accessToken || !booking || actionLoading) return;
+    if ((action === "revoke" || action === "cancel") && action !== activeBookingDecision) return;
     const reason = { reason: bookingReason.trim() || undefined };
     const operations = {
       start: () => startBooking(job.id, accessToken),
@@ -384,32 +459,48 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       "payment-done": () => markPaymentDone(job.id, accessToken),
       "payment-received": () => markPaymentReceived(job.id, accessToken),
       close: () => closeBooking(job.id, accessToken),
-      revoke: () => revokeJobAssignment(job.id, reason, accessToken),
-      cancel: () => cancelBooking(job.id, reason, accessToken)
+      cancel: () => cancelBooking(job.id, { applicationId, ...reason }, accessToken)
     };
     setBookingError(null);
     setBookingSuccess(null);
     await runAction(action, async () => {
-      const updated = await operations[action]();
-      setJob(updated);
-      setBookingDecision(null);
-      setBookingReason("");
-      setBookingSuccess(bookingActions[action].success);
-      if (action === "revoke" || action === "cancel") {
-        setAssigningId(null);
-        await loadApplicants();
+      try {
+        let updated: JobRecord;
+        if (action === "revoke") {
+          if (!booking.canRevoke || !job.acceptedApplicationId || !revokeRemainingMs(job, performance.now() - requestedAt)) {
+            setBookingDecision(null);
+            setBookingReason("");
+            await loadJobContext();
+            return;
+          }
+          updated = await revokeJobAssignment(job.id, { ...reason, applicationId: job.acceptedApplicationId }, accessToken);
+        } else {
+          updated = await operations[action]();
+        }
+        setJob(updated);
+        setBookingDecision(null);
+        setBookingReason("");
+        setBookingSuccess(bookingActions[action].success);
+        if (action === "revoke" || action === "cancel") {
+          refreshAlertCount();
+          setAssigningId(null);
+          await loadApplicants();
+        }
+      } catch (failure) {
+        if (!(failure instanceof ApiRequestError) || ![403, 404, 409].includes(failure.statusCode)) throw failure;
+        refreshAlertCount();
+        setBookingDecision(null);
+        setBookingReason("");
+        await loadJobContext();
+        setActionError(action === "revoke"
+          ? "This assignment changed or the time to revoke it ended. Check the current booking."
+          : "This booking changed. Check its current status before trying again.");
       }
     }, setBookingError);
   };
 
-  const booking = job && (isOwner || isAssignedProvider)
-    ? bookingControls(job.status, isOwner ? "owner" : "provider")
-    : null;
-  const activeBookingDecision = bookingDecision === "cancel" && booking?.canCancel ||
-    bookingDecision === "revoke" && booking?.canRevoke ? bookingDecision : null;
-
-  const reviewBookingDecision = (decision: "cancel" | "revoke" | null): void => {
-    setBookingDecision(decision);
+  const reviewBookingDecision = (action: "cancel" | "revoke" | null): void => {
+    setBookingDecision(action ? { action, applicationId } : null);
     setBookingReason("");
     setBookingError(null);
   };
@@ -566,11 +657,11 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                   </Card>
 
                   <div className="stack">
-                    {applicantError && !applicationPage ? (
-                      <Card id={isOwner ? "job-applicants" : "job-application"} variant="action" className="stack">
+                    {!isOwner && applicantError && !applicationPage ? (
+                      <Card id="job-application" variant="action" className="stack">
                         <Banner tone="error">{applicantError}</Banner>
                         <Button variant="secondary" onClick={() => void loadJobContext()}>
-                          {isOwner ? "Refresh applicants" : "Retry application details"}
+                          Retry application details
                         </Button>
                       </Card>
                     ) : null}
@@ -613,19 +704,36 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                       </Card>
                     ) : null}
 
-                    {!loading && applicationPage && isOwner ? (
+                    {!loading && isOwner ? (
                       <Card variant="review" className="stack" id="job-applicants">
                         <div className="job-mobile-title-row">
                           <h2>Applicants</h2>
                           <span className="data-meta" role="status">
-                            Showing {applications.length} of {applicationPage.total} {applicationPage.total === 1 ? "applicant" : "applicants"}
+                            {applicationPage
+                              ? `Showing ${applications.length} of ${applicationPage.total} ${applicationPage.total === 1 ? "applicant" : "applicants"}`
+                              : applicantsLoading ? "Loading applicants…" : null}
                           </span>
                         </div>
+                        {job.status === "posted" ? (
+                          <div className="job-task-copy">
+                            <div className="applicant-filters" role="group" aria-label="Filter applicants">
+                              <Button type="button" variant={shortlistedOnly ? "secondary" : "primary"}
+                                disabled={!!actionLoading || applicantsLoading} aria-pressed={!shortlistedOnly}
+                                onClick={() => { if (shortlistedOnly) filterApplicants(false); }}>All applicants</Button>
+                              <Button type="button" variant={shortlistedOnly ? "primary" : "secondary"}
+                                disabled={!!actionLoading || applicantsLoading} aria-pressed={shortlistedOnly}
+                                onClick={() => { if (!shortlistedOnly) filterApplicants(true); }}>Shortlist</Button>
+                            </div>
+                            <p className="field-hint">Only you can see your shortlist. Applicants won’t be notified.</p>
+                          </div>
+                        ) : null}
                         {job.assignedProviderUserId ? <p>Assigned to {profilesByUserId[job.assignedProviderUserId]?.displayName || job.assignedProviderUserId}</p> : null}
-                        {applications.length === 0 ? (
+                        {!applicationPage ? null : applications.length === 0 ? (
                           <EmptyState
-                            title="No applications yet"
-                            body="When people apply, review their profiles and messages here."
+                            title={shortlistedOnly ? "Your shortlist is empty" : "No applications yet"}
+                            body={shortlistedOnly
+                              ? "Choose All applicants to add someone to your shortlist."
+                              : "When people apply, review their profiles and messages here."}
                           />
                         ) : (
                           <div className="card-row-list" ref={applicantsList}>
@@ -637,12 +745,12 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                                     <h3>{application.providerUserId}</h3>
                                     <div className="data-meta">Applied {formatDate(application.createdAt)}</div>
                                   </div>
-                                  <StatusLabel tone="info">{application.status.replaceAll("_", " ")}</StatusLabel>
+                                  <StatusLabel tone={application.status === "shortlisted" ? "success" : "info"}>{application.status === "cancelled" ? "Job cancelled" : application.status}</StatusLabel>
                                 </div>
                                 {application.message ? (
                                   <p>{application.message}</p>
                                 ) : null}
-                                <div className="job-action-row">
+                                <div className="applicant-actions">
                                   <Button
                                     type="button"
                                     variant="ghost"
@@ -657,6 +765,15 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                                   </Button>
                                   {job.status === "posted" && isPendingApplication(application.status) && assigningId !== application.id ? (
                                     <>
+                                      <Button
+                                        type="button"
+                                        variant="secondary"
+                                        disabled={!!actionLoading || applicantsLoading}
+                                        loading={actionLoading === `shortlist-${application.id}`}
+                                        onClick={() => void onShortlist(application)}
+                                      >
+                                        {application.status === "shortlisted" ? "Remove from shortlist" : "Add to shortlist"}
+                                      </Button>
                                       <Button
                                         type="button"
                                         disabled={!!actionLoading || applicantsLoading}
@@ -675,6 +792,9 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                                     </>
                                   ) : null}
                                 </div>
+                                {shortlistErrorId === application.id ? (
+                                  <Banner tone="error">Couldn’t update your shortlist. Check your connection and try again.</Banner>
+                                ) : null}
                                 {job.status === "posted" && isPendingApplication(application.status) && assigningId === application.id ? (
                                   <div className="stack job-review-panel">
                                     <p>Assign this job to {application.providerUserId}? Other pending applications for this job will close.</p>
@@ -692,7 +812,10 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                           </div>
                         )}
                         {applicantError ? <Banner tone="error">{applicantError}</Banner> : null}
-                        {applicationPage.nextCursor ? (
+                        {applicantError && !applicationPage ? (
+                          <Button type="button" variant="secondary" onClick={() => filterApplicants(shortlistedOnly)}>Refresh applicants</Button>
+                        ) : null}
+                        {applicationPage?.nextCursor ? (
                           <Button
                             type="button"
                             variant="secondary"
@@ -700,7 +823,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                             onClick={() => {
                               if (!applicationPage.nextCursor) return;
                               firstNewIndex.current = applications.length;
-                              void loadApplicants(applicationPage.nextCursor);
+                              void loadApplicants(applicationPage.nextCursor, shortlistedOnly);
                             }}
                           >
                             {applicantsLoading ? "Loading applicants…" : applicantError ? "Retry loading more applicants" : "Load more applicants"}
@@ -727,6 +850,13 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                           <h3>Booking</h3>
                           <p><strong>{booking.label}</strong></p>
                           <p className="muted-text">{booking.next}</p>
+                          {isOwner && job.status === "accepted" ? (
+                            <p className="field-hint" role="status">
+                              {booking.canRevoke && job.assignmentRevokeUntil
+                                ? <>You can revoke this assignment until <time dateTime={job.assignmentRevokeUntil}>{formatDate(job.assignmentRevokeUntil)}</time> or until work starts, whichever comes first.</>
+                                : "The time to revoke this assignment has ended."}
+                            </p>
+                          ) : null}
                         </div>
                         {bookingError ? <Banner tone="error">{bookingError}</Banner> : null}
                         {bookingSuccess ? <Banner tone="success">{bookingSuccess}</Banner> : null}

@@ -1,15 +1,16 @@
 "use client";
 
-import { contactShareStatus, formatUiError, validateStopSharingReason } from "@illamhelp/shared-types";
-import { CheckboxInput } from "@illamhelp/ui-web";
-
-import { ActionControl } from "@illamhelp/ui-web";
+import {
+  contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, formatUiError, validateStopSharingReason
+} from "@illamhelp/shared-types";
+import { ActionControl, CheckboxInput } from "@illamhelp/ui-web";
+import { Dialog } from "@illamhelp/ui-web/dialog";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { ColumnDef } from "@tanstack/react-table";
 
 import { PageShell } from "@/components/PageShell";
-import { PersonSummary, personLabel } from "@/components/PersonSummary";
+import { PersonSummary, personLabel, type SummaryProfile } from "@/components/PersonSummary";
 import { RequireSession } from "@/components/session/RequireSession";
 import { useSession } from "@/components/session/SessionProvider";
 import { DataTable } from "@/components/ui/DataTable";
@@ -27,6 +28,7 @@ import {
 } from "@/components/ui/primitives";
 import {
   AccessRequestRecord,
+  ApiRequestError,
   canViewConsent,
   ConnectionRecord,
   CONSENT_FIELDS,
@@ -38,8 +40,8 @@ import {
   listConnections,
   listConsentGrantsPage,
   listConsentRequestsPage,
-  ProfileRecord,
   requestConsentAccess,
+  resolveConsentRequest,
   revokeConsent
 } from "@/lib/api";
 
@@ -64,13 +66,18 @@ const CONSENT_FIELD_LABELS: Record<ConsentField, string> = {
 };
 
 export default function ConsentPage(): JSX.Element {
+  const { user } = useSession();
+  return <ContactSharing key={user?.userId} />;
+}
+
+function ContactSharing(): JSX.Element {
   const { accessToken, user } = useSession();
   const [requests, setRequests] = useState<AccessRequestRecord[]>([]);
   const [grants, setGrants] = useState<ConsentGrantRecord[]>([]);
   const [requestsCursor, setRequestsCursor] = useState<string | null>(null);
   const [grantsCursor, setGrantsCursor] = useState<string | null>(null);
   const [connections, setConnections] = useState<ConnectionRecord[]>([]);
-  const [profilesByUserId, setProfilesByUserId] = useState<Record<string, ProfileRecord>>({});
+  const [profilesByUserId, setProfilesByUserId] = useState<Record<string, SummaryProfile | null>>({});
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
 
@@ -85,6 +92,8 @@ export default function ConsentPage(): JSX.Element {
   const [grantPurpose, setGrantPurpose] = useState("");
   const [grantExpiresAt, setGrantExpiresAt] = useState("");
   const [grantFields, setGrantFields] = useState<ConsentField[]>(["phone"]);
+  const [decision, setDecision] = useState<AccessRequestRecord | null>(null);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
 
   const [revokeGrantId, setRevokeGrantId] = useState("");
   const [revokeReason, setRevokeReason] = useState("");
@@ -105,6 +114,9 @@ export default function ConsentPage(): JSX.Element {
 
   const loadConsentData = useCallback(async (): Promise<void> => {
     if (!accessToken) return;
+    setCheckResult(null);
+    setGrantRequestId("");
+    setRevokeGrantId("");
     setListLoading(true);
     setListError(null);
     try {
@@ -113,6 +125,7 @@ export default function ConsentPage(): JSX.Element {
         listConsentGrantsPage(accessToken),
         listConnections(accessToken)
       ]);
+      setProfilesByUserId({});
       setRequests(requestPage.items);
       setRequestsCursor(requestPage.nextCursor);
       setGrants(grantPage.items);
@@ -126,10 +139,18 @@ export default function ConsentPage(): JSX.Element {
   }, [accessToken]);
 
   const loadMoreRequests = async (): Promise<void> => {
-    if (!accessToken || !requestsCursor) return;
-    const page = await listConsentRequestsPage(accessToken, requestsCursor);
-    setRequests((previous) => [...previous, ...page.items]);
-    setRequestsCursor(page.nextCursor);
+    if (!accessToken || !requestsCursor || listLoading || submitting) return;
+    setListLoading(true);
+    setListError(null);
+    try {
+      const page = await listConsentRequestsPage(accessToken, requestsCursor);
+      setRequests((previous) => [...previous, ...page.items]);
+      setRequestsCursor(page.nextCursor);
+    } catch (requestError) {
+      setListError(formatUiError(requestError, "Couldn’t load more requests. Try again."));
+    } finally {
+      setListLoading(false);
+    }
   };
 
   const loadMoreGrants = async (): Promise<void> => {
@@ -175,7 +196,7 @@ export default function ConsentPage(): JSX.Element {
         ...requests.flatMap((request) => [request.requesterUserId, request.ownerUserId]),
         ...grants.flatMap((grant) => [grant.ownerUserId, grant.granteeUserId])
       ])
-    ).filter((userId) => userId && !profilesByUserId[userId]);
+    ).filter((userId) => userId && !Object.hasOwn(profilesByUserId, userId));
     if (ids.length === 0) return;
 
     let cancelled = false;
@@ -183,16 +204,19 @@ export default function ConsentPage(): JSX.Element {
       const entries = await Promise.all(
         ids.map(async (userId) => {
           try {
-            return [userId, await getProfileByUserId(userId, accessToken)] as const;
+            // The sharing list needs a name and context, never the contact values.
+            const profile = await getProfileByUserId(userId, accessToken);
+            const { displayName, city, area, serviceCategories } = profile;
+            return [userId, { userId: profile.userId, displayName, city, area, serviceCategories }] as const;
           } catch {
-            return null;
+            return [userId, null] as const;
           }
         })
       );
       if (!cancelled) {
         setProfilesByUserId((previous) => ({
           ...previous,
-          ...Object.fromEntries(entries.filter((entry): entry is [string, ProfileRecord] => entry !== null))
+          ...Object.fromEntries(entries)
         }));
       }
     })();
@@ -215,6 +239,10 @@ export default function ConsentPage(): JSX.Element {
 
   const pendingIncomingRequests = useMemo(
     () => requests.filter((request) => request.status === "pending" && request.ownerUserId === currentUserId),
+    [requests, currentUserId]
+  );
+  const pendingOutgoingRequests = useMemo(
+    () => requests.filter((request) => request.status === "pending" && request.requesterUserId === currentUserId),
     [requests, currentUserId]
   );
 
@@ -241,7 +269,7 @@ export default function ConsentPage(): JSX.Element {
       {
         key: "ask" as const,
         label: "Request details",
-        count: activeSharedWithMe.length
+        count: pendingOutgoingRequests.length
       },
       {
         key: "history" as const,
@@ -249,11 +277,7 @@ export default function ConsentPage(): JSX.Element {
         count: requests.length + grants.length
       }
     ],
-    [activeOwnedGrants.length, activeSharedWithMe.length, grants.length, pendingIncomingRequests.length, requests.length]
-  );
-  const selectedGrantRequest = useMemo(
-    () => pendingIncomingRequests.find((request) => request.id === grantRequestId) ?? null,
-    [pendingIncomingRequests, grantRequestId]
+    [activeOwnedGrants.length, pendingOutgoingRequests.length, grants.length, pendingIncomingRequests.length, requests.length]
   );
 
   function fieldList(fields: ConsentField[]): string {
@@ -261,14 +285,20 @@ export default function ConsentPage(): JSX.Element {
   }
 
   const withSubmission = async (action: () => Promise<void>, showError = setActionError): Promise<void> => {
-    if (submitting) return;
+    if (submitting || listLoading) return;
     setSubmitting(true);
     setActionError(null);
     setActionSuccess(null);
     try {
       await action();
     } catch (requestError) {
-      showError(formatUiError(requestError, "Couldn’t update contact sharing. Check your selections and try again."));
+      if (requestError instanceof ApiRequestError && requestError.statusCode === 409) {
+        setDecision(null);
+        setActionError("This request has changed. Check your history for the latest status.");
+        await loadConsentData();
+      } else {
+        showError(formatUiError(requestError, "We couldn’t confirm the update. Try again with the same choices."));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -289,11 +319,28 @@ export default function ConsentPage(): JSX.Element {
         },
         accessToken
       );
-      setRequests((previous) => [created, ...previous]);
-      setActionSuccess("Contact request sent.");
+      setRequests((previous) => [created, ...previous.filter((item) => item.id !== created.id)]);
+      setActionSuccess(created.status === "pending" ? "Contact request sent." : "This request has already been resolved. Check History.");
       setRequestPurpose("");
       setRequestConnectionId("");
     });
+  };
+
+  const busy = submitting || listLoading;
+  const declining = decision?.ownerUserId === currentUserId;
+  const decisionLabel = declining ? "Decline request" : "Withdraw request";
+  const otherMember = decision && (declining ? decision.requesterUserId : decision.ownerUserId);
+
+  const confirmDecision = async (): Promise<void> => {
+    if (!accessToken || !decision) return;
+    setDecisionError(null);
+    await withSubmission(async () => {
+      const result = await resolveConsentRequest(decision.id, declining ? "decline" : "withdraw", accessToken);
+      setRequests((previous) => previous.map((request) => request.id === result.id ? result : request));
+      if (grantRequestId === result.id) setGrantRequestId("");
+      setDecision(null);
+      setActionSuccess(declining ? "Request declined." : "Request withdrawn.");
+    }, setDecisionError);
   };
 
   const onGrant = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -313,13 +360,14 @@ export default function ConsentPage(): JSX.Element {
         },
         accessToken
       );
-      setGrants((previous) => [grant, ...previous]);
+      setGrants((previous) => [grant, ...previous.filter((item) => item.id !== grant.id)]);
       setRequests((previous) =>
         previous.map((request) =>
-          request.id === grant.accessRequestId ? { ...request, status: "approved" } : request
+          request.id === grant.accessRequestId ? { ...request, status: "approved", resolvedAt: grant.grantedAt } : request
         )
       );
-      setActionSuccess("Contact details shared.");
+      setActionSuccess(contactShareStatus(grant, Date.now()) === "active"
+        ? "Contact details shared." : "This share is no longer active.");
       setGrantRequestId("");
       setGrantPurpose("");
       setGrantExpiresAt("");
@@ -348,6 +396,7 @@ export default function ConsentPage(): JSX.Element {
   const onCanView = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (!accessToken) return;
+    setCheckResult(null);
     await withSubmission(async () => {
       const selectedConnection = connectionPeople.find(
         (connection) => connection.connectionId === checkConnectionId
@@ -366,7 +415,16 @@ export default function ConsentPage(): JSX.Element {
     {
       accessorKey: "status",
       header: "Status",
-      cell: ({ row }) => <StatusLabel tone="info">{row.original.status.replaceAll("_", " ")}</StatusLabel>,
+      cell: ({ row }) => (
+        <div className="privacy-decision-status">
+          <StatusLabel tone={row.original.status === "approved" ? "success" : "info"}>
+            {contactRequestStatusLabel(row.original.status)}
+          </StatusLabel>
+          {row.original.resolvedAt && (
+            <span className="muted-text">Resolved {formatContactDecisionTime(row.original.resolvedAt)}</span>
+          )}
+        </div>
+      ),
     },
     {
       id: "parties",
@@ -428,6 +486,87 @@ export default function ConsentPage(): JSX.Element {
     }
   ];
 
+  const moreRequests = requestsCursor ? (
+    <div>
+      <Button type="button" variant="secondary" disabled={busy} onClick={() => void loadMoreRequests()}>
+        Load more requests
+      </Button>
+    </div>
+  ) : null;
+
+  function renderPendingRequests(items: AccessRequestRecord[]) {
+    if (items.length === 0) return null;
+    return (
+      <div className="privacy-person-list">
+        {items.map((request) => {
+          const incoming = request.ownerUserId === currentUserId;
+          const member = incoming ? request.requesterUserId : request.ownerUserId;
+          const reviewing = incoming && request.id === grantRequestId;
+          return (
+            <Card key={request.id} as="article" variant="record" className="stack">
+              <PersonSummary userId={member} profile={profilesByUserId[member]} compact />
+              <div>
+                <p>{incoming ? "Asking for" : "You requested"}: {fieldList(request.requestedFields)}</p>
+                <p className="muted-text">{request.purpose}</p>
+              </div>
+              <div className="privacy-decision-actions">
+                {incoming && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    aria-expanded={reviewing}
+                    disabled={busy}
+                    onClick={() => {
+                      setGrantRequestId(reviewing ? "" : request.id);
+                      setGrantFields(request.requestedFields);
+                      setGrantPurpose(request.purpose);
+                      setGrantExpiresAt("");
+                    }}
+                  >
+                    {reviewing ? "Close review" : "Review details"}
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant={incoming ? "ghost" : "secondary"}
+                  disabled={busy}
+                  onClick={() => { setDecisionError(null); setDecision(request); }}
+                >
+                  {incoming ? "Decline request" : "Withdraw request"}
+                </Button>
+              </div>
+              {reviewing && (
+                <form className="stack privacy-action-form" onSubmit={onGrant}>
+                  <Field label="Why are you sharing?" hint="Explain why this person needs the details.">
+                    <TextInput value={grantPurpose} onChange={(e) => setGrantPurpose(e.target.value)} required minLength={3} maxLength={200} disabled={busy} />
+                  </Field>
+                  <Field label="Access end date and time (optional)" hint="Leave blank to share until you stop access.">
+                    <TextInput type="datetime-local" value={grantExpiresAt} onChange={(e) => setGrantExpiresAt(e.target.value)} disabled={busy} />
+                  </Field>
+                  <fieldset className="check-fieldset" disabled={busy}>
+                    <legend className="field-label">Details to share</legend>
+                    <span className="field-hint">Only approve what this person needs.</span>
+                    <div className="check-grid privacy-check-grid">
+                      {request.requestedFields.map((field) => (
+                        <label key={field} className="privacy-check-option">
+                          <CheckboxInput type="checkbox" checked={grantFields.includes(field)} onChange={() => setGrantFields((prev) => toggleFieldSelection(prev, field))} />
+                          <span>{CONSENT_FIELD_LABELS[field]}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <Button type="submit" disabled={busy || grantFields.length === 0 || !grantPurpose.trim()}>
+                    {submitting && !decision ? "Sharing details..." : "Share selected details"}
+                  </Button>
+                </form>
+              )}
+            </Card>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <PageShell>
       <section className="section">
@@ -436,7 +575,7 @@ export default function ConsentPage(): JSX.Element {
             title="Contact sharing"
             subtitle="Request contact details from a connection, or choose what to share with them."
             actions={
-              <Button type="button" variant="ghost" onClick={() => void loadConsentData()}>
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => void loadConsentData()}>
                 Refresh
               </Button>
             }
@@ -447,6 +586,27 @@ export default function ConsentPage(): JSX.Element {
               {actionSuccess ? <Banner tone="success">{actionSuccess}</Banner> : null}
 
               {listError ? <Banner tone="error">{listError}</Banner> : null}
+
+              {decision && otherMember && (
+                <Dialog open titleId="contact-decision" onClose={() => { if (!busy) setDecision(null); }}>
+                  <h2 id="contact-decision">{decisionLabel}?</h2>
+                  <PersonSummary userId={otherMember} profile={profilesByUserId[otherMember]} compact />
+                  <div>
+                    <p>{fieldList(decision.requestedFields)}</p>
+                    <p className="muted-text">{decision.purpose}</p>
+                  </div>
+                  <p>{declining
+                    ? "This closes the request without sharing your details."
+                    : "They won’t be able to approve this request. You can ask again later."}</p>
+                  {decisionError && <Banner tone="error">{decisionError}</Banner>}
+                  <div className="privacy-decision-actions">
+                    <Button type="button" variant="ghost" disabled={busy} onClick={() => setDecision(null)}>Keep request</Button>
+                    <Button type="button" variant="danger" loading={submitting} disabled={busy} onClick={() => void confirmDecision()}>
+                      {decisionLabel}
+                    </Button>
+                  </div>
+                </Dialog>
+              )}
 
               <nav className="privacy-view-tabs" aria-label="Contact sharing tasks">
                 {privacyViews.map((view) => {
@@ -536,63 +696,15 @@ export default function ConsentPage(): JSX.Element {
                     </StatusLabel>
                   </div>
 
-                  {pendingIncomingRequests.length === 0 ? (
-                    <EmptyState title="No pending requests" body="When a connected person asks for contact details, you can approve or ignore it here." />
-                  ) : (
-                    <div className="privacy-person-list" aria-label="Pending contact detail requests">
-                      {pendingIncomingRequests.map((request) => (
-                        <ActionControl
-                          key={request.id}
-                          type="button"
-                          className={`privacy-person-card ${grantRequestId === request.id ? "selected" : ""}`}
-                          onClick={() => {
-                            setGrantRequestId(request.id);
-                            setGrantFields(request.requestedFields);
-                            setGrantPurpose(request.purpose);
-                          }}
-                          aria-pressed={grantRequestId === request.id}
-                        >
-                          <PersonSummary userId={request.requesterUserId} profile={profilesByUserId[request.requesterUserId]} compact />
-                          <span className="privacy-card-detail">Asking for: {fieldList(request.requestedFields)}</span>
-                          <span className="privacy-card-detail">Reason: {request.purpose}</span>
-                        </ActionControl>
-                      ))}
-                    </div>
-                  )}
-
-                  {pendingIncomingRequests.length > 0 ? (
-                  <form className="stack privacy-action-form" onSubmit={onGrant}>
-                    <Field label="Choose a request to approve" hint={selectedGrantRequest ? `Selected: ${personLabel(profilesByUserId[selectedGrantRequest.requesterUserId])}` : "Choose a pending request above or from this list."}>
-                      <SelectInput value={grantRequestId} onChange={(e) => setGrantRequestId(e.target.value)} required>
-                        <option value="">Select request...</option>
-                        {pendingIncomingRequests.map((req) => (
-                          <option key={req.id} value={req.id}>{memberOptionLabel(req.requesterUserId)} - {fieldList(req.requestedFields)}</option>
-                        ))}
-                      </SelectInput>
-                    </Field>
-                    <Field label="Why are you sharing?" hint="Explain why this person needs the details.">
-                      <TextInput value={grantPurpose} onChange={(e) => setGrantPurpose(e.target.value)} placeholder="Approved for one-time visit coordination" required />
-                    </Field>
-                    <Field label="Access end date and time (optional)" hint="Leave blank to share until you stop access.">
-                      <TextInput type="datetime-local" value={grantExpiresAt} onChange={(e) => setGrantExpiresAt(e.target.value)} />
-                    </Field>
-                    <fieldset className="check-fieldset">
-                      <legend className="field-label">Details to share</legend>
-                      <span className="field-hint">Only approve what this person needs.</span>
-                      <div className="check-grid privacy-check-grid">
-                        {CONSENT_FIELDS.map((field) => (
-                          <label key={field} className="privacy-check-option">
-                            <CheckboxInput type="checkbox" checked={grantFields.includes(field)} onChange={() => setGrantFields((prev) => toggleFieldSelection(prev, field))} />
-                            <span>{CONSENT_FIELD_LABELS[field]}</span>
-                          </label>
-                        ))}
-                      </div>
-                    </fieldset>
-                    <Button type="submit" disabled={submitting || grantFields.length === 0 || grantRequestId.length === 0}>
-                      {submitting ? "Sharing details..." : "Share selected details"}
-                    </Button>
-                  </form>
+                  {listLoading ? <Skeleton lines={3} /> : null}
+                  {!listLoading && !listError && pendingIncomingRequests.length === 0 ? (
+                    <EmptyState
+                      title={requestsCursor ? "No pending requests in these results" : "No pending requests"}
+                      body={requestsCursor ? "Load more requests to check the rest." : "When someone asks for contact details, you can share or decline here."}
+                    />
                   ) : null}
+                  {renderPendingRequests(pendingIncomingRequests)}
+                  {moreRequests}
                 </Card>
               </div>
               ) : null}
@@ -628,23 +740,30 @@ export default function ConsentPage(): JSX.Element {
                         ))}
                       </div>
                     </fieldset>
-                    <Button type="submit" disabled={submitting || requestFields.length === 0 || requestConnectionId.length === 0}>
+                    <Button type="submit" disabled={busy || requestFields.length === 0 || requestConnectionId.length === 0}>
                       {submitting ? "Sending request..." : "Request contact details"}
                     </Button>
                   </form>
                   <div className="privacy-helper-panel">
                     <strong>Before you request</strong>
-                    <span>They choose which requested details to share and can stop sharing later.</span>
+                    <span>They choose what to share. You can withdraw your request while it’s pending.</span>
                   </div>
                 </div>
+                {pendingOutgoingRequests.length > 0 ? (
+                  <div className="stack">
+                    <h4>Requests you sent</h4>
+                    {renderPendingRequests(pendingOutgoingRequests)}
+                  </div>
+                ) : null}
+                {moreRequests}
                 {activeSharedWithMe.length > 0 ? (
                   <div className="privacy-person-list">
                     <h4>People who shared with you</h4>
                     {activeSharedWithMe.map((grant) => (
-                      <div key={grant.id} className="privacy-person-card readonly">
+                      <Card key={grant.id} as="article" variant="record" className="stack">
                         <PersonSummary userId={grant.ownerUserId} profile={profilesByUserId[grant.ownerUserId]} compact />
                         <span className="privacy-card-detail">Shared with you: {fieldList(grant.grantedFields)}</span>
-                      </div>
+                      </Card>
                     ))}
                   </div>
                 ) : null}
@@ -659,7 +778,7 @@ export default function ConsentPage(): JSX.Element {
                   <p className="muted-text" style={{ fontSize: "0.9rem" }}>Choose a person and a detail to check whether they’ve shared it with you.</p>
                   <form className="stack" onSubmit={onCanView}>
                     <Field label="Connected person">
-                      <SelectInput value={checkConnectionId} onChange={(e) => setCheckConnectionId(e.target.value)} required>
+                      <SelectInput value={checkConnectionId} disabled={busy} onChange={(e) => { setCheckResult(null); setCheckConnectionId(e.target.value); }} required>
                         <option value="">Select connection...</option>
                         {connectionPeople.map((item) => (
                           <option key={item.connectionId} value={item.connectionId}>{memberOptionLabel(item.memberId)}</option>
@@ -667,11 +786,11 @@ export default function ConsentPage(): JSX.Element {
                       </SelectInput>
                     </Field>
                     <Field label="Contact detail">
-                      <SelectInput value={checkField} onChange={(e) => setCheckField(e.target.value as ConsentField)}>
+                      <SelectInput value={checkField} disabled={busy} onChange={(e) => { setCheckResult(null); setCheckField(e.target.value as ConsentField); }}>
                         {CONSENT_FIELDS.map((field) => <option key={field} value={field}>{CONSENT_FIELD_LABELS[field]}</option>)}
                       </SelectInput>
                     </Field>
-                    <Button type="submit" variant="ghost" disabled={submitting || checkConnectionId.length === 0}>
+                    <Button type="submit" variant="ghost" disabled={busy || checkConnectionId.length === 0}>
                       {submitting ? "Checking sharing..." : "Check access"}
                     </Button>
                     {checkResult !== null && (
@@ -691,11 +810,7 @@ export default function ConsentPage(): JSX.Element {
                   ) : requests.length > 0 ? (
                     <>
                       <DataTable ariaLabel="Access requests" columns={requestColumns} data={requests} />
-                      {requestsCursor ? (
-                        <div style={{ display: "flex", justifyContent: "center", marginTop: "var(--spacing-md)" }}>
-                          <Button type="button" variant="secondary" onClick={() => void loadMoreRequests()}>Load more requests</Button>
-                        </div>
-                      ) : null}
+                      {moreRequests}
                     </>
                   ) : (
                     <EmptyState title="No detail requests" body="Requests to share contact details will appear here." />

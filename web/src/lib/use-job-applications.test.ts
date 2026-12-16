@@ -18,6 +18,31 @@ afterEach(() => {
 });
 
 describe("applicant review", () => {
+  it("starts a fresh shortlist, pages only that filter and restarts on removal", async () => {
+    const filtered = (id: string, nextCursor: string | null = null) =>
+      Response.json({ items: [{ ...application(id), status: "shortlisted" }], nextCursor, limit: 1, total: 2 });
+    const request = vi.fn().mockResolvedValueOnce(page(["3", "2"], "all"))
+      .mockResolvedValueOnce(filtered("2", "short")).mockResolvedValueOnce(filtered("1"))
+      .mockResolvedValueOnce(page([], null, 0)).mockResolvedValueOnce(page(["3", "2"], "fresh"));
+    vi.stubGlobal("fetch", request);
+    const { result } = renderHook(() => useJobApplications("post", "owner-token"));
+    await act(() => result.current.load());
+    act(() => result.current.record({ ...application("2"), status: "shortlisted" }));
+    expect(result.current.page?.items.map(item => item.status)).toEqual(["applied", "shortlisted"]);
+    expect(result.current.page?.nextCursor).toBe("all");
+    await act(() => result.current.load(undefined, true));
+    expect(result.current.shortlistedOnly).toBe(true);
+    expect(result.current.page?.items.map(item => item.id)).toEqual(["2"]);
+    await act(() => result.current.load(result.current.page!.nextCursor!, result.current.shortlistedOnly));
+    expect(result.current.page?.items.map(item => item.id)).toEqual(["2", "1"]);
+    await act(async () => { await result.current.record(application("1")); });
+    expect(result.current.page).toMatchObject({ total: 0, items: [], nextCursor: null });
+    await act(() => result.current.load());
+    expect(result.current.shortlistedOnly).toBe(false);
+    expect(request.mock.calls.map(([path]) => new URL(path).search))
+      .toEqual(["", "?shortlistedOnly=true", "?shortlistedOnly=true&cursor=short", "?shortlistedOnly=true", ""]);
+  });
+
   it("keeps pages in submission order on retry and updates the oldest decision in place", async () => {
     const request = vi.fn().mockResolvedValueOnce(page(["3", "2"], "a+b/="))
       .mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(page(["1"]));

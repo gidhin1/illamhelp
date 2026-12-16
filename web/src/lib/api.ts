@@ -1,4 +1,4 @@
-import { memberCommands } from "@illamhelp/shared-types";
+import { contactShareStatus, memberCommands } from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { readApplicants, readJobInventory, type JobListSection, type JobFilters } from "@illamhelp/shared-types";
 import { WEB_SESSION } from "./member-session";
@@ -76,6 +76,8 @@ export interface JobRecord {
   | "cancelled";
   assignedProviderUserId: string | null;
   acceptedApplicationId: string | null;
+  assignmentRevokeUntil: string | null;
+  serverNow: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -84,7 +86,7 @@ export interface JobApplicationRecord {
   id: string;
   jobId: string;
   providerUserId: string;
-  status: "applied" | "shortlisted" | "accepted" | "rejected" | "withdrawn";
+  status: "applied" | "shortlisted" | "accepted" | "rejected" | "withdrawn" | "cancelled";
   message: string | null;
   createdAt: string;
   updatedAt: string;
@@ -135,8 +137,9 @@ export interface AccessRequestRecord {
   connectionId: string;
   requestedFields: ConsentField[];
   purpose: string;
-  status: "pending" | "approved" | "rejected" | "cancelled";
+  status: "pending" | "approved" | "rejected" | "cancelled" | "closed";
   createdAt: string;
+  resolvedAt: string | null;
 }
 
 export interface ConsentGrantRecord {
@@ -240,7 +243,8 @@ async function apiRequest<T>(
   options: RequestInit = {},
   accessToken?: string
 ): Promise<T> {
-  if (options.method === "POST" && (path === "/jobs" || path.startsWith("/jobs/") || path.startsWith("/connections/"))) {
+  const consentWrite = path.startsWith("/consent/") && path !== "/consent/can-view";
+  if (options.method === "POST" && (consentWrite || path === "/jobs" || path.startsWith("/jobs/") || path.startsWith("/connections/"))) {
     return memberCommands.send(path, String(options.body ?? ""), () => crypto.randomUUID(), key => {
       const headers = new Headers(options.headers);
       headers.set("Idempotency-Key", key);
@@ -410,10 +414,23 @@ export function listJobApplications(
   jobId: string,
   accessToken: string,
   cursor?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  shortlistedOnly = false
 ) {
   return readApplicants<JobApplicationRecord>(jobId, cursor, <T>(path: string) =>
-    apiRequest<T>(path, { signal }, accessToken));
+    apiRequest<T>(path, { signal }, accessToken), shortlistedOnly);
+}
+
+export function setJobApplicationShortlisted(
+  applicationId: string,
+  shortlisted: boolean,
+  accessToken: string
+): Promise<JobApplicationRecord> {
+  return apiRequest<JobApplicationRecord>(
+    `/jobs/applications/${encodeURIComponent(applicationId)}/${shortlisted ? "shortlist" : "unshortlist"}`,
+    { method: "POST" },
+    accessToken
+  );
 }
 
 export function acceptJobApplication(
@@ -509,7 +526,7 @@ export function closeBooking(jobId: string, accessToken: string): Promise<JobRec
 
 export function revokeJobAssignment(
   jobId: string,
-  payload: { reason?: string },
+  payload: { applicationId: string; reason?: string },
   accessToken: string
 ): Promise<JobRecord> {
   return apiRequest<JobRecord>(
@@ -524,7 +541,7 @@ export function revokeJobAssignment(
 
 export function cancelBooking(
   jobId: string,
-  payload: { reason?: string },
+  payload: { applicationId: string | null; reason?: string },
   accessToken: string
 ): Promise<JobRecord> {
   return apiRequest<JobRecord>(
@@ -731,12 +748,25 @@ export function requestConsentAccess(
     },
     accessToken
   ).then((request) => {
+    if (request.status !== "pending") return request;
     trackEvent("consent_requested", {
       surface: "web",
       field_count: payload.requestedFields.length
     });
     return request;
   });
+}
+
+export function resolveConsentRequest(
+  requestId: string,
+  decision: "decline" | "withdraw",
+  accessToken: string
+): Promise<AccessRequestRecord> {
+  return apiRequest<AccessRequestRecord>(
+    `/consent/${requestId}/${decision}`,
+    { method: "POST", body: "{}" },
+    accessToken
+  );
 }
 
 export function grantConsent(
@@ -756,6 +786,7 @@ export function grantConsent(
     },
     accessToken
   ).then((grant) => {
+    if (contactShareStatus(grant, Date.now()) !== "active") return grant;
     trackEvent("consent_granted", {
       surface: "web",
       field_count: payload.grantedFields.length
@@ -1000,7 +1031,8 @@ export interface NotificationListResponse {
 
 export function listNotifications(
   params: { unreadOnly?: boolean; limit?: number; cursor?: string },
-  accessToken: string
+  accessToken: string,
+  signal?: AbortSignal
 ): Promise<NotificationListResponse> {
   const qs = new URLSearchParams();
   if (params.unreadOnly) qs.set("unreadOnly", "true");
@@ -1009,32 +1041,34 @@ export function listNotifications(
   const q = qs.toString();
   return apiRequest<NotificationListResponse>(
     q ? `/notifications?${q}` : "/notifications",
-    {},
+    { cache: "no-store", signal },
     accessToken
   );
 }
 
-export function getUnreadNotificationCount(accessToken: string): Promise<{ unreadCount: number }> {
-  return apiRequest<{ unreadCount: number }>("/notifications/unread-count", {}, accessToken);
+export function getUnreadNotificationCount(accessToken: string, signal?: AbortSignal): Promise<{ unreadCount: number }> {
+  return apiRequest<{ unreadCount: number }>("/notifications/unread-count", { cache: "no-store", signal }, accessToken);
 }
 
 export function markNotificationRead(
   notificationId: string,
-  accessToken: string
+  accessToken: string,
+  signal?: AbortSignal
 ): Promise<NotificationRecord> {
   return apiRequest<NotificationRecord>(
     `/notifications/${notificationId}/read`,
-    { method: "PATCH" },
+    { method: "PATCH", signal },
     accessToken
   );
 }
 
 export function markAllNotificationsRead(
-  accessToken: string
+  accessToken: string,
+  signal?: AbortSignal
 ): Promise<{ updated: number }> {
   return apiRequest<{ updated: number }>(
     "/notifications/read-all",
-    { method: "PATCH" },
+    { method: "PATCH", signal },
     accessToken
   );
 }

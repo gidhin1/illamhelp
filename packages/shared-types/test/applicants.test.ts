@@ -12,6 +12,12 @@ describe("Applicant review", () => {
     expect(paths).toEqual(["/jobs/job/applications"]);
     await readApplicants("job", "a+b/==?limit=100&other", request);
     expect(paths[1]).toBe("/jobs/job/applications?cursor=a%2Bb%2F%3D%3D%3Flimit%3D100%26other");
+    await readApplicants("job", undefined, request, true);
+    await readApplicants("job", "a+b/=", request, true);
+    expect(paths.slice(2)).toEqual([
+      "/jobs/job/applications?shortlistedOnly=true",
+      "/jobs/job/applications?shortlistedOnly=true&cursor=a%2Bb%2F%3D"
+    ]);
   });
 
   it("preserves the order and the exact count after a page retry and a status change", () => {

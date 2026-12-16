@@ -1,5 +1,7 @@
 import type { ProfileRecord } from "@/lib/api";
 
+export type SummaryProfile = Pick<ProfileRecord, "userId" | "displayName" | "city" | "area" | "serviceCategories">;
+
 function initialsFrom(value: string): string {
   return value
     .split(/\s+/)
@@ -9,15 +11,15 @@ function initialsFrom(value: string): string {
     .join("") || "?";
 }
 
-function locationFor(profile: ProfileRecord): string | null {
+function locationFor(profile: SummaryProfile): string | null {
   return [profile.city, profile.area].filter(Boolean).join(", ") || null;
 }
 
-export function personLabel(profile: ProfileRecord | null | undefined): string {
+export function personLabel(profile: SummaryProfile | null | undefined): string {
   return profile?.displayName?.trim() || "IllamHelp member";
 }
 
-export function personMeta(profile: ProfileRecord | null | undefined, fallbackUserId: string): string {
+export function personMeta(profile: SummaryProfile | null | undefined, fallbackUserId: string): string {
   if (!profile) return "Member profile details unavailable";
   const parts = [
     locationFor(profile),
@@ -34,7 +36,7 @@ export function PersonSummary({
   compact = false
 }: {
   userId: string;
-  profile?: ProfileRecord | null;
+  profile?: SummaryProfile | null;
   label?: string;
   meta?: string | null;
   compact?: boolean;

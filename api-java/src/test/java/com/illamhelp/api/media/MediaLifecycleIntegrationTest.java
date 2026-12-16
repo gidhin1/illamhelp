@@ -24,11 +24,15 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @EnabledIfEnvironmentVariable(named="PEOPLE_TEST_DB_PORT", matches="[0-9]+")
 @EnabledIfEnvironmentVariable(named="P12_S3", matches="http://127[.]0[.]0[.]1:[0-9]+")
@@ -37,6 +41,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
   @Autowired MediaAutomatedModerationWorker worker;
   @Autowired MediaModerationService reviews;
   @Autowired JdbcClient jdbc;
+  @Autowired PlatformTransactionManager transactions;
   @Autowired StorageService storage;
   @MockitoSpyBean ClamAvMediaScanner scanner;
   @MockitoSpyBean MediaDerivativeEncoder encoder;
@@ -44,6 +49,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
   final byte[] bytes = {10,20,30,40};
   final HttpClient http = HttpClient.newHttpClient();
   final String web = "illamhelp-member-web";
+  final String other = "illamhelp-member-android";
 
   @DynamicPropertySource static void settings(DynamicPropertyRegistry props) {
     props.add("illamhelp.minio-endpoint", () -> System.getenv("P12_S3"));
@@ -55,6 +61,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     member(owner,"owner_"+owner.toString().substring(0,8),"Owner");
     member(staff,"staff_"+staff.toString().substring(0,8),"Staff");
     identity(owner,web);
+    identity(staff,other);
   }
 
   @AfterEach void clear() {
@@ -86,6 +93,21 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
 
   private int count(String sql, Object... args) { return database.queryForObject(sql,Integer.class,args); }
 
+  private void singleMediaAlert(String mediaId, String reason, String message) throws Exception {
+    var response = get(web, "/notifications");
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(response.body()).doesNotContain("reviewer note", "quarantine", "review/", "versionId=", staff.toString());
+    var items = json.readTree(response.body()).get("items");
+    assertThat(items.size()).isOne();
+    var alert = items.get(0);
+    assertThat(alert.get("type").asText()).isEqualTo(reason == null ? "media_approved" : "media_rejected");
+    assertThat(alert.get("body").asText()).isEqualTo(message);
+    var data = json.createObjectNode().put("mediaId", mediaId);
+    if (reason != null) data.put("reasonCode", reason);
+    assertThat(alert.get("data")).isEqualTo(data);
+    assertThat(json.readTree(get(other, "/notifications").body()).get("items").size()).isZero();
+  }
+
   private AuthenticatedUser viewer(UUID id) {
     return new AuthenticatedUser(id.toString(),"fixture",List.of("both"),"both",id.toString());
   }
@@ -110,6 +132,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     var sweeper = new AbandonedUploadCleanup(jdbc,storage);
     sweeper.sweep();
     assertThat(count("SELECT count(*) FROM media_assets WHERE owner_user_id=?",owner)).isZero();
+    assertThat(count("SELECT count(*) FROM notifications WHERE user_id=?",owner)).isZero();
     var file = ticket("profile",null,4);
     upload(file);
     database.update("UPDATE media_assets SET created_at=now()-interval '25 hours', upload_cleanup_after=now()-interval '1 minute' WHERE id=?::uuid",file.mediaId());
@@ -143,8 +166,13 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
         HttpResponse.BodyHandlers.ofByteArray()).body();
     assertThat(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(displayed))).isEqualTo(preview.checksumSha256());
     assertThat(media.listProfileMedia(viewer(owner),owner.toString(),25,null).items()).isEmpty();
-    reviews.reviewMedia(staff.toString(), file.mediaId(), new MediaModerationService.ReviewMediaInput(
-        "approved",null,null,preview.checksumSha256()));
+    var approval = new MediaModerationService.ReviewMediaInput("approved", null, "reviewer note", preview.checksumSha256());
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      var first = pool.submit(() -> reviews.reviewMedia(staff.toString(), file.mediaId(), approval));
+      var retry = pool.submit(() -> reviews.reviewMedia(staff.toString(), file.mediaId(), approval));
+      assertThat(first.get(8, TimeUnit.SECONDS).id()).isEqualTo(retry.get(8, TimeUnit.SECONDS).id());
+    }
+    singleMediaAlert(file.mediaId(), null, "People with access can now see your photo or video.");
     var member = media.listProfileMedia(viewer(owner),owner.toString(),25,null).items().getFirst();
     assertThat(member.downloadUrl()).doesNotContain("quarantine").contains("versionId=");
     assertThat(http.send(HttpRequest.newBuilder(URI.create(member.downloadUrl())).GET().build(),
@@ -189,6 +217,10 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
         .isEqualTo(new MediaModerationService.ProcessModerationResult(4,4,0,4,0,0));
     assertThat(reviews.processPendingJobs(staff.toString(),batch).selected()).isZero();
     assertThat(count("SELECT count(*) FROM notifications WHERE user_id=? AND type='media_rejected'",owner)).isEqualTo(23);
+    assertThat(count("""
+        SELECT count(DISTINCT data->>'mediaId') FROM notifications WHERE user_id=?
+          AND type='media_rejected' AND data->>'reasonCode'='malware_detected'
+        """, owner)).isEqualTo(23);
     assertThat(count("SELECT count(*) FROM media_assets WHERE owner_user_id=? AND state='rejected' AND review_key IS NULL", owner)).isEqualTo(23);
     String id=database.queryForObject("SELECT id::text FROM media_assets WHERE owner_user_id=? LIMIT 1",String.class,owner);
     assertThat(reviews.getModerationDetails(staff.toString(),id,null).media().previewUrl()).isEmpty();
@@ -196,18 +228,49 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
         new MediaModerationService.ReviewMediaInput("approved",null,null,"a".repeat(64)))).isInstanceOf(ApiException.class);
   }
 
-  @Test void earlyTechnicalRejectionNotifiesOnlyOnce() {
+  private void queueTechnicalCheck(String contentType, long size) {
     database.update("""
         WITH item AS (
           INSERT INTO media_assets(owner_user_id,profile_user_id,purpose,kind,bucket_name,object_key,content_type,
             file_size_bytes,checksum_sha256,state)
-          VALUES (?,?,'profile','image','illamhelp-quarantine','early','image/jpeg',0,repeat('a',64),'scanning') RETURNING id)
+          VALUES (?,?,'profile','image','illamhelp-quarantine','early',?,?,repeat('a',64),'scanning') RETURNING id)
         INSERT INTO moderation_jobs(media_asset_id,stage) SELECT id,'technical_validation' FROM item
-        """,owner,owner);
+        """,owner,owner,contentType,size);
+  }
+
+  @ParameterizedTest @CsvSource({"image/jpeg,0,technical_size_out_of_bounds",
+      "application/pdf,100,technical_unsupported_content_type"})
+  void earlyTechnicalRejectionNotifiesOnlyOnce(String contentType, long size, String reason) throws Exception {
+    queueTechnicalCheck(contentType, size);
     assertThat(worker.processNext().technicalRejected()).isOne();
     assertThat(worker.processNext().selected()).isFalse();
-    assertThat(count("SELECT count(*) FROM notifications WHERE user_id=? AND type='media_rejected'",owner)).isOne();
-    assertThat(media.listMine(owner.toString(),25,null).items().getFirst().rejectionReasonCode()).isEqualTo("technical_size_out_of_bounds");
+    var asset = media.listMine(owner.toString(),25,null).items().getFirst();
+    assertThat(asset.rejectionReasonCode()).isEqualTo(reason);
+    singleMediaAlert(asset.id(), reason, asset.rejectionMessage());
+  }
+
+  @Test void queuedTechnicalCheckCannotOverwriteANewerDecisionOrSendARejection() throws Exception {
+    queueTechnicalCheck("image/jpeg", 0);
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      var attempt = new TransactionTemplate(transactions).execute(status -> {
+        // The claim sees 'scanning'. Commit another decision after the worker reaches this row.
+        int blocker = database.queryForObject("""
+            UPDATE media_assets SET state='human_review_pending' WHERE owner_user_id=? RETURNING pg_backend_pid()
+            """, Integer.class, owner);
+        var work = pool.submit(worker::processNext);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!work.isDone() && System.nanoTime() < deadline) {
+          if (count("SELECT count(*) FROM pg_locks WHERE NOT granted AND ? = ANY(pg_blocking_pids(pid))", blocker) > 0) {
+            return work;
+          }
+          java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+        }
+        throw new AssertionError("Worker did not reach the pending decision");
+      });
+      assertThat(attempt.get(5, TimeUnit.SECONDS).technicalRejected()).isZero();
+    }
+    assertThat(count("SELECT count(*) FROM media_assets WHERE owner_user_id=? AND state='human_review_pending'", owner)).isOne();
+    assertThat(count("SELECT count(*) FROM notifications WHERE user_id=?", owner)).isZero();
   }
 
   @Test void scannerOutageAndReplayPreservePrivateJobAndVerificationAudiences() throws Exception {
@@ -268,6 +331,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
       worker.processNext();
     }
     assertThat(count("SELECT count(*) FROM moderation_jobs WHERE media_asset_id=?::uuid AND status='error' AND reason_code='scanner_unavailable'",file.mediaId())).isOne();
+    assertThat(count("SELECT count(*) FROM notifications WHERE user_id=? AND type='media_rejected'", owner)).isZero();
     var withheld=reviews.getModerationDetails(staff.toString(),file.mediaId(),null).media();
     assertThat(withheld.previewUrl()).isEmpty();
     var override=new MediaModerationService.ReviewMediaInput("approved",null,null,"a".repeat(64));
@@ -291,7 +355,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     var reject=new MediaModerationService.ReviewMediaInput("rejected","policy_contact_details","reviewer note",preview.checksumSha256());
     reviews.reviewMedia(staff.toString(),file.mediaId(),reject);
     reviews.reviewMedia(staff.toString(),file.mediaId(),reject);
-    assertThat(count("SELECT count(*) FROM notifications WHERE user_id=? AND type='media_rejected'",owner)).isOne();
+    singleMediaAlert(file.mediaId(), "policy_contact_details", "This video shows contact details near 1:05. Cover them and upload it again.");
     assertThatThrownBy(() -> reviews.reviewMedia(staff.toString(),file.mediaId(),override)).isInstanceOf(ApiException.class);
     assertThat(media.listJobMedia(viewer(owner),job.toString(),25,null).items()).isEmpty();
     assertThat(http.send(HttpRequest.newBuilder(unsigned).GET().build(), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
@@ -312,6 +376,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
         request,owner,document.mediaId());
     assertThat(reviews.getModerationDetails(staff.toString(),document.mediaId(),request.toString()).media().previewUrl())
         .contains("illamhelp-private","versionId=");
+    assertThat(count("SELECT count(*) FROM notifications WHERE user_id=? AND data->>'mediaId'=?", owner, document.mediaId())).isZero();
     assertThatThrownBy(() -> reviews.getModerationDetails(staff.toString(),document.mediaId(),UUID.randomUUID().toString()))
         .isInstanceOf(ApiException.class);
     var approved=media.listProfileMedia(viewer(owner),owner.toString(),25,null).items();

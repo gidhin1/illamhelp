@@ -2,6 +2,7 @@ package com.illamhelp.api.consent;
 
 import com.illamhelp.api.audit.AuditService;
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.CommandReceipts;
 import com.illamhelp.api.common.CursorPages;
 import com.illamhelp.api.notifications.NotificationService;
 import java.time.OffsetDateTime;
@@ -9,6 +10,7 @@ import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -61,40 +63,81 @@ public class ConsentService {
     if (requesterUserId.equals(ownerUserId)) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Requester and owner must be different users");
     }
-    ConsentRepository.ConnectionForConsentRow connection = consentRepository.connectionForConsent(connectionId);
-    if (connection == null || !"accepted".equals(connection.getStatus())) {
+    if (!lockAcceptedPair(connectionId, ownerUserId, requesterUserId)) {
       throw new ApiException(HttpStatus.BAD_REQUEST,
           "Mutual accepted connection is required before PII access request");
-    }
-    boolean requesterParticipant = requesterUserId.equals(connection.getUserAId())
-        || requesterUserId.equals(connection.getUserBId());
-    boolean ownerParticipant = ownerUserId.equals(connection.getUserAId())
-        || ownerUserId.equals(connection.getUserBId());
-    if (!requesterParticipant) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Requester is not part of the connection");
-    }
-    if (!ownerParticipant) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Owner is not part of the connection");
     }
     ConsentRepository.AccessRequestRow request = consentRepository.insertAccessRequest(
         requesterUserId, ownerUserId, connectionId, requestedFields, purpose);
     auditService.logEvent(requesterUserId, ownerUserId, "pii_access_requested", purpose,
         Map.of("requestId", request.getId()));
+    notificationService.create(ownerUserId, "consent_request_received", "Contact details requested",
+        "Open Privacy to review the request and decide what to share.", Map.of("requestId", request.getId()));
     return toAccessRequestRecord(request);
+  }
+
+  // Serialize with connection blocking before changing any request or grant.
+  private boolean lockAcceptedPair(String id, String owner, String requester) {
+    if (owner == null || requester == null) return false;
+    var row = consentRepository.connectionForConsent(id);
+    return row != null && "accepted".equals(row.getStatus())
+        && ((owner.equals(row.getUserAId()) && requester.equals(row.getUserBId()))
+         || (owner.equals(row.getUserBId()) && requester.equals(row.getUserAId())));
+  }
+
+  public enum Decision { DECLINE, WITHDRAW }
+
+  @Transactional
+  public AccessRequestRecord resolve(String actor, String requestId, Decision decision) {
+    boolean decline = decision == Decision.DECLINE;
+    var request = pendingForActor(actor, requestId, decline);
+    if (!lockAcceptedPair(request.getConnectionId(), request.getOwnerUserId(), request.getRequesterUserId())) {
+      throw staleRequest();
+    }
+    var result = consentRepository.resolvePending(requestId, actor, decline ? "rejected" : "cancelled");
+    if (result == null) throw staleRequest();
+    String peer = decline ? result.getRequesterUserId() : result.getOwnerUserId();
+    var reference = Map.<String, Object>of("requestId", result.getId());
+    auditService.logEvent(actor, peer, decline ? "pii_access_declined" : "pii_access_withdrawn",
+        result.getPurpose(), reference);
+    notificationService.create(peer, decline ? "consent_request_declined" : "consent_request_withdrawn",
+        decline ? "Contact request declined" : "Contact request withdrawn",
+        decline ? "Your request was declined. No details were shared."
+                : "The member withdrew their request. No action is needed.", reference);
+    return toAccessRequestRecord(result);
+  }
+
+  private ConsentRepository.AccessRequestCoreRow pendingForActor(String actor, String id, boolean asOwner) {
+    var request = consentRepository.findAccessRequest(id);
+    if (request == null || !(actor.equals(request.getOwnerUserId()) || actor.equals(request.getRequesterUserId()))) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Access request not found");
+    }
+    if (!actor.equals(asOwner ? request.getOwnerUserId() : request.getRequesterUserId())) {
+      throw new ApiException(HttpStatus.FORBIDDEN, "You can’t make this decision. Refresh your requests.");
+    }
+    if (!"pending".equals(request.getStatus())) throw staleRequest();
+    return request;
+  }
+
+  private static ApiException staleRequest() {
+    return new ApiException(HttpStatus.CONFLICT, "This request is no longer available. Refresh your sharing list.");
+  }
+
+  public AccessRequestRecord replayRequest(String actor, String id) {
+    var request = consentRepository.requestForReplay(actor, id);
+    if (request == null) throw new ApiException(HttpStatus.NOT_FOUND, "Access request not found");
+    return toAccessRequestRecord(request);
+  }
+
+  public GrantRecord replayGrant(String actor, String id) {
+    var grant = consentRepository.grantForReplay(actor, id);
+    if (grant == null) throw new ApiException(HttpStatus.NOT_FOUND, "Consent grant not found");
+    return toGrantRecord(grant);
   }
 
   @Transactional
   public GrantRecord grant(String ownerUserId, String requestId, GrantAccessInput body) {
-    ConsentRepository.AccessRequestCoreRow request = consentRepository.findAccessRequest(requestId);
-    if (request == null) {
-      throw new ApiException(HttpStatus.NOT_FOUND, "Access request not found");
-    }
-    if (!ownerUserId.equals(request.getOwnerUserId())) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Only owner can grant PII access");
-    }
-    if (!"pending".equals(request.getStatus())) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Only pending access requests can be granted");
-    }
+    var request = pendingForActor(ownerUserId, requestId, true);
     String[] grantedFields = textArray(body.grantedFields());
     validateFields(grantedFields, "grantedFields");
     Set<String> requestedFields = Set.copyOf(Arrays.asList(textArray(request.getRequestedFields())));
@@ -106,6 +149,8 @@ public class ConsentService {
     String requesterUserId = request.getRequesterUserId();
     String connectionId = request.getConnectionId();
     String expiresAt = validExpiresAt(body.expiresAt());
+    if (!lockAcceptedPair(connectionId, ownerUserId, requesterUserId)) throw staleRequest();
+    consentRepository.expirePriorGrant(connectionId, ownerUserId, requesterUserId);
     Object purpose = body.purpose() == null ? request.getPurpose() : body.purpose();
     ConsentRepository.GrantRow grant = consentRepository.grantPendingRequest(requestId, ownerUserId,
         grantedFields, purpose, expiresAt);
@@ -125,6 +170,9 @@ public class ConsentService {
   public GrantRecord revoke(String ownerUserId, String grantId, RevokeAccessInput body) {
     ConsentRepository.GrantRow revoked = consentRepository.revokeGrant(grantId, ownerUserId, body.reason());
     if (revoked == null) {
+      if (consentRepository.grantForReplay(ownerUserId, grantId) != null) {
+        throw new ApiException(HttpStatus.CONFLICT, "Sharing has already stopped. Refresh your sharing list.");
+      }
       throw new ApiException(HttpStatus.NOT_FOUND, "Consent grant not found");
     }
     String granteeUserId = revoked.getGranteeUserId();
@@ -137,7 +185,9 @@ public class ConsentService {
 
   @Transactional
   public int revokeAllForConnection(String connectionId, String reason) {
-    List<ConsentRepository.RevokedGrantRow> revoked = consentRepository.revokeActiveForConnection(connectionId, reason);
+    // Neither party chose to decline or withdraw. Do not send a notice that reveals the block.
+    consentRepository.closePendingForConnection(connectionId);
+    List<ConsentRepository.RevokedGrantRow> revoked = consentRepository.revokeActiveForConnection(connectionId);
     for (ConsentRepository.RevokedGrantRow grant : revoked) {
       String ownerUserId = grant.getOwnerUserId();
       String granteeUserId = grant.getGranteeUserId();
@@ -148,20 +198,43 @@ public class ConsentService {
   }
 
   public CanViewResponse canView(String viewerUserId, CanViewInput body) {
-    Object ownerIdentifier = body.ownerUserId();
-    Object field = body.field();
-    if (ownerIdentifier == null || field == null) {
+    if (body.ownerUserId() == null || body.field() == null) {
       return new CanViewResponse(false);
     }
-    validateFields(new String[]{field.toString()}, "field");
-    String ownerUserId = resolveInternalUserId(ownerIdentifier.toString());
-    List<ConsentRepository.ActiveGrantRow> grants = consentRepository.activeGrant(ownerUserId, viewerUserId, field.toString());
-    if (grants.isEmpty()) {
-      auditService.logEvent(viewerUserId, ownerUserId.toString(), "pii_access_checked", "consent_read_path",
-          Map.of("field", field.toString(), "allowed", false, "reason", "no_active_grant"));
-      return new CanViewResponse(false);
+    var allowed = allowedFields(viewerUserId, resolveInternalUserId(body.ownerUserId()), List.of(body.field()));
+    return new CanViewResponse(allowed.contains(body.field()));
+  }
+
+  // Evaluate the whole profile against one grant. Do not hold a transaction while calling OPA.
+  public Set<String> allowedFields(String viewerUserId, String ownerUserId, List<String> fields) {
+    validateFields(fields.toArray(String[]::new), "field");
+    var grant = ownerUserId == null ? null : consentRepository.activeGrant(ownerUserId, viewerUserId);
+    List<String> granted = grant == null ? List.of() : textList(grant.getGrantedFields());
+    var allowed = new HashSet<String>();
+    for (String field : fields) {
+      if (granted.contains(field) && policyAllows(viewerUserId, ownerUserId, field, grant)) {
+        allowed.add(field);
+      }
     }
-    ConsentRepository.ActiveGrantRow grant = grants.getFirst();
+    // A later field's policy call can outlive an earlier field's grant. A replacement grant
+    // (even for the same fields) must receive its own policy decision.
+    if (!allowed.isEmpty()) {
+      var current = consentRepository.activeGrant(ownerUserId, viewerUserId);
+      if (current == null || !grant.getGrantId().equals(current.getGrantId())) {
+        allowed.clear();
+      } else {
+        allowed.retainAll(textList(current.getGrantedFields()));
+      }
+    }
+    for (String field : fields) {
+      auditService.logEvent(viewerUserId, ownerUserId, "pii_access_checked", "consent_read_path",
+          granted.contains(field) ? Map.of("field", field, "allowed", allowed.contains(field))
+              : Map.of("field", field, "allowed", false, "reason", "no_active_grant"));
+    }
+    return Set.copyOf(allowed);
+  }
+
+  private boolean policyAllows(String viewerUserId, String ownerUserId, String field, ConsentRepository.ActiveGrantRow grant) {
     Map<String, Object> grantInput = new HashMap<>();
     grantInput.put("status", grant.getGrantStatus());
     grantInput.put("granted_fields", grant.getGrantedFields());
@@ -170,14 +243,11 @@ public class ConsentService {
     }
     Map<String, Object> opaInput = new HashMap<>();
     opaInput.put("actor_id", viewerUserId);
-    opaInput.put("owner_id", ownerUserId.toString());
-    opaInput.put("field", field.toString());
+    opaInput.put("owner_id", ownerUserId);
+    opaInput.put("field", field);
     opaInput.put("relationship_status", grant.getRelationshipStatus());
     opaInput.put("grant", grantInput);
-    boolean allowed = opaService.canViewPii(opaInput);
-    auditService.logEvent(viewerUserId, ownerUserId.toString(), "pii_access_checked", "consent_read_path",
-        Map.of("field", field.toString(), "allowed", allowed));
-    return new CanViewResponse(allowed);
+    return opaService.canViewPii(opaInput);
   }
 
   private String publicUserId(String userId) {
@@ -222,7 +292,9 @@ public class ConsentService {
     }
     String expiresAt = String.valueOf(value);
     try {
-      OffsetDateTime.parse(expiresAt);
+      if (!consentRepository.futureExpiry(OffsetDateTime.parse(expiresAt).toInstant().toString())) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "Choose an expiry time in the future.");
+      }
       return expiresAt;
     } catch (DateTimeParseException exception) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "expiresAt must be an ISO-8601 timestamp with an offset");
@@ -238,7 +310,8 @@ public class ConsentService {
         textList(item.getRequestedFields()),
         item.getPurpose(),
         item.getStatus(),
-        item.getCreatedAt());
+        item.getCreatedAt(),
+        item.getResolvedAt());
   }
 
   private GrantRecord toGrantRecord(ConsentRepository.GrantRow item) {
@@ -294,11 +367,12 @@ public class ConsentService {
   }
 
   public record AccessRequestRecord(String id, String requesterUserId, String ownerUserId, String connectionId,
-      List<String> requestedFields, String purpose, String status, String createdAt) {
+      List<String> requestedFields, String purpose, String status, String createdAt, String resolvedAt)
+      implements CommandReceipts.Resource {
   }
 
   public record GrantRecord(String id, String accessRequestId, String ownerUserId, String granteeUserId, String connectionId,
       List<String> grantedFields, String purpose, String status, String grantedAt, String expiresAt, String revokedAt,
-      String revokeReason) {
+      String revokeReason) implements CommandReceipts.Resource {
   }
 }

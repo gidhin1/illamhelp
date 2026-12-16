@@ -64,6 +64,8 @@ export interface JobDto {
     | "cancelled";
   assignedProviderUserId: string | null;
   acceptedApplicationId: string | null;
+  assignmentRevokeUntil: string | null;
+  serverNow: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -72,7 +74,7 @@ export interface JobApplicationDto {
   id: string;
   jobId: string;
   providerUserId: string;
-  status: "applied" | "shortlisted" | "accepted" | "rejected" | "withdrawn";
+  status: "applied" | "shortlisted" | "accepted" | "rejected" | "withdrawn" | "cancelled";
   message: string | null;
   createdAt: string;
   updatedAt: string;
@@ -289,7 +291,7 @@ export const DRAWER_NAV = MOBILE_NAVIGATION.filter((item) => item.placement === 
 
 export { applicationMessageHint, validateApplicationMessage } from "./job-application";
 
-export { contactShareStatus, validateStopSharingReason } from "./contact-sharing";
+export { contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, validateStopSharingReason } from "./contact-sharing";
 
 export { mediaAppealError, mediaAppealReceipt, pendingMediaReviewLabel } from "./media-review";
 export * from "./people";

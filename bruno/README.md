@@ -17,9 +17,11 @@ The [wrapper](../scripts/run-with-e2e-admin-env.sh) provisions temporary staff c
 
 ## What the run covers
 
-- Health, member identity, job posting, filtered search, application, assignment, booking, payment acknowledgements and close.
+- Health, member identity, job posting, filtered search, application, private shortlist and removal, assignment, booking, payment acknowledgements and close.
 - Connections, profile visibility, field requests, approval, permission checks before and after revocation and blocking.
 - Verification submission, staff review, member alerts and the staff timeline. Check [ClamAV readiness](../infra/README.md#diagnose-and-restart) and enable the local moderation worker before running. With the `e2e` tag and no `MEDIA_ID`, the helper requests a ticket, uploads the [synthetic PNG](../tests/playwright/fixtures/verification-document.png) and waits up to two minutes for its screened private copy. Supplying a screened document ID owned by the test member skips this setup.
+
+Use manual requests 09a and 09b on separate pending requests from 09. The owner can decline and the requester can withdraw. Both actions close the selected request. Create a fresh request before testing a grant. When simulating a lost response, keep the original `Idempotency-Key` and payload for the retry.
 
 Requests 16–18 carry the `manual` tag. They exercise the gRPC ticket, signed PUT, completion and document list separately. The ticket length and SHA-256 must match the embedded PNG. Use [media tests](../docs/qa/automation.md#browser-rpc-and-device-runs) for job video, playback permissions and moderation.
 

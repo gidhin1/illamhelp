@@ -6,6 +6,7 @@ import { ApiRequestError, listJobApplications, type JobApplicationRecord } from 
 // The detail page is keyed by job and viewer. Rechecking either starts a new snapshot.
 export function useJobApplications(jobId: string, accessToken: string | null) {
   const [page, setPage] = useState<ApplicantPage<JobApplicationRecord> | null>(null);
+  const [shortlistedOnly, setShortlistedOnly] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const pending = useRef<AbortController | null>(null);
@@ -23,15 +24,18 @@ export function useJobApplications(jobId: string, accessToken: string | null) {
     setLoading(false);
   }, [cancel]);
 
-  const load = useCallback(async (cursor?: string) => {
+  const load = useCallback(async (cursor?: string, shortlist = false) => {
     if (!accessToken || (cursor && pending.current)) return;
-    if (!cursor) reset();
+    if (!cursor) {
+      reset();
+      setShortlistedOnly(shortlist);
+    }
     const controller = new AbortController();
     pending.current = controller;
     setError(null);
     setLoading(true);
     try {
-      const result = await listJobApplications(jobId, accessToken, cursor, controller.signal);
+      const result = await listJobApplications(jobId, accessToken, cursor, controller.signal, shortlist);
       if (controller.signal.aborted) return;
       setPage(previous => cursor && previous
         ? { ...result, items: appendApplicants(previous.items, result) }
@@ -53,8 +57,9 @@ export function useJobApplications(jobId: string, accessToken: string | null) {
     }
   }, [accessToken, jobId, reset]);
 
-  // A single decision changes status, never the order of the already loaded pages.
+  // A filtered cursor is bound to the original membership. Never reuse it after removal.
   function record(application: JobApplicationRecord) {
+    if (shortlistedOnly && application.status !== "shortlisted") return load(undefined, true);
     setPage(previous => {
       if (!previous) return previous;
       const known = previous.items.some(item => item.id === application.id);
@@ -64,5 +69,5 @@ export function useJobApplications(jobId: string, accessToken: string | null) {
     });
   }
 
-  return { page, error, loading, load, reset, record };
+  return { page, error, loading, shortlistedOnly, load, reset, record };
 }

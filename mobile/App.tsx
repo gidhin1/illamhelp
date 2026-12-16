@@ -17,7 +17,6 @@ import {
   type OnboardingProfile,
   type OnboardingStatus,
   memberOnboarding,
-  getUnreadNotificationCount,
   login,
   logoutSession,
   refreshSession,
@@ -116,8 +115,6 @@ function AppContent(): JSX.Element {
     user: AuthenticatedUser;
   } | null>(null);
   const stopSessionRefresh = useRef<(() => void) | null>(null);
-  const accessToken = session?.credentials.accessToken;
-  const [unreadAlertsCount, setUnreadAlertsCount] = useState(0);
   const [hostedSetup, setHostedSetup] = useState<{ tokens: TokenResponse; status: OnboardingStatus } | null>(null);
   const [restoring, setRestoring] = useState(Boolean(hostedAndroidAuth));
   const [authBusy, setAuthBusy] = useState(false);
@@ -157,7 +154,6 @@ function AppContent(): JSX.Element {
     }
     setHostedSetup(null);
     setSession(null);
-    setUnreadAlertsCount(0);
     setAuthError(null);
   }, [hostedSetup, session]);
 
@@ -210,29 +206,6 @@ function AppContent(): JSX.Element {
       subscription.remove();
     };
   }, [session, signOut]);
-
-  useEffect(() => {
-    if (!accessToken) {
-      return;
-    }
-    let cancelled = false;
-    const loadUnread = async (): Promise<void> => {
-      try {
-        const response = await getUnreadNotificationCount(accessToken);
-        if (!cancelled) {
-          setUnreadAlertsCount(response.unreadCount);
-        }
-      } catch {
-        if (!cancelled) {
-          setUnreadAlertsCount(0);
-        }
-      }
-    };
-    void loadUnread();
-    return () => {
-      cancelled = true;
-    };
-  }, [accessToken]);
 
   useEffect(() => {
     if (!hostedAndroidAuth) return;
@@ -366,13 +339,12 @@ function AppContent(): JSX.Element {
     return (
       <>
         <AppNavigator
+          key={session.user.userId}
           focusedJobId={focusedJobId}
           setFocusedJobId={setFocusedJobId}
           accessToken={session.credentials.accessToken}
           user={session.user}
-          unreadAlertsCount={unreadAlertsCount}
           signOut={signOut}
-          setUnreadAlertsCount={setUnreadAlertsCount}
           themePreference={preference}
           setThemePreference={setPreference}
         />

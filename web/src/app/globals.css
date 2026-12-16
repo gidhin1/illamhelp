@@ -1712,38 +1712,24 @@ input, textarea, select {
 
 .privacy-person-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-sm);
 }
 
-.privacy-person-card {
+.privacy-decision-status {
   display: grid;
-  gap: 8px;
-  width: 100%;
-  padding: var(--spacing-md);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
-  color: var(--ink);
-  text-align: left;
-  transition:
-    background-color var(--motion-state) var(--ease-out-quart),
-    border-color var(--motion-state) var(--ease-out-quart),
-    box-shadow var(--motion-state) var(--ease-out-quart),
-    transform var(--motion-fast) var(--ease-out-quart);
+  justify-items: start;
+  gap: var(--spacing-sm);
 }
 
-.privacy-person-card:not(.readonly) {
-  cursor: pointer;
+.privacy-decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
 }
 
-.privacy-person-card:hover,
-.privacy-person-card.selected {
-  border-color: color-mix(in srgb, var(--brand) 42%, var(--line));
-  background: color-mix(in srgb, var(--brand) 8%, var(--surface));
-}
-
-.privacy-person-card:not(.readonly):hover {
-  transform: translateY(-1px);
+.privacy-decision-actions button {
+  min-height: 44px;
 }
 
 .privacy-action-form {
@@ -2425,6 +2411,10 @@ input, textarea, select {
 
   .privacy-panel-header {
     flex-direction: column;
+  }
+
+  .privacy-decision-actions button {
+    width: 100%;
   }
 
   .media-selected-row,
@@ -3301,6 +3291,24 @@ input, textarea, select {
   display: flex;
   flex-wrap: wrap;
   gap: 0.625rem;
+}
+
+.applicant-filters,
+.applicant-actions {
+  display: grid;
+  gap: var(--spacing-sm);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+
+.applicant-filters {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  margin-block-end: var(--spacing-sm);
+}
+
+.applicant-filters button,
+.applicant-actions button {
+  min-block-size: 44px;
+  overflow-wrap: anywhere;
 }
 
 .job-decision {

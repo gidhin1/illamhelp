@@ -92,6 +92,26 @@ class MediaModerationServiceTest {
   }
 
   @Test
+  void discardsLateScannerRejectionIfAnotherJobAlreadyFinalizedTheUpload() throws Exception {
+    var repository = mock(MediaAssetRepository.class);
+    var scanner = mock(ClamAvMediaScanner.class);
+    var notifications = mock(NotificationService.class);
+    var service = new MediaAutomatedModerationWorker(repository, mock(AuditService.class), new ObjectMapper(),
+        properties(), mock(org.springframework.transaction.PlatformTransactionManager.class), scanner, notifications, mock(MediaReviewCopies.class));
+    var asset = Map.<String, Object>of("ownerUserId", "owner");
+    when(repository.claimNextAutomatedJob()).thenReturn(
+        Map.of("id", "job", "mediaId", "media", "stage", "ai_review", "leaseToken", "lease", "attempts", 1));
+    when(repository.findAiMedia("media")).thenReturn(asset).thenReturn(Map.of());
+    when(repository.lockScreeningLease("job", "lease")).thenReturn("job");
+    when(scanner.scan(asset)).thenReturn(new ClamAvMediaScanner.Screening(ClamAvMediaScanner.Result.INFECTED));
+
+    assertThat(service.processNext().errors()).isOne();
+    verify(repository).markModerationJobError("job");
+    verify(repository, org.mockito.Mockito.never()).rejectTechnicalAsset(any(), any());
+    verifyNoInteractions(notifications);
+  }
+
+  @Test
   void rejectsAConfirmedFormatMismatchWithSafeCopy() throws Exception {
     var repository = mock(MediaAssetRepository.class);
     var scanner = mock(ClamAvMediaScanner.class);
