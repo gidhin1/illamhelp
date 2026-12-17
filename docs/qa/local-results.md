@@ -1,5 +1,13 @@
 # Local verification record
 
+## Build action review
+
+**17 December 2026 · Local follow-up to `e1262a3` · STD-007**
+
+GitHub reported Node 20 warnings while running the merged workflow. The local workflow now pins [checkout](https://github.com/actions/checkout/releases/tag/v7.0.1), [setup-java](https://github.com/actions/setup-java/releases/tag/v6.3.0), [setup-node](https://github.com/actions/setup-node/releases/tag/v7.2.0) and [setup-helm](https://github.com/azure/setup-helm/releases/tag/v5.1.0) to reviewed commits. Each release tag resolved to the pinned SHA. The corresponding action manifests declared Node 24 and accepted every supplied input across 13 steps. A parsed workflow comparison confirmed that only action references and the explicit Java problem matcher changed. The publication condition, permissions, test commands and scans are unchanged.
+
+The [pin regression tests](../../tests/qa/test_workflow_pins.py) passed as part of 109 QA tests. Media and capacity suites passed five and four tests respectively. Hosted execution of the revised workflow remains open. The earlier hosted results below apply only to the two merged PRs.
+
 ## Interrupted actions and interface checks
 
 **17 December 2026 · Local branch `codex/reconcile-uncertain-actions` based on [5255bca](https://github.com/gidhin1/illamhelp/commit/5255bcaf5855b8df164aabe9fabedc4513206f23) · Synthetic records only**

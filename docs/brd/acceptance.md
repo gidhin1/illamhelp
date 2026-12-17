@@ -14,8 +14,8 @@
 | [Screens and shared controls](screens.md) | 63 | 11 | 0 | 0 | 0 | 74 |
 | [Interfaces](contracts.md) | 4 | 6 | 4 | 0 | 0 | 14 |
 | [Service quality](service-quality.md) | 15 | 21 | 12 | 8 | 1 | 57 |
-| [Governance](governance.md) | 1 | 9 | 25 | 7 | 0 | 42 |
-| **Detailed rows** | **209** | **74** | **66** | **27** | **5** | **381** |
+| [Governance](governance.md) | 1 | 10 | 24 | 7 | 0 | 42 |
+| **Detailed rows** | **209** | **75** | **65** | **27** | **5** | **381** |
 
 Rows include controls, workflows and screen checks at different levels of detail. Several apply to the same capability. Counts cannot be used as a completion percentage. The nine business outcomes, twelve owner decisions, eight future opportunities, gate register and cases below sit outside this count.
 

@@ -98,6 +98,8 @@ Use the [CI workflow](../../.github/workflows/ci.yml) as the exact runnable sour
 
 The quality job runs the catalogue checker and its integrity tests. The jobs have separate scope from full Playwright sweeps, signed phone validation and human qualification. Do not mark those passed from a green workflow. Preserve existing [deployment definitions](../../charts/) and promotion controls.
 
+The [action pin tests](../../tests/qa/test_workflow_pins.py) check direct, block-style `uses` entries in the workflow files. They catch references to branches, tags, shortened commits and container tags without digests. Review each upstream commit, its declared runtime, nested actions and workflow permissions separately. This local check covers only the input references in TC-STD-007-A. Release signatures, provenance, inventory, promotion and rollback need independent evidence.
+
 ## Browser, RPC and device runs
 
 On the designated test environment follow [Playwright instructions](../../tests/playwright/README.md). Explicitly set the test origins and verify which servers will be reused. Inspect the selected base URL and temporary staff setup before any suite creates records. Keep secrets and traces protected. Do not automate the host keyboard.
