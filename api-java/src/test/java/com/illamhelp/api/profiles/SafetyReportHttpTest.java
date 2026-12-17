@@ -83,6 +83,20 @@ class SafetyReportHttpTest extends MemberHttpContract {
     assertThat(database.queryForObject("SELECT count(*) FROM safety_reports WHERE reporter_id=?", Integer.class, reporter)).isZero();
   }
 
+  @Test void longestRegisteredHandleCanBeReportedAndBlocked() throws Exception {
+    String handle = "safe" + other.toString().replace("-", "") + "x".repeat(28);
+    assertThat(handle).hasSize(64);
+    database.update("UPDATE users SET username=? WHERE id=?", handle, other);
+    for (String invalid : new String[]{handle + "x", "aa", "not a handle"}) {
+      assertThat(send(WEB, PATH, body("member", invalid, "fraud", null)).statusCode()).isEqualTo(400);
+      assertThat(send(WEB, "/people/block", json.writeValueAsString(Map.of("targetUserId", invalid))).statusCode())
+          .isEqualTo(400);
+    }
+    assertThat(send(WEB, PATH, body("member", handle, "fraud", null)).statusCode()).isEqualTo(201);
+    assertThat(send(WEB, "/people/block", json.writeValueAsString(Map.of("targetUserId", handle))).statusCode())
+        .isEqualTo(200);
+  }
+
   @Test void concurrentReceiptsAndNoTargetLookup() throws Exception {
     for (String type : new String[]{"job", "interaction", "media"}) {
       String report = body(type, UUID.randomUUID().toString(), "privacy", null);

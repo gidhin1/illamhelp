@@ -43,7 +43,7 @@ HTTP JobRecord {acceptedApplicationId="string", assignedProviderUserId="string",
 HTTP LoginRequest {otp={pattern="[0-9]{6}", type="string"}, password!={maxLength=128, minLength=8, type="string"}, username!={maxLength=120, minLength=3, type="string"}}
 HTTP LogoutResponse {success="boolean"}
 HTTP Member {action="string", displayName="string", invitationId={format="uuid", type="string"}, locationLabel="string", serviceCategories={items="string", type="array"}, userId="string"}
-HTTP MemberBlockRequest {targetUserId!={maxLength=40, minLength=3, type="string"}}
+HTTP MemberBlockRequest {targetUserId!={maxLength=64, minLength=3, pattern="[a-zA-Z0-9._-]+", type="string"}}
 HTTP MemberBlockResponse {status="string"}
 HTTP MemberRecord {createdAt="string", publicUserId="string", role="string", updatedAt="string", userId="string"}
 HTTP NotificationListResponse {items={items="NotificationRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string", unreadCount={format="int32", type="integer"}}
@@ -69,7 +69,7 @@ HTTP RequestAccessRequest {connectionId!={minLength=1, pattern="(?i)^[0-9a-f]{8}
 HTTP RevokeAccessRequest {reason!={maxLength=300, minLength=3, type="string"}}
 HTTP RevokeAssignmentRequest {applicationId!={format="uuid", type="string"}, reason={maxLength=240, minLength=2, type="string"}}
 HTTP SafetyReceipt {createdAt="string", id="string", status="string"}
-HTTP SafetyReport {details={maxLength=500, minLength=0, type="string"}, reason!={minLength=1, pattern="harassment|fraud|privacy|threat|other", type="string"}, subjectId!={maxLength=40, minLength=0, type="string"}, subjectType!={minLength=1, pattern="member|job|media|interaction", type="string"}}
+HTTP SafetyReport {details={maxLength=500, minLength=0, type="string"}, reason!={minLength=1, pattern="harassment|fraud|privacy|threat|other", type="string"}, subjectId!={maxLength=64, minLength=0, type="string"}, subjectType!={minLength=1, pattern="member|job|media|interaction", type="string"}}
 HTTP Search {area={maxLength=120, minLength=0, type="string"}, cursor={maxLength=128, minLength=0, type="string"}, limit={format="int32", maximum=20, minimum=1, type="integer"}, q={maxLength=120, minLength=0, type="string"}, widerArea={maxLength=120, minLength=0, type="string"}}
 HTTP SearchJobsRequest {category="string", latitude={format="double", type="number"}, limit={format="int32", type="integer"}, locationText="string", longitude={format="double", type="number"}, minSeekerRating={format="double", type="number"}, q="string", radiusKm={format="double", type="number"}, statuses="string", visibility="string"}
 HTTP SharingPage {editToken="string", items={items="SharingRecipient", type="array"}, nextCursor="string", sharingToken="string"}

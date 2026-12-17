@@ -43,7 +43,7 @@ public class SafetyReportsController {
 
   public record SafetyReport(
       @NotBlank @Pattern(regexp = "member|job|media|interaction") String subjectType,
-      @NotBlank @Size(max = 40) String subjectId,
+      @NotBlank @Size(max = 64) String subjectId,
       @NotBlank @Pattern(regexp = "harassment|fraud|privacy|threat|other") String reason,
       @Size(max = 500) String details) {
     @Override public String toString() { return "Private safety report"; }

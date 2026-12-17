@@ -4,6 +4,7 @@ import com.illamhelp.api.common.CurrentUser;
 import com.illamhelp.api.common.CommandReceipts;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -81,7 +82,8 @@ public class ConnectionsController {
     return new MemberBlockResponse("blocked");
   }
 
-  public record MemberBlockRequest(@NotBlank @Size(min = 3, max = 40) String targetUserId) {}
+  public record MemberBlockRequest(
+      @NotBlank @Size(min = 3, max = 64) @Pattern(regexp = "[a-zA-Z0-9._-]+") String targetUserId) {}
 
   public record MemberBlockResponse(String status) {}
 

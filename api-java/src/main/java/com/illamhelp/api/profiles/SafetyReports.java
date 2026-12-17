@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 class SafetyReports {
-  private static final Pattern HANDLE = Pattern.compile("[a-zA-Z0-9._-]{3,40}");
+  private static final Pattern HANDLE = Pattern.compile("[a-zA-Z0-9._-]{3,64}");
   private static final Pattern ID = Pattern.compile("[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}");
   private final JdbcTemplate db;
   private final ProfileContacts protection;
