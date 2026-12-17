@@ -43,6 +43,8 @@ HTTP JobRecord {acceptedApplicationId="string", assignedProviderUserId="string",
 HTTP LoginRequest {otp={pattern="[0-9]{6}", type="string"}, password!={maxLength=128, minLength=8, type="string"}, username!={maxLength=120, minLength=3, type="string"}}
 HTTP LogoutResponse {success="boolean"}
 HTTP Member {action="string", displayName="string", invitationId={format="uuid", type="string"}, locationLabel="string", serviceCategories={items="string", type="array"}, userId="string"}
+HTTP MemberBlockRequest {targetUserId!={maxLength=40, minLength=3, type="string"}}
+HTTP MemberBlockResponse {status="string"}
 HTTP MemberRecord {createdAt="string", publicUserId="string", role="string", updatedAt="string", userId="string"}
 HTTP NotificationListResponse {items={items="NotificationRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string", unreadCount={format="int32", type="integer"}}
 HTTP NotificationRecord {body="string", createdAt="string", data={additionalProperties={}, type="object"}, id="string", read="boolean", readAt="string", title="string", type="string", userId="string"}
@@ -66,6 +68,8 @@ HTTP Request {acceptedPrivacyPolicyVersion!={minLength=1, type="string"}, accept
 HTTP RequestAccessRequest {connectionId!={minLength=1, pattern="(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", type="string"}, ownerUserId!={maxLength=40, minLength=3, type="string"}, purpose!={maxLength=200, minLength=3, pattern="[^\\p{Cs}\\x00]+", type="string"}, requestedFields!={items={pattern="phone|alternate_phone|email|full_address", type="string"}, maxItems=4, minItems=1, type="array"}}
 HTTP RevokeAccessRequest {reason!={maxLength=300, minLength=3, type="string"}}
 HTTP RevokeAssignmentRequest {applicationId!={format="uuid", type="string"}, reason={maxLength=240, minLength=2, type="string"}}
+HTTP SafetyReceipt {createdAt="string", id="string", status="string"}
+HTTP SafetyReport {details={maxLength=500, minLength=0, type="string"}, reason!={minLength=1, pattern="harassment|fraud|privacy|threat|other", type="string"}, subjectId!={maxLength=40, minLength=0, type="string"}, subjectType!={minLength=1, pattern="member|job|media|interaction", type="string"}}
 HTTP Search {area={maxLength=120, minLength=0, type="string"}, cursor={maxLength=128, minLength=0, type="string"}, limit={format="int32", maximum=20, minimum=1, type="integer"}, q={maxLength=120, minLength=0, type="string"}, widerArea={maxLength=120, minLength=0, type="string"}}
 HTTP SearchJobsRequest {category="string", latitude={format="double", type="number"}, limit={format="int32", type="integer"}, locationText="string", longitude={format="double", type="number"}, minSeekerRating={format="double", type="number"}, q="string", radiusKm={format="double", type="number"}, statuses="string", visibility="string"}
 HTTP SharingPage {editToken="string", items={items="SharingRecipient", type="array"}, nextCursor="string", sharingToken="string"}
@@ -145,6 +149,7 @@ Route GET /api/profiles/me/dashboard {response.200={*/*="DashboardResponse"}}
 Route GET /api/profiles/me/sharing-impact {query.cursor="string", query.fields!="string", response.200={*/*="SharingPage"}}
 Route GET /api/profiles/me/verification {response.200={*/*="object"}}
 Route GET /api/profiles/{userId} {path.userId!="string", response.200={*/*="ProfileRecord"}}
+Route GET /api/safety/reports/{id} {path.id!="string", response.200={*/*="SafetyReceipt"}}
 Route PATCH /api/admin/oversight/members/{userId}/verify {body!={application/json="VerifyMemberRequest"}, path.userId!="string", response.200={*/*="BadgeReceipt"}}
 Route PATCH /api/notifications/read-all {response.200={*/*="UpdatedCountResponse"}}
 Route PATCH /api/notifications/{id}/read {path.id!="string", response.200={*/*="NotificationRecord"}}
@@ -184,5 +189,7 @@ Route POST /api/jobs/{id}/booking/revoke-assignment {body!={application/json="Re
 Route POST /api/jobs/{id}/booking/start {header.Idempotency-Key!="string", path.id!="string", response.201={*/*="JobRecord"}}
 Route POST /api/media/upload-ticket {response.200={}}
 Route POST /api/media/{mediaId}/complete {path.mediaId!="string", response.200={}}
+Route POST /api/people/block {body!={application/json="MemberBlockRequest"}, header.Idempotency-Key!="string", response.200={*/*="MemberBlockResponse"}}
 Route POST /api/profiles/me/verification {body!={application/json="SubmitVerificationRequest"}, response.201={*/*="VerificationRecord"}}
+Route POST /api/safety/reports {body!={application/json="SafetyReport"}, header.Idempotency-Key!="string", response.201={*/*="SafetyReceipt"}}
 ```

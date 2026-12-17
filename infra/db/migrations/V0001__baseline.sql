@@ -204,6 +204,10 @@ CREATE TABLE connections (
   user_b_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   requested_by_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   status connection_status NOT NULL DEFAULT 'pending',
+  blocked_by_user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT connections_blocked_by_participant_chk CHECK (
+    blocked_by_user_id IS NULL OR (status = 'blocked' AND blocked_by_user_id IN (user_a_id, user_b_id))
+  ),
   requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   decided_at TIMESTAMPTZ,
   CONSTRAINT connections_distinct_users CHECK (user_a_id <> user_b_id),
@@ -216,6 +220,18 @@ CREATE TABLE connections (
     ),
   UNIQUE (user_a_id, user_b_id)
 );
+
+-- Reporter-supplied references are unverified. No foreign key or join to a reported person.
+CREATE TABLE safety_reports (
+  id UUID PRIMARY KEY,
+  reporter_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  subject_type TEXT NOT NULL CHECK (subject_type IN ('member', 'job', 'media', 'interaction')),
+  subject_encrypted BYTEA NOT NULL,
+  reason TEXT NOT NULL CHECK (reason IN ('harassment', 'fraud', 'privacy', 'threat', 'other')),
+  details_encrypted BYTEA,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_safety_reports_reporter_time ON safety_reports (reporter_id, created_at DESC);
 
 CREATE TABLE pii_access_requests (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -6,6 +6,7 @@ import type { CSSProperties } from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { formatDate, PublicMediaAssetRecord } from "@/lib/api";
+import { SafetyActions } from "@/components/SafetyActions";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -19,10 +20,12 @@ function mediaPurposeLabel(purpose: string): string {
 
 export function MediaPreviewGrid({
   items,
+  reportable = false,
   emptyText = "No approved media yet.",
   testId
 }: {
   items: PublicMediaAssetRecord[];
+  reportable?: boolean;
   emptyText?: string;
   testId?: string;
 }): JSX.Element {
@@ -33,7 +36,14 @@ export function MediaPreviewGrid({
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const activeAsset = activeIndex === null ? null : items[activeIndex] ?? null;
+  const currentAsset = items[currentIndex];
   const viewerOpen = activeAsset !== null;
+
+  // Keep the selected report target aligned with the slide after full-screen navigation.
+  useEffect(() => {
+    const rail = railRef.current;
+    if (rail && activeIndex !== null) rail.scrollLeft = activeIndex * rail.clientWidth;
+  }, [activeIndex]);
 
   const scrollToIndex = (nextIndex: number): void => {
     const boundedIndex = Math.max(0, Math.min(items.length - 1, nextIndex));
@@ -204,6 +214,8 @@ export function MediaPreviewGrid({
               {formatDate(items[currentIndex]?.createdAt ?? items[0].createdAt).split(",")[0]}
             </span>
           </div>
+          {reportable && currentAsset && <SafetyActions key={currentAsset.id} subjectType="media"
+            subjectId={currentAsset.id} label={currentAsset.kind === "video" ? "video" : "photo"} />}
           {items.length > 1 ? (
             <div className="media-story-actions" aria-label="Carousel controls">
               <ActionControl type="button" onClick={() => scrollToIndex(currentIndex - 1)} disabled={currentIndex === 0}>

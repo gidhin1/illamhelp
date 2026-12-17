@@ -1,5 +1,14 @@
 # Local verification record
 
+## Blocking and confidential reporting
+
+**17 December 2026 · PPL-010 and SUP-002** · [Repeat the tests](automation.md#blocking-and-confidential-reports)
+
+- On a fresh local PostgreSQL database, 41 focused tests passed without skips across the API contract, connections, concurrent commands, safety reporting and key rotation. The schema comparison exposed a duplicate receipt type name during development. The corrected comparison retains every prior signature and adds four records and three routes.
+- TC-PPL-010-A and TC-SUP-002-A passed the stranger report and block path in desktop Chromium and compact WebKit, each in light and dark themes. Each journey used two disposable accounts, the production web build and a local API. The existing TC-CON-006-A connection, sharing and block lifecycle passed separately in Chromium. All five journeys ran with retries disabled.
+- The packaged TLS rehearsal verified restricted grants, deletion, 101 retained reports, rollback after a full page of rewrites, rotation and rejection of the retired key. A submitted reference remains an unverified allegation. No staff handling time or investigation is implied.
+- Browser emulation and simulated native controls leave physical Android and iPhone evidence open. Staff case handling, a monitored escalation path, retention approval and launch qualification remain outstanding.
+
 ## Private CI and local pushes
 
 **17 December 2026 · [Hook and workflow instructions](automation.md#local-push-validation)**

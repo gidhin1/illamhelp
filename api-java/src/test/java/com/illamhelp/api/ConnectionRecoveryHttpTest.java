@@ -23,14 +23,17 @@ class ConnectionRecoveryHttpTest extends MemberHttpContract {
   private static final String ANDROID = "illamhelp-member-android";
   private static final String IOS = "illamhelp-member-ios";
   private static final String REQUEST = "/connections/request";
+  private static final String BLOCK = "/people/block";
   private final UUID sender = UUID.randomUUID(), recipient = UUID.randomUUID();
+  private final String senderName = "sender_" + sender.toString().substring(0, 8);
   private final String recipientName = "invitee_" + recipient.toString().substring(0, 8);
   private final String invitation = "{\"targetUserId\":\"" + recipientName + "\"}";
+  private final String targetSender = "{\"targetUserId\":\"" + senderName + "\"}";
   @MockitoBean OpaService policy;
 
   @BeforeEach void members() {
     member(recipient, recipientName, "Recipient");
-    member(sender, "sender_" + sender.toString().substring(0, 8), "Sender");
+    member(sender, senderName, "Sender");
     identity(recipient, WEB);
     identity(sender, ANDROID);
     identity(sender, IOS);
@@ -71,8 +74,63 @@ class ConnectionRecoveryHttpTest extends MemberHttpContract {
         """, String.class, sender, recipient)).containsExactlyInAnyOrder(expected);
   }
 
+  @DisplayName("TC-PPL-010-A Blocking a stranger is private and never creates an invitation")
+  @Test void privateBlockSurvivesLostReplyAndCrossDeviceRetries() throws Exception {
+    var expected = json.createObjectNode().put("status", "blocked");
+    String key = newCommandKey();
+    loseReply(ANDROID, BLOCK, invitation, key, 200);
+    assertThat(result(send(IOS, BLOCK, invitation, key), 200)).isEqualTo(expected);
+    assertThat(result(send(IOS, BLOCK, invitation), 200)).isEqualTo(expected);
+    assertThat(send(IOS, BLOCK, targetSender, key).statusCode()).isEqualTo(409);
+
+    var edge = relationship(ANDROID, "blocked");
+    assertThat(result(get(WEB, "/connections"), 200).get("items")).isEmpty();
+    assertThat(result(get(WEB, "/people/incoming"), 200).get("items")).isEmpty();
+    assertThat(result(get(IOS, "/people/sent"), 200).get("items")).isEmpty();
+    assertThat(result(get(WEB, "/people/members?q=" + senderName), 200).get("items")).isEmpty();
+    assertThat(result(get(IOS, "/people/members?q=" + recipientName), 200).get("items")).isEmpty();
+    assertThat(get(IOS, "/profiles/" + recipientName).statusCode()).isEqualTo(404);
+    assertThat(get(WEB, "/profiles/" + senderName).statusCode()).isEqualTo(404);
+    assertThat(send(ANDROID, REQUEST, invitation).statusCode()).isEqualTo(404);
+    assertThat(send(WEB, REQUEST, targetSender).statusCode()).isEqualTo(404);
+    assertThat(database.queryForObject("SELECT count(*) FROM invitation_pressure WHERE recipient_id IN (?,?)",
+        Integer.class, recipient, sender)).isZero();
+    assertEvents(edge.get("id").asText(), "connection_blocked");
+    assertNotices(recipient);
+    assertNotices(sender);
+  }
+
+  @Test void directBlockRequiresAnotherMembersPublicHandleAndACommandKey() throws Exception {
+    assertThat(send(ANDROID, BLOCK, "{}", newCommandKey()).statusCode()).isEqualTo(400);
+    assertThat(send(ANDROID, BLOCK, invitation, null).statusCode()).isEqualTo(400);
+    assertThat(send(ANDROID, BLOCK, targetSender).statusCode()).isEqualTo(400);
+    assertThat(send(ANDROID, BLOCK, "{\"targetUserId\":\"" + recipient + "\"}").statusCode()).isEqualTo(404);
+    database.update("UPDATE users SET role='support' WHERE id=?", recipient);
+    assertThat(send(IOS, BLOCK, invitation).statusCode()).isEqualTo(404);
+    assertThat(result(get(IOS, "/connections"), 200).get("items")).isEmpty();
+    assertNotices(recipient);
+  }
+
+  @ParameterizedTest @ValueSource(booleans = {true, false})
+  void blockingAnIncomingOrDeclinedInvitationPreventsReplayAndReinvitation(boolean decline) throws Exception {
+    String key = newCommandKey();
+    var request = result(send(ANDROID, REQUEST, invitation, key), 201);
+    String path = "/connections/" + request.get("invitationId").asText();
+    if (decline) result(post(WEB, path + "/decline"), 201);
+    result(send(WEB, BLOCK, targetSender), 200);
+    assertThat(relationship(WEB, "blocked").get("id")).isEqualTo(request.get("id"));
+    assertThat(result(get(IOS, "/connections"), 200).get("items")).isEmpty();
+    assertThat(send(IOS, REQUEST, invitation, key).statusCode()).isEqualTo(404);
+    assertThat(send(IOS, REQUEST, invitation).statusCode()).isEqualTo(404);
+    assertThat(post(WEB, path + "/accept").statusCode()).isEqualTo(400);
+    assertNotices(recipient, "connection_request_received");
+    if (decline) assertNotices(sender, "connection_request_declined");
+    else assertNotices(sender);
+  }
+
   @DisplayName("TC-REL-004-A A lost block reply invalidates past invitations and a lost positive contact check")
-  @Test void invitationAndSharingRecoveryRespectCurrentBlock() throws Exception {
+  @ParameterizedTest @ValueSource(booleans = {true, false})
+  void invitationAndSharingRecoveryRespectCurrentBlock(boolean byHandle) throws Exception {
     String requestKey = newCommandKey();
     loseReply(ANDROID, REQUEST, invitation, requestKey, 201);
     var pending = relationship(IOS, "pending");
@@ -91,15 +149,24 @@ class ConnectionRecoveryHttpTest extends MemberHttpContract {
     result(send(WEB, "/consent/" + request.get("id").asText() + "/grant", """
         {"grantedFields":["phone"],"purpose":"Arrange fixture visit"}
         """), 201);
+    var pendingAccess = result(send(WEB, "/consent/request-access", """
+        {"ownerUserId":"%s","connectionId":"%s","requestedFields":["email"],"purpose":"Confirm visit"}
+        """.formatted(senderName, edge)), 201);
     when(policy.canViewPii(any())).thenReturn(true);
     String check = "{\"ownerUserId\":\"" + recipientName + "\",\"field\":\"phone\"}";
     loseReply(ANDROID, "/consent/can-view", check, null, 201);
     assertDecisionLog("true");
 
-    String block = "/connections/" + edge + "/block", blockKey = newCommandKey();
-    loseReply(ANDROID, block, "{}", blockKey, 201);
+    String block = byHandle ? BLOCK : "/connections/" + edge + "/block", blockKey = newCommandKey();
+    String body = byHandle ? invitation : "{}";
+    int status = byHandle ? 200 : 201;
+    loseReply(ANDROID, block, body, blockKey, status);
     var blocked = relationship(IOS, "blocked");
-    assertThat(result(send(IOS, block, "{}", blockKey), 201)).isEqualTo(blocked);
+    assertThat(result(send(IOS, block, body, blockKey), status))
+        .isEqualTo(byHandle ? json.createObjectNode().put("status", "blocked") : blocked);
+    assertThat(result(get(WEB, "/connections"), 200).get("items")).isEmpty();
+    assertThat(database.queryForObject("SELECT status::text FROM pii_access_requests WHERE id=?",
+        String.class, UUID.fromString(pendingAccess.get("id").asText()))).isEqualTo("closed");
     assertThat(send(IOS, REQUEST, invitation, requestKey).statusCode()).isEqualTo(404);
     assertThat(send(WEB, accept, "{}", acceptKey).statusCode()).isEqualTo(404);
     assertThat(result(get(IOS, "/consent/grants"), 200).at("/items/0/status").asText()).isEqualTo("revoked");
@@ -109,7 +176,7 @@ class ConnectionRecoveryHttpTest extends MemberHttpContract {
     assertThat(get(IOS, "/profiles/" + recipientName).statusCode()).isEqualTo(404);
     assertEvents(edge, "connection_requested", "connection_accepted", "connection_blocked", "pii_access_revoked");
     assertNotices(recipient, "connection_request_received", "consent_request_received");
-    assertNotices(sender, "connection_request_accepted", "consent_grant_received");
+    assertNotices(sender, "connection_request_accepted", "consent_grant_received", "consent_request_received");
   }
 
   @DisplayName("TC-REL-004-A A lost decline or withdrawal cannot resolve a renewed invitation")

@@ -55,6 +55,10 @@ class ProfileKeyRotationTest {
             pii_email_encrypted bytea, pii_phone_encrypted bytea, pii_alternate_phone_encrypted bytea,
             pii_full_address_encrypted bytea)
           """);
+      sql.execute("""
+          CREATE TEMP TABLE safety_reports (id uuid PRIMARY KEY, reporter_id uuid NOT NULL,
+            subject_encrypted bytea NOT NULL, details_encrypted bytea)
+          """);
       sql.execute("SET search_path TO pg_temp");
     }
     return db;

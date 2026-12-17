@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { approvedMedia } from "@/components/media/MediaUploadPanel";
 import { MediaPreviewGrid } from "@/components/media/MediaPreviewGrid";
 import { PageShell } from "@/components/PageShell";
+import { SafetyActions } from "@/components/SafetyActions";
 import { RequireSession } from "@/components/session/RequireSession";
 import { useSession } from "@/components/session/SessionProvider";
 import {
@@ -55,6 +56,7 @@ function MemberDetails({ targetUserId }: { targetUserId: string }): JSX.Element 
   const [error, setError] = useState<string | null>(null);
   const [requestLoading, setRequestLoading] = useState(false);
   const [requestMessage, setRequestMessage] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState(false);
 
   const profileMedia = useMemo(
     () => approvedMedia(mediaAssets.filter((asset) => asset.purpose === "profile")),
@@ -62,7 +64,7 @@ function MemberDetails({ targetUserId }: { targetUserId: string }): JSX.Element 
   );
   const profilePicture = profileMedia.find((asset) => asset.kind === "image") ?? profileMedia[0] ?? null;
   const details = profile && memberContact(profile);
-  const isOwnProfile = user?.publicUserId === targetUserId;
+  const isOwnProfile = user?.publicUserId === (profile?.userId ?? targetUserId);
 
   const profileRead = useRef(0);
   const loadProfile = useCallback(async (signal: AbortSignal): Promise<void> => {
@@ -94,6 +96,7 @@ function MemberDetails({ targetUserId }: { targetUserId: string }): JSX.Element 
   }, [accessToken, targetUserId]);
 
   useEffect(() => {
+    if (blocked) return;
     let controller: AbortController | undefined;
     return watchContactVisibility(() => {
       controller?.abort();
@@ -106,7 +109,7 @@ function MemberDetails({ targetUserId }: { targetUserId: string }): JSX.Element 
       controller = new AbortController();
       void loadProfile(controller.signal);
     });
-  }, [loadProfile]);
+  }, [loadProfile, blocked]);
 
   const loadMoreMedia = async (): Promise<void> => {
     if (!accessToken || !mediaCursor || !targetUserId) return;
@@ -148,7 +151,8 @@ function MemberDetails({ targetUserId }: { targetUserId: string }): JSX.Element 
               {requestMessage ? <Banner tone="success">{requestMessage}</Banner> : null}
               {loading ? <Skeleton lines={4} /> : null}
 
-              {!loading && !profile ? (
+              {blocked ? <Banner tone="success">Person blocked. Contact sharing has ended.</Banner> : null}
+              {!loading && !profile && !blocked ? (
                 <EmptyState
                   title="Profile unavailable"
                   body="This profile may be private, blocked, or unavailable to your account."
@@ -192,6 +196,7 @@ function MemberDetails({ targetUserId }: { targetUserId: string }): JSX.Element 
                         </StatusLabel>
                       </div>
                       <MediaPreviewGrid
+                        reportable={!isOwnProfile}
                         items={profileMedia}
                         emptyText="No approved profile photos or videos are visible to you."
                         testId="discovered-profile-media-grid"
@@ -238,9 +243,21 @@ function MemberDetails({ targetUserId }: { targetUserId: string }): JSX.Element 
                       {isOwnProfile ? (
                         <Link className="button" href="/profile">Edit my profile</Link>
                       ) : (
-                        <Button type="button" disabled={requestLoading || !!requestMessage} onClick={() => void onRequestConnection()}>
-                          {requestMessage ? "Request sent" : requestLoading ? "Sending request" : "Send connection request"}
-                        </Button>
+                        <>
+                          <Button type="button" disabled={requestLoading || !!requestMessage} onClick={() => void onRequestConnection()}>
+                            {requestMessage ? "Request sent" : requestLoading ? "Sending request" : "Send connection request"}
+                          </Button>
+                          <SafetyActions subjectType="member" subjectId={profile.userId} label={profile.displayName}
+                            disabled={requestLoading} member={{ handle: profile.userId, name: profile.displayName, onBlocked: () => {
+                              profileRead.current++;
+                              setBlocked(true);
+                              setProfile(null);
+                              setMediaAssets([]);
+                              setMediaCursor(null);
+                              setRequestMessage(null);
+                              setError(null);
+                            } }} />
+                        </>
                       )}
                     </Card>
                   </div>

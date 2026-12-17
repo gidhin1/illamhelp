@@ -344,6 +344,25 @@ class MemberCommandHttpTest extends MemberHttpContract {
     assertThat(actual).containsExactlyInAnyOrder(types);
   }
 
+  @Test void simultaneousStrangerBlocksCreateOnePrivatePairAndOneAuditEvent() throws Exception {
+    String targetFirst = "{\"targetUserId\":\"p11_first\"}";
+    String targetOwner = "{\"targetUserId\":\"p11_owner\"}";
+    String key = newCommandKey();
+    var replies = together(() -> send(WEB, "/people/block", targetFirst, key),
+        () -> send(ANDROID, "/people/block", targetOwner, key));
+    for (var reply : replies) {
+      assertThat(reply.statusCode()).as(reply.body()).isEqualTo(200);
+      assertThat(json.readTree(reply.body())).isEqualTo(json.createObjectNode().put("status", "blocked"));
+    }
+    assertThat(send(WEB, "/people/block", targetFirst, key).body()).isEqualTo(replies.get(0).body());
+    assertThat(send(ANDROID, "/people/block", targetOwner, key).body()).isEqualTo(replies.get(1).body());
+    assertThat(count("SELECT count(*) FROM connections WHERE ? IN (user_a_id,user_b_id) AND status='blocked'", owner)).isOne();
+    assertThat(count("""
+        SELECT count(*) FROM audit_events WHERE actor_user_id IN (?,?) AND event_type='connection_blocked'
+        """, owner, first)).isOne();
+    assertThat(count("SELECT count(*) FROM notifications WHERE user_id IN (?,?)", owner, first)).isZero();
+  }
+
   @Test void oppositeInvitesAndLateDecisionsNeverAffectANewInvitation() throws Exception {
     String request="/connections/request";
     var crossed=together(() -> send(WEB,request,invite("p11_first")), () -> send(ANDROID,request,invite("p11_owner")));

@@ -1,16 +1,40 @@
 import { NextRequest } from "next/server";
 import { afterEach, expect, it, vi } from "vitest";
-import { POST } from "../../app/api/member/[...path]/route";
+import { GET, POST } from "../../app/api/member/[...path]/route";
+import { CONFIRMED_LOGIN_HEADER } from "../member-session";
 
 vi.mock("@/lib/server/member-auth", async () => ({
   apiFetch: (await vi.importActual<typeof import("./member-auth")>("./member-auth")).apiFetch,
   memberAuthConfig: () => ({ origin: "https://member.example" }),
-  sessionAccessToken: async () => "session-token"
+  sessionAccessToken: async (...args: unknown[]) =>
+    args[2] === undefined || args[2] === "confirmed" ? "session-token" : null
 }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+it.each(["people/block", "safety/reports"])("forwards %s only for a confirmed login with the retry key", async path => {
+  vi.stubEnv("WEB_AUTH_API_URL", "https://api.example/api");
+  const send = vi.fn().mockResolvedValue(Response.json({}));
+  vi.stubGlobal("fetch", send);
+  const target = "https://member.example/api/member/" + path;
+  const context = { params: Promise.resolve({ path: path.split("/") }) };
+  const headers = new Headers({ Origin: "https://member.example", "Idempotency-Key": "same-key" });
+  expect((await GET(new NextRequest(target), context)).status).toBe(404);
+  expect((await POST(new NextRequest(target, { method: "POST", headers }), context)).status).toBe(401);
+  headers.set(CONFIRMED_LOGIN_HEADER, "other-login");
+  expect((await POST(new NextRequest(target, { method: "POST", headers }), context)).status).toBe(401);
+  expect(send).not.toHaveBeenCalled();
+  headers.set(CONFIRMED_LOGIN_HEADER, "confirmed");
+  const reply = await POST(new NextRequest(target, { method: "POST", headers, body: "{}" }), context);
+  expect(reply.headers.get("Cache-Control")).toBe("no-store");
+  const [url, init] = send.mock.calls[0];
+  expect(url).toBe("https://api.example/api/" + path);
+  expect(init.headers.get("Authorization")).toBe("Bearer session-token");
+  expect(init.headers.get("Idempotency-Key")).toBe("same-key");
+  expect(init.headers.has(CONFIRMED_LOGIN_HEADER)).toBe(false);
 });
 
 it("forwards contact decisions with the original action key and the server session token", async () => {
@@ -37,4 +61,23 @@ it("forwards contact decisions with the original action key and the server sessi
   expect(init.headers.get("Authorization")).toBe("Bearer session-token");
   expect(init.headers.get("Idempotency-Key")).toBe(key);
   expect(await new Response(init.body).text()).toBe("{}");
+});
+
+it("limits private receipt retrieval to the confirmed login and a single case", async () => {
+  vi.stubEnv("WEB_AUTH_API_URL", "https://api.example/api");
+  const send = vi.fn().mockResolvedValue(Response.json({ status: "received" }));
+  vi.stubGlobal("fetch", send);
+  const path = ["safety", "reports", "0810ed3f-ba95-4388-aa46-39d42601da08"];
+  const target = "https://member.example/api/member/" + path.join("/");
+  const context = { params: Promise.resolve({ path }) };
+  const headers = new Headers({ Origin: "https://member.example", [CONFIRMED_LOGIN_HEADER]: "confirmed" });
+  expect((await GET(new NextRequest(target), context)).status).toBe(401);
+  expect((await POST(new NextRequest(target, { method: "POST", headers }), context)).status).toBe(404);
+  expect((await GET(new NextRequest(target, { headers }), {
+    params: Promise.resolve({ path: ["safety", "reports", "all"] }),
+  })).status).toBe(404);
+  const result = await GET(new NextRequest(target, { headers }), context);
+  expect(result.status).toBe(200);
+  expect(result.headers.get("Cache-Control")).toBe("no-store");
+  expect(send).toHaveBeenCalledTimes(1);
 });

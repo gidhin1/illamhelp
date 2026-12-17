@@ -4,7 +4,7 @@
 
 The baseline is the [business requirements](BUSINESS_REQUIREMENTS.md) and eight annexes in this checkout, including the [personal data register and collection checks](docs/privacy/README.md). The objective is to establish whether an eligible person can find work, hire, share private information, obtain help and leave safely on every supported client. A second objective is to prove that staff can operate, contain failures and recover the service at the agreed cost and load.
 
-**Release assessment remains on hold.** The catalogue maps 679 test designs to 449 BRD identifiers, including 381 detailed rows, nine outcomes, twelve decisions, eight future opportunities, sixteen gates and 23 integrated scenarios. One row can have several execution variants. A mapped requirement establishes design coverage. It does not prove that the software meets it. See the [dated run record](docs/qa/local-results.md) for the limited checks actually performed.
+**Release assessment remains on hold.** The catalogue maps 682 test designs to 449 BRD identifiers, including 381 detailed rows, nine outcomes, twelve decisions, eight future opportunities, sixteen gates and 23 integrated scenarios. One row can have several execution variants. A mapped requirement establishes design coverage. It does not prove that the software meets it. See the [dated run record](docs/qa/local-results.md) for the limited checks actually performed.
 
 ## Start here
 
@@ -29,7 +29,7 @@ Each case gives setup, data, procedure, observable outcome, stage, technique, ap
 | [Marketplace](docs/qa/cases/marketplace.md) | 90 | Jobs, search, ranking, service availability, bookings, relationships and consent |
 | [Trust and staff](docs/qa/cases/trust-operations.md) | 85 | Quarantine, signed transfer, moderation, identity evidence, appeals, admin and safety |
 | [Screens](docs/qa/cases/screens.md) | 94 | Every member and staff web page, both missing-page handlers, native destinations, dialogs and shared controls |
-| [Contracts](docs/qa/cases/contracts.md) | 96 | 65 active HTTP operations, 11 media RPCs, four web handlers and 16 additional boundary and integration designs |
+| [Contracts](docs/qa/cases/contracts.md) | 99 | 68 active HTTP operations, 11 media RPCs, four web handlers and 16 additional boundary and integration designs |
 | [Engineering](docs/qa/cases/engineering.md) | 21 | Executable client regressions, fresh schema, integrity, failure, generated data and lifecycle exercises |
 | [Quality](docs/qa/cases/service-quality.md) | 83 | UX, accessibility, load, resource use, availability, recovery, release and supply chain |
 | [Governance](docs/qa/cases/governance.md) | 58 | Indian applicability, privacy, standards, safety and accountability |

@@ -5,9 +5,41 @@ vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 
 import { needsPageRestart, revokeRemainingMs } from "@illamhelp/shared-types";
-import { cancelBooking, getJob, listJobApplications, listJobInventory, listPublicApprovedMediaPage, resolveConsentRequest, revokeJobAssignment, setApplicantShortlisted } from "./api";
+import { blockMember, cancelBooking, getJob, listJobApplications, listJobInventory, listPublicApprovedMediaPage, reportSafety, resolveConsentRequest, revokeJobAssignment, setApplicantShortlisted } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("TC-SUP-002-A retries the same Android report after a lost response and throttling, independently of blocking", async () => {
+  const request = { subjectType: "member", subjectId: "neighbour_11", reason: "threat", details: "  Synthetic note. " } as const;
+  const receipt = { id: crypto.randomUUID(), status: "received", createdAt: new Date().toISOString() };
+  const send = vi.fn()
+    .mockRejectedValueOnce(new Error("private transport error"))
+    .mockResolvedValueOnce(Response.json({ status: "blocked" }))
+    .mockResolvedValueOnce(Response.json({ message: "private" }, { status: 429 }))
+    .mockResolvedValueOnce(Response.json(receipt, { status: 201 }));
+  vi.stubGlobal("fetch", send);
+  await expect(reportSafety(request, "actor")).rejects.toThrow("confirm the response");
+  await expect(blockMember(request.subjectId, "actor")).resolves.toEqual({ status: "blocked" });
+  await expect(reportSafety(request, "actor")).rejects.toMatchObject({ status: 429 });
+  await expect(reportSafety({ ...request, details: request.details.trim() }, "renewed")).resolves.toEqual(receipt);
+  expect(send).toHaveBeenCalledTimes(4);
+  const [[url, first], [blockUrl, block], [retryUrl, retry], [lastUrl, last]] = send.mock.calls;
+  expect(url).toBe("http://10.0.2.2:4000/api/safety/reports");
+  expect(retryUrl).toBe(url);
+  expect(lastUrl).toBe(url);
+  expect(JSON.parse(first.body)).toEqual({ ...request, details: "Synthetic note." });
+  expect(retry.body).toBe(first.body);
+  expect(last.body).toBe(first.body);
+  const key = first.headers.get("Idempotency-Key");
+  expect(key).toBeTruthy();
+  expect(retry.headers.get("Idempotency-Key")).toBe(key);
+  expect(last.headers.get("Idempotency-Key")).toBe(key);
+  expect(last.headers.get("Authorization")).toBe("Bearer renewed");
+  expect(blockUrl).toBe("http://10.0.2.2:4000/api/people/block");
+  expect(JSON.parse(block.body)).toEqual({ targetUserId: request.subjectId });
+  expect(block.headers.get("Idempotency-Key")).toBeTruthy();
+  expect(block.headers.get("Idempotency-Key")).not.toBe(key);
+});
 
 it.each([null, "9dce24d7-66e8-4ba5-99c3-f96c623b8b45"])(
   "keeps Android cancellation bound to the reviewed application (%s) on a stale confirmation",

@@ -2037,6 +2037,10 @@ input, textarea, select {
   background: var(--brand);
 }
 
+.media-story-footer {
+  flex-wrap: wrap;
+}
+
 .media-story-footer,
 .media-story-actions {
   display: flex;

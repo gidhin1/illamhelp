@@ -57,6 +57,11 @@ public class SecurityConfig {
             .requestMatchers(HttpMethod.POST, properties.apiPrefix() + "/auth/account-deletion").authenticated()
             .requestMatchers(HttpMethod.GET, properties.apiPrefix() + "/auth/member-onboarding").authenticated()
             .requestMatchers(HttpMethod.POST, properties.apiPrefix() + "/auth/member-onboarding").authenticated()
+            .requestMatchers(properties.apiPrefix() + "/safety/**", properties.apiPrefix() + "/people/block")
+            .access((authentication, context) -> new AuthorizationDecision(
+                authentication.get() instanceof JwtAuthenticationToken token
+                    && !MemberOnboarding.STAFF_CLIENT.equals(token.getToken().getClaimAsString("azp"))
+                    && onboarding.allowsApiAccess(token.getToken())))
             .requestMatchers("/actuator/**").access((authentication, context) -> new AuthorizationDecision(
                 authentication.get() instanceof JwtAuthenticationToken token
                     && MemberOnboarding.STAFF_CLIENT.equals(token.getToken().getClaimAsString("azp"))

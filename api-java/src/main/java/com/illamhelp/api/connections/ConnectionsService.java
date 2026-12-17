@@ -78,6 +78,35 @@ public class ConnectionsService {
   }
 
   @Transactional
+  public BlockReceipt blockMember(String actor, String handle) {
+    String target = connectionRepository.findMember(handle.trim(), null);
+    if (target == null) throw unavailable();
+    if (actor.equals(target)) throw new ApiException(HttpStatus.BAD_REQUEST, "You cannot block yourself.");
+
+    String id = connectionRepository.blockMember(actor, target);
+    if (id == null) {
+      // A concurrent block may have won the insert. Read its committed ID in a fresh snapshot.
+      var existing = connectionRepository.findBetween(actor, target);
+      if (existing == null || !"blocked".equals(existing.getStatus())) throw unavailable();
+      return new BlockReceipt(existing.getId());
+    }
+    recordBlock(actor, target, id);
+    return new BlockReceipt(id);
+  }
+
+  public BlockReceipt replayBlock(String id, String actor) {
+    var row = connectionRepository.findConnection(id);
+    if (row == null || !"blocked".equals(row.getStatus())
+        || !(actor.equals(row.getUserAId()) || actor.equals(row.getUserBId()))) throw unavailable();
+    return new BlockReceipt(id);
+  }
+
+  private void recordBlock(String actor, String peer, String id) {
+    auditService.logEvent(actor, peer, "connection_blocked", null, Map.of("connectionId", id));
+    consentService.revokeAllForConnection(id, "Connection blocked by participant");
+  }
+
+  @Transactional
   public ConnectionRecord decide(String id, String actorUserId, String status) {
     ConnectionRepository.ConnectionRow current = "blocked".equals(status) ? connectionRepository.findConnection(id) : connectionRepository.lockInvitation(id);
     if (current == null) {
@@ -104,8 +133,12 @@ public class ConnectionsService {
       throw new ApiException(HttpStatus.CONFLICT, "Connection state changed before this operation completed");
     }
     id = current.getId();
-    boolean withdrawn = "declined".equals(status) && actorUserId.equals(requester);
     String peer = actorUserId.equals(current.getUserAId()) ? current.getUserBId() : current.getUserAId();
+    if ("blocked".equals(status)) {
+      recordBlock(actorUserId, peer, id);
+      return toConnectionRecord(connection);
+    }
+    boolean withdrawn = "declined".equals(status) && actorUserId.equals(requester);
     String event = withdrawn ? "connection_withdrawn" : "connection_" + status;
     auditService.logEvent(actorUserId, peer, event, null, Map.of("connectionId", id));
     if ("accepted".equals(status)) {
@@ -114,9 +147,6 @@ public class ConnectionsService {
     } else if ("declined".equals(status) && !withdrawn) {
       notificationService.create(requester, "connection_request_declined", "Connection declined",
           "Your connection request was declined.", Map.of("connectionId", id));
-    }
-    if ("blocked".equals(status)) {
-      consentService.revokeAllForConnection(id, "Connection blocked by participant");
     }
     return toConnectionRecord(connection);
   }
@@ -171,6 +201,8 @@ public class ConnectionsService {
 
   public record ConnectionRequestInput(String targetUserId, String targetQuery) {
   }
+
+  record BlockReceipt(String id) implements CommandReceipts.Resource {}
 
   public record ConnectionRecord(String id, String invitationId, String userAId, String userBId, String requestedByUserId,
       String status, String requestedAt, String decidedAt) implements CommandReceipts.Resource {

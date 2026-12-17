@@ -1,6 +1,6 @@
 import {
-  checkedVerification, contactShareStatus, memberCommands, profileEditCount, safeResponseMessage,
-  type ProfileContactKey, type ProfilePatch, type ProfileSharingPage
+  checkedMemberBlock, checkedSafetyReport, checkedVerification, contactShareStatus, memberCommands, profileEditCount, safeResponseMessage,
+  type ProfileContactKey, type ProfilePatch, type ProfileSharingPage, type SafetyReportInput
 } from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { readApplicants, readJobInventory, type JobListSection, type JobFilters } from "@illamhelp/shared-types";
@@ -639,6 +639,33 @@ export function blockConnection(
     },
     accessToken
   );
+}
+
+function safetyCommand<T>(
+  path: "/people/block" | "/safety/reports",
+  payload: { targetUserId: string } | SafetyReportInput,
+  check: (receipt: unknown) => T,
+  accessToken: string,
+  hostedLogin?: string | null
+) {
+  const body = JSON.stringify(payload);
+  return memberCommands.send(path, body, () => crypto.randomUUID(), async key => {
+    const headers = new Headers({ "Idempotency-Key": key });
+    if (accessToken === WEB_SESSION) {
+      if (!hostedLogin) throw new Error("Missing login confirmation");
+      headers.set(CONFIRMED_LOGIN_HEADER, hostedLogin);
+    }
+    // An incomplete receipt is an uncertain outcome. Keep the key for retry.
+    return check(await sendRequest(path, { method: "POST", headers, body }, accessToken));
+  });
+}
+
+export function blockMember(targetUserId: string, accessToken: string, hostedLogin?: string | null) {
+  return safetyCommand("/people/block", { targetUserId }, checkedMemberBlock, accessToken, hostedLogin);
+}
+
+export function reportSafetyConcern(input: SafetyReportInput, accessToken: string, hostedLogin?: string | null) {
+  return safetyCommand("/safety/reports", input, checkedSafetyReport, accessToken, hostedLogin);
 }
 
 export function getMyProfile(accessToken: string): Promise<ProfileRecord> {

@@ -15,6 +15,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { AppButton, Banner, CardSurface, InputField, SectionCard, StatusLabel } from "../components";
 import { MediaPreviewList } from "../MediaPreviewList";
+import { SafetyActions } from "../SafetyActions";
 import {
   approvedMedia,
   MediaUploadPanel,
@@ -164,6 +165,9 @@ export function ProfileScreen({
   const [profilePictureSuccess, setProfilePictureSuccess] = useState<string | null>(null);
   const [pendingProfilePicture, setPendingProfilePicture] = useState<MediaAssetRecord | null>(null);
   const [publicGalleryOwner, setPublicGalleryOwner] = useState("");
+  const galleryHandle = publicGalleryOwner.trim().toLowerCase();
+  const otherMember = galleryHandle !== user.publicUserId.toLowerCase();
+  const [galleryBlocked, setGalleryBlocked] = useState(false);
   const [publicMediaAssets, setPublicMediaAssets] = useState<PublicMediaAssetRecord[]>([]);
   const [publicMediaCursor, setPublicMediaCursor] = useState<string | null>(null);
   const [publicGalleryLoading, setPublicGalleryLoading] = useState(false);
@@ -240,6 +244,7 @@ export function ProfileScreen({
         setGalleryLoadError("Couldn’t load all your photos and videos. Refresh your profile.");
       }
       if (gallery === galleryRead.current) {
+        setGalleryBlocked(false);
         setPublicGalleryOwner(record.userId);
         setPublicGalleryError(approved.status === "rejected" ? "Couldn’t load your approved media. Try again." : null);
         setPublicMediaAssets(own);
@@ -734,6 +739,7 @@ export function ProfileScreen({
           value={publicGalleryOwner}
           onChangeText={value => {
             galleryRead.current++;
+            setGalleryBlocked(false);
             setPublicGalleryOwner(value);
             setPublicMediaAssets([]);
             setPublicMediaCursor(null);
@@ -746,16 +752,30 @@ export function ProfileScreen({
         <AppButton
           label={publicGalleryLoading ? "Loading media" : "View approved media"}
           onPress={() => {
+            setGalleryBlocked(false);
             void loadPublicGallery(publicGalleryOwner);
           }}
           disabled={publicGalleryLoading}
           testID="profile-public-load"
         />
-        {!publicGalleryError && !publicGalleryLoading && <MediaPreviewList
+        {galleryBlocked ? <Banner tone="success" message="Member blocked." /> : null}
+        {!galleryBlocked && !publicGalleryError && !publicGalleryLoading && <MediaPreviewList
           items={approvedMedia(publicMediaAssets.filter((asset) => asset.purpose === "profile"))}
+          reporting={otherMember ? { accessToken, onSessionInvalid } : undefined}
           emptyText="No approved profile media yet."
           testID="profile-public"
         />}
+        {otherMember && !publicGalleryLoading && publicMediaAssets.length > 0 ? (
+          <SafetyActions key={galleryHandle} accessToken={accessToken} onSessionInvalid={onSessionInvalid}
+            label="Report member" subjectType="member" subjectId={galleryHandle}
+            block={{ userId: galleryHandle, name: galleryHandle, onBlocked: () => {
+              galleryRead.current++;
+              setPublicMediaAssets([]);
+              setPublicMediaCursor(null);
+              setPublicGalleryLoading(false);
+              setGalleryBlocked(true);
+            } }} />
+        ) : null}
         {publicMediaCursor ? (
           <AppButton
             label="Show more approved photos and videos" disabled={publicGalleryLoading}

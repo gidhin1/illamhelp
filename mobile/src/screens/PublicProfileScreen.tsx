@@ -12,6 +12,7 @@ import {
 } from "../api";
 import { approvedMedia } from "../MediaUploadPanel";
 import { MediaPreviewList } from "../MediaPreviewList";
+import { SafetyActions } from "../SafetyActions";
 import { AppButton, Banner, SectionCard } from "../components";
 import { useAppStyles, useAppTheme } from "../theme-context";
 import { asError, shouldForceSignOut } from "../utils";
@@ -108,6 +109,15 @@ export function PublicProfileScreen({
   const isOwnProfile = user.publicUserId === targetUserId;
 
   const profileRead = useRef(0);
+  const onBlocked = () => {
+    profileRead.current++;
+    setProfile(null);
+    setMediaAssets([]);
+    setMediaCursor(null);
+    setLoading(false);
+    setError(null);
+    setRequestMessage("Member blocked.");
+  };
   const loadProfile = useCallback(async (): Promise<void> => {
     const read = ++profileRead.current;
     setLoading(true);
@@ -214,6 +224,7 @@ export function PublicProfileScreen({
       testID="public-profile-scroll"
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
+      automaticallyAdjustKeyboardInsets
     >
       <View style={styles.screenHeader}>
         <Text style={styles.pill}>Profile</Text>
@@ -224,6 +235,11 @@ export function PublicProfileScreen({
       {error ? <Banner tone="error" message={error} testID="public-profile-error" /> : null}
       {requestMessage ? <Banner tone="success" message={requestMessage} testID="public-profile-success" /> : null}
       {loading ? <Text style={styles.cardBodyMuted}>Loading profile...</Text> : null}
+      {!isOwnProfile && (profile || error) ? (
+        <SafetyActions key={targetUserId} accessToken={accessToken} onSessionInvalid={onSessionInvalid}
+          subjectType="member" subjectId={targetUserId} label="Report member" disabled={requestLoading}
+          block={{ userId: targetUserId, name: profile?.displayName ?? targetUserId, onBlocked }} />
+      ) : null}
       {profile && contacts ? (
         <>
           <View style={localStyles.hero}>
@@ -261,6 +277,7 @@ export function PublicProfileScreen({
                 </Text>
                 <MediaPreviewList
                   items={profileMedia}
+                  reporting={isOwnProfile ? undefined : { accessToken, onSessionInvalid }}
                   emptyText="No approved profile photos or videos are visible to you."
                   testID="public-profile-media"
                 />

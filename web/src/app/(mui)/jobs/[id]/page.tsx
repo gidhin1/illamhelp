@@ -21,6 +21,7 @@ import {
 import { MediaPreviewGrid } from "@/components/media/MediaPreviewGrid";
 import { PageShell } from "@/components/PageShell";
 import { PersonSummary, type SummaryProfile } from "@/components/PersonSummary";
+import { SafetyActions } from "@/components/SafetyActions";
 import { RequireSession } from "@/components/session/RequireSession";
 import { useSession } from "@/components/session/SessionProvider";
 import {
@@ -66,9 +67,10 @@ function isPendingApplication(status: JobApplicationRecord["status"]): boolean {
   return status === "applied" || status === "shortlisted";
 }
 
-function ApplicantPreview({ profile, onClose }: {
+function ApplicantPreview({ profile, onClose, onBlocked }: {
   profile?: ApplicantProfile | null;
   onClose: () => void;
+  onBlocked?: () => void;
 }) {
   return (
     <Dialog open onClose={onClose} titleId="applicant-profile-title">
@@ -84,6 +86,8 @@ function ApplicantPreview({ profile, onClose }: {
           <div className="data-meta">
             Phone: {profile.phone}
           </div>
+          <SafetyActions subjectType="member" subjectId={profile.userId} label={profile.displayName}
+            member={onBlocked ? { handle: profile.userId, name: profile.displayName, onBlocked } : undefined} />
         </>
       ) : <p role="status">Loading profile…</p>}
       <Button type="button" variant="secondary" onClick={onClose}>Back to applicants</Button>
@@ -129,6 +133,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
   const [mediaLoadError, setMediaLoadError] = useState<string | null>(null);
   const [jobMedia, setJobMedia] = useState<PublicMediaAssetRecord[]>([]);
   const [profilesByUserId, setProfilesByUserId] = useState<Record<string, SummaryProfile>>({});
+  const [blockedMembers, setBlockedMembers] = useState<Set<string>>(() => new Set());
   const { preview, openPreview, closePreview } = useApplicantPreview(accessToken);
 
   const [loading, setLoading] = useState(true);
@@ -231,7 +236,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
           job.assignedProviderUserId
         ].filter((userId): userId is string => Boolean(userId))
       )
-    ).filter((userId) => !profilesByUserId[userId]);
+    ).filter((userId) => !profilesByUserId[userId] && !blockedMembers.has(userId));
     if (ids.length === 0) return;
 
     const controller = new AbortController();
@@ -254,7 +259,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       }
     })();
     return () => controller.abort();
-  }, [accessToken, job, profilesByUserId]);
+  }, [accessToken, job, profilesByUserId, blockedMembers]);
 
   const isOwner = useMemo(() => {
     if (!job || !user?.publicUserId) {
@@ -271,6 +276,23 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
   }, [job, user?.publicUserId]);
 
   const myApplication = applications.find(application => application.providerUserId === user?.publicUserId);
+
+  function memberSafety(handle: string) {
+    if (blockedMembers.has(handle)) return undefined;
+    return {
+      handle, name: profilesByUserId[handle]?.displayName || handle,
+      onBlocked: () => {
+        setBlockedMembers(previous => new Set(previous).add(handle));
+        setActionError(null);
+        setActionSuccess("Person blocked. Contact sharing has ended.");
+        setJob(null);
+        setJobMedia([]);
+        setProfilesByUserId({});
+        // The server still returns existing bookings between blocked participants.
+        void loadJobContext();
+      }
+    };
+  }
 
   const backToJobsHref = useMemo(() => {
     if (isOwner) {
@@ -613,6 +635,8 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                     <div className="data-row">
                       <div className="data-title">Posted by</div>
                       <PersonSummary userId={job.seekerUserId} profile={profilesByUserId[job.seekerUserId]} compact />
+                      {!isOwner && <SafetyActions subjectType="member" subjectId={job.seekerUserId}
+                        label="job owner" disabled={!!actionLoading} member={memberSafety(job.seekerUserId)} />}
                     </div>
                     <div className="data-row">
                       <div className="data-title">Assigned provider</div>
@@ -625,6 +649,9 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                       ) : (
                         <div className="data-meta">No provider assigned yet</div>
                       )}
+                      {isOwner && job.assignedProviderUserId && <SafetyActions subjectType="member"
+                        subjectId={job.assignedProviderUserId} label="assigned worker" disabled={!!actionLoading}
+                        member={memberSafety(job.assignedProviderUserId)} />}
                     </div>
                     <div className="field-hint">Created: {formatDate(job.createdAt)}</div>
                     <div className="field-hint">Updated: {formatDate(job.updatedAt)}</div>
@@ -634,8 +661,10 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                     </div>
                     {!isOwner ? (
                       <>
+                        <SafetyActions subjectType="job" subjectId={job.id} label="job" />
                         {mediaLoadError ? <Banner tone="error">{mediaLoadError}</Banner> : null}
                         <MediaPreviewGrid
+                          reportable
                           items={approvedMedia(jobMedia.filter((asset) => asset.jobId === job.id))}
                           emptyText={mediaLoading ? "Loading job media…" : "No approved job photos or videos yet."}
                           testId="job-detail-media-grid"
@@ -752,6 +781,8 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                                   >
                                     View profile
                                   </Button>
+                                  <SafetyActions subjectType="interaction" subjectId={application.id} label="application"
+                                    disabled={!!actionLoading || applicantsLoading} member={memberSafety(application.providerUserId)} />
                                   {job.status === "posted" && isPendingApplication(application.status) && assigningId !== application.id ? (
                                     <>
                                       <Button
@@ -819,7 +850,8 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                           </Button>
                         ) : null}
                         {preview ? (
-                          <ApplicantPreview profile={preview.profile} onClose={closePreview} />
+                          <ApplicantPreview profile={preview.profile} onClose={closePreview}
+                            onBlocked={preview.profile ? memberSafety(preview.profile.userId)?.onBlocked : undefined} />
                         ) : null}
                         {job.status === "posted" && applications.some((application) => isPendingApplication(application.status)) ? (
                         <Field label="Decision reason (optional)" hint="Used when you reject an application.">

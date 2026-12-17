@@ -13,7 +13,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.http.HttpStatus;
 
-/** Each contact belongs to one member and one purpose, even within the same encrypted column. */
+/** A separate encryption domain per purpose and authenticated context per field. */
 final class ProfileContacts {
   private static final int NONCE_BYTES = 12;
   private static final int TAG_BITS = 128;
@@ -21,12 +21,20 @@ final class ProfileContacts {
   private final SecretKeySpec key;
 
   ProfileContacts(String material) {
+    this(material, "illamhelp/profile-contacts");
+  }
+
+  static ProfileContacts forReports(String material) {
+    return new ProfileContacts(material, "illamhelp/safety-reports");
+  }
+
+  private ProfileContacts(String material, String purpose) {
     if (material == null || material.strip().length() < 16) {
       throw new IllegalStateException("PROFILE_PII_ENCRYPTION_KEY is required and must be at least 16 characters");
     }
     try {
       var digest = MessageDigest.getInstance("SHA-256");
-      digest.update("illamhelp/profile-contacts\0".getBytes(StandardCharsets.UTF_8));
+      digest.update((purpose + "\0").getBytes(StandardCharsets.UTF_8));
       key = new SecretKeySpec(digest.digest(material.getBytes(StandardCharsets.UTF_8)), "AES");
     } catch (GeneralSecurityException e) {
       throw new IllegalStateException("Unable to configure contact protection", e);

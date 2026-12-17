@@ -53,7 +53,7 @@ public final class ProfileKeyRotation {
     int total = 0;
     try {
       try (var lock = db.createStatement()) {
-        lock.execute("LOCK TABLE profiles IN SHARE ROW EXCLUSIVE MODE NOWAIT");
+        lock.execute("LOCK TABLE profiles, safety_reports IN SHARE ROW EXCLUSIVE MODE NOWAIT");
       }
       try (var read = db.prepareStatement("""
           SELECT user_id, pii_email_encrypted, pii_phone_encrypted,
@@ -82,6 +82,7 @@ public final class ProfileKeyRotation {
           if (total % PAGE_SIZE != 0) verifyBatch(write.executeBatch());
         }
       }
+      rotateReports(db, ProfileContacts.forReports(current), ProfileContacts.forReports(next));
       db.commit();
     } catch (SQLException | RuntimeException failure) {
       // Restoring auto-commit before a successful rollback could commit a partial rotation.
@@ -93,7 +94,34 @@ public final class ProfileKeyRotation {
     return total;
   }
 
+  private static void rotateReports(Connection db, ProfileContacts source, ProfileContacts target) throws SQLException {
+    try (var read = db.prepareStatement("""
+        SELECT id, reporter_id, subject_encrypted, details_encrypted FROM safety_reports ORDER BY id
+        """);
+         var write = db.prepareStatement("""
+        UPDATE safety_reports SET subject_encrypted=?, details_encrypted=? WHERE id=?
+        """)) {
+      read.setFetchSize(PAGE_SIZE);
+      int count = 0;
+      try (var rows = read.executeQuery()) {
+        while (rows.next()) {
+          UUID id = rows.getObject(1, UUID.class);
+          String reporter = rows.getString(2);
+          for (int column = 1; column <= 2; column++) {
+            String context = id + (column == 1 ? ":subject" : ":details");
+            String value = source.decrypt(reporter, context, rows.getBytes(column + 2));
+            write.setBytes(column, target.encrypt(reporter, context, value));
+          }
+          write.setObject(3, id);
+          write.addBatch();
+          if (++count % PAGE_SIZE == 0) verifyBatch(write.executeBatch());
+        }
+      }
+      if (count % PAGE_SIZE != 0) verifyBatch(write.executeBatch());
+    }
+  }
+
   private static void verifyBatch(int[] counts) throws SQLException {
-    if (Arrays.stream(counts).anyMatch(count -> count != 1)) throw new SQLException("Profile not updated");
+    if (Arrays.stream(counts).anyMatch(count -> count != 1)) throw new SQLException("Protected row not updated");
   }
 }

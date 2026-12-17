@@ -3,6 +3,7 @@ package com.illamhelp.api.connections;
 import com.illamhelp.api.common.CurrentUser;
 import com.illamhelp.api.common.CommandReceipts;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -70,6 +71,19 @@ public class ConnectionsController {
     return commands.run(actor, "connections.block", key, id, null,
         () -> service.decide(id, actor, "blocked"), result -> service.replay(result, actor, "block"));
   }
+
+  @PostMapping("/people/block")
+  public MemberBlockResponse blockMember(@AuthenticationPrincipal Jwt jwt,
+      @Valid @RequestBody MemberBlockRequest request, @RequestHeader("Idempotency-Key") String key) {
+    String actor = CurrentUser.fromJwt(jwt).userId();
+    commands.run(actor, "people.block", key, null, request,
+        () -> service.blockMember(actor, request.targetUserId()), id -> service.replayBlock(id, actor));
+    return new MemberBlockResponse("blocked");
+  }
+
+  public record MemberBlockRequest(@NotBlank @Size(min = 3, max = 40) String targetUserId) {}
+
+  public record MemberBlockResponse(String status) {}
 
   public record ConnectionRequest(@Size(min = 3, max = 40) String targetUserId,
       @Size(min = 2, max = 120) String targetQuery) {
