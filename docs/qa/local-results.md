@@ -1,5 +1,14 @@
 # Local verification record
 
+## Private CI and local pushes
+
+**17 December 2026 · [Hook and workflow instructions](automation.md#local-push-validation)**
+
+- TC-QAQ-002-A exercised the installed Git hook with a new branch update supplied on standard input. No objects were sent. The full check took about five minutes on this checkout. Lint, type checks, the frozen install, the Python suites and all 286 client tests passed. Both PostgreSQL contracts passed and the concurrency check retained both edits with 25,000 people and jobs. The tested API package matched its offline rebuild.
+- Of 387 Java tests, 382 passed in the standard hook and five needed additional fixtures. All 27 tests in the four affected classes passed with disposable Keycloak, ClamAV, OCR and media tools, covering the five skips. The two totals overlap.
+- TC-QAQ-003-A covered Gitleaks, Trivy filesystem checks and ten pinned infrastructure images under the existing severity and exception policy. Semgrep ran 668 applicable rules across 576 files offline and reported no findings. A simulated failing infrastructure scan still attempted every image and failed the job.
+- TC-QAQ-004-A covered both Helm charts, the expected pool-budget rejection, workflow lint, an act dry run and simulated registry responses. The actual PR and main comparisons selected all five application images for this change. No images were published. Hosted execution, actual runner savings, all five application image builds and real private registry access remain unverified for these workflow changes.
+
 ## List growth, login size and unrated members
 
 **17 December 2026 · Local follow-up to PR 41** · [Repeat these measurements](automation.md#login-size-and-list-growth)

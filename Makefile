@@ -49,7 +49,7 @@ KNOWN_CONTAINERS := \
 .PHONY: dev dev-web dev-admin dev-mobile dev-mobile-clear dev-mobile-reset dev-mobile-android dev-mobile-ios dev-mobile-web health
 .PHONY: backend backend-start
 .PHONY: ui-install ui-test-web ui-test-admin ui-test-mobile ui-test
-.PHONY: ci-local
+.PHONY: ci-local install-hooks validate-push
 .PHONY: e2e-admin-setup e2e-admin-cleanup
 .PHONY: clean clean-build
 .PHONY: k8s-create k8s-build-load k8s-up k8s-down k8s-logs k8s-status k8s-template k8s-port-forward k8s-smoke
@@ -237,20 +237,20 @@ ui-test-mobile: preflight up-core
 ui-test: preflight up-core
 	$(PNPM) run test:ui
 
+install-hooks:
+	bash scripts/install-pre-push.sh
+
+validate-push:
+	bash scripts/validate-push.sh
+
 ci-local:
 	@command -v act >/dev/null 2>&1 || { \
 		echo "'act' is required. Install it first (https://github.com/nektos/act)."; \
 		exit 1; \
 	}
 	@mkdir -p "$(ACT_ARTIFACTS_DIR)"
-	@TOKEN="$${ACT_GITHUB_TOKEN:-$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}}"; \
-	OWNER="$${ACT_GITHUB_OWNER:-$${GITHUB_REPOSITORY_OWNER:-$${USER:-local}}}"; \
-	if [[ -z "$$TOKEN" ]]; then \
-		echo "'ci-local' needs a GitHub token for actions invoked through act."; \
-		echo "Set GITHUB_TOKEN or ACT_GITHUB_TOKEN, or login with 'gh auth login'."; \
-		exit 1; \
-	fi; \
-	ACT_OWNER="$$OWNER" node -e 'const owner = process.env.ACT_OWNER; const branch = "local-ci"; console.log(JSON.stringify({number: 1, action: "synchronize", repository: {name: "illamhelp", full_name: owner + "/illamhelp", owner: {login: owner}}, pull_request: {head: {ref: branch}, base: {ref: "main"}}}));' > "$(ACT_EVENT_FILE)"; \
+	@umask 077; \
+	node -e 'const repo = {name:"illamhelp",full_name:"gidhin1/illamhelp",owner:{login:"gidhin1"},private:true,visibility:"private",fork:false}; console.log(JSON.stringify({number:1,action:"synchronize",repository:repo,pull_request:{head:{ref:"local-ci",repo},base:{ref:"main"}}}));' > "$(ACT_EVENT_FILE)"; \
 	ARGS=(); \
 	if [[ -n "$(ACT_CONTAINER_ARCHITECTURE)" ]]; then \
 		ARGS+=(--container-architecture "$(ACT_CONTAINER_ARCHITECTURE)"); \
@@ -258,7 +258,8 @@ ci-local:
 		ARGS+=(--container-architecture "linux/arm64"); \
 	fi; \
 	if [[ -n "$(ACT_JOB)" ]]; then ARGS+=(-j "$(ACT_JOB)"); fi; \
-	GITHUB_TOKEN="$$TOKEN" act pull_request -W .github/workflows/ci.yml -P "ubuntu-latest=$(ACT_RUNNER_IMAGE)" --artifact-server-path "$(ACT_ARTIFACTS_DIR)" -e "$(ACT_EVENT_FILE)" --env-file /dev/null --secret-file /dev/null --var-file /dev/null -s GITHUB_TOKEN "$${ARGS[@]}" --rm
+	if [[ -n "$${ACT_GITHUB_TOKEN:-}" ]]; then ARGS+=(-s GITHUB_TOKEN); fi; \
+	GITHUB_TOKEN="$${ACT_GITHUB_TOKEN:-}" act pull_request -W .github/workflows/ci.yml -P "ubuntu-latest=$(ACT_RUNNER_IMAGE)" --artifact-server-path "$(ACT_ARTIFACTS_DIR)" -e "$(ACT_EVENT_FILE)" --env-file /dev/null --secret-file /dev/null --var-file /dev/null "$${ARGS[@]}" --rm
 	@echo "Local CI artifacts saved in: $(ACT_ARTIFACTS_DIR)"
 
 k8s-create:

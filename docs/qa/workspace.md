@@ -49,7 +49,7 @@ python3 -B scripts/qa.py dashboard
 
 A test title needs one unambiguous current case ID for direct credit. Suite names and file proximity are insufficient. Skipped tests provide no pass. Separate conflicting identities into different runs. Runner attempts are counted independently. Identical reports are idempotent. `signals` groups repeated failures and interruptions by fingerprint on the same platform. A failure may indicate a test or environment problem. Reproduce it before filing a defect.
 
-On private same-repository pushes and PRs, the [existing CI workflow](../../.github/workflows/ci.yml) processes Maven and shared Vitest reports. It retains the sanitized `qa-summary-RUN-ATTEMPT` artifact for seven days. Download only from the trusted private workflow for the correct commit. The JSON is unsigned. Verify provenance in GitHub before importing. Do not send the artifact to an external dashboard.
+When workspace tests run on private main pushes, same-repository PRs or manual checks, the [existing CI workflow](../../.github/workflows/ci.yml) processes Maven and shared Vitest reports. It retains the sanitized `qa-summary-RUN-ATTEMPT` artifact for seven days. Download only from the trusted private workflow for the correct commit. The JSON is unsigned. Verify provenance in GitHub before importing. Do not send the artifact to an external dashboard.
 
 ```sh
 gh run download "$RUN_ID" --repo gidhin1/illamhelp --name "qa-summary-$RUN_ID-$ATTEMPT" --dir "reports/qa/private/$RUN_ID-$ATTEMPT"
