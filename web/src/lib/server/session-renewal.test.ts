@@ -15,7 +15,8 @@ it.skipIf(!url)("serializes concurrent refreshes and prevents a late refresh res
   const request = new NextRequest("http://localhost/api/member/jobs/discover", { headers: { cookie: "illamhelp_member_session=" + id } });
   const config = { origin: "http://localhost", issuer: "http://localhost", internalIssuer: "http://localhost",
     redisUrl: url!, secret: "fixture", google: false, facebook: false, reset: false, secure: false };
-  const expired = JSON.stringify({ accessToken:"old", refreshToken:"previous", accessExpires:0, expires:Date.now()+60000 });
+  const marker = randomBytes(32).toString("base64url");
+  const expired = JSON.stringify({ marker, accessToken:"old", refreshToken:"previous", accessExpires:0, expires:Date.now()+60000 });
   let refreshed = 0;
   let release: (() => void) | undefined;
   const provider = vi.fn(async (uri: string) => {
@@ -34,6 +35,8 @@ it.skipIf(!url)("serializes concurrent refreshes and prevents a late refresh res
     release!();
     expect(await both).toEqual(["fresh","fresh"]);
     expect(refreshed).toBe(1);
+    expect(await sessionAccessToken(config, request, marker)).toBe("fresh");
+    expect(await sessionAccessToken(config, request, "another-login")).toBeNull();
 
     await db.set(key,expired,{EX:60});
     const pending = sessionAccessToken(config,request);

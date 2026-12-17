@@ -25,6 +25,7 @@ export function AppNavigator({
   user,
   focusedJobId, setFocusedJobId,
   signOut,
+  onSessionInvalid,
   themePreference,
   setThemePreference
 }: {
@@ -32,7 +33,8 @@ export function AppNavigator({
   setFocusedJobId: (id: string | null) => void;
   accessToken: string;
   user: AuthenticatedUser;
-  signOut: () => void;
+  signOut: () => boolean;
+  onSessionInvalid: () => void;
   themePreference: ThemePreference;
   setThemePreference: (preference: ThemePreference) => void;
 }): JSX.Element {
@@ -88,7 +90,7 @@ export function AppNavigator({
       onNavigate: navigateTo,
       onSignOut: signOut
     }),
-    [currentRoute, drawerOpen, jobsExpanded, unreadAlertsCount, user, themePreference, setThemePreference]
+    [currentRoute, drawerOpen, jobsExpanded, unreadAlertsCount, user, themePreference, setThemePreference, signOut]
   );
 
   const renderRoute = (): React.ReactNode => {
@@ -99,7 +101,7 @@ export function AppNavigator({
             active={!focusedJobId}
             onOpenJob={setFocusedJobId}
             accessToken={accessToken}
-            onSessionInvalid={signOut}
+            onSessionInvalid={onSessionInvalid}
             onNavigate={navigateTo}
           />
         );
@@ -111,7 +113,7 @@ export function AppNavigator({
                 accessToken={accessToken}
                 user={user}
                 active={!selectedProfileUserId}
-                onSessionInvalid={signOut}
+                onSessionInvalid={onSessionInvalid}
                 onDiscoverProfile={setSelectedProfileUserId}
               />
             </View>
@@ -121,7 +123,7 @@ export function AppNavigator({
                 user={user}
                 targetUserId={selectedProfileUserId}
                 onBack={() => setSelectedProfileUserId(null)}
-                onSessionInvalid={signOut}
+                onSessionInvalid={onSessionInvalid}
               />
             ) : null}
           </>
@@ -131,39 +133,39 @@ export function AppNavigator({
           <ProfileScreen
             accessToken={accessToken}
             user={user}
-            onSessionInvalid={signOut}
+            onSessionInvalid={onSessionInvalid}
             onSignOut={signOut}
             onManageSharing={() => navigateTo("privacy")}
             onOpenVerification={() => navigateTo("verify")}
           />
         );
       case "verify":
-        return <VerificationScreen accessToken={accessToken} onSessionInvalid={signOut} />;
+        return <VerificationScreen accessToken={accessToken} onSessionInvalid={onSessionInvalid} />;
       case "jobs-discover":
       case "jobs-posted":
       case "jobs-applications":
       case "jobs-assigned":
-        return <JobsScreen key={currentRoute} active={!focusedJobId} accessToken={accessToken} user={user} onSessionInvalid={signOut}
+        return <JobsScreen key={currentRoute} active={!focusedJobId} accessToken={accessToken} user={user} onSessionInvalid={onSessionInvalid}
           section={currentRoute === "jobs-posted" ? "posted" : currentRoute === "jobs-assigned" ? "assigned" : currentRoute === "jobs-applications" ? "applications" : "discover"}
           onOpenJob={setFocusedJobId} onBack={() => setFocusedJobId(null)} />;
       case "alerts":
         return (
           <NotificationsScreen
             accessToken={accessToken}
-            onSessionInvalid={signOut}
+            onSessionInvalid={onSessionInvalid}
             unreadCount={unreadAlertsCount}
             onUnreadCountChange={setUnreadAlertsCount}
             onOpen={(route, jobId) => jobId ? setFocusedJobId(jobId) : navigateTo(route)}
           />
         );
       case "privacy":
-        return <ConsentScreen accessToken={accessToken} user={user} onSessionInvalid={signOut} />;
+        return <ConsentScreen accessToken={accessToken} user={user} onSessionInvalid={onSessionInvalid} />;
       case "settings":
         return <SettingsScreen onOpen={navigateTo} accessToken={accessToken} onSignOut={signOut} />;
       case "help":
         return <LegalHelpScreen onOpen={navigateTo} />;
       default:
-        return <HomeScreen active={!focusedJobId} onOpenJob={setFocusedJobId} accessToken={accessToken} onSessionInvalid={signOut} onNavigate={navigateTo} />;
+        return <HomeScreen active={!focusedJobId} onOpenJob={setFocusedJobId} accessToken={accessToken} onSessionInvalid={onSessionInvalid} onNavigate={navigateTo} />;
     }
   };
 
@@ -172,7 +174,7 @@ export function AppNavigator({
       <View style={focusedJobId ? { display: "none" } : { flex: 1 }}>
         {(!focusedJobId || currentRoute === "home" || currentRoute.startsWith("jobs-")) && renderRoute()}
       </View>
-      {focusedJobId ? <JobsScreen key={focusedJobId} accessToken={accessToken} user={user} onSessionInvalid={signOut}
+      {focusedJobId ? <JobsScreen key={focusedJobId} accessToken={accessToken} user={user} onSessionInvalid={onSessionInvalid}
         focusedJobId={focusedJobId} onOpenJob={setFocusedJobId} onBack={() => setFocusedJobId(null)} /> : null}
     </MobileShell>
   );

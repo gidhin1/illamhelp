@@ -10,6 +10,10 @@ From the repository root, use `make backend-start` to provision core services an
 
 The API package omits Swagger UI and the OpenAPI generator. Use the [reviewed signatures](../docs/qa/interface-shapes.md) alongside the API inventory. Only the [isolated contract test](src/test/java/com/illamhelp/api/ApiBoundaryHttpTest.java) enables schema generation on loopback, with an authenticated test identity.
 
+## Checking the API package
+
+Start from a clean checkout without earlier compiler output. From the repository root, after Maven verification, run `python3 -B tests/qa/check_api_rebuild.py --tested-jar api-java/target/*.jar`. It compares the tested JAR with an offline build in a new temporary directory. Omit the flag to compare two clean builds using the same local toolchain and populated Maven cache. The fixed archive timestamp is packaging metadata. Use the Git commit and CI run to identify a build. See [release checks](../docs/qa/automation.md#dependency-and-package-checks) for the remaining evidence.
+
 ## HTTP authentication
 
 Send access tokens in the `Authorization: Bearer` header on protected API routes. Hosted web sign-in keeps session state in Redis and forwards access tokens from the server. Direct member sign-in and native clients have different credential storage. See [sign-in paths](../docs/IDENTITY.md#sign-in-paths).

@@ -24,7 +24,8 @@ import {
 
 import { resetAnalytics } from "@/lib/analytics";
 import { renewSession } from "./renew-session";
-import { WEB_SESSION, WEB_SESSION_MARKER } from "@/lib/member-session";
+import { hostedSessionMarker, WEB_SESSION } from "@/lib/member-session";
+import { subscribeMemberExpiry } from "@/lib/session-expiry";
 
 import {
   SESSION_CHANGE,
@@ -40,6 +41,7 @@ import {
 
 interface SessionContextValue {
   accessToken: string | null;
+  hostedLogin: string | null;
   user: AuthenticatedUser | null;
   loading: boolean;
   error: string | null;
@@ -57,6 +59,7 @@ export function SessionProvider({
   children: ReactNode;
 }): JSX.Element {
   const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [hostedLogin, setHostedLogin] = useState<string | null>(null);
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +75,7 @@ export function SessionProvider({
     clearAccessToken();
     clearRefreshToken();
     setAccessToken(null);
+    setHostedLogin(null);
     setUser(null);
     if (refreshTimerRef.current) {
       clearTimeout(refreshTimerRef.current);
@@ -104,14 +108,17 @@ export function SessionProvider({
   const refreshUser = useCallback(async (): Promise<void> => {
     const token = readAccessToken();
     if (!token) {
-      if (document.cookie.split(";").some((entry) => entry.trim() === `${WEB_SESSION_MARKER}=1`)) {
+      const marker = hostedSessionMarker();
+      if (marker) {
         try {
           const response = await fetch("/api/member/auth/me", { cache: "no-store" });
           if (response.ok) {
             const me = await response.json() as AuthenticatedUser;
+            if (readAccessToken() || hostedSessionMarker() !== marker) return refreshUser();
             memberCommands.bind(me.userId, browserCommandStorage);
             setUser(me);
             setAccessToken(WEB_SESSION);
+            setHostedLogin(marker);
             setError(null);
             setLoading(false);
             return;
@@ -119,6 +126,7 @@ export function SessionProvider({
         } catch {
           // Visitors can still use signed-out pages when authentication is unavailable.
         }
+        if (readAccessToken() || hostedSessionMarker() !== marker) return refreshUser();
       }
       clearSession();
       setError(null);
@@ -240,9 +248,7 @@ export function SessionProvider({
       return;
     }
 
-    const onAuthExpired = (event: Event): void => {
-      const failedToken = (event as CustomEvent).detail;
-      if (failedToken && failedToken !== WEB_SESSION && failedToken !== readAccessToken()) return;
+    const unsubscribe = subscribeMemberExpiry(() => {
       // Attempt silent refresh before signing out
       const refresh = readRefreshToken();
       if (refresh) {
@@ -263,11 +269,9 @@ export function SessionProvider({
         setError("Your session expired. Sign in again.");
         setLoading(false);
       }
-    };
-
-    window.addEventListener("illamhelp:auth-expired", onAuthExpired);
+    });
     return () => {
-      window.removeEventListener("illamhelp:auth-expired", onAuthExpired);
+      unsubscribe();
       if (refreshTimerRef.current) {
         clearTimeout(refreshTimerRef.current);
       }
@@ -277,6 +281,7 @@ export function SessionProvider({
   const value = useMemo<SessionContextValue>(
     () => ({
       accessToken,
+      hostedLogin: accessToken === WEB_SESSION ? hostedLogin : null,
       user,
       loading,
       error,
@@ -285,7 +290,7 @@ export function SessionProvider({
       signOut,
       finishAccountDeletion
     }),
-    [accessToken, user, loading, error, applyAuthSession, refreshUser, signOut, finishAccountDeletion]
+    [accessToken, hostedLogin, user, loading, error, applyAuthSession, refreshUser, signOut, finishAccountDeletion]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

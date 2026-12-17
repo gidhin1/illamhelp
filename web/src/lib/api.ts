@@ -4,7 +4,8 @@ import {
 } from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { readApplicants, readJobInventory, type JobListSection, type JobFilters } from "@illamhelp/shared-types";
-import { WEB_SESSION } from "./member-session";
+import { CONFIRMED_LOGIN_HEADER, WEB_SESSION } from "./member-session";
+import { captureMemberExpiry } from "./session-expiry";
 import { trackEvent } from "./analytics";
 
 export type UserType = "seeker" | "provider" | "both";
@@ -224,9 +225,11 @@ const API_BASE_URL =
   "http://localhost:4000/api";
 
 
-export async function requestAccountDeletion(text: string, accessToken: string): Promise<{ accepted: boolean }> {
+export async function requestAccountDeletion(text: string, accessToken: string, confirmedLogin?: string | null): Promise<{ accepted: boolean }> {
+  if (accessToken === WEB_SESSION && !confirmedLogin) throw new Error("Missing login confirmation");
+  const headers = accessToken === WEB_SESSION && confirmedLogin ? { [CONFIRMED_LOGIN_HEADER]: confirmedLogin } : undefined;
   const receipt = await apiRequest<{ accepted: boolean }>(
-    "/auth/account-deletion", { method: "POST", body: JSON.stringify({ text }) }, accessToken
+    "/auth/account-deletion", { method: "POST", headers, body: JSON.stringify({ text }) }, accessToken
   );
   if (receipt?.accepted !== true) throw new Error("Missing deletion receipt");
   return receipt;
@@ -258,6 +261,7 @@ async function sendRequest<T>(path: string, options: RequestInit, accessToken?: 
     headers.set("Authorization", `Bearer ${accessToken}`);
   }
 
+  const expire = accessToken ? captureMemberExpiry(accessToken) : undefined;
   const response = await fetch(`${managed ? "/api/member" : API_BASE_URL}${path}`, {
     ...options,
     signal: options.signal ?? AbortSignal.timeout(30_000),
@@ -272,9 +276,7 @@ async function sendRequest<T>(path: string, options: RequestInit, accessToken?: 
       payload = undefined;
     }
     const message = safeResponseMessage(payload, response.status);
-    if (response.status === 401 && accessToken && typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("illamhelp:auth-expired", {detail: accessToken}));
-    }
+    if (response.status === 401) expire?.();
     throw new ApiRequestError(message, response.status, typeof payload?.code === "string" ? payload.code : undefined);
   }
 

@@ -1,8 +1,35 @@
 # Local verification record
 
+## Package checks and session isolation
+
+**17 December 2026 · Local work on `codex/verify-package-inputs` based on [7ad2bb9](https://github.com/gidhin1/illamhelp/commit/7ad2bb9f154a8d923c9130cd77643d602bb8f942)**
+
+These results cover work after PR 40. The hosted runs below apply to the merge and its parents only.
+
+| Check | Observed outcome |
+|---|---|
+| [TC-QAQ-005-B](../../tests/qa/test_package_inputs.py) | The pinned pnpm resolver rejected 10,079 minutes and seven days minus one millisecond. It accepted seven days. Only the approved minimatch release escaped the age limit. A trust downgrade still failed. A copied frozen workspace rejected manifest, override and patch drift. All three installed patches matched. The registry data was synthetic. |
+| [TC-QAQ-005-P01](../../tests/qa/check_api_rebuild.py) and TC-STD-007-A | An incremental build passed tests but failed the clean comparison. The existing compiler output contained stale classes and missing resources despite matching dependency hashes. Maven verification in a fresh source directory passed all 386 tests without skips. The resulting JAR matched a separate offline build byte for byte. The staging command in an isolated Ubuntu container accepted that file and rejected a changed copy. Both builds used the same host and Maven cache. |
+| [TC-SES-005-B](../../tests/playwright/web/deletion-session.spec.ts) | With synthetic hosted onboarding sessions, a login change before submit sent no deletion request. A change during the request prevented the old receipt from signing out the new account. A matching receipt signed out once. Reload cleared the input. The hosted proxy rejected missing and mismatched markers before forwarding. Chromium checked widths from 320 to 1440 pixels. Separate light and dark checks showed no horizontal overflow. |
+| [TC-SES-007-A](cases/membership.md) | Member and staff clients ignored stale denials. REST and media failures did not broadcast credentials. The isolated Redis test exercised concurrent refresh, marker retention and logout. Native tests checked stale HTTP and RPC errors, replacement login and accepted deletion across a refresh. |
+| Browser runs | Five staff Chromium journeys passed with disposable local accounts, including both verification outcomes. A member test mistook the initial navigation for signed-out Home during session restoration. After waiting for the resolved Home heading, three member smoke tests and three deletion scenarios each passed three consecutive times with retries disabled. |
+| Other checks | The web and admin production builds, lint, type checking and all 283 client tests passed. After staging, 115 QA, five media and four capacity tests passed. The privacy register checked 728 fields. The design catalogue mapped 679 cases to 449 requirements and 26 controls. |
+
+| Compared input or output | SHA-256 |
+|---|---|
+| API input manifest | `df1a310c53cd1d195f0bc79028fbb68d01ec19f8d269128eb2d15d2101a267aa` |
+| Packaged library manifest | `a761116217482119d139ed37b36e3c35acefa7145aa76b63e1bd7064e78484a5` |
+| Fresh verified API and clean rebuild | `476a8cb7a73d98f5d1496f2b578c7271ea00f4cf8709dfad3bdb16efd6cb6f94` |
+
+Keep QAQ-005 and STD-007 open for independent provenance, signing, licence review and promotion controls. SES-013 still needs hosted protection across all sign-in paths, actual device and issuer outage checks, mail recovery and remote revocation timing. These tests do not establish release readiness.
+
 ## PR 40 follow-up
 
 **17 December 2026 · [PR 40](https://github.com/gidhin1/illamhelp/pull/40)**
+
+The corrected head `7b67bdb` passed all 43 checks before merging into `main`. The [branch push](https://github.com/gidhin1/illamhelp/actions/runs/50051754754) and [pull request](https://github.com/gidhin1/illamhelp/actions/runs/50051760774) each passed all 21 workflow jobs and skipped the five publication steps.
+
+The [post-merge run](https://github.com/gidhin1/illamhelp/actions/runs/50055650776) on `7ad2bb9` also passed 21 of 21 jobs. All five images were built and scanned. The publication steps were skipped. This resolves the hosted checks mentioned in the earlier entries for PR 40. Independent release approval and staging checks remain open.
 
 The first push exposed an omission in the local fixture check. It inspected the Git index before the new documentation path list was tracked. The test now recognises only that additional file, checks redaction and requires 13 unique, relative route paths. The general restriction on new fixture formats remains in force. Run fixture checks again after staging new files.
 

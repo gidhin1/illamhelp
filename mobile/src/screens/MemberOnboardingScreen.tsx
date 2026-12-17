@@ -15,7 +15,7 @@ export function MemberOnboardingScreen({ busy, error, accessToken, onSubmit, onC
   accessToken: string;
   error: string | null;
   onSubmit: (profile: OnboardingProfile) => Promise<void>;
-  onCancel: () => void;
+  onCancel: () => boolean;
 }): JSX.Element {
   const styles = useAppStyles();
   const [firstName, setFirstName] = useState("");

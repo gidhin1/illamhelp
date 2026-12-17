@@ -14,7 +14,8 @@ import {
   AuthSessionResponse,
   AuthenticatedUser,
   ApiRequestError,
-  authMe
+  authMe,
+  staffExpiry
 } from "@/lib/api";
 
 import { currentSession, endSession, readSession, saveSession } from "./session-storage";
@@ -98,21 +99,19 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
       return;
     }
 
-    const onAuthExpired = (event: Event) => {
-      if ((event as CustomEvent).detail !== readSession()?.accessToken) return;
+    const unsubscribe = staffExpiry.subscribe(() => readSession()?.accessToken ?? null, () => {
       endSession();
       setAccessToken(null);
       setUser(null);
       setError("Your session expired. Sign in again.");
-    };
+    });
     const expires = readSession()?.expires;
     const timer = expires && accessToken
       ? setTimeout(() => void refreshUser(), Math.max(1000, expires - Date.now() - 29_000)) : undefined;
-    window.addEventListener("illamhelp:auth-expired", onAuthExpired);
     window.addEventListener("focus", refreshUser);
     return () => {
       clearTimeout(timer);
-      window.removeEventListener("illamhelp:auth-expired", onAuthExpired);
+      unsubscribe();
       window.removeEventListener("focus", refreshUser);
     };
   }, [accessToken, refreshUser]);

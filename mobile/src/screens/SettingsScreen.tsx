@@ -17,7 +17,7 @@ const shortcuts = [
 export function SettingsScreen({ onOpen, accessToken, onSignOut }: {
   onOpen: (route: MobileRouteKey) => void;
   accessToken: string;
-  onSignOut: () => void;
+  onSignOut: () => boolean;
 }): JSX.Element {
   const styles = useAppStyles();
   const { preference, preferenceError, setPreference } = useThemePreference();

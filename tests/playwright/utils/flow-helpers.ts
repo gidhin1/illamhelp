@@ -133,13 +133,15 @@ const analyticsChoiceHandled = new WeakSet<ReturnType<Page["context"]>>();
 
 export async function openSignedOutMemberHome(page: Page, origin: string): Promise<void> {
   await page.goto(origin);
+  // Navigation initially offers sign-in while Home is restoring the cookie.
+  // Only the resolved member or visitor page renders a main heading.
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { level: 1 }).first()).toBeVisible();
   const signOut = page.getByRole("button", { name: "Sign out", exact: true }).first();
-  const signIn = page.getByRole("link", { name: "Sign in", exact: true }).first();
-  await expect(signOut.or(signIn).first()).toBeVisible();
   if (await signOut.isVisible()) {
     await signOut.click();
-    await expect(signIn).toBeVisible();
   }
+  await expect(main.getByRole("link", { name: "Sign in", exact: true }).first()).toBeVisible();
   if (analyticsChoiceHandled.has(page.context())) return;
 
   await declineMemberAnalytics(page);

@@ -3,6 +3,22 @@ import { createMediaClient } from "../src/index";
 import { rpcAsset, rpcPage, rpcResponse } from "./fixture";
 
 describe("gRPC-Web media contract", () => {
+  it("TC-SES-007-A calls the request's expiry callback on gRPC 16 headers and ignores denial or outage", async () => {
+    const expire = vi.fn();
+    const captureExpiry = vi.fn(() => expire);
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { headers: { "grpc-status": "16" } }))
+      .mockResolvedValueOnce(new Response(null, { headers: { "grpc-status": "7" } }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const client = createMediaClient({ fetchImpl, captureExpiry });
+    await expect(client.listMyMediaPage("token")).rejects.toMatchObject({ statusCode: 401 });
+    expect(captureExpiry).toHaveBeenCalledExactlyOnceWith("token");
+    expect(expire).toHaveBeenCalledExactlyOnceWith();
+    await expect(client.listMyMediaPage("token")).rejects.toMatchObject({ statusCode: 403 });
+    await expect(client.listMyMediaPage("token")).rejects.toMatchObject({ statusCode: 503 });
+    expect(expire).toHaveBeenCalledTimes(1);
+  });
+
   it.each([[6, 409], [8, 429], [14, 503]])("preserves media service status %i as HTTP %i", async (grpcStatus, statusCode) => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, {
       headers: { "grpc-status": String(grpcStatus), "grpc-message": "Try%20again" }

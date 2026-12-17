@@ -8,7 +8,7 @@ import { useAppStyles } from "./theme-context";
 
 export function AccountDeletionCard({ accessToken, onSignOut }: {
   accessToken: string;
-  onSignOut: () => void;
+  onSignOut: () => boolean;
 }): JSX.Element {
   const styles = useAppStyles();
   const [showDeletion, setShowDeletion] = useState(false);
@@ -24,7 +24,7 @@ export function AccountDeletionCard({ accessToken, onSignOut }: {
     setDeletionError("");
     try {
       await requestAccountDeletion(confirmation, accessToken);
-      onSignOut();
+      if (!onSignOut()) return;
       Alert.alert("Account deletion requested", "You’re signed out. Stored files may take longer to clear.");
     } catch (requestError) {
       setConfirmation("");

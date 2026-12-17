@@ -1,4 +1,4 @@
-import { safeResponseMessage } from "@illamhelp/shared-types";
+import { createSessionExpiry, safeResponseMessage } from "@illamhelp/shared-types";
 import { createMediaClient, type ModerationDetails, type ModerationProcessResult, type ModerationQueuePage } from "@illamhelp/media-client";
 
 export type AppRole = "both" | "seeker" | "provider" | "admin" | "support";
@@ -126,8 +126,10 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ??
   "http://localhost:4000/api";
 
+export const staffExpiry = createSessionExpiry();
 const mediaClient = createMediaClient({
-  baseUrl: process.env.NEXT_PUBLIC_MEDIA_GRPC_WEB_URL
+  baseUrl: process.env.NEXT_PUBLIC_MEDIA_GRPC_WEB_URL,
+  captureExpiry: staffExpiry.capture
 });
 
 
@@ -144,6 +146,7 @@ async function apiRequest<T>(
     headers.set("Authorization", `Bearer ${accessToken}`);
   }
 
+  const expire = accessToken ? staffExpiry.capture(accessToken) : undefined;
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     signal: options.signal ?? AbortSignal.timeout(30_000),
@@ -158,9 +161,7 @@ async function apiRequest<T>(
       payload = undefined;
     }
     const message = safeResponseMessage(payload, response.status);
-    if (response.status === 401 && accessToken && typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("illamhelp:auth-expired", { detail: accessToken }));
-    }
+    if (response.status === 401) expire?.();
     throw new ApiRequestError(message, response.status, typeof payload?.code === "string" ? payload.code : undefined);
   }
 

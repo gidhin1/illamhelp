@@ -75,6 +75,19 @@ jobs:
           endpoint=$(docker port "$postgres" 5432/tcp)
           P13_DB="$postgres" PEOPLE_TEST_DB_PORT="${endpoint##*:}" bash scripts/with-media-storage-fixture.sh bash scripts/with-outbox-fixtures.sh pnpm test
 
+      - name: Compare the tested API with a clean offline rebuild
+        id: api-package
+        timeout-minutes: 5
+        run: |
+          inputs=(pnpm-lock.yaml pnpm-workspace.yaml package.json admin/package.json mobile/package.json web/package.json packages/*/package.json patches/*.patch)
+          sources=("${inputs[@]}" api-java/pom.xml api-java/src infra/db/migrations proto/internal/events)
+          git diff --quiet HEAD -- "${sources[@]}" || { echo "Build inputs changed during the build"; exit 1; }
+          extra=$(git ls-files --others -- "${sources[@]}")
+          test -z "$extra" || { echo "Untracked build inputs detected"; exit 1; }
+          git rev-parse HEAD
+          sha256sum "${inputs[@]}"
+          python3 -B tests/qa/check_api_rebuild.py --tested-jar api-java/target/*.jar --github-output "$GITHUB_OUTPUT"
+
       - name: Rehearse encrypted profile recovery and rotation with the packaged API
         run: node tests/postgres/profile_rotation.mjs
 
@@ -122,11 +135,12 @@ jobs:
           python3 -B tests/overload/web_cache.py
 
       - name: Stage the tested API package
-        id: api-package
+        env:
+          API_JAR_SHA256: ${{ steps.api-package.outputs.sha256 }}
         run: |
           mkdir -p "$RUNNER_TEMP/verified-api"
           cp api-java/target/*.jar "$RUNNER_TEMP/verified-api/api.jar"
-          echo "sha256=$(sha256sum "$RUNNER_TEMP/verified-api/api.jar" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          printf '%s  %s\n' "$API_JAR_SHA256" "$RUNNER_TEMP/verified-api/api.jar" | sha256sum --check --strict
       - name: Share the API package with this run's image jobs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
