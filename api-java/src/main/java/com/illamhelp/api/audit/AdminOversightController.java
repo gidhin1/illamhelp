@@ -113,8 +113,10 @@ public class AdminOversightController {
       throw new ApiException(HttpStatus.NOT_FOUND, "Member not found. Check the member ID and try again.");
     }
     String targetId = member.get("userId").toString();
-    profilesService.setVerified(targetId, request.verified());
-    audit.logEvent(CurrentUser.fromJwt(jwt).userId(), targetId, "member_verification_changed", null, Map.of("verified", request.verified()));
+    if (profilesService.setVerified(targetId, request.verified())) {
+      audit.logEvent(CurrentUser.fromJwt(jwt).userId(), targetId, "member_verification_changed", null,
+          Map.of("verified", request.verified()));
+    }
     return new BadgeReceipt(request.verified());
   }
 

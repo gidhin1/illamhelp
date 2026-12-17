@@ -1,5 +1,23 @@
 # Local verification record
 
+## Recovery, staff decisions and documentation exposure
+
+**17 December 2026 · Local follow-up to `a1fa680` on `codex/reconcile-uncertain-actions` · Synthetic fixtures**
+
+The runnable API SHA-256 was `0ad28118faea94b248a40e6c72c34329a4c55fa9dfddd0c1952ebbb054e07269`. The browser fixture and the full Maven verification produced identical JARs. These are local results. Hosted checks, the external ingress and independent release review remain open.
+
+| Check | Observed outcome |
+|---|---|
+| [TC-REL-004-A](mutation-recovery.md#local-evidence-by-operation) | Exercised lost success replies for all 36 HTTP operations, five media writes and a separate object PUT. The tests verified the upstream success before withholding the HTTP reply or substituting a gRPC failure. Matching job requests converged on one result. A block invalidated a prior contact decision. A newer unread alert survived the reload after marking earlier alerts read. A duplicate conditional PUT returned 412. Completing the same upload without the lost ETag created one queued job. The RPC decision fixture supplied the scanner verdict. |
+| [Authentication](../../api-java/src/test/java/com/illamhelp/api/AuthRecoveryHttpTest.java) | An isolated Keycloak realm handled registration, login, renewal and logout. Fresh authentication recovered the same subject, one profile and two policy receipts. Renewing the logged-out session returned 401. A separate authenticated deletion test checked the single acknowledgement record and denied profile read. Background erasure and partial identity-provider failures need separate evidence. |
+| [TC-VER-007-A](../../api-java/src/test/java/com/illamhelp/api/StaffAuditHttpTest.java) | Both pending and under-review API cases rejected omitted, null, blank, padded seven-unit and oversized feedback with 400. The request remained open and no notice was sent. Valid eight-unit and 1,000-unit inputs persisted. A terminal repeat returned 409. The member reloaded the trimmed explanation. The [portal](../../tests/playwright/admin/admin-e2e.spec.ts) disabled rejection for short feedback, enabled it at eight and capped the field at 1,000. Filtering, approval and narrow-screen rejection passed in headless Chromium with retries disabled. |
+| [TC-VER-008-B](cases/trust-operations.md) | Concurrent identical badge changes produced one change event. Repeating the setting preserved the update time. Role removal denied the operation. An intervening different decision still requires a fresh read. Dedicated authority, step-up and justification remain open. |
+| [TC-QAQ-003-B](../../api-java/src/test/resources/api-documentation-paths.txt) | The JAR contained no Springdoc or Swagger libraries. For every listed path the visitor received 401 and the authenticated member received 404 with NOT_FOUND. No schema, page or redirect appeared. The first extra packaged check timed out during registration while two local stacks overlapped. A clean rerun using the same JAR, disposable PostgreSQL and real Keycloak passed all 26 probes. The [authenticated contract test](interface-shapes.md) still matched the reviewed snapshot. |
+| [Packaged replica rehearsal](../../tests/overload/rehearse.py) | Both replicas denied the visitor probes. During a 60-second PostgreSQL pause, 882 health requests took at most 15 ms each and both replicas reported unready within 1.653 seconds. Both recovered within 205 ms after resume. The admitted logout completed during shutdown. This local outage exercise does not establish production capacity. |
+| Full workspace | 386 Java tests passed with zero skips. All 261 JavaScript and TypeScript tests, 109 QA tests, five media tests and four capacity tests passed. Lint and type checking passed. The register checked 728 fields. The catalogue mapped 679 cases to 449 requirements and 26 controls. Catalogue counts describe design coverage. |
+
+The HTTP and RPC server tests use synthetic client identities for protected requests. They do not establish physical-device behavior or every combination of simultaneous action, lost response and withdrawn permission. Keep REL-004 open for those combinations and approved load qualification. Keep QAQ-005 open for external ingress checks, supply-chain evidence and enforced promotion controls. The earlier entries below describe the narrower test runs before this follow-up.
+
 ## Build action review
 
 **17 December 2026 · Local follow-up to `e1262a3` · STD-007**

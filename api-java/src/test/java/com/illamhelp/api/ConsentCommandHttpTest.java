@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -153,6 +154,23 @@ class ConsentCommandHttpTest extends MemberHttpContract {
     assertThat(decision).isEqualTo(json.createObjectNode().put("allowed", false));
   }
 
+  @DisplayName("TC-REL-004-A A lost sharing request stays closed when the connection is blocked")
+  @Test void lostRequestCannotReopenSharingAfterBlock() throws Exception {
+    String body = requestBody(ownerName), key = newCommandKey();
+    loseReply(REQUESTER, REQUEST, body, key, 201);
+    var pending = result(get(REQUESTER, "/consent/requests"), 200).at("/items/0");
+    assertThat(pending.get("status").asText()).isEqualTo("pending");
+    result(post(OWNER, "/connections/" + edge + "/block"), 201);
+    var replay = result(send(REQUESTER, REQUEST, body, key), 201);
+    assertThat(replay.get("id")).isEqualTo(pending.get("id"));
+    assertThat(replay.get("status").asText()).isEqualTo("closed");
+    assertThat(result(get(OWNER, "/consent/requests"), 200).at("/items/0")).isEqualTo(replay);
+    assertThat(count("SELECT count(*) FROM pii_access_requests WHERE connection_id=?", edge)).isOne();
+    oneEffect(requester, owner, "pii_access_requested", "consent_request_received", replay.get("id").asText());
+    assertNoApproval();
+  }
+
+  @DisplayName("TC-REL-004-A Lost grant and revoke replies recover current permission without repeating effects")
   @Test void concurrentDeliveryAndLostRepliesPreserveTheFirstRequestGrantAndRevocation() throws Exception {
     String body = requestBody(ownerName), requestKey = newCommandKey();
     assertThat(send(REQUESTER, REQUEST, body, null).statusCode()).isEqualTo(400);
@@ -164,20 +182,25 @@ class ConsentCommandHttpTest extends MemberHttpContract {
     String request = pending.get("id").asText();
     String grantPath = "/consent/" + request + "/grant", grantKey = newCommandKey();
     assertThat(send(OWNER, grantPath, APPROVE, null).statusCode()).isEqualTo(400);
-    var grant = result(send(OWNER, grantPath, APPROVE, grantKey), 201);
+    loseReply(OWNER, grantPath, APPROVE, grantKey, 201);
+    var grant = result(get(OWNER, "/consent/grants"), 200).at("/items/0");
+    assertThat(grant.get("status").asText()).isEqualTo("active");
     assertThat(result(send(OWNER, grantPath, APPROVE, grantKey), 201)).isEqualTo(grant);
     assertThat(send(OWNER, grantPath, APPROVE.replace("phone", "email"), grantKey).statusCode()).isEqualTo(409);
     String grantId = grant.get("id").asText();
     String revokePath = "/consent/" + grantId + "/revoke", revokeKey = newCommandKey();
     assertThat(send(OWNER, revokePath, STOP, null).statusCode()).isEqualTo(400);
-    var revoked = result(send(OWNER, revokePath, STOP, revokeKey), 201);
+    loseReply(OWNER, revokePath, STOP, revokeKey, 201);
+    var revoked = result(get(OWNER, "/consent/grants"), 200).at("/items/0");
+    assertThat(revoked.get("id").asText()).isEqualTo(grantId);
+    assertThat(revoked.get("status").asText()).isEqualTo("revoked");
     assertThat(revoked.get("revokedAt").isTextual()).isTrue();
     assertThat(revoked.get("revokeReason").asText()).isEqualTo("Fixture visit finished");
     String replacement = STOP.replace("finished", "cancelled");
     assertThat(send(OWNER, revokePath, replacement, revokeKey).statusCode()).isEqualTo(409);
     assertThat(send(OWNER, revokePath, replacement).statusCode()).isEqualTo(409);
     assertThat(result(send(OWNER, revokePath, STOP, revokeKey), 201)).isEqualTo(revoked);
-    assertThat(result(get(OWNER, "/consent/grants"), 200).at("/items/0")).isEqualTo(revoked);
+    assertThat(result(send(OWNER, grantPath, APPROVE, grantKey), 201)).isEqualTo(revoked);
     var peerHistory = result(get(REQUESTER, "/consent/grants"), 200).at("/items/0");
     assertThat(peerHistory.get("revokedAt")).isEqualTo(revoked.get("revokedAt"));
     assertThat(peerHistory.get("revokeReason").isNull()).isTrue();
@@ -188,8 +211,13 @@ class ConsentCommandHttpTest extends MemberHttpContract {
     oneEffect(requester, owner, "pii_access_requested", "consent_request_received", request);
     oneEffect(owner, requester, "pii_access_granted", "consent_grant_received", grantId);
     oneEffect(owner, requester, "pii_access_revoked", "consent_grant_revoked", grantId);
+    database.update("DELETE FROM policy_acceptances WHERE user_id=? AND document_type='terms'", owner);
+    var denied = send(OWNER, revokePath, STOP, revokeKey);
+    assertThat(denied.statusCode()).isEqualTo(403);
+    assertThat(denied.body()).doesNotContain(grantId, "Fixture visit finished", "Arrange fixture visit");
   }
 
+  @DisplayName("TC-REL-004-A Lost sharing declines and withdrawals reconcile to one decision and notice")
   @ParameterizedTest @ValueSource(strings = {"decline", "withdraw"})
   void onlyTheRightActorCanResolveAPendingRequest(String action) throws Exception {
     String id = requestId(), path = "/consent/" + id + "/" + action, key = newCommandKey();
@@ -197,7 +225,9 @@ class ConsentCommandHttpTest extends MemberHttpContract {
     String actor = decline ? OWNER : REQUESTER;
     assertThat(send(actor, path, "{}", null).statusCode()).isEqualTo(400);
     assertThat(post(decline ? REQUESTER : OWNER, path).statusCode()).isEqualTo(403);
-    var resolved = result(send(actor, path, "{}", key), 200);
+    loseReply(actor, path, "{}", key, 200);
+    var resolved = result(get(actor, "/consent/requests"), 200).at("/items/0");
+    assertThat(resolved.get("id").asText()).isEqualTo(id);
     assertThat(resolved.get("status").asText()).isEqualTo(decline ? "rejected" : "cancelled");
     assertThat(resolved.get("resolvedAt").isTextual()).isTrue();
     assertThat(result(send(actor, path, "{}", key), 200)).isEqualTo(resolved);

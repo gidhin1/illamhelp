@@ -12,12 +12,19 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
   @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
   ResponseEntity<ApiErrorPayload> handleAccessDenied() {
     return error(HttpStatus.FORBIDDEN, "Access denied", "ACCESS_DENIED");
+  }
+
+  @ExceptionHandler({NoHandlerFoundException.class, NoResourceFoundException.class})
+  ResponseEntity<ApiErrorPayload> handleNotFound() {
+    return error(HttpStatus.NOT_FOUND, "Resource not found", "NOT_FOUND");
   }
 
   @ExceptionHandler(ApiException.class)

@@ -417,7 +417,7 @@ const verificationOutcomes = [
 ] as const;
 
 for (const outcome of verificationOutcomes) {
-  test(`admin portal E2E verification lifecycle: ${outcome.decision} decision reaches the member TC-REL-004-A`, async ({ browser }, testInfo) => {
+  test(`admin portal E2E verification lifecycle: ${outcome.decision} decision reaches the member TC-REL-004-A TC-VER-007-A`, async ({ browser }, testInfo) => {
     test.setTimeout(30_000);
     const member = makeUser("both");
     const adminUser = readAdminPortalUser();
@@ -477,10 +477,18 @@ for (const outcome of verificationOutcomes) {
       await expect(reviewPanel.getByRole("img", { name: "Private verification document preview" }))
         .toHaveJSProperty("naturalWidth", 1);
       const decision = reviewPanel.getByRole("button", { name: outcome.action, exact: true });
+      const feedback = reviewPanel.getByLabel("Decision notes");
       if (outcome.decision === "rejected") {
         await expect(decision).toBeDisabled();
+        await feedback.fill("\u00a01234567\uFEFF ");
+        await expect(decision).toBeDisabled();
+        await feedback.fill(" Retry ID ");
+        await expect(decision).toBeEnabled();
+        await feedback.fill("x".repeat(1001));
+        await expect(feedback).toHaveValue("x".repeat(1000));
+        await expect(decision).toBeEnabled();
       }
-      await reviewPanel.getByLabel("Decision notes").fill(reviewNote);
+      await feedback.fill(reviewNote);
       await decision.click();
       const dialog = adminPage.getByRole("dialog");
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();

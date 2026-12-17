@@ -231,10 +231,10 @@ class ProfileTests {
     VerificationRequestRepository.VerificationRecordRow rejectedRow =
         verificationRecordRow("r", "u", "identity", "rejected", "2026-05-26T10:00:00Z");
     when(repository.findReviewTarget("r")).thenReturn(reviewTarget);
-    when(repository.reviewUpdate("r", "admin", "rejected", null, "[]")).thenReturn(rejectedRow);
+    when(repository.reviewUpdate("r", "admin", "rejected", "Resend ID", "[]")).thenReturn(rejectedRow);
 
-    service.review("r", "admin", new VerificationService.ReviewVerificationInput("rejected", null));
-
+    var result = service.review("r", "admin", new VerificationService.ReviewVerificationInput("rejected", " Resend ID "));
+    assertThat(result.status()).isEqualTo("rejected");
   }
 
   @Test

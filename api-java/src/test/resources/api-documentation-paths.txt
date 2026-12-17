@@ -1,0 +1,13 @@
+/api/docs
+/api/docs/
+/api/openapi
+/api/openapi.yaml
+/api/openapi/swagger-config
+/v3/api-docs
+/v3/api-docs.yaml
+/v3/api-docs/swagger-config
+/swagger-ui.html
+/swagger-ui/index.html
+/api/swagger-ui/index.html
+/webjars/swagger-ui/index.html
+/swagger-ui/swagger-initializer.js

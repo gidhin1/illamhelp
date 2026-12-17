@@ -14,8 +14,10 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.test.context.TestPropertySource;
 
 @EnabledIfEnvironmentVariable(named = "PEOPLE_TEST_DB_PORT", matches = "[0-9]+")
+@TestPropertySource(properties = {"springdoc.api-docs.enabled=true", "springdoc.api-docs.path=/api/openapi"})
 class ApiBoundaryHttpTest extends MemberHttpContract {
   private static final String CLIENT = "illamhelp-member-web";
 
@@ -55,10 +57,17 @@ class ApiBoundaryHttpTest extends MemberHttpContract {
 
   @DisplayName("TC-INT-005-X Review the generated HTTP and RPC contracts before promotion")
   @Test void generatedContract() throws Exception {
-    identity(UUID.randomUUID(), CLIENT);
-    var reply = get(CLIENT, "/openapi");
-    assertThat(reply.statusCode()).isEqualTo(200);
-    JsonNode spec = json.readTree(reply.body());
+    UUID id = UUID.randomUUID();
+    member(id, "contract_" + id.toString().substring(0, 8), "Synthetic");
+    identity(id, CLIENT);
+    JsonNode spec;
+    try {
+      var reply = get(CLIENT, "/openapi");
+      assertThat(reply.statusCode()).isEqualTo(200);
+      spec = json.readTree(reply.body());
+    } finally {
+      database.update("DELETE FROM users WHERE id=?", id);
+    }
     var shapes = new TreeMap<String, String>();
     spec.path("components").path("schemas").fields().forEachRemaining(entry -> {
       var model = entry.getValue();

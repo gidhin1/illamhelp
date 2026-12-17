@@ -2,7 +2,7 @@
 
 [Interface register](../brd/contracts.md) · [HTTP and RPC regression check](../../api-java/src/test/java/com/illamhelp/api/ApiBoundaryHttpTest.java) · [Lost responses](mutation-recovery.md)
 
-The live Spring OpenAPI document produces 70 schema shapes and 70 route bindings. It includes eight retired media handlers. Its two parameterised People mappings expand to five operations in the active register. The 69 source record definitions in the BRD include declarations outside this projection. The protobuf descriptor contributes 22 messages, three enums and 11 procedures.
+The isolated Spring contract test generates the OpenAPI document. The deployed API omits the generator and Swagger UI. The test document produces 70 schema shapes and 70 route bindings. It includes eight retired media handlers. Its two parameterised People mappings expand to five operations in the active register. The 69 source record definitions in the BRD include declarations outside this projection. The protobuf descriptor contributes 22 messages, three enums and 11 procedures.
 
 Compare `api-java/target/observed-interfaces.txt` with the lines below on an isolated API test run. A change requires reviewing the affected client requests, validation, audiences, tests and BRD before replacing the corresponding entries. Do not approve by copying the generated file blindly. The check deliberately excludes operation IDs, server addresses, examples and explanatory metadata.
 

@@ -18,10 +18,17 @@ import com.illamhelp.api.media.MediaModerationService;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -75,10 +82,121 @@ class StaffAuditHttpTest extends MemberHttpContract {
   }
 
   private HttpResponse<String> changeBadge(String token, String username) throws Exception {
-    var change = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/admin/oversight/members/" + username + "/verify"))
-        .header("Authorization","Bearer " + token).header("Content-Type","application/json")
-        .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"verified\":true}")).build();
-    return HttpClient.newHttpClient().send(change,HttpResponse.BodyHandlers.ofString());
+    return patch(token, "/admin/oversight/members/" + username + "/verify", "{\"verified\":true}");
+  }
+
+  @Test
+  @DisplayName("TC-REL-004-A Identical staff badge writes with lost replies preserve a single change")
+  void recoverBadgeFromProfileAndAudit() throws Exception {
+    String path = "/admin/oversight/members/" + handle + "/verify";
+    String timeline = "/admin/oversight/timeline?memberId=" + handle;
+    var gate = new CyclicBarrier(2);
+    Callable<Void> attempt = () -> {
+      gate.await(5, TimeUnit.SECONDS);
+      losePatchReply("staff", path, "{\"verified\":true}", 200);
+      return null;
+    };
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      var first = pool.submit(attempt);
+      var second = pool.submit(attempt);
+      first.get(25, TimeUnit.SECONDS);
+      second.get(25, TimeUnit.SECONDS);
+    }
+    database.update("UPDATE users SET role='both' WHERE id=?", staff);
+    assertThat(get("staff", timeline).statusCode()).isEqualTo(403);
+    assertThat(changeBadge("staff", handle).statusCode()).isEqualTo(403);
+    assertThat(patch("staff", path, "{\"verified\":false}").statusCode()).isEqualTo(403);
+    database.update("UPDATE users SET role='support' WHERE id=?", staff);
+    var history = get("staff", timeline);
+    assertThat(history.statusCode()).isEqualTo(200);
+    var saved = json.readTree(history.body());
+    assertThat(saved.at("/member/userId").asText()).isEqualTo(owner.toString());
+    assertThat(saved.at("/auditEvents/0/eventType").asText()).isEqualTo("member_verification_changed");
+    assertThat(saved.at("/auditEvents/0/metadata/verified").asBoolean()).isTrue();
+    var profile = get("staff", "/profiles/" + handle);
+    assertThat(profile.statusCode()).isEqualTo(200);
+    assertThat(json.readTree(profile.body()).path("verified").asBoolean()).isTrue();
+    var repeated = changeBadge("staff", handle);
+    assertThat(repeated.statusCode()).isEqualTo(200);
+    assertThat(json.readTree(repeated.body())).isEqualTo(json.createObjectNode().put("verified", true));
+    assertThat(json.readTree(get("staff", timeline).body()).at("/member/updatedAt"))
+        .isEqualTo(saved.at("/member/updatedAt"));
+    assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isTrue();
+    assertThat(database.queryForObject("""
+        SELECT count(*) FROM audit_events WHERE actor_user_id=? AND target_user_id=?
+          AND event_type='member_verification_changed'
+        """, Integer.class, staff, owner)).isOne();
+  }
+
+  @Test
+  @DisplayName("TC-REL-004-A A lost verification decision is recoverable only by current staff")
+  void recoverVerificationDecisionWithoutRepeatingIt() throws Exception {
+    UUID review = UUID.randomUUID();
+    database.update("INSERT INTO verification_requests(id,user_id,document_type) VALUES (?,?,'identity')", review, owner);
+    String queue = "/admin/oversight/verifications";
+    String lookup = queue + "?query=" + review;
+    String path = queue + "/" + review + "/review";
+    String body = json.writeValueAsString(Map.of("decision", "rejected", "notes", notes));
+    loseReply("staff", path, body, null, 201);
+    database.update("UPDATE users SET role='both' WHERE id=?", staff);
+    var denied = get("staff", lookup);
+    assertThat(denied.statusCode()).isEqualTo(403);
+    assertThat(denied.body()).doesNotContain(notes, owner.toString());
+    assertThat(send("staff", path, body, null).statusCode()).isEqualTo(403);
+    database.update("UPDATE users SET role='support' WHERE id=?", staff);
+    var page = get("staff", lookup);
+    assertThat(page.statusCode()).isEqualTo(200);
+    var saved = json.readTree(page.body()).at("/items/0");
+    assertThat(saved.path("id").asText()).isEqualTo(review.toString());
+    assertThat(saved.path("status").asText()).isEqualTo("rejected");
+    assertThat(saved.path("reviewerUserId").asText()).isEqualTo(staff.toString());
+    assertThat(saved.path("reviewerNotes").asText()).isEqualTo(notes);
+    assertThat(send("staff", path, body, null).statusCode()).isEqualTo(409);
+    assertThat(send("staff", path, "{\"decision\":\"approved\"}", null).statusCode()).isEqualTo(409);
+    assertThat(json.readTree(get("staff", lookup).body()).at("/items/0")).isEqualTo(saved);
+    assertThat(database.queryForList("SELECT type FROM notifications WHERE user_id=?", String.class, owner))
+        .containsExactly("verification_rejected");
+    assertThat(database.queryForObject("""
+        SELECT count(*) FROM audit_events WHERE actor_user_id=? AND target_user_id=?
+          AND event_type='verification_request_rejected'
+        """, Integer.class, staff, owner)).isOne();
+  }
+
+  @DisplayName("TC-VER-007-A Rejection requires a trimmed explanation with no partial decision or notice on error")
+  @ParameterizedTest
+  @CsvSource({"pending,8", "under_review,1000"})
+  void feedbackBoundaries(String status, int length) throws Exception {
+    UUID id = UUID.randomUUID();
+    database.update("""
+        INSERT INTO verification_requests(id,user_id,document_type,status)
+        VALUES (?,?,'identity',?::verification_status)
+        """, id, owner, status);
+    String path = "/admin/oversight/verifications/" + id + "/review";
+    String member = "illamhelp-member-web";
+    for (String payload : List.of(
+        "{\"decision\":\"rejected\"}",
+        "{\"decision\":\"rejected\",\"notes\":null}",
+        "{\"decision\":\"rejected\",\"notes\":\"        \"}",
+        json.writeValueAsString(Map.of("decision", "rejected", "notes", "\t \uFEFF1234567\u00a0\n")),
+        json.writeValueAsString(Map.of("decision", "rejected", "notes", "x".repeat(1001))))) {
+      var reply = send("staff", path, payload, null);
+      assertThat(reply.statusCode()).isEqualTo(400);
+      assertThat(reply.body()).doesNotContain("1234567");
+    }
+    assertThat(database.queryForObject("""
+        SELECT status::text FROM verification_requests WHERE id=? AND reviewed_at IS NULL AND reviewer_notes IS NULL
+        """, String.class, id)).isEqualTo(status);
+    assertThat(database.queryForObject("SELECT count(*) FROM notifications WHERE user_id=?", Integer.class, owner)).isZero();
+    String note = length == 8 ? "Retry ID" : "x".repeat(length);
+    String input = length == 8 ? "\u00a0" + note + "\uFEFF " : note;
+    String decision = json.writeValueAsString(Map.of("decision", "rejected", "notes", input));
+    assertThat(send("staff", path, decision, null).statusCode()).isEqualTo(201);
+    assertThat(send("staff", path, decision, null).statusCode()).isEqualTo(409);
+    var saved = get(member, "/profiles/me/verification");
+    assertThat(saved.statusCode()).isEqualTo(200);
+    assertThat(json.readTree(saved.body()).path("reviewerNotes").asText()).isEqualTo(note);
+    assertThat(database.queryForList("SELECT type FROM notifications WHERE user_id=?", String.class, owner))
+        .containsExactly("verification_rejected");
   }
 
   @Test void badgeReceiptContainsNoProfileAndTargetsOnlyThePublicName(

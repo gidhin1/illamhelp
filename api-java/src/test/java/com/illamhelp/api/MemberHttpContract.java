@@ -59,12 +59,26 @@ public abstract class MemberHttpContract {
   }
 
   protected HttpResponse<String> send(String token, String path, String jsonBody, String key) throws Exception {
+    return client.send(request(token, path, jsonBody == null ? "GET" : "POST", jsonBody, key),
+        HttpResponse.BodyHandlers.ofString());
+  }
+
+  protected void loseReply(String token, String path, String body, String key, int expectedStatus) throws Exception {
+    ReplyLoss.drop(client, request(token, path, "POST", body, key), expectedStatus);
+  }
+
+  protected void losePatchReply(String token, String path, String body, int expectedStatus) throws Exception {
+    ReplyLoss.drop(client, request(token, path, "PATCH", body, null), expectedStatus);
+  }
+
+  private HttpRequest request(String token, String path, String method, String body, String key) {
     URI uri = URI.create("http://127.0.0.1:" + port + "/api" + path);
-    var builder = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10)).header("Authorization", "Bearer " + token);
-    if (jsonBody != null && key != null) builder.header("Idempotency-Key", key);
-    if (jsonBody != null) builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(jsonBody));
-    HttpRequest request = builder.build();
-    return client.send(request, HttpResponse.BodyHandlers.ofString());
+    var builder = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10));
+    if (token != null) builder.header("Authorization", "Bearer " + token);
+    if (body != null && key != null) builder.header("Idempotency-Key", key);
+    if (body != null) builder.header("Content-Type", "application/json");
+    return builder.method(method, body == null ? HttpRequest.BodyPublishers.noBody() :
+        HttpRequest.BodyPublishers.ofString(body)).build();
   }
 
   protected HttpResponse<String> patch(String token, String path) throws Exception {
@@ -72,11 +86,7 @@ public abstract class MemberHttpContract {
   }
 
   protected HttpResponse<String> patch(String token, String path, String jsonBody) throws Exception {
-    var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api" + path))
-        .timeout(Duration.ofSeconds(10)).header("Authorization", "Bearer " + token);
-    if (jsonBody != null) request.header("Content-Type", "application/json");
-    request.method("PATCH", jsonBody == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(jsonBody));
-    return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    return client.send(request(token, path, "PATCH", jsonBody, null), HttpResponse.BodyHandlers.ofString());
   }
 
   protected void member(UUID id, String username, String firstName) {

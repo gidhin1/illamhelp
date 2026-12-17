@@ -8,6 +8,8 @@ From `api-java/`, run `mvn test` for the test phase or `mvn verify` for the cove
 
 From the repository root, use `make backend-start` to provision core services and run the API. With the services already available, use `make api-dev` for source development or `make api-build` followed by `make api-start` for the packaged jar. Both launchers use the [scoped runtime credentials](../infra/README.md#configure-local-services).
 
+The API package omits Swagger UI and the OpenAPI generator. Use the [reviewed signatures](../docs/qa/interface-shapes.md) alongside the API inventory. Only the [isolated contract test](src/test/java/com/illamhelp/api/ApiBoundaryHttpTest.java) enables schema generation on loopback, with an authenticated test identity.
+
 ## HTTP authentication
 
 Send access tokens in the `Authorization: Bearer` header on protected API routes. Hosted web sign-in keeps session state in Redis and forwards access tokens from the server. Direct member sign-in and native clients have different credential storage. See [sign-in paths](../docs/IDENTITY.md#sign-in-paths).

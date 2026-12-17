@@ -88,8 +88,9 @@ class MemberMutationContractHttpTest extends MemberHttpContract {
     }
   }
 
-  @DisplayName("TC-INT-005-H07 Hosted setup checks both policies and recovers one completed account")
-  @Test void hostedSetup() throws Exception {
+  @DisplayName("TC-INT-005-H07 TC-REL-004-A Hosted setup survives concurrent requests or a lost reply")
+  @ParameterizedTest @ValueSource(booleans = {false, true})
+  void hostedSetup(boolean dropReply) throws Exception {
     Jwt token = Jwt.withTokenValue(JOINER).header("alg", "test").subject(joiner.toString())
         .claim("typ", "Bearer").claim("azp", JOINER).audience(List.of("illamhelp-api"))
         .claim("email", "hosted@example.test").claim("email_verified", true).build();
@@ -102,11 +103,22 @@ class MemberMutationContractHttpTest extends MemberHttpContract {
     }
     assertThat(count("SELECT count(*) FROM users WHERE id=?", joiner)).isZero();
     assertThat(result(get(JOINER, ONBOARD), 200).path("complete").asBoolean()).isFalse();
-    for (var response : concurrent(() -> send(JOINER, ONBOARD, setup.toString()))) {
-      assertThat(result(response, 200).path("complete").asBoolean()).isTrue();
+    if (dropReply) {
+      loseReply(JOINER, ONBOARD, setup.toString(), null, 200);
+    } else {
+      for (var response : concurrent(() -> send(JOINER, ONBOARD, setup.toString()))) {
+        assertThat(result(response, 200).path("complete").asBoolean()).isTrue();
+      }
     }
-    assertThat(result(get(JOINER, ONBOARD), 200).path("complete").asBoolean()).isTrue();
-    result(send(JOINER, ONBOARD, setup.toString()), 200);
+    identity(joiner, OWNER);
+    assertThat(result(get(OWNER, ONBOARD), 200).path("complete").asBoolean()).isTrue();
+    result(send(OWNER, ONBOARD, setup.toString(), null), 200);
+    result(send(JOINER, ONBOARD, setup.deepCopy().put("firstName", "Stale").toString(), null), 200);
+    assertThat(database.queryForObject("SELECT first_name FROM profiles WHERE user_id=?", String.class, joiner))
+        .isEqualTo("Member");
+    database.update("UPDATE users SET role='support' WHERE id=?", joiner);
+    assertThat(get(OWNER, ONBOARD).statusCode()).isEqualTo(403);
+    assertThat(send(JOINER, ONBOARD, setup.toString(), null).statusCode()).isEqualTo(403);
     assertThat(count("SELECT count(*) FROM users WHERE id=?", joiner)).isOne();
     assertThat(count("SELECT count(*) FROM profiles WHERE user_id=?", joiner)).isOne();
     assertThat(count("SELECT count(*) FROM policy_acceptances WHERE user_id=?", joiner)).isEqualTo(2);
@@ -218,6 +230,65 @@ class MemberMutationContractHttpTest extends MemberHttpContract {
     assertThat(count("SELECT count(*) FROM notifications WHERE user_id=?", viewer)).isZero();
   }
 
+  private UUID alert(UUID recipient) {
+    UUID id = UUID.randomUUID();
+    database.update("""
+        INSERT INTO notifications(id,user_id,type,title,body)
+        VALUES (?,?,'job_booking_completed','Done','Check work')
+        """, id, recipient);
+    return id;
+  }
+
+  @DisplayName("TC-REL-004-A A lost read reply keeps the original alert timestamp across sessions")
+  @Test void singleAlertAfterLostReply() throws Exception {
+    identity(owner, JOINER);
+    UUID id = alert(owner);
+    String mark = "/notifications/" + id + "/read";
+    losePatchReply(OWNER, mark, null, 200);
+    var page = result(get(JOINER, "/notifications"), 200);
+    assertThat(page.at("/items/0/id").asText()).isEqualTo(id.toString());
+    assertThat(page.at("/items/0/read").asBoolean()).isTrue();
+    assertThat(page.path("unreadCount").asInt(-1)).isZero();
+    var firstRead = page.at("/items/0/readAt");
+    assertThat(firstRead.isTextual()).isTrue();
+    assertThat(result(patch(JOINER, mark), 200).path("readAt")).isEqualTo(firstRead);
+    assertThat(patch(VIEWER, mark).statusCode()).isEqualTo(404);
+    database.update("DELETE FROM policy_acceptances WHERE user_id=? AND document_type='terms'", owner);
+    assertThat(get(OWNER, "/notifications").statusCode()).isEqualTo(403);
+    assertThat(patch(JOINER, mark).statusCode()).isEqualTo(403);
+    assertThat(database.queryForObject("SELECT read_at::text FROM notifications WHERE id=?", String.class, id))
+        .isEqualTo(firstRead.asText());
+  }
+
+  @DisplayName("TC-REL-004-A Refresh after a lost read-all reply preserves newer and other members' alerts")
+  @Test void allAlertsAfterLostReply() throws Exception {
+    identity(owner, JOINER);
+    String all = "/notifications/read-all", unread = "/notifications?unreadOnly=true";
+    alert(owner);
+    alert(owner);
+    UUID other = alert(viewer);
+    losePatchReply(OWNER, all, null, 200);
+    UUID arrival = alert(owner);
+    var refreshed = result(get(JOINER, unread), 200);
+    assertThat(refreshed.path("unreadCount").asInt()).isOne();
+    assertThat(refreshed.path("items").findValuesAsText("id")).containsExactly(arrival.toString());
+    assertThat(result(get(OWNER, "/notifications/unread-count"), 200).path("unreadCount").asInt()).isOne();
+    assertThat(count("SELECT count(*) FROM notifications WHERE user_id=? AND read AND read_at IS NOT NULL", owner))
+        .isEqualTo(2);
+
+    // A new explicit choice on both devices may consume the arrival only once.
+    var replies = concurrent(() -> patch(OWNER, all), () -> patch(JOINER, all));
+    assertThat(List.of(result(replies.getFirst(), 200).path("updated").asInt(-1),
+        result(replies.getLast(), 200).path("updated").asInt(-1))).containsExactlyInAnyOrder(0, 1);
+    UUID pending = alert(owner);
+    database.update("DELETE FROM policy_acceptances WHERE user_id=? AND document_type='terms'", owner);
+    assertThat(get(OWNER, unread).statusCode()).isEqualTo(403);
+    assertThat(patch(JOINER, all).statusCode()).isEqualTo(403);
+    assertThat(count("SELECT count(*) FROM notifications WHERE id IN (?,?) AND NOT read AND read_at IS NULL",
+        pending, other)).isEqualTo(2);
+    assertThat(result(get(VIEWER, unread), 200).at("/items/0/id").asText()).isEqualTo(other.toString());
+  }
+
   private UUID document(UUID member) {
     UUID id = UUID.randomUUID();
     database.update("""
@@ -232,6 +303,28 @@ class MemberMutationContractHttpTest extends MemberHttpContract {
 
   private String submission(String... ids) throws Exception {
     return json.writeValueAsString(Map.of("documentType", "identity", "documentMediaIds", ids));
+  }
+
+  @DisplayName("TC-REL-004-A A lost verification reply can be recovered only by the current member")
+  @Test void verificationAfterLostReply() throws Exception {
+    identity(owner, JOINER);
+    String id = document(owner).toString();
+    String body = submission(id);
+    loseReply(OWNER, VERIFY, body, null, 201);
+    var latest = result(get(JOINER, VERIFY), 200);
+    assertThat(latest.path("status").asText()).isEqualTo("pending");
+    assertThat(latest.path("documentMediaIds")).isEqualTo(json.createArrayNode().add(id));
+    assertThat(result(get(VIEWER, VERIFY), 200).isNull()).isTrue();
+    assertThat(result(send(JOINER, VERIFY, body, null), 409).path("code").asText()).isEqualTo("VERIFICATION_PENDING");
+    assertThat(result(get(OWNER, VERIFY), 200).path("id")).isEqualTo(latest.path("id"));
+    database.update("DELETE FROM policy_acceptances WHERE user_id=? AND document_type='terms'", owner);
+    for (var denied : List.of(get(JOINER, VERIFY), send(OWNER, VERIFY, body, null))) {
+      assertThat(denied.statusCode()).isEqualTo(403);
+      assertThat(denied.body()).doesNotContain(id, latest.path("id").asText());
+    }
+    assertThat(count("SELECT count(*) FROM verification_requests WHERE user_id=?", owner)).isOne();
+    assertThat(count("SELECT count(*) FROM audit_events WHERE actor_user_id=? AND event_type='verification_request_submitted'",
+        owner)).isOne();
   }
 
   @DisplayName("TC-VER-002-A Private verification document and text boundaries")

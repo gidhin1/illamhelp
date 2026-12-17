@@ -97,13 +97,21 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
       @Param("encryptedEmail") byte[] encryptedEmail, @Param("encryptedPhone") byte[] encryptedPhone,
       @Param("encryptedAlternatePhone") byte[] encryptedAlternatePhone, @Param("encryptedFullAddress") byte[] encryptedFullAddress);
 
-  @Modifying
+  // Lock before comparing so concurrent staff requests record just one change.
+  // An empty result means ineligible or missing. False means the badge already matches.
   @Query(value = """
-      UPDATE users u SET verified = :verified, updated_at = now()
-      WHERE u.id = cast(:userId as uuid) AND u.role IN ('both', 'seeker', 'provider')
-        AND EXISTS (SELECT FROM profiles p WHERE p.user_id = u.id)
+      WITH eligible AS (
+        SELECT u.id, u.verified FROM users u JOIN profiles p ON p.user_id = u.id
+        WHERE u.id = cast(:userId as uuid) AND u.role IN ('both', 'seeker', 'provider')
+        FOR UPDATE OF u
+      ), changed AS (
+        UPDATE users u SET verified = :verified, updated_at = now()
+        FROM eligible e WHERE u.id = e.id AND e.verified <> :verified
+        RETURNING u.id
+      )
+      SELECT EXISTS (SELECT FROM changed) FROM eligible
       """, nativeQuery = true)
-  int setUserVerified(@Param("userId") String userId, @Param("verified") boolean verified);
+  Boolean setUserVerified(@Param("userId") String userId, @Param("verified") boolean verified);
 
   @Query(value = """
       SELECT u.id::text AS "userId", u.username, p.first_name, p.last_name,
