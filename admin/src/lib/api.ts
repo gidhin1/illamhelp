@@ -299,7 +299,9 @@ export function listVerifications(
     { cache: "no-store" },
     accessToken
   ).then((page) => {
-    if (!Array.isArray(page?.items) || !Number.isInteger(page.total) || page.total < 0 ||
+    if (!Array.isArray(page?.items) || !Number.isSafeInteger(page.total) || page.total < page.items.length ||
+        !Number.isInteger(page.limit) || page.limit < 1 || page.limit > 100 || page.items.length > page.limit ||
+        (page.nextCursor !== null && !nonBlankText(page.nextCursor)) ||
         !page.items.every(isVerification)) {
       throw new Error("Invalid verification queue");
     }
@@ -307,9 +309,22 @@ export function listVerifications(
   });
 }
 
-function isVerification(record: VerificationRecord) {
-  return !!record?.id && typeof record.documentType === "string" && Array.isArray(record.documentMediaIds) &&
-    ["pending", "under_review", "approved", "rejected"].includes(record.status);
+function nonBlankText(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isVerification(record: VerificationRecord): boolean {
+  // The queue can show requests without evidence. Never manufacture a missing
+  // member, document ID or reviewer from a partial response.
+  return nonBlankText(record?.id) && nonBlankText(record.userId) && nonBlankText(record.documentType) &&
+    Array.isArray(record.documentMediaIds) && record.documentMediaIds.every(nonBlankText) &&
+    new Set(record.documentMediaIds).size === record.documentMediaIds.length &&
+    ["pending", "under_review", "approved", "rejected"].includes(record.status) &&
+    nonBlankText(record.createdAt) && nonBlankText(record.updatedAt) &&
+    (record.notes === null || typeof record.notes === "string") &&
+    (record.reviewerNotes === null || typeof record.reviewerNotes === "string") &&
+    (record.reviewerUserId === null || nonBlankText(record.reviewerUserId)) &&
+    (record.reviewedAt === null || nonBlankText(record.reviewedAt));
 }
 
 export function reviewVerification(
@@ -325,7 +340,8 @@ export function reviewVerification(
     },
     accessToken
   ).then((record) => {
-    if (!isVerification(record) || record.id !== requestId || record.status !== payload.decision) {
+    if (!isVerification(record) || record.id !== requestId || record.status !== payload.decision ||
+        !record.reviewerUserId || !record.reviewedAt) {
       throw new Error("Missing verification receipt");
     }
     return record;

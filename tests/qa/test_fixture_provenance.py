@@ -48,6 +48,14 @@ class RepositoryFixtureTest(unittest.TestCase):
                 self.assertIn(file.name, sources)
                 self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), self.MEDIA[file.name])
                 seen.add(file.name)
+            elif name == "api-java/src/test/resources/api-documentation-paths.txt":
+                # First-party route probes shared by the Spring and packaged API tests.
+                paths = path.read_text(encoding="utf-8").splitlines()
+                fixtures.check_redacted(paths)
+                self.assertEqual(len(paths), 13)
+                self.assertEqual(len(set(paths)), len(paths))
+                for route in paths:
+                    self.assertRegex(route, r"^/[a-z0-9-]+(?:/[a-z0-9-]+)*(?:\.(?:js|html|yaml)|/)?$")
             elif name in {"charts/illamhelp-app/templates/tests/test-connection.yaml",
                           "tests/postgres/fixtures/discover-pilot-grades.json",
                           "tests/postgres/fixtures/people-search-response.json", "tests/capacity/seed.sql"}:

@@ -9,7 +9,8 @@ import {
   listVerifications,
   processModerationQueue,
   reviewMedia,
-  reviewVerification
+  reviewVerification,
+  type VerificationRecord
 } from "./api";
 
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -19,16 +20,41 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
+const verification: VerificationRecord = {
+  id: "verification",
+  userId: "member",
+  documentType: "government_id",
+  documentMediaIds: ["doc"],
+  status: "pending",
+  notes: null,
+  reviewerNotes: null,
+  reviewerUserId: null,
+  reviewedAt: null,
+  createdAt: "2026-12-17T09:00:00.000000Z",
+  updatedAt: "2026-12-17 09:00:00+00"
+};
+const receipt: VerificationRecord = {
+  ...verification,
+  status: "rejected",
+  reviewerUserId: "reviewer",
+  reviewerNotes: "Mismatch",
+  reviewedAt: "2026-12-17 09:10:00+00",
+  updatedAt: "2026-12-17 09:10:00+00"
+};
+
 describe("admin API client", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   it("passes verification cursor filters using bearer authorization", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ items: [], limit: 100, nextCursor: null, total: 0 }));
+    const page = { items: [verification, { ...verification, id: "no-evidence", documentMediaIds: [] }],
+      limit: 100, nextCursor: null, total: 2 };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(page));
     vi.stubGlobal("fetch", fetchMock);
 
-    await listVerifications({ status: "pending", limit: 100, cursor: "next/id", query: "Member 1", newestFirst: false }, "admin-token");
+    await expect(listVerifications({ status: "pending", limit: 100, cursor: "next/id", query: "Member 1",
+      newestFirst: false }, "admin-token")).resolves.toEqual(page);
 
     const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(
@@ -40,11 +66,12 @@ describe("admin API client", () => {
   it("serializes moderation and verification mutations", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(rpcResponse([8, 1, 16, 1]))
-      .mockResolvedValueOnce(jsonResponse({ id: "verification", status: "rejected", documentType: "government_id", documentMediaIds: ["doc"] }));
+      .mockResolvedValueOnce(jsonResponse(receipt, 201));
     vi.stubGlobal("fetch", fetchMock);
 
     await processModerationQueue("token", 3);
-    await reviewVerification("verification", { decision: "rejected", notes: "Mismatch" }, "token");
+    await expect(reviewVerification("verification", { decision: "rejected", notes: "Mismatch" }, "token"))
+      .resolves.toEqual(receipt);
 
     expect(fetchMock.mock.calls[0][1]).toMatchObject({
       method: "POST"
@@ -78,13 +105,52 @@ describe("admin API client", () => {
   it("TC-REL-004-A refuses malformed queues, stale receipts and unrelated media decisions", async () => {
     const send = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ total: 0 }))
-      .mockResolvedValueOnce(jsonResponse({ id: "other", status: "approved", documentType: "government_id", documentMediaIds: ["doc"] }))
+      .mockResolvedValueOnce(jsonResponse({ ...receipt, id: "other", status: "approved" }, 201))
+      .mockResolvedValueOnce(jsonResponse(receipt, 201))
       .mockResolvedValueOnce(rpcAsset("rejected", "image", "profile"));
     vi.stubGlobal("fetch", send);
     await expect(listVerifications({}, "token")).rejects.toThrow();
     await expect(reviewVerification("expected", { decision: "approved" }, "token")).rejects.toThrow();
+    await expect(reviewVerification(receipt.id, { decision: "approved" }, "token")).rejects.toThrow();
     await expect(reviewMedia("media-1", { decision: "approved", reviewedSha256: "a".repeat(64) }, "token")).rejects.toThrow();
-    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenCalledTimes(4);
+  });
+
+  it("TC-REL-004-A rejects incomplete verification rows and requires a fresh read after a partial decision", async () => {
+    for (const invalid of [
+      { userId: undefined }, { userId: " " }, { userId: 7 }, { id: {} }, { documentType: " " },
+      { documentMediaIds: [null] }, { documentMediaIds: [" "] }, { documentMediaIds: ["doc", "doc"] },
+      { status: "unknown" }, { notes: {} }, { reviewerNotes: [] }, { reviewerUserId: 1 },
+      { createdAt: {} }, { updatedAt: null }, { reviewedAt: [] }
+    ]) {
+      const row = { ...receipt, ...invalid };
+      const send = vi.fn()
+        .mockResolvedValueOnce(jsonResponse({ items: [row], total: 1, limit: 50, nextCursor: null }))
+        .mockResolvedValueOnce(jsonResponse(row, 201));
+      vi.stubGlobal("fetch", send);
+      await expect(listVerifications({}, "token")).rejects.toThrow("Invalid verification queue");
+      const failed = await reviewVerification(receipt.id, { decision: "rejected", notes: "Mismatch" }, "token")
+        .catch(error => error);
+      expect(failed).toBeInstanceOf(Error);
+      expect(mustRecheckMutation(failed)).toBe(true);
+      expect(send).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("requires a reviewer and decision time in a successful verification receipt", async () => {
+    for (const invalid of [{ reviewerUserId: null }, { reviewedAt: null }]) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ ...receipt, ...invalid }, 201)));
+      await expect(reviewVerification(receipt.id, { decision: "rejected", notes: "Mismatch" }, "token"))
+        .rejects.toThrow("Missing verification receipt");
+    }
+  });
+
+  it("rejects verification pages with invalid limits, totals and cursors", async () => {
+    const page = { items: [verification], limit: 50, total: 1, nextCursor: null };
+    for (const invalid of [{ limit: 0 }, { limit: 101 }, { total: 0 }, { nextCursor: [] }]) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ ...page, ...invalid })));
+      await expect(listVerifications({}, "token")).rejects.toThrow("Invalid verification queue");
+    }
   });
 
   it("builds moderation filters and member timeline lookups", async () => {

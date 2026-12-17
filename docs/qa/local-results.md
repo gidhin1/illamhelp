@@ -1,5 +1,13 @@
 # Local verification record
 
+## PR 40 follow-up
+
+**17 December 2026 · [PR 40](https://github.com/gidhin1/illamhelp/pull/40)**
+
+The first push exposed an omission in the local fixture check. It inspected the Git index before the new documentation path list was tracked. The test now recognises only that additional file, checks redaction and requires 13 unique, relative route paths. The general restriction on new fixture formats remains in force. Run fixture checks again after staging new files.
+
+Staff review now rejects malformed request IDs, NUL and unpaired surrogates. A partial queue or receipt, including a missing member ID, cannot establish a decision in the portal. After reviewing the two changed OpenAPI constraints, 23 focused Java tests, 22 admin tests and 109 QA tests passed locally. These supersede the local evidence below for the affected checks.
+
 ## Recovery, staff decisions and documentation exposure
 
 **17 December 2026 · Local follow-up to `a1fa680` on `codex/reconcile-uncertain-actions` · Synthetic fixtures**

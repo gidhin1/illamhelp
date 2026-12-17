@@ -80,7 +80,7 @@ HTTP UpdatedCountResponse {updated={format="int32", type="integer"}}
 HTTP VerificationListRequest {cursor="string", limit={format="int32", maximum=100, minimum=1, type="integer"}, newestFirst="boolean", query={maxLength=100, minLength=0, type="string"}, status={pattern="pending|under_review|approved|rejected", type="string"}}
 HTTP VerificationPage {items={items="VerificationRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string", total={format="int64", type="integer"}}
 HTTP VerificationRecord {createdAt="string", documentMediaIds={items="string", type="array"}, documentType="string", id="string", notes="string", reviewedAt="string", reviewerNotes="string", reviewerUserId="string", status="string", updatedAt="string", userId="string"}
-HTTP VerificationReviewRequest {decision!={minLength=1, pattern="approved|rejected", type="string"}, notes={maxLength=1000, minLength=0, type="string"}}
+HTTP VerificationReviewRequest {decision!={minLength=1, pattern="approved|rejected", type="string"}, notes={maxLength=1000, minLength=0, pattern="[^\\p{Cs}\\x00]*", type="string"}}
 HTTP VerifyMemberRequest {verified!="boolean"}
 Message CompleteUploadRequest 1 media_id:STRING, 2 etag:STRING
 Message CreateUploadTicketRequest 1 kind:MediaKind, 2 content_type:STRING, 3 file_size_bytes:INT64, 4 checksum_sha256:STRING, 5 original_file_name:STRING, 6 purpose:MediaPurpose, 7 job_id:STRING
@@ -151,7 +151,7 @@ Route PATCH /api/notifications/{id}/read {path.id!="string", response.200={*/*="
 Route PATCH /api/profiles/me {body!={application/json="UpdateProfileRequest"}, response.200={*/*="ProfileRecord"}}
 Route POST /api/admin/media/moderation/process {response.200={}}
 Route POST /api/admin/media/{mediaId}/review {path.mediaId!="string", response.200={}}
-Route POST /api/admin/oversight/verifications/{id}/review {body!={application/json="VerificationReviewRequest"}, path.id!="string", response.201={*/*="VerificationRecord"}}
+Route POST /api/admin/oversight/verifications/{id}/review {body!={application/json="VerificationReviewRequest"}, path.id!={pattern="(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", type="string"}, response.201={*/*="VerificationRecord"}}
 Route POST /api/auth/account-deletion {body!={application/json="Confirmation"}, response.202={*/*="Receipt"}}
 Route POST /api/auth/login {body!={application/json="LoginRequest"}, response.201={*/*="AuthSession"}}
 Route POST /api/auth/logout {body!={application/json="RefreshRequest"}, response.201={*/*="LogoutResponse"}}

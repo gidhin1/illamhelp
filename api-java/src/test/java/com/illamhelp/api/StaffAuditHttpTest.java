@@ -173,10 +173,15 @@ class StaffAuditHttpTest extends MemberHttpContract {
         """, id, owner, status);
     String path = "/admin/oversight/verifications/" + id + "/review";
     String member = "illamhelp-member-web";
+    var malformed = send("staff", "/admin/oversight/verifications/bad-id/review",
+        "{\"decision\":\"rejected\",\"notes\":\"Retry ID\"}", null);
+    assertThat(malformed.statusCode()).isEqualTo(400);
     for (String payload : List.of(
         "{\"decision\":\"rejected\"}",
         "{\"decision\":\"rejected\",\"notes\":null}",
         "{\"decision\":\"rejected\",\"notes\":\"        \"}",
+        "{\"decision\":\"rejected\",\"notes\":\"Retry ID\\u0000\"}",
+        "{\"decision\":\"rejected\",\"notes\":\"Retry ID\\ud800\"}",
         json.writeValueAsString(Map.of("decision", "rejected", "notes", "\t \uFEFF1234567\u00a0\n")),
         json.writeValueAsString(Map.of("decision", "rejected", "notes", "x".repeat(1001))))) {
       var reply = send("staff", path, payload, null);
