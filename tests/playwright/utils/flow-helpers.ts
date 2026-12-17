@@ -117,7 +117,10 @@ export async function registerAuditMember(page: Page, origin: string): Promise<E
   const main = page.getByRole("main");
   const firstName = main.getByLabel("First name", { exact: true });
   await expect(firstName).toBeVisible();
-  await declineMemberAnalytics(page);
+  if (!analyticsChoiceHandled.has(page.context())) {
+    await declineMemberAnalytics(page);
+    analyticsChoiceHandled.add(page.context());
+  }
   await firstName.fill(user.firstName);
   await main.getByLabel("Last name", { exact: true }).fill(user.lastName);
   await main.getByLabel("Email", { exact: true }).fill(user.email);

@@ -1,5 +1,11 @@
 # Local verification record
 
+## PR 41 browser checks
+
+**17 December 2026 · [PR 41](https://github.com/gidhin1/illamhelp/pull/41)**
+
+For TC-SES-005-B, two Chromium journeys passed without retries on an isolated production web build with the real API, Keycloak and disposable member accounts. Changing accounts in a second tab invalidated the first confirmation. Reload cleared the input and left the new account signed in. A separate disposable account received a deletion receipt and signed out. Three component tests covered delayed receipts with the same login, a replacement login and a signed-out browser. These checks replace the synthetic browser routes used in the earlier local run.
+
 ## Package checks and session isolation
 
 **17 December 2026 · Local work on `codex/verify-package-inputs` based on [7ad2bb9](https://github.com/gidhin1/illamhelp/commit/7ad2bb9f154a8d923c9130cd77643d602bb8f942)**
