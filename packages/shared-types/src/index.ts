@@ -301,3 +301,6 @@ export * from "./member-commands";
 
 export * from "./profile-edit";
 export * from "./session-expiry";
+
+// Aggregate fields alone cannot prove a review of completed work.
+export const UNRATED_MEMBER = "No rating yet";

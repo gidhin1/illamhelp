@@ -1,8 +1,56 @@
 # Local verification record
 
+## List growth, login size and unrated members
+
+**17 December 2026 · Local follow-up to PR 41** · [Repeat these measurements](automation.md#login-size-and-list-growth)
+
+The follow-up passed lint, type checks, 286 client tests with Redis, 387 Java tests with no skips, 118 QA tests, five media tests and four capacity tests. A fresh API package matched its separate offline rebuild byte for byte. Traceability covered 449 BRD IDs, 679 cases and 26 controls. The privacy inventory passed for 728 fields. These are local results for the follow-up branch. The hosted PR checks below cover the earlier package and session changes.
+
+### Login script budget
+
+TC-UXQ-009-A passed on production build `X1k0_lpKhQpYuzvewKmBr`, Chromium 148.0.7778.96, 1440 × 900. Five fresh contexts loaded `http://127.0.0.1:3100/auth/login` with editable sign-in fields. Totals in decoded bytes were 554,670 / 554,670 / 554,670 / 554,670 / 554,670. The median leaves 77,335 bytes below the 632,005-byte limit. All five runs loaded the same initial scripts.
+
+| Script on the member origin | Decoded bytes per run |
+|---|---:|
+| `/_next/static/chunks/1_sk4-h-a1zz-.js` | 229,053 |
+| `/_next/static/chunks/1h3hp8r1m76qy.js` | 34,659 |
+| `/_next/static/chunks/1ofrs54v2rg_i.js` | 7,865 |
+| `/_next/static/chunks/1zha-vw1d3_gr.js` | 23,996 |
+| `/_next/static/chunks/2h5ln4whrj30r.js` | 27,507 |
+| `/_next/static/chunks/2rsd0tdq4b4n4.js` | 32,124 |
+| `/_next/static/chunks/2yn4ucu49eryq.js` | 19,846 |
+| `/_next/static/chunks/2z0ux733bt9ox.js` | 5,600 |
+| `/_next/static/chunks/30oz11lzzh9s5.js` | 164,046 |
+| `/_next/static/chunks/turbopack-2u1d16houkiyo.js` | 9,974 |
+
+### Discover and worker lists
+
+TC-NFR-007-A passed the local Chromium subset. Twelve runs without retries covered 1440 × 900 and 390 × 844. The same 36 jobs and 36 workers in Pune remained eligible by area as national inventory grew from 100 to 1,000 of each. The fixture uses plumbing, painting and electrical work for 1, 10 and 25 matches. Every expected card appeared once. Across 48 first and repeat searches, the browser observed 64 list requests including continuations and no extra profile, count or media API calls during the measured actions. CORS preflight is excluded.
+
+Each pair below reads **100 → 1,000**. Calls and decoded response bytes were identical at both sizes. Times are medians across two widths and two searches each. Observed duration sums the actions from before each click through visible cards and two animation frames. It includes interaction delays. SQL values come from a separate repeat of the selected plan stages.
+
+| List | Cards | Calls | Bytes | Network ms | Observed ms | SQL stages | Estimated row visits | SQL ms |
+|---|---:|---:|---:|---|---|---:|---|---|
+| Discover | 1 | 1 | 365 | 19.1 → 13.1 | 65.9 → 64.9 | 5 | 104 → 4 | 1.746 → 1.390 |
+| Discover | 10 | 1 | 2,471 | 16.5 → 13.3 | 70.9 → 59.7 | 5 | 131 → 31 | 1.286 → 1.958 |
+| Discover | 25 | 2 | 6,251 | 30.5 → 31.3 | 135.8 → 134.5 | 10 | 297 → 93 | 2.221 → 2.452 |
+| Workers | 1 | 1 | 237 | 16.4 → 18.9 | 457.8 → 465.1 | 2 | 11 → 9 | 1.309 → 1.547 |
+| Workers | 10 | 1 | 1,596 | 17.5 → 12.8 | 459.0 → 458.3 | 2 | 330 → 90 | 1.828 → 2.963 |
+| Workers | 25 | 2 | 4,086 | 32.7 → 28.9 | 527.6 → 516.1 | 3 | 2,840 → 255 | 3.105 → 2.650 |
+
+In a separate before-and-after run at 1,000 workers, fetching visible details for 25 matches across two pages visited an estimated 1,096 rows in 4.124 ms. Restricting the visibility check to selected IDs took 180 visits in 0.426 ms. For 1 and 10 matches this step increased from 4 to 6 and 40 to 60 visits. On the smaller fixture PostgreSQL favoured repeated short sequential scans. The larger fixture used indexed lookups. The regression check fails a full directory scan during this step at 1,000 workers.
+
+The 108 read-only plans replay selected repository queries. Scan estimates include filtered rows and rounded loop counts. Discover's 25-match authority stages returned 21 and 5 rows including the lookahead. Worker detail checks returned 25 and 5 including the rechecked continuation. Only 20 then 5 cards were rendered. All plans reported zero shared block reads. Cold caches, complete server query traces, native devices, network profiles and representative capacity remain open.
+
+### Rating evidence
+
+TC-REP-001-A covers the unrated state. The fresh schema rejects unsupported averages and counts. Profile and job tests check null ratings, zero counts, and no transfer of a worker rating to an owner. The local PostgreSQL run passed 21 search fixtures and the People contract. Missing and zero minima keep unrated jobs eligible. A positive minimum excludes them. Web and native unit tests ignore unsupported scores. The positive case for a legitimate published review remains blocked until there is a review source.
+
 ## PR 41 browser checks
 
 **17 December 2026 · [PR 41](https://github.com/gidhin1/illamhelp/pull/41)**
+
+All 43 reported checks passed on `61c27db` before merge. The [push](https://github.com/gidhin1/illamhelp/actions/runs/50062318718) and [PR](https://github.com/gidhin1/illamhelp/actions/runs/50062329879) workflows each passed 21 jobs with all five publication steps skipped. [Merge 786af15](https://github.com/gidhin1/illamhelp/commit/786af152c56e60049dec8e085a943369658fd384) has the same Git tree. GitHub blocked the first [main run](https://github.com/gidhin1/illamhelp/actions/runs/50066483189) before allocating runners. All 16 failures cited account payments or a spending limit, with zero executed steps and one dependent job skipped. A single retry encountered the same billing restriction and also executed zero steps.
 
 For TC-SES-005-B, two Chromium journeys passed without retries on an isolated production web build with the real API, Keycloak and disposable member accounts. Changing accounts in a second tab invalidated the first confirmation. Reload cleared the input and left the new account signed in. A separate disposable account received a deletion receipt and signed out. Three component tests covered delayed receipts with the same login, a replacement login and a signed-out browser. These checks replace the synthetic browser routes used in the earlier local run.
 

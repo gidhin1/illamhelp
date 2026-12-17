@@ -15,7 +15,7 @@ import { MediaPreviewList } from "../MediaPreviewList";
 import { AppButton, Banner, SectionCard } from "../components";
 import { useAppStyles, useAppTheme } from "../theme-context";
 import { asError, shouldForceSignOut } from "../utils";
-import { profileRating, visibleContacts } from "../member-details";
+import { memberDetails } from "../member-details";
 
 function createLocalStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
   return StyleSheet.create({
@@ -98,7 +98,7 @@ export function PublicProfileScreen({
   const [error, setError] = useState<string | null>(null);
   const [requestMessage, setRequestMessage] = useState<string | null>(null);
   const [requestLoading, setRequestLoading] = useState(false);
-  const contacts = profile && visibleContacts(profile);
+  const contacts = profile && memberDetails(profile);
 
   const profileMedia = useMemo(
     () => approvedMedia(mediaAssets.filter((asset) => asset.purpose === "profile")),
@@ -285,7 +285,7 @@ export function PublicProfileScreen({
               <Text selectable style={styles.dataMeta} testID="member-phone">Phone · {contacts.phone}</Text>
               <Text selectable style={styles.dataMeta} testID="member-alternate-phone">Alternate phone · {contacts.alternatePhone}</Text>
               <Text selectable style={styles.dataMeta} testID="member-address">Address · {contacts.fullAddress}</Text>
-              <Text style={styles.dataMeta} testID="member-rating">Rating · {profileRating(profile)}</Text>
+              <Text style={styles.dataMeta} testID="member-rating">Rating · {contacts.rating}</Text>
             </View>
           </SectionCard>
 

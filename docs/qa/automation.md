@@ -18,6 +18,38 @@ For TC-SES-005-B run [deletion confirmation](../../tests/playwright/web/deletion
 
 For TC-SES-007-A run the [member](../../web/src/lib/api.test.ts), [hosted sign-in](../../web/src/lib/server/member-auth.test.ts), [staff](../../admin/src/lib/api.test.ts), [media](../../packages/media-client/test/index.test.ts) and [native](../../mobile/src/session-refresh.test.ts) tests. Delay expiry until credentials change and verify that the current session survives. Check a hosted renewal, a second sign-in and an outage while checking the current login. Confirm a current denial still triggers recovery. Repeat the [system scenario](cases/membership.md) with separate devices, including offline logout and remote revocation.
 
+## Login size and list growth
+
+For TC-UXQ-009-A, build and start the member app in production mode on loopback from the same checkout. Keep the build in place. Run `node tests/capacity/login-budget.mjs http://127.0.0.1:3100` from the repository root. The [runner](../../tests/capacity/login-budget.mjs) matches the served build to the local build, opens five clean Chromium contexts and reports each initial script path and decoded size. A median above 632,005 bytes exits 1. An invalid measurement exits 2. Run `node --test tests/capacity/login-budget.test.mjs` for the evaluator checks.
+
+For TC-NFR-007-A use the existing local provisioning process with a new, disposable Keycloak realm and PostgreSQL database named `illamhelp_cards_local`. Point the API at that database and the production member build at that API. Use direct sign-in, an empty member directory and no existing jobs. Set `P13_DB` to the PostgreSQL container ID. The example uses API port 4011 and member port 3100. Keep private reports and the temporary account file out of source control.
+
+```sh
+set -eu
+umask 077
+mkdir -p reports/qa/private
+out=$(mktemp -d "$PWD/reports/qa/private/cards.XXXXXXXX")
+export PW_REUSE_EXISTING_SERVERS=true PW_HEADLESS=true PW_VIDEO=off
+export PW_API_BASE_ORIGIN=http://127.0.0.1:4011 PW_WEB_BASE_URL=http://127.0.0.1:3100
+for size in 100 1000; do
+  expand=""
+  if [ "$size" = 1000 ]; then expand=--expand; fi
+  python3 -B tests/fixtures/card_growth.py --postgres-container "$P13_DB" \
+    --api-port 4011 --account-file "$out/viewer.json" $expand
+  PW_LIST_QA_USER=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["username"])' "$out/viewer.json")
+  PW_LIST_QA_PASSWORD=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["password"])' "$out/viewer.json")
+  export PW_LIST_QA_USER PW_LIST_QA_PASSWORD
+  PW_CARD_INVENTORY="$size" PLAYWRIGHT_JSON_OUTPUT_NAME="$out/card-$size.json" \
+    corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts \
+      tests/playwright/web/card-growth.spec.ts --output "$out/run-$size" --retries=0 --reporter=list,json
+  unset PW_LIST_QA_USER PW_LIST_QA_PASSWORD
+  python3 -B tests/postgres/card_growth.py --postgres-container "$P13_DB" \
+    --inventory "$size" > "$out/card-sql-$size.json"
+done
+```
+
+The [fixture](../../tests/fixtures/card_growth.py) keeps 36 Pune pairs fixed and adds newer Mumbai pairs. The [browser test](../../tests/playwright/web/card-growth.spec.ts) checks exact card sets, paging and request counts. Compare its `card-growth` attachments with the [read-only plans](../../tests/postgres/card_growth.py). Plan steps replay repository SQL independently of the browser. They exclude session, permission-independent infrastructure and unrelated queries. Repeated searches do not prove cold-cache behaviour. Destroy the disposable environment after the run and keep only redacted measurements.
+
 ## Personal data and processors
 
 Run from the repository root with Python 3.10 or later. CI discovers the [field](../../tests/qa/test_privacy_fields.py), [documentary](../../tests/qa/test_privacy_register.py), [processor exit](../../tests/qa/test_processor_exit.py) and [rights and breach](../../tests/qa/test_privacy_drills.py) tests through the existing QA suite. They use source declarations and synthetic fixtures.

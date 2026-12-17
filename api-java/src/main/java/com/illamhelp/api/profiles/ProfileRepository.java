@@ -116,7 +116,7 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
   @Query(value = """
       SELECT u.id::text AS "userId", u.username, p.first_name, p.last_name,
              trim(concat(p.first_name, ' ', coalesce(p.last_name, ''))) AS display_name,
-             p.city, p.area, p.service_categories, CASE WHEN p.rating_count > 0 THEN p.rating_average END AS rating_average, p.rating_count,
+             p.city, p.area, p.service_categories,
              u.email_masked, u.phone_masked, u.verified, p.pii_email_encrypted, p.pii_phone_encrypted,
              p.pii_alternate_phone_encrypted, p.pii_full_address_encrypted, p.edit_token::text AS "editToken"
       FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = cast(:userId as uuid)
@@ -178,10 +178,6 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
     String getArea();
 
     String[] getServiceCategories();
-
-    Double getRatingAverage();
-
-    Integer getRatingCount();
 
     Boolean getVerified();
 

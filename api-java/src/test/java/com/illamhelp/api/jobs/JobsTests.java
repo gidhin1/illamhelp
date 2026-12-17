@@ -44,12 +44,28 @@ class JobsTests {
     JobsService service = new JobsService(repository, audit, mock(NotificationService.class), search, properties());
     var request = new JobsService.CreateJobRequest("care", "Help needed", "Detailed job work", "Doha", "Doha", "public", 25.28, 51.53);
     when(repository.createJob("owner", "care", "Help needed", "Detailed job work", "Doha", "Doha", "public", 25.28, 51.53))
-        .thenReturn(Map.of("id", "j", "seekerUserId", "owner"));
+        .thenReturn(Map.of("id", "j", "seekerUserId", "owner", "seekerRating", 5.0));
     when(repository.findPublicUserId("owner")).thenReturn("member_owner");
 
-    assertThat(service.create("owner", request).seekerUserId()).isEqualTo("member_owner");
+    var created = service.create("owner", request);
+    assertThat(created.seekerUserId()).isEqualTo("member_owner");
+    assertThat(created.seekerRating()).isNull();
     verifyNoInteractions(search);
     verify(audit).logEvent("owner", null, "job_created", null, Map.of("jobId", "j"));
+  }
+
+  @Test
+  void positiveRatingThresholdsRequireEvidenceAndCannotBypassInputValidation() {
+    JobRepository repository = mock(JobRepository.class);
+    JobsSearchService search = mock(JobsSearchService.class);
+    JobsService service = new JobsService(repository, mock(AuditService.class), mock(NotificationService.class), search, properties());
+    for (double rating : List.of(0.01, 1.0, 5.0)) {
+      assertThat(service.search("actor", new JobsService.SearchJobsRequest(
+          "Plumber", null, null, rating, "posted", "public", null, null, null, 50))).isEmpty();
+    }
+    assertThatThrownBy(() -> service.search("actor", new JobsService.SearchJobsRequest(
+        null, null, null, 1.0, null, null, null, null, null, 51))).isInstanceOf(ApiException.class);
+    verifyNoInteractions(repository, search);
   }
 
   @Test
@@ -60,17 +76,17 @@ class JobsTests {
     JobsService service = new JobsService(repository, mock(AuditService.class), mock(NotificationService.class), search, properties());
     when(repository.searchVisible(org.mockito.AdditionalMatchers.aryEq(new String[]{"job-one","job-two"}), org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.eq("actor"),
         org.mockito.ArgumentMatchers.eq("%plumber%"), org.mockito.ArgumentMatchers.eq("plumber"), org.mockito.ArgumentMatchers.eq("%care%"),
-        org.mockito.ArgumentMatchers.eq("%doha%"), org.mockito.ArgumentMatchers.eq(4.2),
+        org.mockito.ArgumentMatchers.eq("%doha%"), org.mockito.ArgumentMatchers.eq(0.0),
         org.mockito.ArgumentMatchers.eq("posted,accepted"), org.mockito.ArgumentMatchers.eq("public"),
         org.mockito.ArgumentMatchers.eq(25.28), org.mockito.ArgumentMatchers.eq(51.53),
         org.mockito.ArgumentMatchers.eq(10.0), org.mockito.ArgumentMatchers.eq(50))).thenReturn(List.of());
 
     assertThat(service.search("actor", new JobsService.SearchJobsRequest(
-        "Plumber", "CARE", "Doha", 4.2, "posted,accepted", "public", 25.28, 51.53, 10.0, 50))).isEmpty();
+        "Plumber", "CARE", "Doha", 0.0, "posted,accepted", "public", 25.28, 51.53, 10.0, 50))).isEmpty();
 
     verify(repository).searchVisible(org.mockito.AdditionalMatchers.aryEq(new String[]{"job-one","job-two"}), org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.eq("actor"),
         org.mockito.ArgumentMatchers.eq("%plumber%"), org.mockito.ArgumentMatchers.eq("plumber"), org.mockito.ArgumentMatchers.eq("%care%"),
-        org.mockito.ArgumentMatchers.eq("%doha%"), org.mockito.ArgumentMatchers.eq(4.2),
+        org.mockito.ArgumentMatchers.eq("%doha%"), org.mockito.ArgumentMatchers.eq(0.0),
         org.mockito.ArgumentMatchers.eq("posted,accepted"), org.mockito.ArgumentMatchers.eq("public"),
         org.mockito.ArgumentMatchers.eq(25.28), org.mockito.ArgumentMatchers.eq(51.53),
         org.mockito.ArgumentMatchers.eq(10.0), org.mockito.ArgumentMatchers.eq(50));
@@ -103,6 +119,8 @@ class JobsTests {
 
     assertThat(service.search("actor", new JobsService.SearchJobsRequest(
         null, null, null, null, null, "public", null, null, null, null))).isEmpty();
+    assertThat(service.search("actor", new JobsService.SearchJobsRequest(
+        null, null, null, 0.0, null, "public", null, null, null, null))).isEmpty();
     verifyNoInteractions(repository);
   }
 

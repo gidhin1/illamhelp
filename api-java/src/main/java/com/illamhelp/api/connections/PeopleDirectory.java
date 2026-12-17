@@ -68,7 +68,8 @@ public class PeopleDirectory {
   }
 
   private List<RankedWindows.Entry<Member>> hydrate(UUID actor, boolean workers, String q, String area, String wider, List<UUID> ids) {
-    // Recheck the selected filters against current public postings, without generating another candidate pool.
+    // Resolve the filters once and recheck visibility and postings for each
+    // ranked ID in one query. A match cannot pull in a second candidate.
     String eligibility = workers ? """
         v.action='connect' AND (v.last_decline IS NULL OR v.last_decline<=now()-interval '30 days')
         AND EXISTS (SELECT FROM people_worker_postings p WHERE p.user_id=v.user_id
@@ -82,10 +83,15 @@ public class PeopleDirectory {
             AND p.place=f.place AND p.source IN ('full','token') AND starts_with(p.term,f.term))))
         """;
     return db.sql("""
-        WITH filters AS (SELECT discover_normalize(:q) term,discover_query_term('area',:area,false) place,
+        WITH filters AS MATERIALIZED (SELECT discover_normalize(:q) term,discover_query_term('area',:area,false) place,
           discover_query_term('area',:wider,false) wider)
-        SELECT v.* FROM people_visible(:actor) v CROSS JOIN filters f
-        WHERE v.user_id IN (:ids) AND (%s)
+        SELECT selected.* FROM filters f
+        CROSS JOIN unnest(CAST(ARRAY[:ids] AS uuid[])) candidate(id)
+        CROSS JOIN LATERAL (
+          SELECT v.* FROM people_visible(:actor) v
+          WHERE v.user_id=candidate.id AND (%s)
+          LIMIT 1
+        ) selected
         """.formatted(eligibility)).param("actor", actor).param("ids", ids).param("q", q).param("area", area).param("wider", wider)
         .query((r,i) -> new RankedWindows.Entry<>(r.getObject("user_id", UUID.class),
             new Member(r.getString("username"), r.getString("display_name"), r.getString("location_label"),

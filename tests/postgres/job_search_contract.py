@@ -15,8 +15,25 @@ member = "00000000-0000-0000-0000-000000000003"
 
 fixture = f"""
 INSERT INTO users(id, username, role) VALUES
-  ('{owner}', 'owner', 'both'), ('{viewer}', 'viewer', 'both'), ('{member}', 'member', 'both');
-INSERT INTO profiles(user_id, first_name, rating_average) VALUES ('{owner}', 'Owner', 4.5);
+  ('{owner}', 'owner', 'seeker'), ('{viewer}', 'viewer', 'both'), ('{member}', 'member', 'both');
+INSERT INTO profiles(user_id, first_name) VALUES ('{owner}', 'Owner');
+-- TC-REP-001-A. Neither a score nor a count is evidence of a published review.
+DO $contract$
+DECLARE
+  score numeric;
+  reviews integer;
+BEGIN
+  IF NOT EXISTS (SELECT FROM profiles WHERE user_id = '{owner}' AND rating_average IS NULL AND rating_count = 0) THEN
+    RAISE EXCEPTION 'Profile did not start unrated';
+  END IF;
+  FOR score, reviews IN VALUES (5, 0), (NULL, 1), (4.5, 2), (0, 0), (NULL, -1) LOOP
+    BEGIN
+      UPDATE profiles SET rating_average = score, rating_count = reviews WHERE user_id = '{owner}';
+      RAISE EXCEPTION 'Unproven rating accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+  END LOOP;
+END $contract$;
 INSERT INTO connections(user_a_id, user_b_id, requested_by_user_id, status, decided_at) VALUES ('{owner}', '{member}', '{owner}', 'accepted', now());
 INSERT INTO jobs(seeker_user_id, category, title, description, location_text, location_latitude,
                  location_longitude, visibility, status, assigned_provider_user_id) VALUES
@@ -64,7 +81,11 @@ checks = [
     check("typo match", 1, q="'%plumbr%'", rankedQuery="'plumbr'"),
     check("Malayalam match", 1, q="'%വയറിംഗ്%'", rankedQuery="'വയറിംഗ്'"),
     check("category and location filters", 1, category="'%plumbing%'", locationText="'%kochi%'"),
-    check("rating threshold", 0, minSeekerRating="4.6"),
+    check("unrated owner included at zero", 2, minSeekerRating="0"),
+    check("unrated owner excluded for any positive minimum", 0, minSeekerRating="0.01"),
+    check("unrated owner excluded at one", 0, minSeekerRating="1"),
+    check("index hints cannot establish rating", 0, minSeekerRating="5", onlyIndexCandidates="TRUE",
+          preferredIds="ARRAY(SELECT id::text FROM jobs)"),
     check("nearby radius", 2, latitude="9.93", longitude="76.27", radiusKm="5"),
     check("distant radius", 0, latitude="25.28", longitude="51.53", radiusKm="5"),
     check("result limit", 1, limit="1"),

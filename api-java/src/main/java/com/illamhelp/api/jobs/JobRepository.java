@@ -48,7 +48,7 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
              coalesce(nullif(trim(seeker.username), ''), 'member_' || substring(md5(seeker.id::text) FROM 1 FOR 10)) AS "seekerPublicUserId",
              CASE WHEN provider.id IS NULL THEN NULL ELSE
                coalesce(nullif(trim(provider.username), ''), 'member_' || substring(md5(provider.id::text) FROM 1 FOR 10)) END AS "assignedProviderPublicUserId"
-      FROM jobs j LEFT JOIN profiles p ON p.user_id = j.seeker_user_id
+      FROM jobs j
       JOIN users seeker ON seeker.id = j.seeker_user_id
       LEFT JOIN users provider ON provider.id = j.assigned_provider_user_id
       LEFT JOIN ranked_ids ranked ON ranked.id = j.id
@@ -66,7 +66,7 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
             (search.keyword <% lower(j.title) OR search.keyword <% lower(j.location_text))))
         AND (cast(:category as text) IS NULL OR lower(j.category) LIKE :category)
         AND (cast(:locationText as text) IS NULL OR lower(j.location_text) LIKE :locationText)
-        AND (cast(:minSeekerRating as numeric) IS NULL OR coalesce(p.rating_average, 0) >= cast(:minSeekerRating as numeric))
+        AND coalesce(cast(:minSeekerRating as double precision), 0) = 0
         AND (cast(:statuses as text) IS NULL OR j.status::text = ANY(string_to_array(:statuses, ',')))
         AND (cast(:visibility as text) IS NULL OR j.visibility::text = :visibility)
         AND (cast(:latitude as double precision) IS NULL OR
@@ -96,11 +96,11 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       )
       SELECT created.id, created.seeker_user_id AS "seekerUserId", created.category, created.title, created.description,
              created.location_text AS "locationText", created.location_latitude AS "locationLatitude",
-             created.location_longitude AS "locationLongitude", coalesce(p.rating_average, 0) AS "seekerRating",
+             created.location_longitude AS "locationLongitude",
              created.visibility::text, created.status::text, created.assigned_provider_user_id AS "assignedProviderUserId",
              created.accepted_application_id AS "acceptedApplicationId", created.created_at AS "createdAt",
              created.updated_at AS "updatedAt"
-      FROM created LEFT JOIN profiles p ON p.user_id = created.seeker_user_id
+      FROM created
       """, nativeQuery = true)
   Map<String, Object> createJob(@Param("userId") String userId, @Param("category") String category, @Param("title") String title,
       @Param("description") String description, @Param("locationText") String locationText,
@@ -110,10 +110,10 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
   @Query(value = """
       SELECT j.id, j.seeker_user_id AS "seekerUserId", j.category, j.title, j.description,
              j.location_text AS "locationText", j.location_latitude AS "locationLatitude",
-             j.location_longitude AS "locationLongitude", coalesce(p.rating_average, 0) AS "seekerRating",
+             j.location_longitude AS "locationLongitude",
              j.visibility::text, j.status::text, j.assigned_provider_user_id AS "assignedProviderUserId",
              j.accepted_application_id AS "acceptedApplicationId", j.created_at AS "createdAt", j.updated_at AS "updatedAt"
-      FROM jobs j LEFT JOIN profiles p ON p.user_id = j.seeker_user_id WHERE j.id = cast(:jobId as uuid)
+      FROM jobs j WHERE j.id = cast(:jobId as uuid)
       """, nativeQuery = true)
   Map<String, Object> findIndexableJob(@Param("jobId") String jobId);
 

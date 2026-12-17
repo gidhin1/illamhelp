@@ -1,4 +1,4 @@
-import { PeoplePager } from "@illamhelp/shared-types";
+import { PeoplePager, UNRATED_MEMBER } from "@illamhelp/shared-types";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { SummaryProfile } from "../components/PersonSummary";
 import { ApiRequestError, getProfileByUserId, relationshipPage, type PeopleRelationship, type ProfileRecord } from "./api";
@@ -83,13 +83,13 @@ export function useApplicantPreview(accessToken: string | null) {
   return { preview, openPreview, closePreview };
 }
 
-export function memberContact(profile: Pick<ProfileRecord, "contact" | "visibility" | "ratingAverage" | "ratingCount">) {
-  const { contact, visibility, ratingAverage, ratingCount } = profile;
+export function memberContact(profile: Pick<ProfileRecord, "contact" | "visibility">) {
+  const { contact, visibility } = profile;
   return {
     email: (visibility.email && contact.email) || contact.emailMasked || "Not shared",
     phone: (visibility.phone && contact.phone) || contact.phoneMasked || "Not shared",
     alternatePhone: visibility.alternatePhone && contact.alternatePhone,
     address: (visibility.fullAddress && contact.fullAddress) || "Not shared",
-    rating: ratingCount > 0 && ratingAverage != null ? `${ratingAverage.toFixed(1)} (${ratingCount})` : "No rating yet"
+    rating: UNRATED_MEMBER
   };
 }
