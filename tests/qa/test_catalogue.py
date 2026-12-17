@@ -37,6 +37,15 @@ class DesignTest(unittest.TestCase):
             self.assertEqual(len(cells), 6)
             self.assertTrue(all(field.strip() for field in cells))
 
+    def test_recovery_links_component_http_and_ui_checks(self):
+        named = qa.named_assertions(self.cases)
+        for source in ("web/src/lib/api.test.ts", "admin/src/lib/api.test.ts", "mobile/src/api.test.ts",
+                       "admin/admin-e2e.spec.ts", "web/full-flow.spec.ts", "mobile/mobile-full-flow.spec.ts",
+                       "MemberMutationContractHttpTest.java", "StaffPagingHttpTest.java"):
+            self.assertIn(source + "#L", named["TC-REL-004-A"])
+        self.assertIn("media-client/test/index.test.ts#L", named["TC-INT-005-X"])
+        self.assertIn("ApiBoundaryHttpTest.java#L", named["TC-INT-005-X"])
+
     def test_browser_assertions_preserve_all_variants(self):
         named = qa.named_assertions(self.cases)
         self.assertIn("/web/full-flow.spec.ts#L", named["TC-CON-009-A"])
@@ -60,6 +69,14 @@ class DesignTest(unittest.TestCase):
             self.assertEqual(count, len(selected))
             self.assertEqual(set(reqs.split()), {key[3:10] for key in selected})
             self.assertEqual(set(gates.split()), {self.cases[key].cells[7] for key in selected})
+
+    def test_mutations_must_have_one_recovery_entry(self):
+        writes = {"POST /api/example", "MediaService.CompleteUpload"}
+        entry = "| `POST /api/example` | Actor | Read back |"
+        with self.assertRaisesRegex(ValueError, "Recovery entry drift"):
+            qa.validate_recovery(writes, entry)
+        with self.assertRaisesRegex(ValueError, "Duplicate recovery entry"):
+            qa.validate_recovery(writes, entry + "\n" + entry)
 
     def test_reject_missing_direct_case(self):
         subset = {k: v for k, v in self.cases.items() if not k.startswith("TC-IDN-001-")}

@@ -37,7 +37,7 @@ describe("staff paging", () => {
       .mockResolvedValueOnce({ ...page, items: ["c", "b"], nextCursor: null });
     queue.request(load, receive, "job", page);
     await vi.advanceTimersByTimeAsync(1);
-    expect(receive).toHaveBeenLastCalledWith({ error: "Offline", page });
+    expect(receive).toHaveBeenLastCalledWith({ error: "Couldn’t load the queue. Try again.", page });
     queue.request(load, receive, "job", page);
     await vi.advanceTimersByTimeAsync(1);
     expect(load.mock.calls).toEqual([["opaque"], ["opaque"]]);
@@ -47,9 +47,9 @@ describe("staff paging", () => {
   it.each([400, 401, 403, 404, 410])("drops private rows on HTTP %i", async (status) => {
     const queue = createStaffQueue<string>((item) => item);
     const receive = vi.fn();
-    queue.request(async () => { throw new ApiRequestError("Search again", status); }, receive, "", page);
+    queue.request(async () => { throw new ApiRequestError("Private queue diagnostic", status); }, receive, "", page);
     await vi.advanceTimersByTimeAsync(1);
-    expect(receive).toHaveBeenLastCalledWith({ error: "Search again", page: undefined });
+    expect(receive).toHaveBeenLastCalledWith({ error: expect.stringMatching(/Check|Sign in|permission|Refresh|Try again/), page: undefined });
   });
 
   it("continues one audit section without mixing members or losing unrelated rows or cursors", () => {

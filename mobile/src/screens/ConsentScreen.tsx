@@ -81,7 +81,7 @@ export function ConsentScreen({
   const labels = useMemo(() => new Map(connectionPeople.map(person => [person.memberId, person.label])), [connectionPeople]);
   const personName = (id: string) => id === currentUserId ? `You (@${id})` : labels.get(id) ?? `@${id}`;
   useEffect(() => {
-    if (accepted.error && shouldForceSignOut(accepted.error.message)) onSessionInvalid();
+    if (accepted.error && shouldForceSignOut(accepted.error)) onSessionInvalid();
   }, [accepted.error, onSessionInvalid]);
   const fieldsText = useCallback(
     (fields: ConsentField[]): string => fields.map((field) => CONSENT_FIELD_LABELS[field]).join(", "),
@@ -145,7 +145,7 @@ export function ConsentScreen({
       setGrantsCursor(null);
       const message = asError(requestError, "Couldn’t load contact sharing. Refresh and try again.");
       setError(message);
-      if (shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {
@@ -175,7 +175,7 @@ export function ConsentScreen({
       if (current !== revision.current) return;
       const message = asError(requestError, `Couldn’t load more ${section}. Try again.`);
       setError(message);
-      if (shouldForceSignOut(message)) onSessionInvalid();
+      if (shouldForceSignOut(requestError)) onSessionInvalid();
     } finally {
       if (current === revision.current) setLoading(false);
     }
@@ -240,7 +240,7 @@ export function ConsentScreen({
       }
       const message = asError(requestError, "We couldn’t confirm this action. Check History or try again with the same details.");
       showError(message);
-      if (shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {

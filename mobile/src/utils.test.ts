@@ -70,9 +70,12 @@ describe("mobile screen utilities", () => {
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(1536)).toBe("1.5 KB");
     expect(formatBytes(2 * 1024 * 1024)).toBe("2.0 MB");
-    expect(shouldForceSignOut("Invalid or expired bearer token")).toBe(true);
+    expect(shouldForceSignOut(new Error("Authorization failed, token expired"))).toBe(false);
+    expect(shouldForceSignOut(Object.assign(new Error("private"), { status: 401 }))).toBe(true);
+    expect(shouldForceSignOut(Object.assign(new Error("permission"), { statusCode: 403 }))).toBe(false);
+    expect(shouldForceSignOut(Object.assign(new Error("expired"), { statusCode: 401 }))).toBe(true);
     expect(shouldForceSignOut("Unable to load jobs")).toBe(false);
-    expect(asError(new Error("Unavailable"), "fallback")).toBe("Unavailable");
+    expect(asError(new Error("Unavailable"), "fallback")).toBe("fallback");
     expect(asError("unexpected", "fallback")).toBe("fallback");
   });
 

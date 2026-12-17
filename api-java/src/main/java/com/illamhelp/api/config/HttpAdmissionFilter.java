@@ -1,5 +1,8 @@
 package com.illamhelp.api.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.illamhelp.api.common.ApiExceptionHandler.ApiErrorPayload;
+import org.springframework.http.HttpStatus;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import java.io.*;
@@ -12,6 +15,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 20)
 class HttpAdmissionFilter extends OncePerRequestFilter {
+  private static final ObjectMapper ERRORS = new ObjectMapper();
   static final int MAX_BYTES = 256 * 1024;
   private final RequestCapacity capacity;
 
@@ -60,18 +64,19 @@ class HttpAdmissionFilter extends OncePerRequestFilter {
 
   private static void busy(HttpServletResponse response) throws IOException {
     response.setHeader("Retry-After", "1");
-    error(response, 503, "The service is busy. Try again shortly.");
+    error(response, 503, "SERVICE_BUSY", "The service is busy. Try again shortly.");
   }
 
   private static void oversized(HttpServletResponse response) throws IOException {
-    error(response, 413, "The request is too large. Reduce its size and try again.");
+    error(response, 413, "REQUEST_TOO_LARGE", "The request is too large. Reduce its size and try again.");
   }
 
-  private static void error(HttpServletResponse response, int status, String message) throws IOException {
+  static void error(HttpServletResponse response, int status, String code, String message) throws IOException {
     response.setStatus(status);
     response.setContentType("application/json");
     response.setHeader("Cache-Control", "no-store");
-    response.getWriter().write("{\"statusCode\":"+status+",\"message\":\""+message+"\"}");
+    response.getWriter().write(ERRORS.writeValueAsString(
+        new ApiErrorPayload(status, message, HttpStatus.valueOf(status).getReasonPhrase(), code)));
   }
 
   /** The MVC API accepts synchronous JSON. Unknown-length bodies are bounded before deserialization. */

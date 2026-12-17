@@ -1,3 +1,4 @@
+import { safeResponseMessage } from "@illamhelp/shared-types";
 import { createMediaClient, type ModerationDetails, type ModerationProcessResult, type ModerationQueuePage } from "@illamhelp/media-client";
 
 export type AppRole = "both" | "seeker" | "provider" | "admin" | "support";
@@ -9,6 +10,7 @@ interface MetadataDto {
 }
 
 export interface ApiErrorPayload {
+  code?: string;
   statusCode?: number;
   message?: string | string[];
   error?: string;
@@ -17,7 +19,7 @@ export interface ApiErrorPayload {
 export class ApiRequestError extends Error {
   readonly statusCode: number;
 
-  constructor(message: string, statusCode: number) {
+  constructor(message: string, statusCode: number, readonly code?: string) {
     super(message);
     this.name = "ApiRequestError";
     this.statusCode = statusCode;
@@ -128,21 +130,6 @@ const mediaClient = createMediaClient({
   baseUrl: process.env.NEXT_PUBLIC_MEDIA_GRPC_WEB_URL
 });
 
-function asErrorMessage(payload: ApiErrorPayload | undefined, fallback: string): string {
-  if (!payload) {
-    return fallback;
-  }
-  if (Array.isArray(payload.message)) {
-    return payload.message.join(", ");
-  }
-  if (typeof payload.message === "string" && payload.message.length > 0) {
-    return payload.message;
-  }
-  if (typeof payload.error === "string" && payload.error.length > 0) {
-    return payload.error;
-  }
-  return fallback;
-}
 
 async function apiRequest<T>(
   path: string,
@@ -159,6 +146,7 @@ async function apiRequest<T>(
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
+    signal: options.signal ?? AbortSignal.timeout(30_000),
     headers
   });
 
@@ -169,11 +157,11 @@ async function apiRequest<T>(
     } catch {
       payload = undefined;
     }
-    const message = asErrorMessage(payload, `Request failed with ${response.status}`);
+    const message = safeResponseMessage(payload, response.status);
     if (response.status === 401 && accessToken && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("illamhelp:auth-expired", { detail: accessToken }));
     }
-    throw new ApiRequestError(message, response.status);
+    throw new ApiRequestError(message, response.status, typeof payload?.code === "string" ? payload.code : undefined);
   }
 
   if (response.status === 204) {
@@ -233,7 +221,10 @@ export function reviewMedia(
   payload: Parameters<typeof mediaClient.reviewMedia>[1],
   accessToken: string
 ): Promise<MediaAssetRecord> {
-  return mediaClient.reviewMedia(mediaId, payload, accessToken);
+  return mediaClient.reviewMedia(mediaId, payload, accessToken).then((asset) => {
+    if (asset.id !== mediaId || asset.state !== payload.decision) throw new Error("Missing media receipt");
+    return asset;
+  });
 }
 
 export function fetchMemberTimeline(
@@ -307,7 +298,33 @@ export function listVerifications(
     q ? `/admin/oversight/verifications?${q}` : "/admin/oversight/verifications",
     { cache: "no-store" },
     accessToken
-  );
+  ).then((page) => {
+    if (!Array.isArray(page?.items) || !Number.isSafeInteger(page.total) || page.total < page.items.length ||
+        !Number.isInteger(page.limit) || page.limit < 1 || page.limit > 100 || page.items.length > page.limit ||
+        (page.nextCursor !== null && !nonBlankText(page.nextCursor)) ||
+        !page.items.every(isVerification)) {
+      throw new Error("Invalid verification queue");
+    }
+    return page;
+  });
+}
+
+function nonBlankText(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isVerification(record: VerificationRecord): boolean {
+  // The queue can show requests without evidence. Never manufacture a missing
+  // member, document ID or reviewer from a partial response.
+  return nonBlankText(record?.id) && nonBlankText(record.userId) && nonBlankText(record.documentType) &&
+    Array.isArray(record.documentMediaIds) && record.documentMediaIds.every(nonBlankText) &&
+    new Set(record.documentMediaIds).size === record.documentMediaIds.length &&
+    ["pending", "under_review", "approved", "rejected"].includes(record.status) &&
+    nonBlankText(record.createdAt) && nonBlankText(record.updatedAt) &&
+    (record.notes === null || typeof record.notes === "string") &&
+    (record.reviewerNotes === null || typeof record.reviewerNotes === "string") &&
+    (record.reviewerUserId === null || nonBlankText(record.reviewerUserId)) &&
+    (record.reviewedAt === null || nonBlankText(record.reviewedAt));
 }
 
 export function reviewVerification(
@@ -322,5 +339,11 @@ export function reviewVerification(
       body: JSON.stringify(payload)
     },
     accessToken
-  );
+  ).then((record) => {
+    if (!isVerification(record) || record.id !== requestId || record.status !== payload.decision ||
+        !record.reviewerUserId || !record.reviewedAt) {
+      throw new Error("Missing verification receipt");
+    }
+    return record;
+  });
 }

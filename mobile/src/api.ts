@@ -1,5 +1,5 @@
 import {
-  contactShareStatus, memberCommands, profileEditCount,
+  checkedVerification, contactShareStatus, memberCommands, profileEditCount, safeResponseMessage,
   type ProfileContactKey, type ProfilePatch, type ProfileSharingPage
 } from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
@@ -279,22 +279,6 @@ const API_TIMEOUT_MS = Number(
   ).process?.env?.EXPO_PUBLIC_API_TIMEOUT_MS ?? "15000"
 );
 
-function asErrorMessage(payload: ApiErrorPayload | undefined, fallback: string): string {
-  if (!payload) {
-    return fallback;
-  }
-  if (Array.isArray(payload.message)) {
-    return payload.message.join(", ");
-  }
-  if (typeof payload.message === "string" && payload.message.length > 0) {
-    return payload.message;
-  }
-  if (typeof payload.error === "string" && payload.error.length > 0) {
-    return payload.error;
-  }
-  return fallback;
-}
-
 export class ApiRequestError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) {
     super(message);
@@ -303,7 +287,12 @@ export class ApiRequestError extends Error {
 }
 
 export function requestAccountDeletion(text: string, accessToken: string): Promise<{ accepted: boolean }> {
-  return apiRequest("/auth/account-deletion", { method: "POST", body: JSON.stringify({ text }) }, accessToken);
+  return apiRequest<{ accepted: boolean }>("/auth/account-deletion", {
+    method: "POST", body: JSON.stringify({ text })
+  }, accessToken).then(receipt => {
+    if (receipt?.accepted !== true) throw new Error("Couldn’t confirm the deletion request.");
+    return receipt;
+  });
 }
 
 async function apiRequest<T>(
@@ -340,45 +329,35 @@ async function sendRequest<T>(path: string, options: RequestInit, accessToken?: 
   const cancel = () => abortController?.abort();
   if (options.signal?.aborted) cancel();
   else options.signal?.addEventListener("abort", cancel);
-  let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
       ...options,
       headers,
       signal: abortController?.signal as RequestInit["signal"]
     });
+    if (!response.ok) {
+      let payload: ApiErrorPayload | undefined;
+      try {
+        payload = (await response.json()) as ApiErrorPayload;
+      } catch {
+        // Preserve a definitive refusal even if the gateway returned no JSON.
+      }
+      const code = typeof payload?.code === "string" && /^[A-Z][A-Z0-9_]{1,63}$/.test(payload.code)
+        ? payload.code : undefined;
+      throw new ApiRequestError(safeResponseMessage(payload, response.status), response.status, code);
+    }
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
   } catch (error) {
-    if (options.signal?.aborted) throw error;
-    if (error instanceof Error && error.name === "AbortError") {
-      throw new Error(`Request timed out after ${API_TIMEOUT_MS}ms (${path})`);
-    }
-    if (error instanceof Error && error.message) {
-      throw new Error(`${error.message} (${path})`);
-    }
-    throw new Error(`Network request failed (${path})`);
+    if (options.signal?.aborted || error instanceof ApiRequestError) throw error;
+    // A failed body read can follow a committed write. Keep paths, query strings
+    // and untrusted transport details out of both banners and diagnostic text.
+    if (abortController?.signal.aborted) throw new ApiRequestError("Request timed out.", 408);
+    throw new Error("Couldn’t confirm the response.");
   } finally {
     options.signal?.removeEventListener("abort", cancel);
     if (timeoutId) clearTimeout(timeoutId);
   }
-
-  if (!response.ok) {
-    let payload: ApiErrorPayload | undefined;
-    try {
-      payload = (await response.json()) as ApiErrorPayload;
-    } catch {
-      payload = undefined;
-    }
-    throw new ApiRequestError(
-      asErrorMessage(payload, `Request failed with ${response.status} (${path})`),
-      response.status, payload?.code
-    );
-  }
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  return (await response.json()) as T;
 }
 
 export function register(payload: {
@@ -1018,6 +997,7 @@ export function submitVerification(
     },
     accessToken
   ).then((record) => {
+    checkedVerification(record, payload);
     trackEvent("verification_submitted", {
       surface: "mobile"
     });
@@ -1026,7 +1006,8 @@ export function submitVerification(
 }
 
 export function getMyVerification(accessToken: string): Promise<VerificationRecord | null> {
-  return apiRequest<VerificationRecord | null>("/profiles/me/verification", {}, accessToken);
+  return apiRequest<VerificationRecord | null>("/profiles/me/verification", {}, accessToken)
+    .then(record => record === null ? null : checkedVerification(record));
 }
 
 export interface NotificationRecord {

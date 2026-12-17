@@ -1,5 +1,6 @@
 "use client";
 
+import { formatUiError, mustRecheckMutation } from "@illamhelp/shared-types";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 
@@ -13,6 +14,7 @@ export default function DeleteAccountPage(): JSX.Element {
   const { accessToken, loading, finishAccountDeletion } = useSession();
   const [confirmation, setConfirmation] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState("");
   const [onboardingSession, setOnboardingSession] = useState(false);
@@ -29,7 +31,7 @@ export default function DeleteAccountPage(): JSX.Element {
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (!token || confirmation !== "DELETE" || submitting) return;
+    if (unconfirmed || !token || confirmation !== "DELETE" || submitting) return;
     setSubmitting(true);
     setError("");
     try {
@@ -37,7 +39,9 @@ export default function DeleteAccountPage(): JSX.Element {
       finishAccountDeletion(token);
       setAccepted(true);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Couldn’t submit your request. Try again.");
+      setUnconfirmed(mustRecheckMutation(requestError));
+      setConfirmation("");
+      setError(formatUiError(requestError, "We couldn’t confirm deletion. Reload and check your account before sending another request."));
     } finally {
       setSubmitting(false);
     }
@@ -54,7 +58,9 @@ export default function DeleteAccountPage(): JSX.Element {
                 <p>Deleting your account permanently removes your profile, jobs you posted, uploads, and sign-in.</p>
                 <p>Finish or cancel active bookings before requesting deletion.</p>
                 {error ? <Banner tone="error">{error}</Banner> : null}
-                {loading ? <p role="status">Checking sign-in…</p> : token ? (
+                {unconfirmed ? (
+                  <Button type="button" onClick={() => window.location.reload()}>Reload account</Button>
+                ) : loading ? <p role="status">Checking sign-in…</p> : token ? (
                   <form className="stack" onSubmit={submit}>
                     <label className="field">
                       <span className="field-label">Type DELETE to confirm</span>

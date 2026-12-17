@@ -1,10 +1,10 @@
 "use client";
 
-import { formatUiError } from "@illamhelp/shared-types";
+import { formatUiError, mustRecheckMutation } from "@illamhelp/shared-types";
 
 import { ActionControl } from "@illamhelp/ui-web";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useStaffQueue } from "@/components/ui/useStaffQueue";
 import { hasPreview } from "@/lib/review";
 
@@ -136,6 +136,7 @@ function ModerationContent(): React.JSX.Element {
   const [banner, setBanner] = useState<{ tone: "success" | "error" | "info"; message: string } | null>(null);
   const [processingResult, setProcessingResult] = useState<ModerationProcessResult | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
+  const writing = useRef(false);
   const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback((cursor?: string) => listModerationQueue(accessToken!, {
@@ -201,6 +202,7 @@ function ModerationContent(): React.JSX.Element {
       setLoadingDetails(true);
       setDetailRevision((current) => current + 1);
     }
+    setBanner(null);
     workspace.show(trigger);
   }
 
@@ -216,8 +218,9 @@ function ModerationContent(): React.JSX.Element {
   }
 
   async function onProcessPending(): Promise<void> {
-    if (!accessToken) return;
+    if (!accessToken || writing.current || queue.loading || queue.error) return;
 
+    writing.current = true;
     setBanner(null);
     setProcessingResult(null);
     setSubmitting(true);
@@ -226,16 +229,19 @@ function ModerationContent(): React.JSX.Element {
       setProcessingResult(result);
       refreshQueue();
     } catch (requestError) {
-      setBanner({ tone: "error", message: formatUiError(requestError, "Couldn’t run automated checks. Try again.") });
+      if (mustRecheckMutation(requestError)) refreshQueue();
+      setBanner({ tone: "error", message: formatUiError(requestError, "We couldn’t confirm which checks ran. Check the queue before starting another batch.") });
     } finally {
+      writing.current = false;
       setSubmitting(false);
     }
   }
 
   async function onReview(nextDecision: ReviewDecision): Promise<void> {
-    if (!accessToken || !selectedMediaId || submitting || !canReview || !reviewedSha256) return;
+    if (!accessToken || !selectedMediaId || writing.current || submitting || !canReview || !reviewedSha256) return;
     if (nextDecision === "rejected" && !reviewReasons.some((reason) => reason.value === reasonCode)) return;
 
+    writing.current = true;
     setDecisionError(null);
     setSubmitting(true);
     try {
@@ -257,8 +263,14 @@ function ModerationContent(): React.JSX.Element {
       setDecision(null);
       queue.refresh();
     } catch (requestError) {
-      setDecisionError(formatUiError(requestError, "Couldn’t save the decision. Try again or cancel and refresh the upload."));
+      if (mustRecheckMutation(requestError)) {
+        refreshQueue();
+        setBanner({ tone: "error", message: formatUiError(requestError, "We couldn’t confirm your decision. Check the upload’s status before reviewing it again.") });
+      } else {
+        setDecisionError(formatUiError(requestError, "Check your decision and notes before trying again."));
+      }
     } finally {
+      writing.current = false;
       setSubmitting(false);
     }
   }
@@ -294,7 +306,7 @@ function ModerationContent(): React.JSX.Element {
            <h1 className="display-title admin-review-title">Review photos and videos</h1>
         </div>
         <div className="admin-review-actions review-queue-filters">
-           <Button type="button" variant="secondary" data-testid="moderation-process-pending" disabled={submitting} onClick={() => void onProcessPending()}>
+           <Button type="button" variant="secondary" data-testid="moderation-process-pending" disabled={submitting || queue.loading || !!queue.error} onClick={() => void onProcessPending()}>
              Run automated checks
            </Button>
         </div>

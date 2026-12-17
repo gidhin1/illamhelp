@@ -113,8 +113,10 @@ public class AdminOversightController {
       throw new ApiException(HttpStatus.NOT_FOUND, "Member not found. Check the member ID and try again.");
     }
     String targetId = member.get("userId").toString();
-    profilesService.setVerified(targetId, request.verified());
-    audit.logEvent(CurrentUser.fromJwt(jwt).userId(), targetId, "member_verification_changed", null, Map.of("verified", request.verified()));
+    if (profilesService.setVerified(targetId, request.verified())) {
+      audit.logEvent(CurrentUser.fromJwt(jwt).userId(), targetId, "member_verification_changed", null,
+          Map.of("verified", request.verified()));
+    }
     return new BadgeReceipt(request.verified());
   }
 
@@ -130,7 +132,7 @@ public class AdminOversightController {
   @PostMapping("/admin/oversight/verifications/{id}/review")
   @ResponseStatus(HttpStatus.CREATED)
   public VerificationService.VerificationRecord reviewVerification(
-      @PathVariable String id,
+      @PathVariable @Pattern(regexp = UUID_PATTERN) String id,
       @Valid @RequestBody VerificationReviewRequest request,
       @AuthenticationPrincipal Jwt jwt) {
     return verificationService.review(id, CurrentUser.fromJwt(jwt).userId(),
@@ -175,7 +177,7 @@ public class AdminOversightController {
 
   public record VerificationReviewRequest(
       @NotBlank @Pattern(regexp = "approved|rejected") String decision,
-      @Size(max = 1000) String notes) {
+      @Size(max = 1000) @Pattern(regexp = "[^\\p{Cs}\\x00]*") String notes) {
   }
 
   private Map<String, Object> normalizeMetadata(Map<String, Object> row) {

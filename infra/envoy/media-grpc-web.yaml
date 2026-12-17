@@ -29,6 +29,8 @@ static_resources:
                           - exact: http://127.0.0.1:3003
                           - exact: http://localhost:3100
                           - exact: http://127.0.0.1:3100
+                          - exact: http://localhost:3102
+                          - exact: http://127.0.0.1:3102
                           - exact: http://localhost:3103
                           - exact: http://127.0.0.1:3103
                           - exact: http://localhost:3200

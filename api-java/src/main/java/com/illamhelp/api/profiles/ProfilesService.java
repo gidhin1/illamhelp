@@ -223,10 +223,12 @@ public class ProfilesService {
   }
 
   @Transactional
-  public void setVerified(String internalUserId, boolean verified) {
-    if (profileRepository.setUserVerified(internalUserId, verified) != 1) {
+  public boolean setVerified(String internalUserId, boolean verified) {
+    Boolean changed = profileRepository.setUserVerified(internalUserId, verified);
+    if (changed == null) {
       throw new ApiException(HttpStatus.NOT_FOUND, "Member not found. Check the member ID and try again.");
     }
+    return changed;
   }
 
   private ProfileRecord profile(ProfileRepository.ProfileRow row, Map<String, Boolean> visibility, boolean owner) {

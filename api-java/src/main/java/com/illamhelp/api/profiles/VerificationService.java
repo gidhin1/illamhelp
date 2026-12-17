@@ -8,6 +8,7 @@ import com.illamhelp.api.notifications.NotificationService;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
+import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -16,6 +17,8 @@ import org.springframework.transaction.support.TransactionOperations;
 
 @Service
 public class VerificationService {
+  // Match the portal's String.trim(), including non-breaking spaces and the byte order mark.
+  private static final Pattern NOTE_PADDING = Pattern.compile("^[\\p{Z}\\t-\\r\\uFEFF]+|[\\p{Z}\\t-\\r\\uFEFF]+\\z");
   private final VerificationRequestRepository verificationRequestRepository;
   private final AuditService auditService;
   private final ProfilesService profilesService;
@@ -44,19 +47,18 @@ public class VerificationService {
     if (body.documentMediaIds() == null || body.documentMediaIds().isEmpty()) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "At least one document media ID is required");
     }
-    if (!verificationRequestRepository.activeForUser(userId).isEmpty()) {
-      throw new ApiException(HttpStatus.BAD_REQUEST,
-          "You already have a pending verification request. Please wait for it to be reviewed.");
-    }
-
-    String[] mediaIds = body.documentMediaIds().stream().map(String::valueOf).toArray(String[]::new);
+    String[] mediaIds = body.documentMediaIds().toArray(String[]::new);
     if (verificationRequestRepository.countInvalidVerificationDocumentMedia(userId, mediaIds) > 0) {
       throw new ApiException(HttpStatus.BAD_REQUEST,
-          "Verification requests can only use your completed verification document media");
+          "Choose each completed verification document from your account only once.", "INVALID_DOCUMENT_SELECTION");
     }
     String documentType = body.documentType() == null || body.documentType().isBlank() ? "identity" : body.documentType().trim();
     VerificationRequestRepository.VerificationRecordRow record = verificationRequestRepository.insertRequest(
         userId, mediaIds, documentType, body.notes());
+    if (record == null) {
+      throw new ApiException(HttpStatus.CONFLICT,
+          "You already have a request in review. Refresh Verify to see its status.", "VERIFICATION_PENDING");
+    }
     auditService.logEvent(userId, userId, "verification_request_submitted", null,
         Map.of(
             "verificationRequestId", record.getId(),
@@ -93,14 +95,24 @@ public class VerificationService {
     }
     String currentStatus = existing.getStatus();
     if (!List.of("pending", "under_review").contains(currentStatus)) {
-      throw new ApiException(HttpStatus.BAD_REQUEST,
-          "Cannot review a verification request in '" + currentStatus + "' status");
+      throw new ApiException(HttpStatus.CONFLICT, "This request or its documents changed. Refresh and review again.");
     }
-    String decision = body == null || body.decision() == null ? "rejected" : body.decision();
-    String status = "approved".equals(decision) ? "approved" : "rejected";
+    String status = body == null ? null : body.decision();
+    if (!"approved".equals(status) && !"rejected".equals(status)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Choose Approve or Reject.", "INVALID_INPUT");
+    }
+    String notes = body.notes() == null ? "" : body.notes();
+    if (notes.length() > 1000) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Keep the note to 1,000 characters or fewer.", "INVALID_INPUT");
+    }
+    String trimmed = NOTE_PADDING.matcher(notes).replaceAll("");
+    if ("rejected".equals(status) && trimmed.length() < 8) {
+      throw new ApiException(HttpStatus.BAD_REQUEST,
+          "Explain what the applicant needs to fix in at least 8 characters.", "INVALID_INPUT");
+    }
     String proof = "approved".equals(status) ? evidence.approvalProof(existing) : "[]";
     return transactions.execute(tx -> commitReview(requestId, actorUserId, existing.getUserId(), status,
-        body == null ? null : body.notes(), proof));
+        trimmed.isEmpty() ? null : trimmed, proof));
   }
 
   private VerificationRecord commitReview(String requestId, String actorUserId, String targetUserId,

@@ -1,5 +1,5 @@
 import {
-  contactShareStatus, memberCommands, profileEditCount,
+  checkedVerification, contactShareStatus, memberCommands, profileEditCount, safeResponseMessage,
   type ProfileContactKey, type ProfilePatch, type ProfileSharingPage
 } from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
@@ -223,24 +223,13 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ??
   "http://localhost:4000/api";
 
-function asErrorMessage(payload: ApiErrorPayload | undefined, fallback: string): string {
-  if (!payload) {
-    return fallback;
-  }
-  if (Array.isArray(payload.message)) {
-    return payload.message.join(", ");
-  }
-  if (typeof payload.message === "string" && payload.message.length > 0) {
-    return payload.message;
-  }
-  if (typeof payload.error === "string" && payload.error.length > 0) {
-    return payload.error;
-  }
-  return fallback;
-}
 
-export function requestAccountDeletion(text: string, accessToken: string): Promise<{ accepted: boolean }> {
-  return apiRequest("/auth/account-deletion", { method: "POST", body: JSON.stringify({ text }) }, accessToken);
+export async function requestAccountDeletion(text: string, accessToken: string): Promise<{ accepted: boolean }> {
+  const receipt = await apiRequest<{ accepted: boolean }>(
+    "/auth/account-deletion", { method: "POST", body: JSON.stringify({ text }) }, accessToken
+  );
+  if (receipt?.accepted !== true) throw new Error("Missing deletion receipt");
+  return receipt;
 }
 
 async function apiRequest<T>(
@@ -271,6 +260,7 @@ async function sendRequest<T>(path: string, options: RequestInit, accessToken?: 
 
   const response = await fetch(`${managed ? "/api/member" : API_BASE_URL}${path}`, {
     ...options,
+    signal: options.signal ?? AbortSignal.timeout(30_000),
     headers
   });
 
@@ -281,11 +271,11 @@ async function sendRequest<T>(path: string, options: RequestInit, accessToken?: 
     } catch {
       payload = undefined;
     }
-    const message = asErrorMessage(payload, `Request failed with ${response.status}`);
+    const message = safeResponseMessage(payload, response.status);
     if (response.status === 401 && accessToken && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("illamhelp:auth-expired", {detail: accessToken}));
     }
-    throw new ApiRequestError(message, response.status, payload?.code);
+    throw new ApiRequestError(message, response.status, typeof payload?.code === "string" ? payload.code : undefined);
   }
 
   if (response.status === 204) {
@@ -970,6 +960,7 @@ export function submitVerification(
     },
     accessToken
   ).then((record) => {
+    checkedVerification(record, payload);
     trackEvent("verification_submitted", {
       surface: "web"
     });
@@ -977,8 +968,9 @@ export function submitVerification(
   });
 }
 
-export function getMyVerification(accessToken: string): Promise<VerificationRecord | null> {
-  return apiRequest<VerificationRecord | null>("/profiles/me/verification", {}, accessToken);
+export async function getMyVerification(accessToken: string): Promise<VerificationRecord | null> {
+  const result = await apiRequest<VerificationRecord | null>("/profiles/me/verification", { cache: "no-store" }, accessToken);
+  return result === null ? null : checkedVerification(result);
 }
 
 export function listVerifications(

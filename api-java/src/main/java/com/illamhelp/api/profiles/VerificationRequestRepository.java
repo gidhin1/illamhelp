@@ -7,22 +7,18 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface VerificationRequestRepository extends JpaRepository<VerificationRequestEntity, UUID> {
+  // Count each eligible document once and keep its state stable until submission commits.
+  // A repeated ID, including a case variant, leaves the requested count unmatched.
   @Query(value = """
-      SELECT id::text AS id FROM verification_requests
-      WHERE user_id = cast(:userId as uuid) AND status IN ('pending', 'under_review') LIMIT 1
-      """, nativeQuery = true)
-  List<ActiveRequestRow> activeForUser(@Param("userId") String userId);
-
-  @Query(value = """
-      SELECT count(*) FROM unnest(cast(:mediaIds as uuid[])) AS requested(id)
-      WHERE NOT EXISTS (
-        SELECT 1 FROM media_assets ma
-        WHERE ma.id = requested.id
+      SELECT cardinality(cast(:mediaIds as uuid[])) - count(*) FROM (
+        SELECT ma.id FROM media_assets ma
+        WHERE ma.id = ANY(cast(:mediaIds as uuid[]))
           AND ma.owner_user_id = cast(:userId as uuid)
           AND ma.profile_user_id = cast(:userId as uuid)
           AND ma.purpose = 'verification_document'::media_purpose
           AND ma.state NOT IN ('uploaded'::media_state, 'rejected'::media_state)
-      )
+        ORDER BY ma.id FOR SHARE
+      ) eligible
       """, nativeQuery = true)
   long countInvalidVerificationDocumentMedia(@Param("userId") String userId, @Param("mediaIds") String[] mediaIds);
 
@@ -30,6 +26,7 @@ public interface VerificationRequestRepository extends JpaRepository<Verificatio
       WITH created AS (
         INSERT INTO verification_requests (user_id, document_media_ids, document_type, notes)
         VALUES (cast(:userId as uuid), cast(:documentMediaIds as uuid[]), :documentType, :notes)
+        ON CONFLICT (user_id) WHERE status IN ('pending', 'under_review') DO NOTHING
         RETURNING id, user_id, document_media_ids, document_type, notes, status, reviewer_user_id, reviewer_notes,
                   reviewed_at, created_at, updated_at
       )
@@ -48,7 +45,7 @@ public interface VerificationRequestRepository extends JpaRepository<Verificatio
              document_type AS "documentType", notes, status::text, reviewer_user_id::text AS "reviewerUserId",
              reviewer_notes AS "reviewerNotes", reviewed_at::text AS "reviewedAt",
              created_at::text AS "createdAt", updated_at::text AS "updatedAt"
-      FROM verification_requests WHERE user_id = cast(:userId as uuid) ORDER BY created_at DESC LIMIT 1
+      FROM verification_requests WHERE user_id = cast(:userId as uuid) ORDER BY created_at DESC, id DESC LIMIT 1
       """, nativeQuery = true)
   VerificationRecordRow latestForUser(@Param("userId") String userId);
 
@@ -127,10 +124,6 @@ public interface VerificationRequestRepository extends JpaRepository<Verificatio
       """, nativeQuery = true)
   VerificationRecordRow reviewUpdate(@Param("id") String requestId, @Param("actorUserId") String actorUserId,
       @Param("status") String status, @Param("notes") Object notes, @Param("proof") String proof);
-
-  interface ActiveRequestRow {
-    String getId();
-  }
 
   interface ReviewTargetRow {
     String[] getDocumentMediaIds();

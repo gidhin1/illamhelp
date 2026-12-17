@@ -18,6 +18,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,6 +48,7 @@ class AdmissionHttpTest extends MemberHttpContract {
     props.add("illamhelp.redis-rate-limit-enabled", () -> System.getenv("REDIS_URL") != null);
   }
 
+  @DisplayName("TC-INT-004-B Preserve independent capacity while saturated")
   @Test void admissionAcrossTransportsPreservesDecisionsRecoveryAndProbes() throws Exception {
     var channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.getPort()).usePlaintext().build();
     UUID id = UUID.randomUUID();
@@ -66,6 +68,7 @@ class AdmissionHttpTest extends MemberHttpContract {
       try {
         var busy = get(WEB, "/jobs/discover");
         assertThat(busy.statusCode()).isEqualTo(503);
+        assertThat(json.readTree(busy.body()).path("code").asText()).isEqualTo("SERVICE_BUSY");
         assertThat(busy.headers().firstValue("Retry-After")).contains("1");
         assertThatThrownBy(() -> stub.withDeadlineAfter(4, TimeUnit.SECONDS)
             .createUploadTicket(CreateUploadTicketRequest.getDefaultInstance()))
@@ -125,6 +128,7 @@ class AdmissionHttpTest extends MemberHttpContract {
     }
   }
 
+  @DisplayName("TC-INT-004-B Enforce the maximum body with and without declared length")
   @Test void declaredAndChunkedBodiesRejectOneByteOverAndAllowTheBoundary() throws Exception {
     for (boolean chunked : new boolean[]{false,true}) {
       for (int size : new int[]{HttpAdmissionFilter.MAX_BYTES, HttpAdmissionFilter.MAX_BYTES + 1}) {
@@ -133,8 +137,12 @@ class AdmissionHttpTest extends MemberHttpContract {
             : HttpRequest.BodyPublishers.ofByteArray(data);
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/jobs"))
             .version(HttpClient.Version.HTTP_1_1).header("Content-Type","application/json").POST(body).build();
-        assertThat(http.send(request,HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(
-            size == HttpAdmissionFilter.MAX_BYTES ? 401 : 413);
+        var result = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(result.statusCode()).isEqualTo(size == HttpAdmissionFilter.MAX_BYTES ? 401 : 413);
+        if (size > HttpAdmissionFilter.MAX_BYTES) {
+          assertThat(json.readTree(result.body()).path("code").asText()).isEqualTo("REQUEST_TOO_LARGE");
+          assertThat(result.headers().firstValue("Cache-Control")).contains("no-store");
+        }
       }
     }
   }
@@ -157,6 +165,7 @@ class AdmissionHttpTest extends MemberHttpContract {
     }
   }
 
+  @DisplayName("TC-INT-004-B Limit the same member across devices")
   @Test void memberBudgetFollowsTheAccountAcrossClientsBehindOneAddress() throws Exception {
     UUID first = UUID.randomUUID(), second = UUID.randomUUID();
     try {
@@ -171,6 +180,7 @@ class AdmissionHttpTest extends MemberHttpContract {
       var limited = get(WEB, path);
       assertThat(limited.statusCode()).isEqualTo(429);
       assertThat(limited.headers().firstValue("Retry-After")).contains("60");
+      assertThat(json.readTree(limited.body()).path("code").asText()).isEqualTo("RATE_LIMITED");
       assertThat(get(IOS, path).statusCode()).isEqualTo(200);
     } finally {
       database.update("DELETE FROM users WHERE id IN (?,?)", first, second);

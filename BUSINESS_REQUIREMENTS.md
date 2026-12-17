@@ -1,6 +1,6 @@
 # IllamHelp business requirements document
 
-**India • Pre-production • 17 December 2026 • Review base [c36bf13](https://github.com/gidhin1/illamhelp/commit/c36bf13bc4988b314d89824a824289d777bb671e) plus [local contact editing and data protection checks](docs/qa/local-results.md)**
+**India • Pre-production • 17 December 2026 • Review base [5255bca](https://github.com/gidhin1/illamhelp/commit/5255bcaf5855b8df164aabe9fabedc4513206f23) plus [local validation and recovery checks](docs/qa/local-results.md)**
 
 **Decision requested.** Approve the scope and assign owners for a controlled launch. Hold public release until the [release gates](docs/brd/acceptance.md) pass. This is a requirements baseline for review. Product, legal, privacy, security, operations and engineering approvals are outstanding.
 
@@ -120,7 +120,7 @@ This table sets the intended minimum permissions. A cell describes only the name
 | Hire | Member posts → eligible members discover → poster reviews applications → one applicant assigned → provider starts → poster confirms work and marks payment sent → provider acknowledges receipt → poster closes. | An owner can revoke an eligible early assignment or a participant can cancel under the booking rules. An unresolved payment or unreachable counterparty needs a human resolution path. |
 | Find work | Worker specifies intent → sees authorized jobs → opens details → applies → follows personal application and assignment. | Stale pages, deleted inventory, changed blocks and concurrent assignment must be rechecked on the server. Rejection and withdrawal are final for that job. |
 | Introduce and share | Find a person → issue invitation → mutual acceptance → request selected contact fields for a purpose → owner chooses fields → read while authorized → expire or revoke. | A block hides each party's public jobs and prevents new applications. Existing assigned participants retain job access. Before a contact replacement or removal the owner reviews the affected recipients. Existing permissions continue. Changing the sharing purpose requires a new request. |
-| Prove identity or work | Upload privately → validate bytes → route by purpose → authorized human decision → safe outcome and audit. | Hold uncertain media privately. Never apply public contact-content rules to identity documents. Separate technical safety from publication and reviewer access. |
+| Prove identity or work | Upload privately → validate bytes → route by purpose → authorized human decision → safe outcome and audit. | Hold uncertain media privately. Never apply public contact-content rules to identity documents. Separate technical safety from publication and reviewer access. A rejected verification needs [applicant-visible feedback](docs/brd/trust-operations.md#private-verification-and-profile-badges). Retrying a saved badge setting must preserve the original change history. |
 | Get help or leave | Receive an alert, report an issue, read help or request deletion → investigate or resolve active commitments → confirm action → track completion. | Escalate safety cases immediately. A stale device, copied link, event replay or restored backup must not reinstate access. Previously issued playback links expire within the agreed 60-second window. |
 
 ### Business rules that override convenience

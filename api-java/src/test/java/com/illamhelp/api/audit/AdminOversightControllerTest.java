@@ -38,6 +38,7 @@ class AdminOversightControllerTest {
     ProfilesService profiles = mock(ProfilesService.class);
     AuditEventRepository repository = mock(AuditEventRepository.class);
     when(repository.memberByUsername("u")).thenReturn(Map.of("userId","id"));
+    when(profiles.setVerified("id", true)).thenReturn(true);
     VerificationService verification = mock(VerificationService.class);
     AuditService audit = mock(AuditService.class);
     AdminOversightController controller = new AdminOversightController(repository, profiles, verification, new ObjectMapper(), audit,

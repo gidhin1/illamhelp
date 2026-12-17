@@ -67,13 +67,10 @@ export function parseServiceCategories(value: string): string[] {
     .filter((item) => item.length > 0);
 }
 
-export function shouldForceSignOut(errorMessage: string): boolean {
-  const normalized = errorMessage.toLowerCase();
-  return (
-    normalized.includes("unauthorized") ||
-    normalized.includes("authorization") ||
-    normalized.includes("invalid or expired bearer token") ||
-    normalized.includes("token")
+export function shouldForceSignOut(error: unknown): boolean {
+  return error instanceof Error && (
+    ("status" in error && error.status === 401) ||
+    ("statusCode" in error && error.statusCode === 401)
   );
 }
 

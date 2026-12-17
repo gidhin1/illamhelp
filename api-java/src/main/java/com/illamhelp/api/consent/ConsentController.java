@@ -24,6 +24,21 @@ import org.springframework.web.bind.annotation.RequestParam;
 @RestController
 public class ConsentController {
   private static final String ID = "(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$";
+  // JavaScript trim includes Unicode separators and the byte-order mark.
+  // Keep meaningful combining marks and count UTF-16 units just like the member clients.
+  private static String trimPurpose(String text) {
+    if (text == null) return null;
+    int start = 0, end = text.length();
+    while (start < end && trimCharacter(text.charAt(start))) start++;
+    while (end > start && trimCharacter(text.charAt(end - 1))) end--;
+    return text.substring(start, end);
+  }
+
+  private static boolean trimCharacter(char c) {
+    return Character.isSpaceChar(c) || (c >= '\t' && c <= '\r') || c == '\uFEFF';
+  }
+
+  private static final String WELL_FORMED_TEXT = "[^\\p{Cs}\\x00]+";
 
   private static String reference(String id) {
     if (!id.matches(ID)) {
@@ -113,14 +128,20 @@ public class ConsentController {
   public record RequestAccessRequest(
       @NotBlank @Size(min = 3, max = 40) String ownerUserId,
       @NotBlank @Pattern(regexp = ID) String connectionId,
-      @NotNull @Size(min = 1) List<@NotNull @Pattern(regexp = "phone|alternate_phone|email|full_address") String> requestedFields,
-      @NotBlank @Size(min = 3, max = 200) String purpose) {
+      @NotNull @Size(min = 1, max = 4) List<@NotNull @Pattern(regexp = "phone|alternate_phone|email|full_address") String> requestedFields,
+      @NotBlank @Size(min = 3, max = 200) @Pattern(regexp = WELL_FORMED_TEXT) String purpose) {
+    public RequestAccessRequest {
+      purpose = trimPurpose(purpose);
+    }
   }
 
   public record GrantAccessRequest(
-      @NotNull @Size(min = 1) List<@NotNull @Pattern(regexp = "phone|alternate_phone|email|full_address") String> grantedFields,
+      @NotNull @Size(min = 1, max = 4) List<@NotNull @Pattern(regexp = "phone|alternate_phone|email|full_address") String> grantedFields,
       String expiresAt,
-      @NotBlank @Size(min = 3, max = 200) String purpose) {
+      @NotBlank @Size(min = 3, max = 200) @Pattern(regexp = WELL_FORMED_TEXT) String purpose) {
+    public GrantAccessRequest {
+      purpose = trimPurpose(purpose);
+    }
   }
 
   public record RevokeAccessRequest(@NotBlank @Size(min = 3, max = 300) String reason) {

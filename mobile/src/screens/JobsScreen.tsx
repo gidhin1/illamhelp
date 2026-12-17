@@ -213,7 +213,7 @@ export function JobsScreen({
       }
       const message = asError(requestError, "Couldn’t load more jobs. Try again.");
       setError(message);
-      if (shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {
@@ -361,7 +361,7 @@ export function JobsScreen({
             setMyApplicationsByJob({});
             const message = asError(requestError, "Couldn’t load application details. Refresh the job to try again.");
             setError(message);
-            if (shouldForceSignOut(message)) { onSessionInvalid(); return; }
+            if (shouldForceSignOut(requestError)) { onSessionInvalid(); return; }
           }
           try {
             const media = await listJobMediaPage(job.id, accessToken);
@@ -398,7 +398,7 @@ export function JobsScreen({
         ? "Job unavailable. Go back to find other jobs."
         : asError(requestError, "Couldn’t load jobs. Try refreshing.");
       setError(message);
-      if (shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {
@@ -491,7 +491,7 @@ export function JobsScreen({
     } catch (requestError) {
       const message = asError(requestError, "Couldn’t post the job. Check the details and try again.");
       setSubmitError(message);
-      if (shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {
@@ -513,7 +513,7 @@ export function JobsScreen({
     } catch (requestError) {
       const message = asError(requestError, "Couldn’t update this job. Refresh the job and try again.");
       showError(message);
-      if (shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {
@@ -534,7 +534,7 @@ export function JobsScreen({
       } catch (requestError) {
         const message = asError(requestError, "Couldn’t send your application. Check that the job is still open and try again.");
         setApplicationError(message);
-        if (shouldForceSignOut(message)) onSessionInvalid();
+        if (shouldForceSignOut(requestError)) onSessionInvalid();
         return;
       }
       setMyApplicationsByJob((previous) => ({ ...previous, [jobId]: created }));
@@ -899,7 +899,7 @@ export function JobsScreen({
     } catch (requestError) {
       const message = asError(requestError, "Couldn’t upload the remaining files. Try uploading them again.");
       setJobMediaError(message);
-      if (shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {

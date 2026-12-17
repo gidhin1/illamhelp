@@ -1,4 +1,4 @@
-import { staffCode } from "../../../scripts/e2e-staff-otp.cjs";
+import { freshStaffCode } from "../utils/staff-code";
 import { type Browser, expect, Locator, Page, test } from "@playwright/test";
 
 import {
@@ -57,31 +57,10 @@ async function reviewVerificationByUi(
   decision: "approved" | "rejected",
   timeoutMs = 10_000
 ): Promise<void> {
-  const queueItem = await poll(async () => {
-    if (page.isClosed()) {
-      throw new Error("Admin page was closed before verification request appeared.");
-    }
-
-    const errorBanner = page.getByRole("main").getByRole("alert").first();
-    if (await errorBanner.isVisible().catch(() => false)) {
-      const errorText = (await errorBanner.innerText().catch(() => "Verification review failed")).trim();
-      throw new Error(`Verification review failed: ${errorText}`);
-    }
-
-    const candidate = page
-      .getByRole("region", { name: "Verification requests" })
-      .getByRole("button")
-      .filter({ hasText: memberUserId })
-      .first();
-    if (await candidate.isVisible().catch(() => false)) {
-      return candidate;
-    }
-
-    await page.getByRole("button", { name: /^Pending$/i }).first().click().catch(() => undefined);
-    await page.getByRole("button", { name: /^All statuses$/i }).first().click().catch(() => undefined);
-    return undefined;
-  }, timeoutMs);
-
+  await page.getByTestId("verification-queue-search").fill(memberUserId);
+  const queueItem = page.getByRole("region", { name: "Verification requests" })
+    .getByRole("button").filter({ hasText: memberUserId });
+  await expect(queueItem).toHaveCount(1, { timeout: timeoutMs });
   await queueItem.click();
   const review = page.getByTestId("verification-review-panel");
   await expect(review.getByText(memberUserId).first()).toBeVisible();
@@ -526,7 +505,7 @@ async function loginToAdminPortalByUi(page: Page, user: AdminPortalUser): Promis
   await expect(userInput).toBeVisible({ timeout: 10_000 });
   await userInput.fill(user.username);
   await page.getByLabel("Password").fill(user.password);
-  await page.getByLabel("Authenticator code").fill(staffCode());
+  await page.getByLabel("Authenticator code").fill(await freshStaffCode());
   await page.getByRole("main").getByRole("button", { name: /^Sign in$/i }).click();
 
   await poll(async () => {
@@ -1151,7 +1130,28 @@ test("web E2E booking lifecycle: apply -> accept -> in_progress -> completed -> 
   await expect(page.getByText("closed").first()).toBeVisible();
 });
 
-test("web E2E verification lifecycle: submit -> admin review -> user notification", async ({
+test("TC-REL-004-A web rechecks the account after an interrupted deletion", async ({ page }) => {
+  await registerByUi(page, makeUser("both"));
+  await page.goto("/settings");
+  await page.getByRole("link", { name: "Review account deletion" }).click();
+  const confirmation = page.getByLabel("Type DELETE to confirm");
+  const submit = page.getByRole("button", { name: "Permanently delete account" });
+  await confirmation.fill("DELETE");
+  await page.context().setOffline(true);
+  try {
+    await submit.click();
+    await expect(page.getByRole("button", { name: "Reload account" })).toBeVisible();
+    await expect(submit).toHaveCount(0);
+    await expect(confirmation).toHaveCount(0);
+  } finally {
+    await page.context().setOffline(false);
+  }
+  await page.getByRole("button", { name: "Reload account" }).click();
+  await expect(confirmation).toHaveValue("");
+  await expect(submit).toBeDisabled();
+});
+
+test("web E2E verification lifecycle: submit -> admin review -> user notification TC-REL-004-A", async ({
   browser
 }) => {
   test.setTimeout(45_000);
@@ -1193,7 +1193,22 @@ test("web E2E verification lifecycle: submit -> admin review -> user notificatio
     await memberPage
       .getByLabel("Notes for the reviewer (optional)")
       .fill(submissionNote);
-    await memberPage.getByRole("button", { name: "Submit verification request" }).click();
+    // A disconnection before sending must lead to a status read before resubmission.
+    await memberPage.context().setOffline(true);
+    try {
+      await submitVerification.click();
+      await expect(memberPage.getByText(/Refresh verification to check its status/)).toBeVisible();
+      await expect(submitVerification).toHaveCount(0);
+      await memberPage.getByRole("button", { name: "Refresh verification" }).click();
+      await expect(memberPage.getByText(/Couldn’t load your verification details/)).toBeVisible();
+      await expect(submitVerification).toHaveCount(0);
+    } finally {
+      await memberPage.context().setOffline(false);
+    }
+    await memberPage.getByRole("button", { name: "Refresh verification" }).click();
+    await expect(memberPage.getByLabel("Notes for the reviewer (optional)")).toHaveValue(submissionNote);
+    await expect(memberPage.getByText("1 private document ready to submit.", { exact: true })).toBeVisible();
+    await submitVerification.click();
     await waitForSuccessMessage(
       memberPage,
       "Request sent. Check this page for the review result."

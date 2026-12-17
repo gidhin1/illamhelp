@@ -2,6 +2,16 @@
 
 [Master plan](../../TEST_PLAN.md) · [Fixture guardrails](fixtures.md) · [Execution](execution.md) · [Dated local results](local-results.md)
 
+## API validation and uncertain actions
+
+Use the database and identity fixtures below. Run `ApiBoundaryHttpTest`, `DocumentationExposureHttpTest`, `AuthRecoveryHttpTest`, `JobRecoveryHttpTest`, `ConnectionRecoveryHttpTest`, `StaffAuditHttpTest`, `MediaRecoveryGrpcTest`, `MemberMutationContractHttpTest`, `StaffPagingHttpTest`, `ConsentInputBoundaryTest`, `ConsentCommandHttpTest`, `ProfileSharingHttpTest` and `AdmissionHttpTest` with the Java suite. Compare [reviewed signatures](interface-shapes.md) with the test output. Investigate changes before amending the expected entries. Run the shared, media, web, admin and mobile suites for error handling. Run the member Playwright verification lifecycle with retries disabled, followed by the staff and Expo Web journeys. Use a fresh staff authenticator code per login.
+
+The registration and session case requires a disposable local realm from the existing Keycloak bootstrap, the matching runtime service and client secrets, `P12_RUNTIME_IDENTITIES=true` and `P12_KC` equal to the loopback `KEYCLOAK_URL`. Use only a new test realm. The database tests require the disposable `people_contract` database. The RPC fixture also requires the [storage wrapper](../../scripts/with-media-storage-fixture.sh). Report a missing fixture as skipped. Scanner verdicts in the RPC failure test are synthetic.
+
+For TC-QAQ-003-B run [the packaged rehearsal](../../tests/overload/rehearse.py) on the tested JAR. It checks the package and probes [the same paths](../../api-java/src/test/resources/api-documentation-paths.txt) on two replicas as a visitor. Run the Spring test for visitor and member, then repeat both roles through staging ingress. The schema fixture alone enables generation. For TC-VER-007-A run the approval and rejection journeys in [admin Chromium](../../tests/playwright/admin/admin-e2e.spec.ts) and compare with the direct API limits.
+
+For each [operation](mutation-recovery.md), record the original intended action, observed state after recovery and count of durable effects without private request or response data. Distinguish disconnection before sending from a lost reply after commit. Test role removal or sign-out before reconciliation. Record missing variants as open.
+
 ## Personal data and processors
 
 Run from the repository root with Python 3.10 or later. CI discovers the [field](../../tests/qa/test_privacy_fields.py), [documentary](../../tests/qa/test_privacy_register.py), [processor exit](../../tests/qa/test_processor_exit.py) and [rights and breach](../../tests/qa/test_privacy_drills.py) tests through the existing QA suite. They use source declarations and synthetic fixtures.
@@ -91,6 +101,8 @@ Use the [CI workflow](../../.github/workflows/ci.yml) as the exact runnable sour
 | app-images | API, speech, visual, member and staff images, offline model checks, image scan and push-event publication | Check that the JAR in all three API images matches the SHA-256 from the quality job. Record each image digest. Confirm speech assets and the 15-second AMD64 smoke constraint independently from quality and full video duration. |
 
 The quality job runs the catalogue checker and its integrity tests. The jobs have separate scope from full Playwright sweeps, signed phone validation and human qualification. Do not mark those passed from a green workflow. Preserve existing [deployment definitions](../../charts/) and promotion controls.
+
+The [action pin tests](../../tests/qa/test_workflow_pins.py) check direct, block-style `uses` entries in the workflow files. They catch references to branches, tags, shortened commits and container tags without digests. Review each upstream commit, its declared runtime, nested actions and workflow permissions separately. This local check covers only the input references in TC-STD-007-A. Release signatures, provenance, inventory, promotion and rollback need independent evidence.
 
 ## Browser, RPC and device runs
 

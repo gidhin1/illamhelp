@@ -55,7 +55,7 @@ export function HomeScreen({
       setDashboard(null);
       const message = asError(requestError, "Couldn’t load your jobs and updates. Try again.");
       setError(message);
-      if (shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {

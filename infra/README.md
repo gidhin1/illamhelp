@@ -45,4 +45,4 @@ For a routine shutdown use [Compose stop](../README.md#stop-without-deleting-dat
 
 ## Release checks
 
-Before public deployment, restrict or disable `/api/docs` and `/api/openapi`. Check the [pinned image exceptions](trivy-image-exceptions.txt) against the exact build. Resolve all outstanding image exceptions before production. Record evidence in the [release register](../docs/brd/acceptance.md#release-register).
+The packaged API omits Swagger UI and the OpenAPI generator. Before public deployment, repeat the [documentation exposure checks](../api-java/src/test/java/com/illamhelp/api/DocumentationExposureHttpTest.java) through the staging ingress as an anonymous visitor and a member. Confirm that no route or redirect exposes documentation. Check the [pinned image exceptions](trivy-image-exceptions.txt) against the exact build. Resolve all outstanding image exceptions before production. Record evidence in the [release register](../docs/brd/acceptance.md#release-register).

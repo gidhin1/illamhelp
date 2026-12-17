@@ -1,6 +1,6 @@
 "use client";
 
-import { formatUiError, readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes, verificationPrivacy, verificationStatus } from "@illamhelp/shared-types";
+import { formatUiError, checkVerificationUpload, mustRecheckMutation, readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes, verificationPrivacy, verificationStatus } from "@illamhelp/shared-types";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -31,7 +31,14 @@ import {
 import { trackEvent } from "@/lib/analytics";
 
 export default function VerificationPage(): JSX.Element {
+    const { user } = useSession();
+    return <VerificationContent key={user?.userId} />;
+}
+
+function VerificationContent(): JSX.Element {
     const { accessToken } = useSession();
+    const readId = useRef(0);
+    const writing = useRef(false);
     const [verification, setVerification] = useState<VerificationRecord | null>(null);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
@@ -47,30 +54,34 @@ export default function VerificationPage(): JSX.Element {
     const fileInput = useRef<HTMLInputElement>(null);
     const [reuseDocuments, setReuseDocuments] = useState(false);
     const rejectedRequest = verification?.status === "rejected" ? verification : null;
-    const previousDocuments = rejectedRequest
-      ? readyVerificationDocuments(documentMedia).filter((item) => rejectedRequest.documentMediaIds.includes(item.id))
-      : [];
-    const readyDocuments = [
-      ...readyVerificationDocuments(documentMedia, rejectedRequest?.createdAt),
-      ...(reuseDocuments ? previousDocuments : [])
-    ];
+    const { previousDocuments, readyDocuments } = readyVerificationDocuments(
+      documentMedia, rejectedRequest, reuseDocuments
+    );
     const canSubmitNew = !verification || verification.status === "rejected";
 
     const loadVerification = useCallback(async (): Promise<void> => {
         if (!accessToken) return;
+        const id = ++readId.current;
         setLoading(true);
         setLoadError(null);
+        setError(null);
+        setSuccess(null);
         try {
             const [result, documents] = await Promise.all([
                 getMyVerification(accessToken),
                 listVerificationDocumentsPage(accessToken)
             ]);
+            if (id !== readId.current) return;
             setVerification(result);
+            setReuseDocuments(false);
             setDocumentMedia(documents.items);
         } catch (err) {
+            if (id !== readId.current) return;
+            setVerification(null);
+            setDocumentMedia([]);
             setLoadError(formatUiError(err, "Couldn’t load your verification details. Refresh and try again."));
         } finally {
-            setLoading(false);
+            if (id === readId.current) setLoading(false);
         }
     }, [accessToken]);
 
@@ -81,17 +92,29 @@ export default function VerificationPage(): JSX.Element {
     }, []);
 
     useEffect(() => {
+        const reads = readId;
         void loadVerification();
+        return () => { reads.current++; };
     }, [loadVerification]);
+
+    function requireRefresh(message: string) {
+        readId.current++;
+        setVerification(null);
+        setDocumentMedia([]);
+        setReuseDocuments(false);
+        setLoadError(message);
+        setLoading(false);
+    }
 
     const onSubmit = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault();
-        if (!accessToken || loading || loadError || uploading || submitting || !canSubmitNew || documentFile) return;
+        if (!accessToken || writing.current || loading || loadError || uploading || submitting || !canSubmitNew || documentFile) return;
         if (readyDocuments.length === 0) {
             setError("Upload at least one private document, then submit your request.");
             return;
         }
 
+        writing.current = true;
         setSubmitting(true);
         setError(null);
         setSuccess(null);
@@ -108,20 +131,27 @@ export default function VerificationPage(): JSX.Element {
             setReuseDocuments(false);
             setSuccess("Request sent. Check this page for the review result.");
         } catch (err) {
-            setError(formatUiError(err, "Couldn’t submit your request. Check the document type and try again."));
+            if (mustRecheckMutation(err)) {
+                requireRefresh(formatUiError(err, "We couldn’t confirm your request. Refresh verification to check its status before sending another."));
+            } else {
+                setError(formatUiError(err, "Check your document type and try again."));
+            }
         } finally {
+            writing.current = false;
             setSubmitting(false);
         }
     };
 
     const onUploadDocument = async (): Promise<void> => {
-        if (!accessToken || !documentFile || uploading || submitting || loading || loadError) return;
+        if (!accessToken || !documentFile || writing.current || uploading || submitting || loading || loadError) return;
         const contentType = documentFile.type.trim().toLowerCase();
         if ((!contentType.startsWith("image/") && !contentType.startsWith("video/")) || !documentFile.size) {
             setError("Choose a readable photo or video of your document.");
             return;
         }
         const kind = contentType.startsWith("video/") ? "video" : "image";
+        writing.current = true;
+        let completing = false;
         setUploading(true);
         setError(null);
         setSuccess(null);
@@ -144,13 +174,21 @@ export default function VerificationPage(): JSX.Element {
                 throw new Error(`Upload failed with status ${uploadResponse.status}`);
             }
             const etag = uploadResponse.headers.get("etag")?.replaceAll('"', "");
+            completing = true;
             const completed = await completeMediaUpload(ticket.mediaId, { etag: etag || undefined }, accessToken);
+            checkVerificationUpload(ticket.mediaId, completed);
             setDocumentMedia((previous) => [completed, ...previous.filter((item) => item.id !== completed.id)]);
             clearFile();
             setSuccess("Document uploaded. Submit your request when you’re ready.");
         } catch (err) {
-            setError(formatUiError(err, "Couldn’t upload the document. Choose the file and try again."));
+            if (completing && mustRecheckMutation(err)) {
+                clearFile();
+                requireRefresh("We couldn’t confirm the upload. Refresh verification to check your documents before uploading again.");
+            } else {
+                setError(formatUiError(err, "Couldn’t upload the document. Choose the file and try again."));
+            }
         } finally {
+            writing.current = false;
             setUploading(false);
         }
     };
@@ -235,7 +273,7 @@ export default function VerificationPage(): JSX.Element {
                                         <div className="stack verification-step">
                                             <h3>3. Send for review</h3>
                                             <Field label="Notes for the reviewer (optional)">
-                                                <TextInput value={notes} onChange={(event) => setNotes(event.target.value)} />
+                                                <TextInput maxLength={500} value={notes} onChange={(event) => setNotes(event.target.value)} />
                                             </Field>
                                             <p className="muted-text">{documentFile ? "Upload or remove the selected file before submitting." : readyDocuments.length ? "The reviewer will receive the documents and your notes." : "Upload a private document to enable submission."}</p>
                                             <div><Button type="submit" disabled={submitting || uploading || !!documentFile || readyDocuments.length === 0}>

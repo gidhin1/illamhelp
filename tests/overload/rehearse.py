@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 POSTGRES = "postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
@@ -93,7 +94,27 @@ class LogoutFixture(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def check_documentation(port):
+    paths = Path(__file__).resolve().parents[2] / "api-java/src/test/resources/api-documentation-paths.txt"
+    for path in paths.read_text(encoding="utf-8").splitlines():
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        try:
+            conn.request("GET", path)
+            reply = conn.getresponse()
+            body = reply.read().lower()
+            if reply.status != 401 or reply.getheader("Location") or any(
+                marker in body for marker in (b"swagger", b"openapi", b"<html")
+            ):
+                raise AssertionError(f"Unexpected documentation response at {path} ({reply.status})")
+        finally:
+            conn.close()
+
+
 def run(jar):
+    # TC-QAQ-003-B. Inspect the actual release artifact before exercising both replicas.
+    with zipfile.ZipFile(jar) as package:
+        if any(Path(entry).name.lower().startswith(("springdoc-", "swagger-")) for entry in package.namelist()):
+            raise AssertionError("API package contains runtime documentation libraries")
     password = secrets.token_hex(24)
     with contextlib.ExitStack() as cleanup:
         database = docker("run", "--rm", "-d", "-p", "127.0.0.1::5432",
@@ -133,6 +154,7 @@ def run(jar):
                 return probe(port) == 200
 
             wait_until(ready, 75)
+            check_documentation(port)
             ports.append(port)
             processes.append(process)
 

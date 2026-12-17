@@ -1,5 +1,61 @@
 # Local verification record
 
+## PR 40 follow-up
+
+**17 December 2026 · [PR 40](https://github.com/gidhin1/illamhelp/pull/40)**
+
+The first push exposed an omission in the local fixture check. It inspected the Git index before the new documentation path list was tracked. The test now recognises only that additional file, checks redaction and requires 13 unique, relative route paths. The general restriction on new fixture formats remains in force. Run fixture checks again after staging new files.
+
+Staff review now rejects malformed request IDs, NUL and unpaired surrogates. A partial queue or receipt, including a missing member ID, cannot establish a decision in the portal. After reviewing the two changed OpenAPI constraints, 23 focused Java tests, 22 admin tests and 109 QA tests passed locally. These supersede the local evidence below for the affected checks.
+
+## Recovery, staff decisions and documentation exposure
+
+**17 December 2026 · Local follow-up to `a1fa680` on `codex/reconcile-uncertain-actions` · Synthetic fixtures**
+
+The runnable API SHA-256 was `0ad28118faea94b248a40e6c72c34329a4c55fa9dfddd0c1952ebbb054e07269`. The browser fixture and the full Maven verification produced identical JARs. These are local results. Hosted checks, the external ingress and independent release review remain open.
+
+| Check | Observed outcome |
+|---|---|
+| [TC-REL-004-A](mutation-recovery.md#local-evidence-by-operation) | Exercised lost success replies for all 36 HTTP operations, five media writes and a separate object PUT. The tests verified the upstream success before withholding the HTTP reply or substituting a gRPC failure. Matching job requests converged on one result. A block invalidated a prior contact decision. A newer unread alert survived the reload after marking earlier alerts read. A duplicate conditional PUT returned 412. Completing the same upload without the lost ETag created one queued job. The RPC decision fixture supplied the scanner verdict. |
+| [Authentication](../../api-java/src/test/java/com/illamhelp/api/AuthRecoveryHttpTest.java) | An isolated Keycloak realm handled registration, login, renewal and logout. Fresh authentication recovered the same subject, one profile and two policy receipts. Renewing the logged-out session returned 401. A separate authenticated deletion test checked the single acknowledgement record and denied profile read. Background erasure and partial identity-provider failures need separate evidence. |
+| [TC-VER-007-A](../../api-java/src/test/java/com/illamhelp/api/StaffAuditHttpTest.java) | Both pending and under-review API cases rejected omitted, null, blank, padded seven-unit and oversized feedback with 400. The request remained open and no notice was sent. Valid eight-unit and 1,000-unit inputs persisted. A terminal repeat returned 409. The member reloaded the trimmed explanation. The [portal](../../tests/playwright/admin/admin-e2e.spec.ts) disabled rejection for short feedback, enabled it at eight and capped the field at 1,000. Filtering, approval and narrow-screen rejection passed in headless Chromium with retries disabled. |
+| [TC-VER-008-B](cases/trust-operations.md) | Concurrent identical badge changes produced one change event. Repeating the setting preserved the update time. Role removal denied the operation. An intervening different decision still requires a fresh read. Dedicated authority, step-up and justification remain open. |
+| [TC-QAQ-003-B](../../api-java/src/test/resources/api-documentation-paths.txt) | The JAR contained no Springdoc or Swagger libraries. For every listed path the visitor received 401 and the authenticated member received 404 with NOT_FOUND. No schema, page or redirect appeared. The first extra packaged check timed out during registration while two local stacks overlapped. A clean rerun using the same JAR, disposable PostgreSQL and real Keycloak passed all 26 probes. The [authenticated contract test](interface-shapes.md) still matched the reviewed snapshot. |
+| [Packaged replica rehearsal](../../tests/overload/rehearse.py) | Both replicas denied the visitor probes. During a 60-second PostgreSQL pause, 882 health requests took at most 15 ms each and both replicas reported unready within 1.653 seconds. Both recovered within 205 ms after resume. The admitted logout completed during shutdown. This local outage exercise does not establish production capacity. |
+| Full workspace | 386 Java tests passed with zero skips. All 261 JavaScript and TypeScript tests, 109 QA tests, five media tests and four capacity tests passed. Lint and type checking passed. The register checked 728 fields. The catalogue mapped 679 cases to 449 requirements and 26 controls. Catalogue counts describe design coverage. |
+
+The HTTP and RPC server tests use synthetic client identities for protected requests. They do not establish physical-device behavior or every combination of simultaneous action, lost response and withdrawn permission. Keep REL-004 open for those combinations and approved load qualification. Keep QAQ-005 open for external ingress checks, supply-chain evidence and enforced promotion controls. The earlier entries below describe the narrower test runs before this follow-up.
+
+## Build action review
+
+**17 December 2026 · Local follow-up to `e1262a3` · STD-007**
+
+GitHub reported Node 20 warnings while running the merged workflow. The local workflow now pins [checkout](https://github.com/actions/checkout/releases/tag/v7.0.1), [setup-java](https://github.com/actions/setup-java/releases/tag/v6.3.0), [setup-node](https://github.com/actions/setup-node/releases/tag/v7.2.0) and [setup-helm](https://github.com/azure/setup-helm/releases/tag/v5.1.0) to reviewed commits. Each release tag resolved to the pinned SHA. The corresponding action manifests declared Node 24 and accepted every supplied input across 13 steps. A parsed workflow comparison confirmed that only action references and the explicit Java problem matcher changed. The publication condition, permissions, test commands and scans are unchanged.
+
+The [pin regression tests](../../tests/qa/test_workflow_pins.py) passed as part of 109 QA tests. Media and capacity suites passed five and four tests respectively. Hosted execution of the revised workflow remains open. The earlier hosted results below apply only to the two merged PRs.
+
+## Interrupted actions and interface checks
+
+**17 December 2026 · Local branch `codex/reconcile-uncertain-actions` based on [5255bca](https://github.com/gidhin1/illamhelp/commit/5255bcaf5855b8df164aabe9fabedc4513206f23) · Synthetic records only**
+
+| Check | Result and limits |
+|---|---|
+| [REL-004](mutation-recovery.md) | The catalogue requires an entry for each of 36 non-GET HTTP operations and five media writes. Duplicate and missing entries fail validation. The inventory includes remaining risks. The tests below cover selected actions. |
+| [INT-004](../../api-java/src/test/java/com/illamhelp/api/config/AdmissionHttpTest.java) | Local admission checks exercised declared and chunked bodies, user limits shared across clients and isolated saturation. They observed 413, 429 and 503, with probes still available. Member, admin and RPC tests suppressed untrusted diagnostics and distinguished failures from empty results. Production load qualification remains open. |
+| [INT-005](interface-shapes.md) | Compared 70 generated HTTP shapes and 70 operation bindings against the reviewed snapshot. The descriptor added 22 messages, three enums and 11 procedures. Client checks rejected malformed media replies and unknown enum values. Handwritten business rules still need separate behavioural tests. |
+| [Member contracts](../../api-java/src/test/java/com/illamhelp/api/MemberMutationContractHttpTest.java) | Hosted acceptance replay, private search candidates, contact boundaries and duplicate requests passed. Seed 17001226 generated 128 Unicode purpose samples for both request and grant. Two sessions submitted different files. One submission won, the other returned 409. Ignoring the response body and reading status recovered the selected document. Further submissions could not replace it. Withdrawal of policy acceptance blocked further reads. |
+| [Staff decisions](../../api-java/src/test/java/com/illamhelp/api/StaffPagingHttpTest.java) | Matching and opposing decisions on pending and under-review requests produced one 201, one 409, one decision audit and one private notification. Reading the queue recovered the winning reviewer and timestamp. Removing staff access blocked further reads and writes. A changed review copy prevented approval. Rejection preserved a pre-existing badge. |
+| [Member web](../../tests/playwright/web/full-flow.spec.ts) and [admin](../../tests/playwright/admin/admin-e2e.spec.ts) | Two member and five admin Chromium journeys passed on production builds. A disconnected deletion required an account reload. A disconnected verification required a status read, retained unsent notes and restored the uploaded file. Staff approval and narrow-screen rejection each cleared private previews and required a fresh review after disconnection. Reusing a previous attachment required an explicit choice which reset on refresh. |
+| [Expo Web](../../tests/playwright/mobile/mobile-full-flow.spec.ts) | Five Chromium journeys passed for settings, interrupted deletion with sign-out, verification, sharing and stale edits. Browser checks used a fresh isolated realm and no retries. Clock jumps had disrupted an earlier run. The disposable services were restarted after checking host and container time. No device or signed application result is claimed. |
+| Full workspace | 363 Java and 261 JavaScript and TypeScript tests passed. All database and scanner fixtures ran. A prior consent race hit the statement timeout. The focused and full reruns passed with the original 409 assertion and unchanged production timeouts. Lint, type checking, production web and admin builds, 106 QA tests, five media tests, four capacity tests, 728 registered fields and 679 cases mapped to 449 BRD identifiers passed their checks. |
+
+The browser disconnections occurred before sending. The HTTP tests deliberately disregarded successful response bodies before reading current state. Neither proves packet loss after commit for every action. Keep REL-004 open for remaining races, revocation during recovery, genuine lost replies and cross-device evidence.
+
+### Merged baseline
+
+- [PR #38](https://github.com/gidhin1/illamhelp/pull/38) passed 43 checks. [Main CI](https://github.com/gidhin1/illamhelp/actions/runs/50020910469) then passed 21 jobs. Publication of all five images was skipped.
+- [PR #39](https://github.com/gidhin1/illamhelp/pull/39) addressed the separate [blocked Dependabot update](https://github.com/gidhin1/illamhelp/actions/runs/50020955602) for the SVG selector parser and two additional semver alerts. GitHub marked alerts 170–174 fixed. The final commit passed all 43 checks. Frozen installation and version range checks passed. Android and iOS production exports omitted the optional parser. Dedicated Metro bundles exercised eight selectors on Hermes for each platform and the same cases passed on Node. No exception to the minimum release age was needed. STD-007 still requires release provenance and promotion evidence.
+
 ## Shared profile changes and sensitive records
 
 **17 December 2026 · Local branch `codex/protect-shared-profile-edits` · Synthetic records in disposable services**
@@ -13,7 +69,7 @@
 | [DAT-009](../../api-java/src/test/java/com/illamhelp/api/DataQualityHttpTest.java) | Case variants resolved to one identity. Ambiguous Aurangabad required clarification. Trade aliases, UTC to India midnight rollover, data rollback, orphan and duplicate rejection, incorrect coordinates and budget ranges passed. Extra payment data and unauthorised commands had no durable effects. Replay preserved the latest booking state. |
 | Database checks | All 18 job search fixtures, lease recovery and appeal checks, People contracts and both concurrent edit orders passed. The disposable sample contained 25,000 users, profiles and restricted jobs each. Both orders preserved the latest handle and locality. These local checks do not establish production throughput. |
 | Workspace and QA | 348 Java and 244 JavaScript and TypeScript tests passed without skips. The separate 69-test API run confirmed the updated test labels. 104 QA, five media and four capacity tests passed. Lint, type checking, both production web builds, the Bruno profile request syntax, 728 registered fields and 679 cases across 449 BRD IDs passed. The Bruno collection was parsed only. |
-| [Main CI](https://github.com/gidhin1/illamhelp/actions/runs/49808289116) | The preceding merge at `c36bf13` passed 21 jobs. Five image publication steps were skipped. This branch has local evidence only. The new recovery step has run locally and awaits hosted CI. |
+| [Main CI](https://github.com/gidhin1/illamhelp/actions/runs/49808289116) | The preceding merge at `c36bf13` passed 21 jobs. Five image publication steps were skipped. The later PR #38 results above include the hosted recovery check. |
 
 **Release limits.** The 17 December collection preflight correctly blocked collection with 60 open entries. Do not use real user samples. Hosted key custody, transport and storage across all processors, production-equivalent restore and erasure, independent sign-off and physical phone checks remain open. No live database or deployment changed.
 

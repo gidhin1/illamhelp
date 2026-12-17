@@ -1,4 +1,4 @@
-import { staffCode } from "../../../scripts/e2e-staff-otp.cjs";
+import { freshStaffCode } from "../utils/staff-code";
 import { expect, Locator, Page, test } from "@playwright/test";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
@@ -56,17 +56,6 @@ async function waitForAuthResponse(
   }
 }
 
-async function poll<T>(action: () => Promise<T | undefined>, timeoutMs = 10_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const value = await action();
-    if (value !== undefined) {
-      return value;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  throw new Error("Timed out while polling data.");
-}
 
 type AuthSession = {
   userId: string;
@@ -223,7 +212,7 @@ async function loginAdminPortalByUi(page: Page, user: AdminPortalUser): Promise<
   await expect(userInput).toBeVisible({ timeout: 10_000 });
   await userInput.fill(user.username);
   await page.getByLabel("Password").fill(user.password);
-  await page.getByLabel("Authenticator code").fill(staffCode());
+  await page.getByLabel("Authenticator code").fill(await freshStaffCode());
   await page.getByRole("main").getByRole("button", { name: "Sign in" }).click();
 
   await waitForAnyVisible(
@@ -428,7 +417,7 @@ const verificationOutcomes = [
 ] as const;
 
 for (const outcome of verificationOutcomes) {
-  test(`admin portal E2E verification lifecycle: ${outcome.decision} decision reaches the member`, async ({ browser }, testInfo) => {
+  test(`admin portal E2E verification lifecycle: ${outcome.decision} decision reaches the member TC-REL-004-A TC-VER-007-A`, async ({ browser }, testInfo) => {
     test.setTimeout(30_000);
     const member = makeUser("both");
     const adminUser = readAdminPortalUser();
@@ -462,24 +451,11 @@ for (const outcome of verificationOutcomes) {
       await clickAdminNav(adminPage, "Verifications");
       await adminPage.getByRole("button", { name: /^All statuses$/i }).first().click();
 
-      const verificationRequest = await test.step("wait for verification request", async () =>
-        poll(async () => {
-          const request = adminPage
-            .getByRole("region", { name: "Verification requests" })
-            .getByRole("button")
-            .filter({ hasText: memberUserId })
-            .first();
-          if (await request.isVisible().catch(() => false)) {
-            return request;
-          }
-          await adminPage.getByRole("button", { name: /^Pending$/i }).first().click().catch(() => undefined);
-          await adminPage.getByRole("button", { name: /^All statuses$/i }).first().click().catch(() => undefined);
-          return undefined;
-        }, 10_000)
-      );
-
       await adminPage.getByTestId("verification-queue-search").fill(memberUserId);
       await adminPage.getByTestId("verification-sort-order").selectOption("newest");
+      const verificationRequest = adminPage.getByRole("region", { name: "Verification requests" })
+        .getByRole("button").filter({ hasText: memberUserId });
+      await expect(verificationRequest).toHaveCount(1);
       await verificationRequest.click();
       if (narrow) {
         const back = adminPage.getByRole("button", { name: "Back to queue", exact: true });
@@ -501,17 +477,45 @@ for (const outcome of verificationOutcomes) {
       await expect(reviewPanel.getByRole("img", { name: "Private verification document preview" }))
         .toHaveJSProperty("naturalWidth", 1);
       const decision = reviewPanel.getByRole("button", { name: outcome.action, exact: true });
+      const feedback = reviewPanel.getByLabel("Decision notes");
       if (outcome.decision === "rejected") {
         await expect(decision).toBeDisabled();
+        await feedback.fill("\u00a01234567\uFEFF ");
+        await expect(decision).toBeDisabled();
+        await feedback.fill(" Retry ID ");
+        await expect(decision).toBeEnabled();
+        await feedback.fill("x".repeat(1001));
+        await expect(feedback).toHaveValue("x".repeat(1000));
+        await expect(decision).toBeEnabled();
       }
-      await reviewPanel.getByLabel("Decision notes").fill(reviewNote);
+      await feedback.fill(reviewNote);
       await decision.click();
       const dialog = adminPage.getByRole("dialog");
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(dialog).toBeHidden();
       await expect(reviewPanel.getByLabel("Decision notes")).toHaveValue(reviewNote);
       await decision.click();
-      await dialog.getByRole("button", { name: outcome.decision === "approved" ? "Confirm approval" : "Confirm rejection" }).click();
+      const confirm = dialog.getByRole("button", { name: outcome.decision === "approved" ? "Confirm approval" : "Confirm rejection" });
+      await adminPage.context().setOffline(true);
+      try {
+        await confirm.click();
+        await expect(adminPage.getByText(/We couldn’t confirm your decision/)).toBeVisible();
+        await expect(dialog).toHaveCount(0);
+        await expect(reviewPanel.getByRole("img")).toHaveCount(0);
+        await expect(verificationRequest).toHaveCount(0);
+      } finally {
+        await adminPage.context().setOffline(false);
+      }
+      await adminPage.getByRole("button", { name: "Refresh queue", exact: true }).click();
+      await verificationRequest.click();
+      await expect(reviewPanel.getByLabel("Decision notes")).toHaveValue("");
+      await expect(decision).toBeDisabled();
+      await reviewPanel.getByRole("button", { name: "Preview document", exact: true }).click();
+      await expect(reviewPanel.getByRole("img", { name: "Private verification document preview" }))
+        .toHaveJSProperty("naturalWidth", 1);
+      await reviewPanel.getByLabel("Decision notes").fill(reviewNote);
+      await decision.click();
+      await confirm.click();
       await expect(adminPage.getByText(`Verification ${outcome.decision} successfully.`)).toBeVisible();
       await expect(reviewPanel.getByRole("heading", { name: "Recorded decision" })).toBeVisible();
       await adminPage.getByRole("button", { name: "Return to queue", exact: true }).click();
@@ -527,6 +531,17 @@ for (const outcome of verificationOutcomes) {
       await clickWebNav(memberPage, "Verify");
       await expect(memberPage.getByRole("heading", { name: `Current status ${outcome.memberStatus}` })).toBeVisible();
       await expect(memberPage.getByText(reviewNote).first()).toBeVisible();
+      if (outcome.decision === "rejected") {
+        const reuse = memberPage.getByRole("checkbox", { name: "Include documents from the last request" });
+        const submit = memberPage.getByRole("button", { name: "Submit verification request" });
+        await expect(reuse).not.toBeChecked();
+        await expect(submit).toBeDisabled();
+        await reuse.check();
+        await expect(submit).toBeEnabled();
+        await memberPage.getByRole("button", { name: "Refresh verification" }).click();
+        await expect(reuse).not.toBeChecked();
+        await expect(submit).toBeDisabled();
+      }
     } finally {
       await memberPage.close();
       await adminPage.close();

@@ -96,6 +96,25 @@ class ProfileSharingHttpTest extends MemberHttpContract {
         """, owner);
   }
 
+  @DisplayName("TC-REL-004-A Recover a disconnected profile edit on a second client and reject stale changes")
+  @Test void savedEditIsRecoveredWithoutOverwritingNewerChanges() throws Exception {
+    String before = editToken();
+    String draft = json.writeValueAsString(Map.of("editToken", before, "city", "Mumbai", "phone", PHONE));
+    losePatchReply(WEB, ME, draft, 200);
+    var stored = read(ANDROID, ME);
+    assertThat(stored.at("/contact/phone").asText()).isEqualTo(PHONE);
+    String saved = stored.path("editToken").asText();
+    assertThat(saved).isNotBlank().isNotEqualTo(before);
+    save(saved, Map.of("phone", NEW_PHONE), 200);
+    assertThat(patch(WEB, ME, draft).statusCode()).isEqualTo(409);
+    assertThat(read(ANDROID, ME).at("/contact/phone").asText()).isEqualTo(NEW_PHONE);
+    database.update("DELETE FROM policy_acceptances WHERE user_id=? AND document_type='terms'", owner);
+    var blocked = get(WEB, ME);
+    assertThat(blocked.statusCode()).isEqualTo(403);
+    assertThat(blocked.body()).doesNotContain(PHONE, NEW_PHONE, saved);
+    assertThat(patch(WEB, ME, draft).statusCode()).isEqualTo(403);
+  }
+
   @DisplayName("TC-INT-005-H48 TC-PRF-009-A Retain, replace and remove individual contacts")
   @Test void retainReplaceAndClearOperateIndependentlyAndNeverChangeTheAccountIdentity() throws Exception {
     var initial = fillProfile();

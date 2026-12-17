@@ -5,6 +5,8 @@ import com.illamhelp.api.audit.AuditService;
 import java.util.Map;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -82,7 +84,7 @@ public class ProfilesController {
 
   public record SubmitVerificationRequest(
       @NotBlank @Size(max = 50) String documentType,
-      @Size(min = 1) List<@NotBlank String> documentMediaIds,
+      @NotNull @Size(min = 1) List<@NotBlank @Pattern(regexp = "(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$") String> documentMediaIds,
       @Size(max = 500) String notes) {
   }
 }

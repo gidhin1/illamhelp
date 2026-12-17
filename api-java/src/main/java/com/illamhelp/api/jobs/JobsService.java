@@ -65,7 +65,7 @@ public class JobsService {
     String statuses = statuses(query.statuses());
     String visibility = optionalText(query.visibility());
     if (visibility != null && !SEARCH_VISIBILITIES.contains(visibility)) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Unsupported job visibility: " + visibility);
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Check the job visibility filter.", "INVALID_INPUT");
     }
     Double latitude = decimal(query.latitude(), "latitude", -90, 90);
     Double longitude = decimal(query.longitude(), "longitude", -180, 180);
@@ -581,9 +581,8 @@ public class JobsService {
         .map(String::trim)
         .filter(item -> !item.isBlank())
         .toList();
-    String invalid = statuses.stream().filter(status -> !SEARCH_STATUSES.contains(status)).findFirst().orElse(null);
-    if (invalid != null) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Unsupported job status: " + invalid);
+    if (!SEARCH_STATUSES.containsAll(statuses)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Check the job status filter.", "INVALID_INPUT");
     }
     return statuses.isEmpty() ? null : String.join(",", statuses);
   }

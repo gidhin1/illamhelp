@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 
 import { watchInbox } from "../alert-refresh";
-import { ApiRequestError, formatDate, listNotifications, markAllNotificationsRead, markNotificationRead, type NotificationRecord } from "../api";
+import { formatDate, listNotifications, markAllNotificationsRead, markNotificationRead, type NotificationRecord } from "../api";
 import { AppButton, Banner, StatusLabel } from "../components";
 import { useAppStyles } from "../theme-context";
 import { asError, shouldForceSignOut } from "../utils";
@@ -76,7 +76,7 @@ export function NotificationsScreen({
       onUnreadCountChange(null);
       const message = asError(requestError, "Couldn’t confirm your alerts. Refresh to try again.");
       setError(message);
-      if ((requestError instanceof ApiRequestError && requestError.status === 401) || shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {

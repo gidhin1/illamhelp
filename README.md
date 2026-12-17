@@ -28,7 +28,7 @@ Wait for the API to start. Run `make health` in another terminal. Launch each cl
 
 | Surface | Command | Default development address |
 | --- | --- | --- |
-| [Spring Boot API](api-java/README.md) with core services | `make backend-start` | [Readiness](http://localhost:4000/api/health) · [API docs](http://localhost:4000/api/docs) |
+| [Spring Boot API](api-java/README.md) with core services | `make backend-start` | [Readiness](http://localhost:4000/api/health) · [API contracts](docs/brd/contracts.md) |
 | [Member web](web/README.md) | `make dev-web` | [localhost:3001](http://localhost:3001) |
 | [Staff web](admin/README.md) | `NEXT_PUBLIC_WEB_APP_URL=http://localhost:3001 make dev-admin` | [localhost:3003](http://localhost:3003) |
 | [Android and iPhone](mobile/README.md) | `make dev-mobile` | Expo prints the development URL. Follow the device networking instructions. |

@@ -1,6 +1,6 @@
 "use client";
 
-import { formatUiError } from "@illamhelp/shared-types";
+import { formatUiError, mustRecheckMutation } from "@illamhelp/shared-types";
 
 import { ActionControl } from "@illamhelp/ui-web";
 
@@ -76,6 +76,8 @@ function VerificationsContent(): React.JSX.Element {
     const [seen, setSeen] = useState<string[]>([]);
     const [rejectedFile, setRejectedFile] = useState(false);
     const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
+    const writing = useRef(false);
+    const [queueNotice, setQueueNotice] = useState<string | null>(null);
     const [actionLoading, setActionLoading] = useState(false);
     const [receipt, setReceipt] = useState<VerificationRecord | null>(null);
     const [decision, setDecision] = useState<ReviewDecision | null>(null);
@@ -139,8 +141,9 @@ function VerificationsContent(): React.JSX.Element {
         notes: string,
         nextDecision: ReviewDecision
     ): Promise<void> => {
-        if (!accessToken || actionLoading || selectedRequest?.id !== requestId) return;
+        if (!accessToken || writing.current || actionLoading || selectedRequest?.id !== requestId) return;
         if (nextDecision === "approved" ? !allDocumentsSeen : !canReject) return;
+        writing.current = true;
         setActionLoading(true);
         setDecisionError(null);
         try {
@@ -159,8 +162,16 @@ function VerificationsContent(): React.JSX.Element {
             closePreview();
             setDecision(null);
         } catch (err) {
-            setDecisionError(formatUiError(err, "Couldn’t save the decision. Try again or cancel and refresh the queue."));
+            if (mustRecheckMutation(err)) {
+                clearReview();
+                setReviewNotesById({});
+                setQueueNotice(formatUiError(err, "We couldn’t confirm your decision. Check the request’s status before reviewing it again."));
+                queue.refresh();
+            } else {
+                setDecisionError(formatUiError(err, "Check your decision and notes before trying again."));
+            }
         } finally {
+            writing.current = false;
             setActionLoading(false);
         }
     };
@@ -255,6 +266,7 @@ function VerificationsContent(): React.JSX.Element {
                                         </SelectInput>
                                       </Field>
                                     </div>
+                                    {queueNotice ? <Banner tone="error">{queueNotice}</Banner> : null}
                                     {error ? <Banner tone="error">{error}</Banner> : null}
                                     {loading ? (
                                         <div style={{ padding: "var(--spacing-xl)", textAlign: "center" }}><p className="muted-text">Loading verification requests...</p></div>
@@ -280,6 +292,7 @@ function VerificationsContent(): React.JSX.Element {
                                                     onClick={(event) => {
                                                         if (reviewingId !== item.id || receipt) clearReview();
                                                         setReceipt(null);
+                                                        setQueueNotice(null);
                                                         setReviewingId(item.id);
                                                         workspace.show(event.currentTarget);
                                                     }}

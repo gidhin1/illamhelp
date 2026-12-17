@@ -197,7 +197,6 @@ class ProfileTests {
     VerificationService service = new VerificationService(repository, audit, profiles, notifications,
         new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()),
         mock(VerificationEvidence.class), org.springframework.transaction.support.TransactionOperations.withoutTransaction());
-    when(repository.activeForUser("u")).thenReturn(List.of());
     VerificationRequestRepository.VerificationRecordRow inserted = verificationRecordRow("r", "u", "identity", "pending", "2026-05-26T10:00:00Z");
     when(repository.insertRequest(org.mockito.ArgumentMatchers.eq("u"), any(String[].class), org.mockito.ArgumentMatchers.eq("identity"),
         org.mockito.ArgumentMatchers.isNull()))
@@ -232,10 +231,10 @@ class ProfileTests {
     VerificationRequestRepository.VerificationRecordRow rejectedRow =
         verificationRecordRow("r", "u", "identity", "rejected", "2026-05-26T10:00:00Z");
     when(repository.findReviewTarget("r")).thenReturn(reviewTarget);
-    when(repository.reviewUpdate("r", "admin", "rejected", null, "[]")).thenReturn(rejectedRow);
+    when(repository.reviewUpdate("r", "admin", "rejected", "Resend ID", "[]")).thenReturn(rejectedRow);
 
-    service.review("r", "admin", new VerificationService.ReviewVerificationInput("rejected", null));
-
+    var result = service.review("r", "admin", new VerificationService.ReviewVerificationInput("rejected", " Resend ID "));
+    assertThat(result.status()).isEqualTo("rejected");
   }
 
   @Test
@@ -281,6 +280,11 @@ class ProfileTests {
 
     assertThatThrownBy(() -> service.review("missing", "admin", new VerificationService.ReviewVerificationInput("approved", null)))
         .isInstanceOf(ApiException.class).hasMessage("Verification request not found");
+
+    var decided = reviewTarget("done", "u", "approved");
+    when(repository.findReviewTarget("done")).thenReturn(decided);
+    assertThatThrownBy(() -> service.review("done", "admin", new VerificationService.ReviewVerificationInput("rejected", null)))
+        .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT));
 
     VerificationRequestRepository.ReviewTargetRow pendingTarget = reviewTarget("r", "u", "pending");
     when(repository.findReviewTarget("r")).thenReturn(pendingTarget);

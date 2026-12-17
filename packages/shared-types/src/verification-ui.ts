@@ -22,15 +22,74 @@ export function verificationDocumentLabel(type: string): string {
   return verificationDocumentTypes.find(([value]) => value === type)?.[1] ?? type.replaceAll("_", " ");
 }
 
-export function readyVerificationDocuments<T extends { state: string; purpose: string; createdAt: string }>(
-  media: T[],
-  rejectedRequestCreatedAt?: string
-): T[] {
-  return media.filter((file) =>
-    file.purpose === "verification_document" &&
-    file.state !== "uploaded" && file.state !== "rejected" &&
-    (!rejectedRequestCreatedAt || Date.parse(file.createdAt) > Date.parse(rejectedRequestCreatedAt))
-  );
+interface VerificationRequest {
+  id: string;
+  status: string;
+  documentType: string;
+  documentMediaIds: string[];
+  createdAt: string;
+  reviewerNotes: string | null;
+}
+
+// The verification API uses PostgreSQL timestamps with short offsets, while
+// media timestamps are ISO instants. Normalize before comparing on iOS/Android.
+function verificationTime(value: string): number {
+  if (typeof value !== "string") return NaN;
+  const iso = value.replace(" ", "T").replace(/(\.\d{3})\d+/, "$1").replace(/([+-]\d{2})$/, "$1:00");
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(iso)) return NaN;
+  return Date.parse(iso);
+}
+
+export function checkedVerification<T extends VerificationRequest>(
+  record: T, submitted?: Pick<VerificationRequest, "documentType" | "documentMediaIds">
+): T {
+  if (typeof record?.id !== "string" || !record.id.trim() ||
+      !Object.prototype.hasOwnProperty.call(verificationStatuses, record.status) ||
+      typeof record.documentType !== "string" || !record.documentType.trim() ||
+      !Number.isFinite(verificationTime(record.createdAt)) ||
+      (record.reviewerNotes != null && typeof record.reviewerNotes !== "string") ||
+      !Array.isArray(record.documentMediaIds) || !record.documentMediaIds.length ||
+      record.documentMediaIds.some(id => typeof id !== "string" || !id.trim()) ||
+      new Set(record.documentMediaIds).size !== record.documentMediaIds.length) {
+    throw new Error("Couldn’t confirm verification status.");
+  }
+  if (submitted && (record.status !== "pending" || record.documentType !== submitted.documentType ||
+      record.documentMediaIds.length !== submitted.documentMediaIds.length ||
+      !record.documentMediaIds.every(id => submitted.documentMediaIds.includes(id)))) {
+    throw new Error("Couldn’t confirm the submitted documents.");
+  }
+  return record;
+}
+
+type VerificationFile = { id: string; state: string; purpose: string; createdAt: string };
+
+export function checkVerificationUpload(mediaId: string, file: VerificationFile): void {
+  if (file.id !== mediaId || file.purpose !== "verification_document" || file.state === "uploaded") {
+    throw new Error("Couldn’t confirm the uploaded document.");
+  }
+}
+
+export function readyVerificationDocuments<T extends VerificationFile>(
+  media: T[], rejected: Pick<VerificationRequest, "createdAt" | "documentMediaIds"> | null, reuse: boolean
+) {
+  const cutoff = rejected ? verificationTime(rejected.createdAt) : null;
+  const previousIds = new Set(rejected?.documentMediaIds);
+  const previousDocuments: T[] = [];
+  const readyDocuments: T[] = [];
+  const seen = new Set<string>();
+  for (const file of media) {
+    if (file.purpose !== "verification_document" || file.state === "uploaded" ||
+        file.state === "rejected" || seen.has(file.id)) continue;
+    seen.add(file.id);
+    // A previous attachment needs explicit permission even if the timestamps disagree.
+    if (previousIds.has(file.id)) {
+      previousDocuments.push(file);
+      if (reuse) readyDocuments.push(file);
+    } else if (cutoff === null || verificationTime(file.createdAt) > cutoff) {
+      readyDocuments.push(file);
+    }
+  }
+  return { previousDocuments, readyDocuments };
 }
 
 export const verificationPrivacy = "Your documents are visible only to you and verification reviewers.";

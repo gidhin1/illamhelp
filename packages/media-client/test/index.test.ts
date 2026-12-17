@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMediaClient } from "../src/index";
+import { rpcAsset, rpcPage, rpcResponse } from "./fixture";
 
 describe("gRPC-Web media contract", () => {
   it.each([[6, 409], [8, 429], [14, 503]])("preserves media service status %i as HTTP %i", async (grpcStatus, statusCode) => {
@@ -8,7 +9,7 @@ describe("gRPC-Web media contract", () => {
     }));
     const client = createMediaClient({ baseUrl: "http://media.test", fetchImpl });
     await expect(client.completeMediaUpload("upload", {}, "member-token"))
-      .rejects.toMatchObject({ grpcStatus, statusCode, message: "Try again" });
+      .rejects.toMatchObject({ grpcStatus, statusCode, message: expect.not.stringContaining("Try again") });
   });
 
   it("surfaces a trailers-only permission denial from the response headers", async () => {
@@ -18,15 +19,15 @@ describe("gRPC-Web media contract", () => {
     const client = createMediaClient({ baseUrl: "http://media.test", fetchImpl });
 
     await expect(client.getModerationDetails("upload", "member-token"))
-      .rejects.toMatchObject({ grpcStatus: 7, statusCode: 403, message: "Staff access required" });
+      .rejects.toMatchObject({ grpcStatus: 7, statusCode: 403, message: "You don’t have permission to access this file." });
   });
 
   it("encodes staff queue filters and decodes the cursor, count and rows", async () => {
-    const page = new Uint8Array([
-      0, 0, 0, 0, 15, 10, 3, 18, 1, 97, 16, 25,
+    const page = rpcResponse([
+      10, 9, 18, 1, 97, 56, 4, 72, 1, 80, 2, 16, 25,
       26, 4, ...new TextEncoder().encode("next"), 32, 101
     ]);
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(page));
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(page);
     const client = createMediaClient({ baseUrl: "http://media.test/", fetchImpl });
 
     await expect(client.listModerationQueue("staff-token", {
@@ -46,7 +47,9 @@ describe("gRPC-Web media contract", () => {
   });
 
   it("binds a private preview to its verification request and a decision to the reviewed bytes", async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({})));
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(rpcResponse([10, 9, 10, 1, 100, 40, 1, 48, 3, 96, 4]))
+      .mockResolvedValueOnce(rpcAsset("approved", "image", "profile"));
     const client = createMediaClient({ baseUrl: "http://media.test", fetchImpl });
     const checksum = "a".repeat(64);
     await client.getModerationDetails("d", "staff-token", "r");
@@ -59,8 +62,8 @@ describe("gRPC-Web media contract", () => {
   });
 
   it("sends a member's appeal and decodes the owner-only eligibility field", async () => {
-    const pending = new Uint8Array([0, 0, 0, 0, 10, 10, 3, 97, 98, 99, 96, 7, 136, 1, 0]);
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(pending));
+    const pending = rpcResponse([10, 3, 97, 98, 99, 40, 1, 48, 2, 96, 7, 136, 1, 0]);
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(pending);
     const client = createMediaClient({ baseUrl: "http://media.test", fetchImpl });
 
     await expect(client.requestMediaReview("abc", "member-token")).resolves.toMatchObject({
@@ -82,6 +85,62 @@ describe("gRPC-Web media contract", () => {
     const client = createMediaClient({ baseUrl: "http://media.test", fetchImpl });
 
     await expect(client.reviewMedia("upload", { decision: "approved", reviewedSha256: "a".repeat(64) }, "staff-token"))
-      .rejects.toMatchObject({ grpcStatus: 9, statusCode: 412, message: "Review already recorded" });
+      .rejects.toMatchObject({ grpcStatus: 9, statusCode: 412, message: "This file has changed. Refresh its status before continuing." });
+  });
+
+  it("TC-INT-004-A keeps status, suppresses private details and never retries an uncertain review", async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("internal stack", { status: 403 }))
+      .mockResolvedValueOnce(new Response(null, { headers: { "grpc-status": "13", "grpc-message": "private%20SQL" } }))
+      .mockRejectedValueOnce(new Error("https://storage.test/file?signature=private"));
+    const client = createMediaClient({ fetchImpl });
+    await expect(client.requestMediaReview("m", "token")).rejects.toMatchObject({ statusCode: 403, grpcStatus: 7 });
+    for (const statusCode of [500, 503]) {
+      await expect(client.requestMediaReview("m", "token")).rejects.toMatchObject({
+        statusCode, message: "We couldn’t confirm the result. Refresh to check the file’s status."
+      });
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it("TC-INT-004-A distinguishes a confirmed empty page from an interrupted or malformed reply", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(rpcPage(50));
+    const client = createMediaClient({ fetchImpl });
+    await expect(client.listMyMediaPage("user")).resolves.toMatchObject({ items: [], limit: 50 });
+    for (const malformed of [
+      new Response(null), new Response("{}"), new Response(new Uint8Array([0,0,0,0,2,16,50])),
+      new Response(new Uint8Array([0,0,0,0,2,16]), { headers: { "grpc-status": "0" } }),
+      rpcResponse([16,128]), rpcResponse([16,50,10,8,10,1]), rpcResponse([16,50], "0bad"),
+      rpcResponse([])
+    ]) {
+      fetchImpl.mockResolvedValueOnce(malformed);
+      await expect(client.listMyMediaPage("user")).rejects.toMatchObject({ name: "GrpcWebError" });
+    }
+  });
+
+  it("TC-INT-005-X rejects omitted, unknown or ambiguous media enums before displaying a file", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const client = createMediaClient({ fetchImpl });
+    for (const values of [[40,0,48,2,96,5], [40,3,48,2,96,5], [40,2,48,9,96,5],
+      [40,1,48,3,96,9], [40,2,48,1], [40,2,48,1,48,3,96,4]]) {
+      fetchImpl.mockResolvedValueOnce(rpcResponse([10,1,97,...values]));
+      await expect(client.completeMediaUpload("a", {}, "token")).rejects.toMatchObject({ grpcStatus: 15 });
+    }
+    // A downloadable record needs an explicit approved state and a URL.
+    for (const state of [[], [72,6], [72,9]]) {
+      const record = [10,1,97,40,1,48,1,98,1,98,...state];
+      fetchImpl.mockResolvedValueOnce(rpcResponse([10, record.length, ...record, 16, 50]));
+      await expect(client.listProfileMediaPage("a", "token")).rejects.toMatchObject({ grpcStatus: 15 });
+    }
+    for (const purpose of [2, 3]) {
+      const record = [10,1,97,40,1,48,purpose,72,5,98,1,98];
+      fetchImpl.mockResolvedValueOnce(rpcResponse([10, record.length, ...record, 16, 50]));
+      await expect(client.listProfileMediaPage("a", "token")).rejects.toMatchObject({ grpcStatus: 15 });
+    }
+    const approved = [10,1,97,40,2,48,1,72,5,98,1,98];
+    fetchImpl.mockResolvedValueOnce(rpcResponse([10, approved.length, ...approved, 16, 50]));
+    await expect(client.listProfileMediaPage("a", "token")).resolves.toMatchObject({
+      items: [{ id: "a", kind: "video", state: "approved", purpose: "profile" }]
+    });
   });
 });

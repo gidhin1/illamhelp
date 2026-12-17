@@ -74,9 +74,9 @@ management:
 
 springdoc:
   api-docs:
-    path: /api/openapi
+    enabled: false
   swagger-ui:
-    path: /api/docs
+    enabled: false
 
 illamhelp:
   outbox:
