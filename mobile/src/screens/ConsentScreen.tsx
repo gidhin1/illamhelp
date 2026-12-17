@@ -5,7 +5,7 @@ import {
 
 import {
   AccessRequestRecord, ApiRequestError, AuthenticatedUser, canViewConsent,
-  CONSENT_FIELDS, ConsentField, ConsentGrantRecord, formatDate, grantConsent,
+  CONSENT_FIELDS, ConsentField, ConsentGrantRecord, grantConsent,
   relationshipPage,
   listConsentGrantsPage, listConsentRequestsPage, requestConsentAccess, resolveConsentRequest, revokeConsent
 } from "../api";
@@ -15,7 +15,7 @@ import {
 } from "../utils";
 
 import { watchContactSharing } from "../contact-refresh";
-import { contactPeople, ownerStopReason } from "../member-details";
+import { contactPeople, localShareExpiry, ownerStopReason } from "../member-details";
 import { CONSENT_FIELD_LABELS } from "../constants";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
@@ -24,13 +24,6 @@ import { AppButton, Banner, CardSurface, InputField, SectionCard, SkeletonCard }
 
 type ConsentView = "sharing" | "requests" | "ask" | "history";
 type Review = { id: string; action: "grant" | "decline" | "withdraw" };
-
-function toOptionalIsoString(value: string): string | undefined {
-  if (!value.trim()) return undefined;
-  const normalized = value.includes("T") ? value : value.replace(" ", "T");
-  const date = new Date(normalized);
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
-}
 
 export function ConsentScreen({
   accessToken,
@@ -302,7 +295,7 @@ export function ConsentScreen({
         purpose: grantPurpose.trim()
       };
       if (grantExpiresAt.trim()) {
-        const expiry = toOptionalIsoString(grantExpiresAt);
+        const expiry = localShareExpiry(grantExpiresAt);
         if (!expiry || Date.parse(expiry) <= Date.now()) throw new Error("Choose a future end date and time, or leave it blank.");
         payload.expiresAt = expiry;
       }
@@ -421,7 +414,7 @@ export function ConsentScreen({
         <Text style={styles.dataTitle}>{other}</Text>
         <Text style={styles.cardBody}>{fieldsText(request.requestedFields)}</Text>
         <Text style={styles.cardBodyMuted}>{request.purpose}</Text>
-        <Text style={styles.dataMeta}>{incoming ? "Received" : "Sent"} {formatDate(request.createdAt)}</Text>
+        <Text style={styles.dataMeta}>{incoming ? "Received" : "Sent"} {formatContactDecisionTime(request.createdAt)}</Text>
         {confirming ? (
           <>
             <Text style={styles.cardBody}>
@@ -740,7 +733,7 @@ export function ConsentScreen({
             </Text>
             <Text style={styles.dataMeta}>{fieldsText(request.requestedFields)}</Text>
             <Text style={styles.dataMeta}>{request.purpose}</Text>
-            <Text style={styles.dataMeta}>Sent {formatDate(request.createdAt)}</Text>
+            <Text style={styles.dataMeta}>Sent {formatContactDecisionTime(request.createdAt)}</Text>
             {request.resolvedAt && (
               <Text style={styles.dataMeta}>{contactRequestStatusLabel(request.status)} {formatContactDecisionTime(request.resolvedAt)}</Text>
             )}
@@ -759,7 +752,7 @@ export function ConsentScreen({
               <Text style={styles.dataMeta}>
                 Details: {grant.grantedFields.map((field) => CONSENT_FIELD_LABELS[field]).join(", ")}
               </Text>
-              <Text style={styles.dataMeta}>Shared {formatDate(grant.grantedAt)}</Text>
+              <Text style={styles.dataMeta}>Shared {formatContactDecisionTime(grant.grantedAt)}</Text>
               <Text style={styles.dataMeta}>{formatShareEnd(grant, now)}</Text>
               {reason && <Text style={styles.cardBody}>Your reason for stopping · {reason}</Text>}
             </View>

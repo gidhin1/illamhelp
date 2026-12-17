@@ -10,7 +10,7 @@ from unittest.mock import patch
 from scripts import qa_evidence as evidence, qa_runs as runs
 
 
-RUN = "ci-88-2"
+RUN = "ci-88000000000-2"
 BUILD = "1" * 40
 UTC = "2025-05-01T12:30:45Z"
 CASE = "TC-DSC-002-P01"
@@ -51,7 +51,7 @@ class CIIntakeTest(unittest.TestCase):
         event_file = self.folder / "event.json"
         repo = {"private": True, "full_name": evidence.gh.REPO, "visibility": "private", "fork": False}
         event_file.write_text(json.dumps(event or {"repository": repo}), encoding="utf-8")
-        with patch.dict(os.environ, GITHUB_EVENT_PATH=str(event_file), GITHUB_RUN_ID="88",
+        with patch.dict(os.environ, GITHUB_EVENT_PATH=str(event_file), GITHUB_RUN_ID=RUN.split("-")[1],
                         GITHUB_RUN_ATTEMPT="2", GITHUB_SHA=BUILD):
             return evidence.ci(self.source, project=self.folder, output=self.output)
 

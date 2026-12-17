@@ -1,4 +1,7 @@
-import { contactShareStatus, memberCommands } from "@illamhelp/shared-types";
+import {
+  contactShareStatus, memberCommands, profileEditCount,
+  type ProfileContactKey, type ProfilePatch, type ProfileSharingPage
+} from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { readApplicants, readJobInventory, type JobListSection, type JobFilters } from "@illamhelp/shared-types";
 import { WEB_SESSION } from "./member-session";
@@ -106,6 +109,7 @@ export interface ConnectionRecord {
 
 export interface ProfileRecord {
   userId: string;
+  editToken?: string | null;
   firstName: string;
   lastName: string | null;
   displayName: string;
@@ -646,16 +650,17 @@ export function blockConnection(
 }
 
 export function getMyProfile(accessToken: string): Promise<ProfileRecord> {
-  return apiRequest<ProfileRecord>("/profiles/me", {}, accessToken);
+  return apiRequest<ProfileRecord>("/profiles/me", { cache: "no-store" }, accessToken);
 }
 
 export function getProfileByUserId(
   targetUserId: string,
-  accessToken: string
+  accessToken: string,
+  signal?: AbortSignal
 ): Promise<ProfileRecord> {
   return apiRequest<ProfileRecord>(
     `/profiles/${encodeURIComponent(targetUserId)}`,
-    {},
+    { cache: "no-store", signal },
     accessToken
   );
 }
@@ -681,21 +686,19 @@ export interface DashboardResponse {
 }
 
 export function getMyDashboard(accessToken: string): Promise<DashboardResponse> {
-  return apiRequest<DashboardResponse>("/profiles/me/dashboard", {}, accessToken);
+  return apiRequest<DashboardResponse>("/profiles/me/dashboard", { cache: "no-store" }, accessToken);
+}
+
+export function getProfileSharingImpact(
+  fields: ProfileContactKey[], accessToken: string, cursor?: string, signal?: AbortSignal
+): Promise<ProfileSharingPage> {
+  const query = new URLSearchParams({ fields: fields.join(",") });
+  if (cursor) query.set("cursor", cursor);
+  return apiRequest(`/profiles/me/sharing-impact?${query}`, { cache: "no-store", signal }, accessToken);
 }
 
 export function updateMyProfile(
-  payload: {
-    firstName?: string;
-    lastName?: string;
-    city?: string;
-    area?: string;
-    serviceCategories?: string[];
-    email?: string;
-    phone?: string;
-    alternatePhone?: string;
-    fullAddress?: string;
-  },
+  payload: ProfilePatch,
   accessToken: string
 ): Promise<ProfileRecord> {
   return apiRequest<ProfileRecord>(
@@ -708,7 +711,7 @@ export function updateMyProfile(
   ).then((profile) => {
     trackEvent("profile_updated", {
       surface: "web",
-      fields_changed_count: Object.values(payload).filter((value) => value !== undefined).length
+      fields_changed_count: profileEditCount(payload)
     });
     return profile;
   });

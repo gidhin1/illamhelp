@@ -1,5 +1,5 @@
 import type { JSX } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppState, Image, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import {
@@ -114,12 +114,18 @@ export function PublicProfileScreen({
     setMediaAssets([]);
     setMediaCursor(null);
     setError(null);
+    setRequestMessage(null);
+    setRequestLoading(false);
     try {
       const [profileRecord, mediaPage] = await Promise.all([
         getProfileByUserId(targetUserId, accessToken),
         listPublicApprovedMediaPage(targetUserId, accessToken).catch(() => ({ items: [], nextCursor: null }))
       ]);
       if (read !== profileRead.current) return;
+      if (profileRecord.userId !== targetUserId) {
+        setError("Couldn’t confirm this profile. Go back to People and try again.");
+        return;
+      }
       setProfile(profileRecord);
       setMediaAssets(mediaPage.items);
       setMediaCursor(mediaPage.nextCursor);
@@ -138,9 +144,19 @@ export function PublicProfileScreen({
     }
   }, [accessToken, onSessionInvalid, targetUserId]);
 
-  useEffect(() => {
-    void loadProfile();
-    const subscription = AppState.addEventListener("change", state => { if (state === "active") void loadProfile(); });
+  useLayoutEffect(() => {
+    if (AppState.currentState == null || AppState.currentState === "active") void loadProfile();
+    const subscription = AppState.addEventListener("change", state => {
+      if (state === "active") {
+        void loadProfile();
+      } else {
+        // Don't expose yesterday's permissions on the first frame after resume.
+        profileRead.current++;
+        setProfile(null);
+        setMediaAssets([]);
+        setMediaCursor(null);
+      }
+    });
     return () => { profileRead.current++; subscription.remove(); };
   }, [loadProfile]);
 
@@ -154,20 +170,22 @@ export function PublicProfileScreen({
   };
 
   const onRequestConnection = async (): Promise<void> => {
+    const read = profileRead.current;
     setRequestLoading(true);
     setRequestMessage(null);
     setError(null);
     try {
       await requestConnection({ targetUserId }, accessToken);
-      setRequestMessage("Connection request sent.");
+      if (read === profileRead.current) setRequestMessage("Connection request sent.");
     } catch (requestError) {
+      if (read !== profileRead.current) return;
       const message = asError(requestError, "Couldn’t send the request. Return to People and check your connection status.");
       setError(message);
       if (shouldForceSignOut(message)) {
         onSessionInvalid();
       }
     } finally {
-      setRequestLoading(false);
+      if (read === profileRead.current) setRequestLoading(false);
     }
   };
 

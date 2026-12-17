@@ -1,0 +1,30 @@
+meta {
+  name: Profile Read Provider
+  type: http
+  seq: 3
+  tags: [
+    e2e
+  ]
+}
+
+get {
+  url: {{baseUrl}}/profiles/me
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{providerAccessToken}}
+}
+
+tests {
+  test("profile owner receives a fresh edit token", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.body.editToken).to.be.a("string").and.have.lengthOf(36);
+  });
+}
+
+script:post-response {
+  bru.setVar("providerEditToken", res.body.editToken);
+  bru.runner.setNextRequest("Profile Update Provider");
+}

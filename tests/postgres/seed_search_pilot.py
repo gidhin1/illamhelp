@@ -35,10 +35,14 @@ PILOT = [
 ]
 
 def seed_cases(base_url):
+    return pilot_cases(lambda data: create_job(base_url, data)["id"])
+
+
+def pilot_cases(create):
     cases = []
     for category, english, english_typo, malayalam, latin, latin_typo, city, lat, lon in PILOT:
         def job(title, visibility="public"):
-            return create_job(base_url, {
+            return create({
                 "category": category,
                 "title": title,
                 "description": "A member needs help with this household task.",
@@ -46,7 +50,7 @@ def seed_cases(base_url):
                 "locationLatitude": lat,
                 "locationLongitude": lon,
                 "visibility": visibility,
-            })["id"]
+            })
 
         english_job = job(english)
         malayalam_job = job(malayalam)
@@ -74,6 +78,20 @@ def seed_cases(base_url):
         case("transliterated", "category-location", None, [english_job, malayalam_job, latin_job],
              category=category, locationText=city)
     return cases
+
+
+def is_pilot(cases):
+    """Rebuild the fixed regression with just its deployment-generated UUIDs."""
+    try:
+        relevant = {row["id"]: row["relevant_ids"] for row in cases}
+        ids = [relevant[f"{category}-{name}"][0] for category, *_ in PILOT
+               for name in ("exact", "exact-ml", "latin", "private")]
+        if len(ids) != len(set(ids)) or any(str(uuid.UUID(key)) != key for key in ids):
+            return False
+        keys = iter(ids)
+        return cases == pilot_cases(lambda _: next(keys))
+    except (IndexError, KeyError, StopIteration, ValueError, TypeError, AttributeError):
+        return False
 
 
 def main():

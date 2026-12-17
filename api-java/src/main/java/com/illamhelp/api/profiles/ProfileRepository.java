@@ -56,7 +56,7 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
       INSERT INTO profiles (user_id, first_name, last_name, service_categories, pii_email_encrypted, pii_phone_encrypted)
       VALUES (cast(:userId as uuid), :firstName, :lastName, cast(:serviceCategories as text[]), :encryptedEmail, :encryptedPhone)
       ON CONFLICT (user_id) DO UPDATE SET first_name = EXCLUDED.first_name, last_name = EXCLUDED.last_name,
-        service_categories = EXCLUDED.service_categories,
+        service_categories = EXCLUDED.service_categories, edit_token = gen_random_uuid(),
         pii_email_encrypted = coalesce(EXCLUDED.pii_email_encrypted, profiles.pii_email_encrypted),
         pii_phone_encrypted = coalesce(EXCLUDED.pii_phone_encrypted, profiles.pii_phone_encrypted), updated_at = now()
       """, nativeQuery = true)
@@ -64,22 +64,35 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
       @Param("serviceCategories") String[] serviceCategories, @Param("encryptedEmail") byte[] encryptedEmail, @Param("encryptedPhone") byte[] encryptedPhone);
 
   @Query(value = """
-      SELECT pii_email_encrypted, pii_phone_encrypted, pii_alternate_phone_encrypted, pii_full_address_encrypted
-      FROM profiles WHERE user_id = cast(:userId as uuid)
+      SELECT g.id::text AS "grantId", u.username, g.granted_fields AS "grantedFields"
+      FROM pii_consent_grants g JOIN connections c ON c.id = g.connection_id
+        JOIN users u ON u.id = g.grantee_user_id
+      WHERE g.owner_user_id = cast(:owner as uuid)
+        AND (cast(:afterId as uuid) IS NULL OR g.id > cast(:afterId as uuid))
+        AND g.status = 'active' AND c.status = 'accepted'
+        AND ((c.user_a_id = g.owner_user_id AND c.user_b_id = g.grantee_user_id)
+          OR (c.user_b_id = g.owner_user_id AND c.user_a_id = g.grantee_user_id))
+        AND (g.expires_at IS NULL OR g.expires_at > statement_timestamp())
+        AND g.granted_fields && cast(:fields as text[])
+      ORDER BY g.id LIMIT :pageSize
       """, nativeQuery = true)
-  ExistingPiiRow existingPii(@Param("userId") String userId);
+  List<SharingRow> sharingRecipients(@Param("owner") String owner, @Param("fields") String[] fields,
+      @Param("afterId") String afterId, @Param("pageSize") int pageSize);
+
+  @Query(value = "SELECT edit_token::text FROM profiles WHERE user_id = cast(:owner AS uuid)", nativeQuery = true)
+  String editToken(@Param("owner") String owner);
 
   @Modifying
   @Query(value = """
-      UPDATE profiles SET first_name = coalesce(:firstName, first_name), last_name = coalesce(:lastName, last_name),
-        city = coalesce(:city, city), area = coalesce(:area, area),
-        service_categories = coalesce(cast(:serviceCategories as text[]), service_categories),
+      UPDATE profiles SET first_name = :firstName, last_name = :lastName, city = :city, area = :area,
+        service_categories = cast(:serviceCategories as text[]),
         pii_email_encrypted = :encryptedEmail, pii_phone_encrypted = :encryptedPhone,
         pii_alternate_phone_encrypted = :encryptedAlternatePhone, pii_full_address_encrypted = :encryptedFullAddress,
-        updated_at = now()
-      WHERE user_id = cast(:userId as uuid)
+        edit_token = gen_random_uuid(), updated_at = now()
+      WHERE user_id = cast(:userId as uuid) AND edit_token = cast(:editToken as uuid)
       """, nativeQuery = true)
-  void updateProfile(@Param("userId") String userId, @Param("firstName") String firstName, @Param("lastName") String lastName,
+  int updateProfile(@Param("userId") String userId, @Param("editToken") String editToken,
+      @Param("firstName") String firstName, @Param("lastName") String lastName,
       @Param("city") String city, @Param("area") String area, @Param("serviceCategories") String[] serviceCategories,
       @Param("encryptedEmail") byte[] encryptedEmail, @Param("encryptedPhone") byte[] encryptedPhone,
       @Param("encryptedAlternatePhone") byte[] encryptedAlternatePhone, @Param("encryptedFullAddress") byte[] encryptedFullAddress);
@@ -97,7 +110,7 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
              trim(concat(p.first_name, ' ', coalesce(p.last_name, ''))) AS display_name,
              p.city, p.area, p.service_categories, CASE WHEN p.rating_count > 0 THEN p.rating_average END AS rating_average, p.rating_count,
              u.email_masked, u.phone_masked, u.verified, p.pii_email_encrypted, p.pii_phone_encrypted,
-             p.pii_alternate_phone_encrypted, p.pii_full_address_encrypted
+             p.pii_alternate_phone_encrypted, p.pii_full_address_encrypted, p.edit_token::text AS "editToken"
       FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = cast(:userId as uuid)
       """, nativeQuery = true)
   ProfileRow profileRow(@Param("userId") String userId);
@@ -133,17 +146,15 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
     String getCreatedAt();
   }
 
-  interface ExistingPiiRow {
-    byte[] getPiiEmailEncrypted();
-
-    byte[] getPiiPhoneEncrypted();
-
-    byte[] getPiiAlternatePhoneEncrypted();
-
-    byte[] getPiiFullAddressEncrypted();
+  interface SharingRow {
+    String getGrantId();
+    String getUsername();
+    String[] getGrantedFields();
   }
 
   interface ProfileRow {
+    String getEditToken();
+
     String getUserId();
 
     String getUsername();

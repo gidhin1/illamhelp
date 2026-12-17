@@ -61,6 +61,8 @@ Test all 15 non-empty subsets of the four contact types one at a time as grants 
 
 ## Dataset partitions
 
+Follow the [fixture provenance and withdrawal procedure](fixture-provenance.md) for labelled inputs. Confirm the exact digest, family, purpose, reviewers and current withdrawal register before use and again after restore. Synthetic tests exercise the check. They do not authorise collection.
+
 | Pack | Set up | Oracle and edge trials |
 |---|---|---|
 | Search and People | English, Malayalam, Devanagari and transliteration, Pune and ambiguous place names, exact and related trades, near duplicates, empty trade, no rating, colliding handles, hidden best matches, frozen time. | [Search cases](../../tests/postgres/job_search_contract.py), [Pune example](../../api-java/src/test/java/com/illamhelp/api/jobs/DiscoverRankingHttpTest.java) and [directory fixture](../../tests/postgres/fixtures/people-search-response.json). Separately judge relevance and authorized IDs. Correct empty, sparse and unknown location outcomes. |

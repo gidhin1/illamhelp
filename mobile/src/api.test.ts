@@ -17,6 +17,7 @@ import {
   formatDate,
   getJob,
   getProfileByUserId,
+  getProfileSharingImpact,
   getUnreadNotificationCount,
   grantConsent,
   listConnections,
@@ -345,7 +346,7 @@ describe("mobile API client", () => {
     await getProfileByUserId("member/name", "token");
     const matches = await searchPeople("workers", { q: "  plumbing  ", area: "Pune" }, "token");
     expect(matches.items).toEqual(directoryCards);
-    await updateMyProfile({ city: "Kochi", serviceCategories: ["plumber"] }, "token");
+    await updateMyProfile({ editToken: "stored", city: "Kochi", serviceCategories: ["plumber"] }, "token");
 
     expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/profiles/member%2Fname");
     expect(fetchMock.mock.calls[1][0]).toBe(
@@ -353,8 +354,38 @@ describe("mobile API client", () => {
     );
     expect(fetchMock.mock.calls[2][1]).toMatchObject({
       method: "PATCH",
-      body: JSON.stringify({ city: "Kochi", serviceCategories: ["plumber"] })
+      body: JSON.stringify({ editToken: "stored", city: "Kochi", serviceCategories: ["plumber"] })
     });
+  });
+
+  it("pages affected contacts by field only and excludes both review keys from analytics", async () => {
+    const patch = { editToken: "saved", sharingToken: "reviewed", phone: "+919800000012",
+      clearFields: ["alternatePhone" as const, "fullAddress" as const] };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ items: [], nextCursor: null, editToken: "saved", sharingToken: "reviewed" }))
+      .mockResolvedValueOnce(jsonResponse({ userId: "me" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await getProfileSharingImpact(["phone", "alternatePhone", "fullAddress"], "token", "next/page +");
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "http://localhost:4000/api/profiles/me/sharing-impact?fields=phone,alternatePhone,fullAddress&cursor=next%2Fpage%20%2B"
+    );
+    expect(new Headers(fetchMock.mock.calls[0][1].headers).get("Authorization")).toBe("Bearer token");
+    expect(trackEvent).not.toHaveBeenCalled();
+    await updateMyProfile(patch, "token");
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: "PATCH", body: JSON.stringify(patch) });
+    expect(trackEvent).toHaveBeenCalledExactlyOnceWith("profile_updated", { surface: "mobile", fields_changed_count: 3 });
+  });
+
+  it("discards a late profile reply without attributing the previous account’s edit to another member", async () => {
+    const save = new AbortController();
+    // Simulate a native transport completing despite cancellation.
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ userId: "previous" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const reply = updateMyProfile({ editToken: "snapshot", city: "Mumbai" }, "previous", save.signal);
+    save.abort();
+    expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+    await expect(reply).rejects.toThrow("Profile save interrupted.");
+    expect(trackEvent).not.toHaveBeenCalled();
   });
 
   it("serializes consent and media mutations with bearer auth", async () => {

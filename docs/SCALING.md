@@ -136,9 +136,11 @@ python3 tests/postgres/profile_job_detail.py docker exec -i "$postgres" psql -U 
 python3 tests/postgres/profile_job_inventory.py docker exec -i "$postgres" psql -U postgres -d postgres
 python3 tests/redis/ranked_window_memory.py
 python3 tests/postgres/evaluate_discover_ranking.py
-python3 tests/postgres/evaluate_discover_ranking.py --blind /tmp/discover-review.csv
-python3 tests/postgres/evaluate_discover_ranking.py --review /path/to/completed.csv
+python3 tests/postgres/evaluate_discover_ranking.py --blind "$NEW_PRIVATE_SHEET"
+python3 tests/postgres/evaluate_discover_ranking.py --review "$COMPLETED_SHEET" --manifest "$MANIFEST" --register "$LIVE_REGISTER"
 ```
+
+Follow [fixture intake](qa/fixture-provenance.md) for external grades and custom Discover inputs. Keep review sheets in private storage and use a new output path.
 
 2. **P10.** Point a local development API at fresh `illamhelp_p10_local`. Run `python3 tests/fixtures/member_lists.py --account-file "$QA_ACCOUNT_FILE"` with a new private path. Export its `username`, `password` and `other` as `PW_LIST_QA_USER`, `PW_LIST_QA_PASSWORD` and `PW_LIST_QA_PEER`. Set `PW_API_BASE_ORIGIN` to that API origin and `PW_REUSE_EXISTING_SERVERS=true`. Run `PW_HEADLESS=true PW_VIDEO=off corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts tests/playwright/web/list-journeys.spec.ts`. Repeat with `PW_LIST_QA_EXPIRY=true` for the live ten-minute deadline. For separate partial-result trials set a short transaction idle timeout, hold `LOCK TABLE job_discover_postings IN ACCESS EXCLUSIVE MODE` in an isolated fixture transaction, run the partial job search cases with `PW_LIST_QA_PARTIAL=true` and roll back immediately.
 3. **P12.** For timed expiry set `P12_S3` to loopback HTTP storage with scoped `MEDIA_ACCESS_KEY` and `MEDIA_SECRET_KEY` and a three-byte object `revocation/sample` in private `illamhelp-quarantine`. For [rotation](../infra/kubernetes.md#prerequisites) add an unrelated `outside-media` bucket, `P12_RUNTIME_IDENTITIES=true`, loopback `P12_KC` and `KEYCLOAK_SERVICE_SECRET`. Run `mvn -f api-java/pom.xml -Dtest=RuntimeIdentityTest test` before and after replacing both secrets with stable account IDs. Verify replacement pods, member registration and signed upload.

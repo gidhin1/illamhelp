@@ -1,4 +1,7 @@
-import { contactShareStatus, memberCommands } from "@illamhelp/shared-types";
+import {
+  contactShareStatus, memberCommands, profileEditCount,
+  type ProfileContactKey, type ProfilePatch, type ProfileSharingPage
+} from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { readApplicants, readJobInventory, type ApplicantPage, type JobListSection, type JobFilters } from "@illamhelp/shared-types";
 import { Platform } from "react-native";
@@ -99,6 +102,7 @@ export interface ConnectionRecord {
 
 export interface ProfileRecord {
   userId: string;
+  editToken?: string | null;
   firstName: string;
   lastName: string | null;
   displayName: string;
@@ -758,31 +762,36 @@ export function getProfileByUserId(
   );
 }
 
+export function getProfileSharingImpact(
+  fields: ProfileContactKey[],
+  accessToken: string,
+  cursor?: string | null
+): Promise<ProfileSharingPage> {
+  const continuation = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+  return apiRequest<ProfileSharingPage>(
+    `/profiles/me/sharing-impact?fields=${fields.join(",")}${continuation}`, {}, accessToken
+  );
+}
+
 export function updateMyProfile(
-  payload: {
-    firstName?: string;
-    lastName?: string;
-    city?: string;
-    area?: string;
-    serviceCategories?: string[];
-    email?: string;
-    phone?: string;
-    alternatePhone?: string;
-    fullAddress?: string;
-  },
-  accessToken: string
+  payload: ProfilePatch,
+  accessToken: string,
+  signal?: AbortSignal
 ): Promise<ProfileRecord> {
   return apiRequest<ProfileRecord>(
     "/profiles/me",
     {
       method: "PATCH",
+      signal: signal as RequestInit["signal"],
       body: JSON.stringify(payload)
     },
     accessToken
   ).then((profile) => {
+    // A completed write may arrive after sign-out, even if fetch was cancelled.
+    if (signal?.aborted) throw new Error("Profile save interrupted.");
     trackEvent("profile_updated", {
       surface: "mobile",
-      fields_changed_count: Object.values(payload).filter((value) => value !== undefined).length
+      fields_changed_count: profileEditCount(payload)
     });
     return profile;
   });

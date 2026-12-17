@@ -1,6 +1,7 @@
 import { PeoplePager } from "@illamhelp/shared-types";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { ApiRequestError, relationshipPage, type PeopleRelationship, type ProfileRecord } from "./api";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { SummaryProfile } from "../components/PersonSummary";
+import { ApiRequestError, getProfileByUserId, relationshipPage, type PeopleRelationship, type ProfileRecord } from "./api";
 
 // Relationship summaries are enough for both selectors. Never fetch a page of private profiles.
 export function useContactMembers(token: string | null, me: string | null) {
@@ -22,6 +23,64 @@ export function useContactMembers(token: string | null, me: string | null) {
 
 export function contactAccessChanged(error: unknown): boolean {
   return error instanceof ApiRequestError && [403, 404, 409].includes(error.statusCode);
+}
+
+// A profile response may include shared details. Job cards must never retain them.
+export function profileSummary({ userId, displayName, city, area, serviceCategories }: SummaryProfile): SummaryProfile {
+  return { userId, displayName, city, area, serviceCategories };
+}
+
+export function watchContactVisibility(clear: () => void, refresh?: () => void) {
+  const update = () => {
+    if (document.visibilityState === "visible") refresh?.();
+    else clear();
+  };
+  const restore = (event: PageTransitionEvent) => { if (event.persisted) update(); };
+  window.addEventListener("pagehide", clear);
+  window.addEventListener("pageshow", restore);
+  document.addEventListener("visibilitychange", update);
+  update();
+  return () => {
+    window.removeEventListener("pagehide", clear);
+    window.removeEventListener("pageshow", restore);
+    document.removeEventListener("visibilitychange", update);
+    clear();
+  };
+}
+
+export type ApplicantProfile = SummaryProfile & { phone: string };
+
+export function useApplicantPreview(accessToken: string | null) {
+  const [preview, setPreview] = useState<{ profile?: ApplicantProfile | null } | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  const closePreview = useCallback(() => {
+    pending.current?.abort();
+    pending.current = null;
+    setPreview(null);
+  }, []);
+  useEffect(() => watchContactVisibility(closePreview), [closePreview, accessToken]);
+
+  async function openPreview(userId: string) {
+    if (!accessToken || document.visibilityState !== "visible") return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setPreview({});
+    try {
+      const profile = await getProfileByUserId(userId, accessToken, controller.signal);
+      if (controller.signal.aborted) return;
+      const phone = profile.visibility.phone
+        ? profile.contact.phone ?? "Not provided"
+        : profile.contact.phoneMasked ?? "Hidden";
+      setPreview({ profile: { ...profileSummary(profile), phone } });
+    } catch {
+      if (!controller.signal.aborted) setPreview({ profile: null });
+    } finally {
+      if (pending.current === controller) pending.current = null;
+    }
+  }
+
+  return { preview, openPreview, closePreview };
 }
 
 export function memberContact(profile: Pick<ProfileRecord, "contact" | "visibility" | "ratingAverage" | "ratingCount">) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { memberContact } from "@/lib/contact-members";
+import { memberContact, watchContactVisibility } from "@/lib/contact-members";
 import { backToList } from "@/lib/list-return";
 
 import { formatUiError } from "@illamhelp/shared-types";
@@ -42,6 +42,11 @@ function profileLocation(profile: ProfileRecord): string {
 export default function PublicProfilePage(): JSX.Element {
   const params = useParams<{ userId: string }>();
   const targetUserId = routeUserId(params.userId);
+  const { user } = useSession();
+  return <MemberDetails key={`${user?.userId}:${targetUserId}`} targetUserId={targetUserId} />;
+}
+
+function MemberDetails({ targetUserId }: { targetUserId: string }): JSX.Element {
   const { accessToken, user } = useSession();
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
   const [mediaAssets, setMediaAssets] = useState<PublicMediaAssetRecord[]>([]);
@@ -60,7 +65,7 @@ export default function PublicProfilePage(): JSX.Element {
   const isOwnProfile = user?.publicUserId === targetUserId;
 
   const profileRead = useRef(0);
-  const loadProfile = useCallback(async (): Promise<void> => {
+  const loadProfile = useCallback(async (signal: AbortSignal): Promise<void> => {
     if (!accessToken || !targetUserId) return;
     const read = ++profileRead.current;
     setLoading(true);
@@ -70,7 +75,7 @@ export default function PublicProfilePage(): JSX.Element {
     setError(null);
     try {
       const [profileRecord, mediaPage] = await Promise.all([
-        getProfileByUserId(targetUserId, accessToken),
+        getProfileByUserId(targetUserId, accessToken, signal),
         listPublicApprovedMediaPage(targetUserId, accessToken).catch(() => ({ items: [], nextCursor: null }))
       ]);
       if (read !== profileRead.current) return;
@@ -89,11 +94,18 @@ export default function PublicProfilePage(): JSX.Element {
   }, [accessToken, targetUserId]);
 
   useEffect(() => {
-    const invalidate = () => { profileRead.current++; };
-    void loadProfile();
-    const refresh = () => { if (document.visibilityState === "visible") void loadProfile(); };
-    document.addEventListener("visibilitychange", refresh);
-    return () => { invalidate(); document.removeEventListener("visibilitychange", refresh); };
+    let controller: AbortController | undefined;
+    return watchContactVisibility(() => {
+      controller?.abort();
+      profileRead.current++;
+      setProfile(null);
+      setMediaAssets([]);
+      setMediaCursor(null);
+    }, () => {
+      controller?.abort();
+      controller = new AbortController();
+      void loadProfile(controller.signal);
+    });
   }, [loadProfile]);
 
   const loadMoreMedia = async (): Promise<void> => {

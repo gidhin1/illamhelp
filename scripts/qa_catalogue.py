@@ -162,16 +162,26 @@ def named_assertions(cases):
             assertions[key] = f"{tests.relative_to(ROOT).as_posix()}#L{number}"
     expected = {k for k, v in cases.items() if "engineering.md#" in v.source and v.cells[1] == "Unit"}
     require(assertions.keys() == expected, f"Unit test links drifted: {sorted(expected ^ assertions.keys())}")
-    # One system case can have distinct screen, platform and account-boundary checks.
-    for spec in sorted((ROOT / "tests/playwright").rglob("*.spec.ts")):
-        for number, line in enumerate(spec.read_text(encoding="utf-8").splitlines(), 1):
-            match = re.match(r"""\s*test\(["'](TC-[A-Z0-9-]+) """, line)
-            if not match:
-                continue
-            key = match.group(1)
-            require(key in cases, f"Unknown browser case {key}")
-            target = f"{spec.relative_to(ROOT).as_posix()}#L{number}"
-            assertions[key] = " ".join(filter(None, [assertions.get(key), target]))
+    # Link each explicit case in a scenario, including multi-actor fixtures.
+    def add(key, suite, source, number):
+        require(key in cases, f"Unknown {suite} case {key}")
+        target = f"{source.relative_to(ROOT).as_posix()}#L{number}"
+        assertions[key] = " ".join(filter(None, [assertions.get(key), target]))
+
+    def collect(suite, files, pattern):
+        for source in sorted(files):
+            for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+                title = re.match(pattern, line)
+                if title:
+                    for key in re.findall(r"\bTC-[A-Z0-9-]+\b", title[1]):
+                        add(key, suite, source, number)
+
+    collect("browser", (ROOT / "tests/playwright").rglob("*.spec.ts"),
+            r"""\s*(?:test|pairTest)\(["'](.+?)["'],\s*""")
+    collect("JUnit", (ROOT / "api-java/src/test").rglob("*Test.java"),
+            r'\s*@DisplayName\("([^"]+)"\)')
+    collect("QA", (ROOT / "tests/qa").glob("test_*.py"),
+            r'\s*def test_\w+\(self\):  # (TC-[A-Z0-9-]+)$')
     return assertions
 
 

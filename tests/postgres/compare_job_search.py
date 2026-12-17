@@ -7,11 +7,16 @@ import json
 import math
 import os
 import statistics
+import sys
 import time
 import urllib.parse
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts import fixture_provenance as fixtures
+from seed_search_pilot import is_pilot
 
 
 def index_search_count(stats_url):
@@ -102,9 +107,22 @@ def main():
     parser.add_argument("--opensearch-stats-url", required=True, help="Exact URL for the benchmark index's _stats/search")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--warmup", type=int, default=1, help="Unmeasured passes per provider")
+    fixtures.arguments(parser)
     args = parser.parse_args()
-    cases = json.loads(args.judgments.read_text())
-    groups = {case["language"] for case in cases}
+    try:
+        cases = fixtures.read(args.judgments)
+        groups = {case["language"] for case in cases}
+        for case in cases:
+            if set(case) != {"id", "language", "token_env", "query", "relevant_ids", "forbidden_ids"}:
+                raise ValueError("Unexpected search fields")
+            if not case["token_env"].startswith("BENCH_"):
+                raise ValueError("Use dedicated benchmark accounts")
+            fixtures.check_redacted([case["language"], case["token_env"], *case["query"],
+                                     *(str(value) for value in case["query"].values())])
+        receipt = fixtures.intake(parser, args, cases, "job-search", [case["id"] for case in cases],
+                                  pilot=is_pilot(cases))
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError):
+        parser.error("Search evaluation blocked. Check the fixture, its approval and current withdrawals privately.")
     if len(cases) < 100 or not {"en", "ml", "transliterated"}.issubset(groups):
         parser.error("Provide at least 100 judgments spanning en, ml, and transliterated")
     if args.workers < 1:
@@ -115,8 +133,9 @@ def main():
         result = compare_providers(
             args.legacy_api, args.postgresql_api, args.opensearch_stats_url, cases, args.workers, args.warmup
         )
-    except (KeyError, OSError, ValueError) as error:
-        parser.exit(2, f"Benchmark invalid: {error}\n")
+    except (KeyError, OSError, ValueError):
+        parser.exit(2, "Benchmark invalid. Check provider counts, credentials, access and visibility privately.\n")
+    result["corpus"] = receipt or {"synthetic": True}
     print(json.dumps(result, indent=2))
     return 0 if result["passed"] else 1
 

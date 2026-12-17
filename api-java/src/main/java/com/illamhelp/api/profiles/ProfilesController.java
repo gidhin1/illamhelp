@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import tools.jackson.databind.node.NullNode;
@@ -39,6 +40,12 @@ public class ProfilesController {
   @GetMapping("/profiles/me/dashboard")
   public ProfilesService.DashboardResponse dashboard(@AuthenticationPrincipal Jwt jwt) {
     return profilesService.dashboard(CurrentUser.fromJwt(jwt).userId());
+  }
+
+  @GetMapping("/profiles/me/sharing-impact")
+  public ProfilesService.SharingPage sharingImpact(@AuthenticationPrincipal Jwt jwt,
+      @RequestParam String fields, @RequestParam(required = false) String cursor) {
+    return profilesService.sharingImpact(CurrentUser.fromJwt(jwt).userId(), fields, cursor);
   }
 
   @PatchMapping("/profiles/me")

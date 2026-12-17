@@ -98,6 +98,7 @@ CREATE TABLE profiles (
   pii_phone_encrypted BYTEA,
   pii_alternate_phone_encrypted BYTEA,
   pii_full_address_encrypted BYTEA,
+  edit_token UUID NOT NULL DEFAULT gen_random_uuid(),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -148,6 +149,11 @@ CREATE TABLE jobs (
     CHECK ((location_latitude IS NULL) = (location_longitude IS NULL)),
   CONSTRAINT jobs_location_latitude_range CHECK (location_latitude BETWEEN -90 AND 90),
   CONSTRAINT jobs_location_longitude_range CHECK (location_longitude BETWEEN -180 AND 180),
+  CONSTRAINT jobs_budget_range CHECK (
+    (budget_min IS NULL OR (budget_min >= 0 AND budget_min <> 'NaN'::numeric))
+    AND (budget_max IS NULL OR (budget_max >= 0 AND budget_max <> 'NaN'::numeric))
+    AND (budget_min IS NULL OR budget_max IS NULL OR budget_min <= budget_max)
+  ),
   CONSTRAINT jobs_assigned_provider_distinct_chk
     CHECK (assigned_provider_user_id IS NULL OR assigned_provider_user_id <> seeker_user_id)
 );
@@ -480,8 +486,26 @@ CREATE TRIGGER trg_connection_search_users
   AFTER INSERT OR UPDATE OF username ON users
   FOR EACH ROW EXECUTE FUNCTION refresh_connection_search_for_user_change();
 CREATE TRIGGER trg_connection_search_profiles
-  AFTER INSERT OR UPDATE OR DELETE ON profiles
+  AFTER INSERT OR UPDATE OF first_name, last_name, city, area, service_categories OR DELETE ON profiles
   FOR EACH ROW EXECUTE FUNCTION refresh_connection_search_for_profile_change();
+
+-- A change in recipients invalidates outstanding reviews in the same transaction.
+-- Profile edits compare and rotate this token under the same row lock.
+CREATE FUNCTION invalidate_sharing_review() RETURNS TRIGGER AS $$
+BEGIN
+  IF TG_OP <> 'DELETE' THEN
+    UPDATE profiles SET edit_token = gen_random_uuid() WHERE user_id = NEW.owner_user_id;
+  END IF;
+  IF TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND OLD.owner_user_id <> NEW.owner_user_id) THEN
+    UPDATE profiles SET edit_token = gen_random_uuid() WHERE user_id = OLD.owner_user_id;
+  END IF;
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_profile_sharing_review
+  AFTER INSERT OR UPDATE OR DELETE ON pii_consent_grants
+  FOR EACH ROW EXECUTE FUNCTION invalidate_sharing_review();
 
 CREATE UNIQUE INDEX users_username_unique_idx ON users (LOWER(username));
 CREATE INDEX idx_users_verified ON users (verified) WHERE verified = TRUE;
@@ -642,6 +666,7 @@ CREATE INDEX idx_pii_access_requests_requested_fields_gin ON pii_access_requests
 CREATE INDEX idx_pii_consent_grants_owner_grantee ON pii_consent_grants (owner_user_id, grantee_user_id, status);
 CREATE INDEX idx_pii_consent_grants_access_request_id ON pii_consent_grants (access_request_id);
 CREATE INDEX idx_pii_consent_grants_owner_granted_at_desc ON pii_consent_grants (owner_user_id, granted_at DESC, id DESC);
+CREATE INDEX idx_pii_owner_review ON pii_consent_grants (owner_user_id, id) WHERE status = 'active';
 CREATE INDEX idx_pii_consent_grants_grantee_granted_at_desc ON pii_consent_grants (grantee_user_id, granted_at DESC, id DESC);
 CREATE INDEX idx_pii_consent_grants_active_owner_grantee_granted_at_desc
   ON pii_consent_grants (owner_user_id, grantee_user_id, granted_at DESC)

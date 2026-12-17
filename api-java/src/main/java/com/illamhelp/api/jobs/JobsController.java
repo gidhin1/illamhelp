@@ -5,6 +5,7 @@ import com.illamhelp.api.common.CurrentUser;
 import com.illamhelp.api.common.CommandReceipts;
 import jakarta.validation.Valid;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -149,7 +150,9 @@ public class JobsController {
   @PostMapping("/jobs/{id}/booking/payment-done")
   @ResponseStatus(HttpStatus.CREATED)
   public JobsService.JobRecord paymentDone(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
+      @RequestParam Map<String, String> params, @RequestBody(required = false) String body,
       @RequestHeader("Idempotency-Key") String key) {
+    requireAcknowledgementOnly(params, body);
     String actor = CurrentUser.fromJwt(jwt).userId();
     return commands.run(actor, "jobs.payment-done", key, id, null,
         () -> jobsService.markPaymentDone(id, actor), result -> jobsService.getVisibleJob(actor, UUID.fromString(result)));
@@ -158,10 +161,20 @@ public class JobsController {
   @PostMapping("/jobs/{id}/booking/payment-received")
   @ResponseStatus(HttpStatus.CREATED)
   public JobsService.JobRecord paymentReceived(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
+      @RequestParam Map<String, String> params, @RequestBody(required = false) String body,
       @RequestHeader("Idempotency-Key") String key) {
+    requireAcknowledgementOnly(params, body);
     String actor = CurrentUser.fromJwt(jwt).userId();
     return commands.run(actor, "jobs.payment-received", key, id, null,
         () -> jobsService.markPaymentReceived(id, actor), result -> jobsService.getVisibleJob(actor, UUID.fromString(result)));
+  }
+
+  private static void requireAcknowledgementOnly(Map<String, String> params, String body) {
+    // A receipt for an empty acknowledgement must never also acknowledge a supplied amount.
+    if (!params.isEmpty() || (body != null && !body.matches("[ \\t\\r\\n]*\\{[ \\t\\r\\n]*\\}[ \\t\\r\\n]*"))) {
+      throw new ApiException(HttpStatus.BAD_REQUEST,
+          "Confirm payment without sending an amount or other details.", "PAYMENT_ACKNOWLEDGEMENT_ONLY");
+    }
   }
 
   @PostMapping("/jobs/{id}/booking/close")

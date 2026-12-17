@@ -1,5 +1,22 @@
 # Local verification record
 
+## Shared profile changes and sensitive records
+
+**17 December 2026 · Local branch `codex/protect-shared-profile-edits` · Synthetic records in disposable services**
+
+| Coverage | Evidence |
+|---|---|
+| [CON-009 and PRF-009](../../api-java/src/test/java/com/illamhelp/api/ProfileSharingHttpTest.java) | Eight HTTP tests covered independent retain, replace and clear operations, unchanged account credentials, conflict handling, unreadable values, review expiry and revoked or replaced grants. The final page alone confirmed the full recipient list. Owner, cursor and changed-field substitution failed. Separate tests exercised expiry at ten minutes, masks, revocation during policy evaluation and account switching. |
+| [Web](../../tests/playwright/web/full-flow.spec.ts) and [Expo Web](../../tests/playwright/mobile/mobile-full-flow.spec.ts) | Chromium, Firefox and WebKit each passed three journeys covering two-tab edits, a lost response and the connected pair. Firefox initially exhausted the combined test budget. Separated the offline journey and used Playwright’s multi-step allowance for the multi-save case. All nine passed with retries disabled. Expo Web passed four journeys including shared values, stale saves, shortlist and recent posts. Expo Web does not qualify a signed Android or iPhone build. |
+| [DAT-003](../privacy/profile-keys.md) | The packaged Java command rejected invalid TLS trust and a wrong key without changing the restored data. A separately encrypted database dump contained two synthetic members before deletion. Applied the deletion on the isolated restore, rotated the remaining profile, verified the new key and rejected the old key. A damaged 101st row rolled back the earlier batch. Cross-member and cross-field copies failed authentication. |
+| [DAT-008](fixture-provenance.md) | Synthetic tests denied unapproved sources, self-review, changed labels and withdrawn descendants after restore. Rechecked the synthetic Pune ranking pilot. The repository reference scan checks selected patterns and inventory. Independent register custody and human review remain required. |
+| [DAT-009](../../api-java/src/test/java/com/illamhelp/api/DataQualityHttpTest.java) | Case variants resolved to one identity. Ambiguous Aurangabad required clarification. Trade aliases, UTC to India midnight rollover, data rollback, orphan and duplicate rejection, incorrect coordinates and budget ranges passed. Extra payment data and unauthorised commands had no durable effects. Replay preserved the latest booking state. |
+| Database checks | All 18 job search fixtures, lease recovery and appeal checks, People contracts and both concurrent edit orders passed. The disposable sample contained 25,000 users, profiles and restricted jobs each. Both orders preserved the latest handle and locality. These local checks do not establish production throughput. |
+| Workspace and QA | 348 Java and 244 JavaScript and TypeScript tests passed without skips. The separate 69-test API run confirmed the updated test labels. 104 QA, five media and four capacity tests passed. Lint, type checking, both production web builds, the Bruno profile request syntax, 728 registered fields and 679 cases across 449 BRD IDs passed. The Bruno collection was parsed only. |
+| [Main CI](https://github.com/gidhin1/illamhelp/actions/runs/49808289116) | The preceding merge at `c36bf13` passed 21 jobs. Five image publication steps were skipped. This branch has local evidence only. The new recovery step has run locally and awaits hosted CI. |
+
+**Release limits.** The 17 December collection preflight correctly blocked collection with 60 open entries. Do not use real user samples. Hosted key custody, transport and storage across all processors, production-equivalent restore and erasure, independent sign-off and physical phone checks remain open. No live database or deployment changed.
+
 ## Contact recipients and recent jobs
 
 **16 December 2026 · Local branch `codex/contact-reachability-recent-jobs` · Disposable PostgreSQL 18, storage, identity, messaging and cache services**

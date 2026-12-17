@@ -1,4 +1,5 @@
 import { mediaChecksum } from "../media-checksum";
+import { applicantPreview } from "../member-details";
 import type { JSX } from "react";
 import { useListPosition } from "../navigation/useListPosition";
 import { appendApplicants, type ApplicantPage, readListPages, needsPageRestart, applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, revokeRemainingMs, validateApplicationMessage, type BookingAction, type JobListSection, type JobListEntry, type JobFilters } from "@illamhelp/shared-types";
@@ -38,6 +39,8 @@ function isPendingJobApplicationStatus(status: JobApplicationRecord["status"]): 
   return status === "applied" || status === "shortlisted";
 }
 
+type JobMember = Pick<ProfileRecord, "userId" | "displayName" | "city" | "area" | "serviceCategories">;
+
 function inferMediaKind(contentType: string): MediaKind | null {
   if (contentType.startsWith("image/")) return "image";
   if (contentType.startsWith("video/")) return "video";
@@ -70,7 +73,7 @@ export function JobsScreen({
   const [locationLabel, setLocationLabel] = useState("");
   const [jobs, setJobs] = useState<JobRecord[]>([]);
   const [jobMediaByJobId, setJobMediaByJobId] = useState<Record<string, PublicMediaAssetRecord[]>>({});
-  const [profilesByUserId, setProfilesByUserId] = useState<Record<string, ProfileRecord>>({});
+  const [profilesByUserId, setProfilesByUserId] = useState<Record<string, JobMember>>({});
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [myApplicationsByJob, setMyApplicationsByJob] = useState<
     Record<string, JobApplicationRecord>
@@ -122,9 +125,8 @@ export function JobsScreen({
   const [shortlistedOnly, setShortlistedOnly] = useState(false);
   const [shortlistErrorId, setShortlistErrorId] = useState<string | null>(null);
   const [profileErrorId, setProfileErrorId] = useState<string | null>(null);
-  const [selectedApplicantProfile, setSelectedApplicantProfile] = useState<ProfileRecord | null>(
-    null
-  );
+  const applicantRead = useRef(0);
+  const [selectedApplicantProfile, setSelectedApplicantProfile] = useState<ReturnType<typeof applicantPreview> | null>(null);
   const [applicationsUnavailable, setApplicationsUnavailable] = useState(false);
   const [selectedOwnJobLoading, setSelectedOwnJobLoading] = useState(false);
 
@@ -220,6 +222,7 @@ export function JobsScreen({
   }, [accessToken, section, filters, loading, nextCursor, onSessionInvalid]);
 
   const clearApplicants = useCallback(() => {
+    applicantRead.current++;
     setApplicantPage(null);
     setShortlistErrorId(null);
     setSelectedApplicantProfile(null);
@@ -281,7 +284,9 @@ export function JobsScreen({
       const entries = await Promise.all(
         ids.map(async (userId) => {
           try {
-            return [userId, await getProfileByUserId(userId, accessToken)] as const;
+            // Only an open applicant preview needs a contact value.
+            const { displayName, city, area, serviceCategories } = await getProfileByUserId(userId, accessToken);
+            return [userId, { userId, displayName, city, area, serviceCategories }] as const;
           } catch {
             return null;
           }
@@ -290,7 +295,7 @@ export function JobsScreen({
       if (!cancelled && entries.some((entry) => entry !== null)) {
         setProfilesByUserId((previous) => ({
           ...previous,
-          ...Object.fromEntries(entries.filter((entry): entry is [string, ProfileRecord] => entry !== null))
+          ...Object.fromEntries(entries.filter(entry => entry !== null))
         }));
       }
     })();
@@ -426,10 +431,12 @@ export function JobsScreen({
     return () => clearTimeout(timer);
   }, [revokeEndsAt]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active || (!focusedJobId && section === "discover")) return;
     const subscription = AppState.addEventListener("change", state => {
       if (state !== "active") {
+        applicantRead.current++;
+        setSelectedApplicantProfile(null);
         setRevokeEndsAt(0);
         setBookingDecision(null);
       } else if (!jobActionLoadingId && !pending.current) {
@@ -637,14 +644,18 @@ export function JobsScreen({
 
   const onViewApplicantProfile = async (providerUserId: string): Promise<void> => {
     const generation = loadGeneration.current;
+    const read = ++applicantRead.current;
+    const isCurrent = () => read === applicantRead.current && generation === loadGeneration.current;
     setProfileErrorId(null);
     await runJobAction(`applicant-profile-${providerUserId}`, async () => {
-      const profile = await getProfileByUserId(providerUserId, accessToken);
-      if (generation === loadGeneration.current && profile.userId === providerUserId) {
-        setSelectedApplicantProfile(profile);
+      try {
+        const profile = await getProfileByUserId(providerUserId, accessToken);
+        if (isCurrent() && profile.userId === providerUserId) setSelectedApplicantProfile(applicantPreview(profile));
+      } catch (error) {
+        if (isCurrent()) throw error;
       }
     }, () => {
-      if (generation === loadGeneration.current) setProfileErrorId(providerUserId);
+      if (isCurrent()) setProfileErrorId(providerUserId);
     });
   };
 
@@ -1245,11 +1256,7 @@ export function JobsScreen({
                   <Text style={styles.cardBody}>
                     Services: {selectedApplicantProfile.serviceCategories.join(", ") || "Not provided"}
                   </Text>
-                  <Text style={styles.cardBody}>
-                    Phone: {selectedApplicantProfile.visibility.phone
-                      ? selectedApplicantProfile.contact.phone ?? "Not provided"
-                      : selectedApplicantProfile.contact.phoneMasked ?? "Hidden"}
-                  </Text>
+                  <Text style={styles.cardBody}>Phone: {selectedApplicantProfile.phone}</Text>
                 </SectionCard>
               </ScrollView>
             </SafeAreaView>

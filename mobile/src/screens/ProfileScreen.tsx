@@ -3,15 +3,13 @@ import type { JSX } from "react";
 
 import {
   AuthenticatedUser, completeMediaUpload, requestMediaReview, createMediaUploadTicket,
-  getMyProfile, getMyVerification, listMyMediaPage, listPublicApprovedMediaPage, MediaAssetRecord, MediaKind, PublicMediaAssetRecord, ProfileRecord, updateMyProfile
+  getMyProfile, listMyMediaPage, listPublicApprovedMediaPage, MediaAssetRecord, MediaKind, PublicMediaAssetRecord, ProfileRecord
 } from "../api";
 
-import {
-  buildProfileForm,
-  parseServiceCategories, shouldForceSignOut, asError, ProfileFormState
-} from "../utils";
+import { shouldForceSignOut, asError } from "../utils";
+import { ProfileEditor } from "./ProfileEditor";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
@@ -142,16 +140,17 @@ export function ProfileScreen({
   const theme = useAppTheme();
   const localStyles = useMemo(() => createLocalStyles(theme.colors), [theme.colors]);
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
-  const [form, setForm] = useState<ProfileFormState | null>(null);
+  const profileRead = useRef(0);
+  const profileWrite = useRef(0);
   const [editing, setEditing] = useState(false);
+  // Collapsing the editor must not make a stale or uncertain save editable again.
+  const [editorBusy, setEditorBusy] = useState(false);
+  const [reloadReason, setReloadReason] = useState<string | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
-  const [verified, setVerified] = useState(false);
   const [ownApprovedMedia, setOwnApprovedMedia] = useState<PublicMediaAssetRecord[]>([]);
 
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
   const [mediaAssets, setMediaAssets] = useState<MediaAssetRecord[]>([]);
   const [mediaCursor, setMediaCursor] = useState<string | null>(null);
   const [mediaUploading, setMediaUploading] = useState(false);
@@ -201,34 +200,41 @@ export function ProfileScreen({
   }, [accessToken]);
 
   const loadProfile = useCallback(async (): Promise<void> => {
+    const read = ++profileRead.current;
+    const write = profileWrite.current;
     setLoading(true);
     setError(null);
     try {
       const record = await getMyProfile(accessToken);
-      setProfile(record);
-      setForm(buildProfileForm(record));
+      if (read !== profileRead.current) return;
+      if (record.userId !== user.publicUserId) {
+        setError("Couldn’t confirm your profile. Sign in again.");
+        return;
+      }
+      // A faster save supersedes this snapshot, but its gallery still belongs to this member.
+      if (write === profileWrite.current) setProfile(record);
       setPublicGalleryOwner(record.userId);
-      const [mediaPage, publicMediaPage, verification] = await Promise.all([
+      const [mediaPage, publicMediaPage] = await Promise.all([
         listMyMediaPage(accessToken).catch(() => ({ items: [], nextCursor: null })),
-        listPublicApprovedMediaPage(record.userId, accessToken).catch(() => ({ items: [], nextCursor: null })),
-        getMyVerification(accessToken).catch(() => null)
+        listPublicApprovedMediaPage(record.userId, accessToken).catch(() => ({ items: [], nextCursor: null }))
       ]);
+      if (read !== profileRead.current) return;
       setMediaAssets(mediaPage.items);
       setMediaCursor(mediaPage.nextCursor);
       setOwnApprovedMedia(publicMediaPage.items);
-      setVerified(verification?.status === "approved");
       setPublicMediaAssets(publicMediaPage.items);
       setPublicMediaCursor(publicMediaPage.nextCursor);
     } catch (requestError) {
+      if (read !== profileRead.current || write !== profileWrite.current) return;
       const message = asError(requestError, "Couldn’t load your profile. Refresh and try again.");
       setError(message);
       if (shouldForceSignOut(message)) {
         onSessionInvalid();
       }
     } finally {
-      setLoading(false);
+      if (read === profileRead.current) setLoading(false);
     }
-  }, [accessToken, loadPublicGallery, onSessionInvalid]);
+  }, [accessToken, onSessionInvalid, user.publicUserId]);
 
   const loadMoreMedia = async (): Promise<void> => {
     if (!mediaCursor) return;
@@ -246,43 +252,8 @@ export function ProfileScreen({
 
   useEffect(() => {
     void loadProfile();
+    return () => { profileRead.current++; };
   }, [loadProfile]);
-
-  const onSaveProfile = useCallback(async (): Promise<void> => {
-    if (!form) {
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    setSuccess(null);
-    try {
-      const updated = await updateMyProfile(
-        {
-          firstName: form.firstName.trim(),
-          lastName: form.lastName.trim() || undefined,
-          city: form.city.trim() || undefined,
-          area: form.area.trim() || undefined,
-          serviceCategories: parseServiceCategories(form.serviceCategories),
-          email: form.email.trim() || undefined,
-          phone: form.phone.trim() || undefined,
-          alternatePhone: form.alternatePhone.trim() || undefined,
-          fullAddress: form.fullAddress.trim() || undefined
-        },
-        accessToken
-      );
-      setProfile(updated);
-      setForm(buildProfileForm(updated));
-      setSuccess("Profile updated.");
-    } catch (requestError) {
-      const message = asError(requestError, "Couldn’t save your changes. Check the details and try again.");
-      setError(message);
-      if (shouldForceSignOut(message)) {
-        onSessionInvalid();
-      }
-    } finally {
-      setSaving(false);
-    }
-  }, [accessToken, form, onSessionInvalid]);
 
   const onPickProfileMedia = useCallback(async (): Promise<void> => {
     setMediaError(null);
@@ -525,7 +496,6 @@ export function ProfileScreen({
         <Text style={styles.screenSubtitle}>Edit your details and manage what you share.</Text>
       </View>
       {error ? <Banner tone="error" message={error} /> : null}
-      {success ? <Banner tone="success" message={success} /> : null}
       <CardSurface variant="record">
 	        <View style={localStyles.headerRow}>
 	          <View style={localStyles.avatar}>
@@ -569,13 +539,14 @@ export function ProfileScreen({
           ))}
         </View>
         <Text style={styles.dataMeta} testID="profile-user-id">Member ID: {profile?.userId ?? user.publicUserId}</Text>
-        {verified ? <StatusLabel label="Verified profile" tone="success" /> : null}
+        {profile?.verified ? <StatusLabel label="Verified profile" tone="success" /> : null}
         <AppButton label="View verification" variant="ghost" onPress={onOpenVerification} />
-        {form ? (
+        {profile ? (
           <AppButton
-            label={editing ? "Hide profile editor" : "Edit profile"}
+            label={editing ? "Close editor" : "Edit profile"}
             variant="secondary"
             expanded={editing}
+            disabled={editorBusy}
             onPress={() => setEditing((open) => !open)}
             testID="profile-edit-toggle"
           />
@@ -587,83 +558,21 @@ export function ProfileScreen({
         </Text>
         <AppButton label="Manage contact sharing" variant="secondary" onPress={onManageSharing} testID="profile-contact-sharing" />
       </SectionCard>
-      {form && editing ? (
-        <SectionCard title="Edit profile">
-          <InputField
-            label="First name"
-            value={form.firstName}
-            onChangeText={(value) => setForm((previous) => (previous ? { ...previous, firstName: value } : previous))}
-            testID="profile-first-name"
-          />
-          <InputField
-            label="Last name"
-            value={form.lastName}
-            onChangeText={(value) => setForm((previous) => (previous ? { ...previous, lastName: value } : previous))}
-            testID="profile-last-name"
-          />
-          <InputField
-            label="City"
-            value={form.city}
-            onChangeText={(value) => setForm((previous) => (previous ? { ...previous, city: value } : previous))}
-            testID="profile-city"
-          />
-          <InputField
-            label="Area"
-            value={form.area}
-            onChangeText={(value) => setForm((previous) => (previous ? { ...previous, area: value } : previous))}
-            testID="profile-area"
-          />
-          <InputField
-            label="Services you offer (separated by commas)"
-            value={form.serviceCategories}
-            onChangeText={(value) => setForm((previous) => (previous ? { ...previous, serviceCategories: value } : previous))}
-            placeholder="maid, plumber, electrician"
-            testID="profile-service-categories"
-          />
-          <InputField
-            label="Email"
-            value={form.email}
-            onChangeText={(value) => setForm((previous) => (previous ? { ...previous, email: value } : previous))}
-            placeholder={profile?.contact.emailMasked ?? "email@example.com"}
-            autoComplete="email"
-            textContentType="emailAddress"
-            testID="profile-email"
-          />
-          <InputField
-            label="Phone"
-            value={form.phone}
-            onChangeText={(value) => setForm((previous) => (previous ? { ...previous, phone: value } : previous))}
-            placeholder={profile?.contact.phoneMasked ?? "+919876543210"}
-            autoComplete="tel"
-            textContentType="telephoneNumber"
-            testID="profile-phone"
-          />
-          <InputField
-            label="Alternate phone"
-            value={form.alternatePhone}
-            onChangeText={(value) => setForm((previous) => (previous ? { ...previous, alternatePhone: value } : previous))}
-            placeholder="+919812345678"
-            autoComplete="tel"
-            textContentType="telephoneNumber"
-            testID="profile-alternate-phone"
-          />
-          <InputField
-            label="Address"
-            value={form.fullAddress}
-            onChangeText={(value) => setForm((previous) => (previous ? { ...previous, fullAddress: value } : previous))}
-            placeholder="House or flat number, street, area, city"
-            multiline
-            testID="profile-full-address"
-          />
-          <AppButton
-            label={saving ? "Saving..." : "Save profile"}
-            onPress={() => {
-              void onSaveProfile();
-            }}
-            disabled={saving}
-            testID="profile-save"
-          />
-        </SectionCard>
+      {profile && editing ? (
+        <ProfileEditor
+          accessToken={accessToken}
+          initialProfile={profile}
+          busy={editorBusy}
+          setBusy={setEditorBusy}
+          reloadReason={reloadReason}
+          setReloadReason={setReloadReason}
+          onSessionInvalid={onSessionInvalid}
+          onProfileChange={(record) => {
+            profileWrite.current++;
+            setError(null);
+            setProfile(record);
+          }}
+        />
       ) : null}
       <SectionCard title="Profile picture">
         <Text style={styles.cardBodyMuted}>

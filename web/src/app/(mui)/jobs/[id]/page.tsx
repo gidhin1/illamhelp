@@ -4,6 +4,7 @@ import { useRevokeWindow } from "@/lib/use-revoke-window";
 import { refreshAlertCount } from "@/lib/use-alerts";
 import { backToList } from "@/lib/list-return";
 import { useJobApplications } from "@/lib/use-job-applications";
+import { profileSummary, useApplicantPreview, type ApplicantProfile } from "@/lib/contact-members";
 
 import { applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, revokeRemainingMs, formatUiError, validateApplicationMessage, type BookingAction } from "@illamhelp/shared-types";
 import { Dialog } from "@illamhelp/ui-web/dialog";
@@ -19,7 +20,7 @@ import {
 } from "@/components/media/MediaUploadPanel";
 import { MediaPreviewGrid } from "@/components/media/MediaPreviewGrid";
 import { PageShell } from "@/components/PageShell";
-import { PersonSummary } from "@/components/PersonSummary";
+import { PersonSummary, type SummaryProfile } from "@/components/PersonSummary";
 import { RequireSession } from "@/components/session/RequireSession";
 import { useSession } from "@/components/session/SessionProvider";
 import {
@@ -65,19 +66,10 @@ function isPendingApplication(status: JobApplicationRecord["status"]): boolean {
   return status === "applied" || status === "shortlisted";
 }
 
-function ApplicantPreview({ request, onClose }: {
-  request: Promise<ProfileRecord | null>;
+function ApplicantPreview({ profile, onClose }: {
+  profile?: ApplicantProfile | null;
   onClose: () => void;
 }) {
-  const [profile, setProfile] = useState<ProfileRecord | null>();
-  useEffect(() => {
-    let active = true;
-    void request.then(result => {
-      if (active) setProfile(result);
-    });
-    return () => { active = false; };
-  }, [request]);
-
   return (
     <Dialog open onClose={onClose} titleId="applicant-profile-title">
       <h2 id="applicant-profile-title">Applicant profile</h2>
@@ -90,9 +82,7 @@ function ApplicantPreview({ request, onClose }: {
             Services: {profile.serviceCategories.join(", ") || "Not provided"}
           </div>
           <div className="data-meta">
-            Phone: {profile.visibility.phone
-              ? profile.contact.phone ?? "Not provided"
-              : profile.contact.phoneMasked ?? "Hidden"}
+            Phone: {profile.phone}
           </div>
         </>
       ) : <p role="status">Loading profile…</p>}
@@ -138,8 +128,8 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
   const [mediaLoading, setMediaLoading] = useState(false);
   const [mediaLoadError, setMediaLoadError] = useState<string | null>(null);
   const [jobMedia, setJobMedia] = useState<PublicMediaAssetRecord[]>([]);
-  const [profilesByUserId, setProfilesByUserId] = useState<Record<string, ProfileRecord>>({});
-  const [previewRequest, setPreviewRequest] = useState<Promise<ProfileRecord | null> | null>(null);
+  const [profilesByUserId, setProfilesByUserId] = useState<Record<string, SummaryProfile>>({});
+  const { preview, openPreview, closePreview } = useApplicantPreview(accessToken);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -193,7 +183,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     setLoading(true);
     setError(null);
     resetApplicants();
-    setPreviewRequest(null);
+    closePreview();
     setAssigningId(null);
     setBookingDecision(null);
     setBookingReason("");
@@ -224,7 +214,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       if (pendingDetail.current === pending) pendingDetail.current = null;
       if (generation === loadGeneration.current) setLoading(false);
     }
-  }, [accessToken, jobId, loadApplicants, refreshJobMedia, resetApplicants, syncRevokeWindow, user?.publicUserId]);
+  }, [accessToken, closePreview, jobId, loadApplicants, refreshJobMedia, resetApplicants, syncRevokeWindow, user?.publicUserId]);
 
   useEffect(() => {
     const generation = loadGeneration;
@@ -244,27 +234,26 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     ).filter((userId) => !profilesByUserId[userId]);
     if (ids.length === 0) return;
 
-    let cancelled = false;
+    const controller = new AbortController();
     void (async () => {
       const entries = await Promise.all(
         ids.map(async (userId) => {
           try {
-            return [userId, await getProfileByUserId(userId, accessToken)] as const;
+            const profile = await getProfileByUserId(userId, accessToken, controller.signal);
+            return [userId, profileSummary(profile)] as const;
           } catch {
             return null;
           }
         })
       );
-      if (!cancelled && entries.some((entry) => entry !== null)) {
+      if (!controller.signal.aborted && entries.some((entry) => entry !== null)) {
         setProfilesByUserId((previous) => ({
           ...previous,
-          ...Object.fromEntries(entries.filter((entry): entry is [string, ProfileRecord] => entry !== null))
+          ...Object.fromEntries(entries.filter((entry) => entry !== null))
         }));
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [accessToken, job, profilesByUserId]);
 
   const isOwner = useMemo(() => {
@@ -758,7 +747,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                                     onClick={event => {
                                       if (!accessToken) return;
                                       event.currentTarget.focus({ preventScroll: true });
-                                      setPreviewRequest(getProfileByUserId(application.providerUserId, accessToken).catch(() => null));
+                                      void openPreview(application.providerUserId);
                                     }}
                                   >
                                     View profile
@@ -829,8 +818,8 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                             {applicantsLoading ? "Loading applicants…" : applicantError ? "Retry loading more applicants" : "Load more applicants"}
                           </Button>
                         ) : null}
-                        {previewRequest ? (
-                          <ApplicantPreview request={previewRequest} onClose={() => setPreviewRequest(null)} />
+                        {preview ? (
+                          <ApplicantPreview profile={preview.profile} onClose={closePreview} />
                         ) : null}
                         {job.status === "posted" && applications.some((application) => isPendingApplication(application.status)) ? (
                         <Field label="Decision reason (optional)" hint="Used when you reject an application.">
