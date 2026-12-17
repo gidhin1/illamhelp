@@ -3,8 +3,13 @@
 import argparse
 import json
 import math
+import re
+import sys
 from collections import defaultdict
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts import fixture_provenance as fixtures
 
 ALPHA = 0.05
 ERROR_LIMIT = 0.01
@@ -36,14 +41,27 @@ def error_upper_bound(errors, total):
     return high
 
 
-def evaluate(dataset):
+def require_codes(codes):
+    fixtures.check_redacted(codes)
+    if any(not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", code) for code in codes):
+        raise ValueError("Use only opaque policy, detector and reason codes")
+
+
+def evaluate(dataset, manifest, register):
     if dataset.get("split") != "holdout":
         raise ValueError("Qualification requires a holdout dataset")
-    if not dataset.get("policy_version") or not dataset.get("detector_revision"):
-        raise ValueError("Record the policy version and detector revision")
+    if set(dataset) != {"split", "policy_version", "detector_revision", "targets", "observations"}:
+        raise ValueError("Unexpected or missing qualification fields")
+    require_codes([dataset["policy_version"], dataset["detector_revision"]])
+    receipt = fixtures.approve(dataset, "moderation", [row["id"] for row in dataset["observations"]],
+                               manifest, register)
     gates = {}
     for target in dataset["targets"]:
+        if target.keys() - {"kind", "decision", "reason"}:
+            raise ValueError("Unexpected target fields")
         kind, decision, reason = target["kind"], target["decision"], target.get("reason")
+        if reason is not None:
+            require_codes([reason])
         key = (kind, decision, reason)
         if (kind not in MEDIA_KINDS or decision not in {"approve", "reject"}
                 or (decision == "reject" and not reason) or (decision == "approve" and reason is not None)
@@ -56,6 +74,10 @@ def evaluate(dataset):
     observed_ids = set()
     review_counts = defaultdict(lambda: [0, 0])
     for observation in dataset["observations"]:
+        if observation.keys() - {"id", "kind", "decision", "reason", "reviewer_violations", "serious_violation"}:
+            raise ValueError("Unexpected observation fields")
+        if observation.get("reason") is not None:
+            require_codes([observation["reason"]])
         asset_id = observation["id"]
         kind = observation["kind"]
         decision = observation["decision"]
@@ -68,6 +90,7 @@ def evaluate(dataset):
         violations = observation["reviewer_violations"]
         if not isinstance(violations, list) or any(not isinstance(reason, str) or not reason for reason in violations):
             raise ValueError("The reviewer must supply a list of violation reason codes")
+        require_codes(violations)
         observed_ids.add(asset_id)
         review_counts[kind][0] += 1
         if decision == "review":
@@ -89,17 +112,19 @@ def evaluate(dataset):
                        "errors": errors, "error_upper_95": upper, "passed": passed})
     return {"policy_version": dataset["policy_version"], "detector_revision": dataset["detector_revision"],
             "gates": report, "review_rate": {kind: reviews / total for kind, (total, reviews) in review_counts.items()},
-            "passed": all(item["passed"] for item in report)}
+            "corpus": receipt, "passed": not receipt["synthetic"] and all(item["passed"] for item in report)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path)
+    fixtures.arguments(parser)
     args = parser.parse_args()
     try:
-        report = evaluate(json.loads(args.dataset.read_text()))
-    except (ValueError, KeyError, TypeError) as error:
-        parser.error(str(error))
+        data = fixtures.read(args.dataset)
+        report = evaluate(data, *fixtures.inputs(parser, args, data))
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError):
+        parser.error("Evaluation blocked. Check input, approved lineage and withdrawals privately.")
     print(json.dumps(report, indent=2))
     return 0 if report["passed"] else 1
 

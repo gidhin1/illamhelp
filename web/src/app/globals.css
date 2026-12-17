@@ -3219,6 +3219,27 @@ input, textarea, select {
 .card-summary-list > div + div { border-top: 1px solid var(--line); }
 .card-summary-list dd { margin: 0; font-weight: 700; }
 
+.profile-contact-input {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.profile-contact-input > :first-child { min-width: 0; }
+.profile-contact-input button { min-height: 44px; flex: none; }
+
+.profile-contact-review {
+  min-height: 3rem;
+  max-height: min(38dvh, 22rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-block: 1px solid var(--line);
+}
+
+.profile-contact-review > div { flex-wrap: wrap; }
+.profile-contact-review dt { color: var(--muted); }
+
 @media (max-width: 720px) {
   .card-workspace { grid-template-columns: minmax(0, 1fr); }
 }

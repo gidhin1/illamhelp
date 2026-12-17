@@ -39,6 +39,12 @@ class DesignTest(unittest.TestCase):
 
     def test_browser_assertions_preserve_all_variants(self):
         named = qa.named_assertions(self.cases)
+        self.assertIn("/web/full-flow.spec.ts#L", named["TC-CON-009-A"])
+        self.assertIn("/mobile/mobile-full-flow.spec.ts#L", named["TC-CON-009-A"])
+        self.assertIn("/ProfileSharingHttpTest.java#L", named["TC-INT-006-H65"])
+        self.assertIn("/ProfileKeyRotationTest.java#L", named["TC-DAT-003-A"])
+        self.assertIn("/test_fixture_provenance.py#L", named["TC-DAT-008-A"])
+        self.assertIn("/DataQualityHttpTest.java#L", named["TC-DAT-009-P01"])
         self.assertIn("/web/applicant-review.spec.ts#L", named["TC-APP-003-A"])
         self.assertIn("/mobile/applicant-review.spec.ts#L", named["TC-APP-003-A"])
         self.assertIn("/web/analytics.spec.ts#L", named["TC-ANA-003-A"])

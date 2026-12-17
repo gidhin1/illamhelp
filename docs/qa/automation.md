@@ -23,6 +23,21 @@ python3 -B scripts/privacy_register.py --collection 2027-05-13
 
 Exit 2 means collection is blocked. An exit of 0 still requires independent review of the actual evidence, deployed controls and sign-offs. Preserve full results in restricted storage. Record TC-DAT-001-A, TC-DAT-006-A, TC-IND-002-A and TC-IND-002-B separately. Omit any pass credit for unperformed supplier, legal or operational steps.
 
+## Shared contact edits, data quality and key recovery
+
+Run the [profile API tests](../../api-java/src/test/java/com/illamhelp/api/ProfileSharingHttpTest.java), [data invariants](../../api-java/src/test/java/com/illamhelp/api/DataQualityHttpTest.java) and [rotation tests](../../api-java/src/test/java/com/illamhelp/api/profiles/ProfileKeyRotationTest.java) with the fresh PostgreSQL, media and identity fixtures described below. A skipped database case gives no evidence. Filter the member and Expo Web Playwright suites by `TC-CON-009-A|TC-PRF-009-A|TC-PRF-009-B` with retries disabled. Check the [labelled data controls](fixture-provenance.md) separately.
+
+The existing CI quality job runs the following rehearsal after packaging. Local execution needs Docker, Java, Node and OpenSSL. It starts a private disposable PostgreSQL instance and exercises the actual API jar without reading application credentials. It does not qualify hosted key custody.
+
+```sh
+mvn -f api-java/pom.xml -DskipTests package
+node tests/postgres/profile_rotation.mjs
+```
+
+Use the [maintenance procedure](../privacy/profile-keys.md) for the operator checks. Never point a test fixture at an existing data store.
+
+The traceability generator links explicit IDs in Playwright test names (including paired actors), JUnit display names and annotated QA tests. Links describe coverage. A multi-case journey still requires review of the individual outcomes. Automatic results intake accepts only an unambiguous case ID.
+
 ## Staff backlog and media safety
 
 Follow the [isolated staff fixture](../../tests/playwright/README.md#staff-queue-and-preview-checks) for a dedicated fresh database, staff MFA and versioned storage. Use `PW_STAFF_REVIEW_FIXTURE=true` and the `staff backlog` filter only with this fixture. The [browser group](../../tests/playwright/admin/admin-e2e.spec.ts) reports four cases separately in both themes at two widths. TC-SCR-041-A checks totals, shortcuts and offline recovery. TC-SCR-042-A checks moderation filters, paging and previews. TC-SCR-044-A covers [verification search](../../tests/playwright/admin/staff-verification.ts). TC-SCR-047-A covers [audit history and changing members](../../tests/playwright/admin/staff-audit.ts). Also run the [staff queue unit tests](../../admin/src/lib/review.test.ts) for exact 250 ms timing and late responses.

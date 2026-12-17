@@ -298,3 +298,5 @@ export * from "./people";
 export * from "./list-pages";
 
 export * from "./member-commands";
+
+export * from "./profile-edit";

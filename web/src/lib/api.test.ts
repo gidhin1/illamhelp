@@ -12,6 +12,7 @@ import {
   formatDate,
   getJob,
   getProfileByUserId,
+  getProfileSharingImpact,
   grantConsent,
   listConnections,
   listConsentRequests,
@@ -305,7 +306,7 @@ describe("web API client", () => {
 
     const matches = await searchPeople("workers", { q: "  plumbing  ", area: "Pune" }, "token");
     expect(matches.items).toEqual(directoryCards);
-    await updateMyProfile({ city: "Kochi", serviceCategories: ["cleaner"] }, "token");
+    await updateMyProfile({ editToken: "edit", city: "Kochi", serviceCategories: ["cleaner"] }, "token");
     await searchPeople("members", { q: "Anita" }, "token");
 
     expect(fetchMock.mock.calls[0][0]).toBe(
@@ -313,9 +314,27 @@ describe("web API client", () => {
     );
     expect(fetchMock.mock.calls[1][1]).toMatchObject({
       method: "PATCH",
-      body: JSON.stringify({ city: "Kochi", serviceCategories: ["cleaner"] })
+      body: JSON.stringify({ editToken: "edit", city: "Kochi", serviceCategories: ["cleaner"] })
     });
     expect(fetchMock.mock.calls[2][0]).toBe("http://localhost:4000/api/people/members?q=Anita");
+  });
+
+  it("keeps contact values out of preview URLs and carries proof only on the explicit save", async () => {
+    const preview = { editToken: "edit", sharingToken: "reviewed", nextCursor: null, items: [] };
+    const request = vi.fn().mockResolvedValueOnce(jsonResponse(preview))
+      .mockResolvedValueOnce(jsonResponse({ message: "Reload", code: "PROFILE_CHANGED" }, 409));
+    vi.stubGlobal("fetch", request);
+    await expect(getProfileSharingImpact(["email", "alternatePhone"], WEB_SESSION, "next/id"))
+      .resolves.toEqual(preview);
+    expect(request.mock.calls[0][0]).toBe("/api/member/profiles/me/sharing-impact?fields=email%2CalternatePhone&cursor=next%2Fid");
+    expect(request.mock.calls[0][1]).toMatchObject({ cache: "no-store" });
+    await expect(updateMyProfile({
+      editToken: "edit", sharingToken: "reviewed", email: "work@example.test", clearFields: ["alternatePhone"]
+    }, WEB_SESSION)).rejects.toMatchObject({ statusCode: 409, code: "PROFILE_CHANGED" });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({
+      editToken: "edit", sharingToken: "reviewed", email: "work@example.test", clearFields: ["alternatePhone"]
+    });
   });
 
   it("serializes consent, media, and notification mutations", async () => {

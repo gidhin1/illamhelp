@@ -68,10 +68,15 @@ public abstract class MemberHttpContract {
   }
 
   protected HttpResponse<String> patch(String token, String path) throws Exception {
+    return patch(token, path, null);
+  }
+
+  protected HttpResponse<String> patch(String token, String path, String jsonBody) throws Exception {
     var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api" + path))
-        .timeout(Duration.ofSeconds(10)).header("Authorization", "Bearer " + token)
-        .method("PATCH", HttpRequest.BodyPublishers.noBody()).build();
-    return client.send(request, HttpResponse.BodyHandlers.ofString());
+        .timeout(Duration.ofSeconds(10)).header("Authorization", "Bearer " + token);
+    if (jsonBody != null) request.header("Content-Type", "application/json");
+    request.method("PATCH", jsonBody == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(jsonBody));
+    return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
   }
 
   protected void member(UUID id, String username, String firstName) {

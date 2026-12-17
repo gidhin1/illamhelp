@@ -367,8 +367,8 @@ test("mobile verification route supports doc-type switching and refresh interact
 });
 
 
-async function inviteMember(sender: Page, recipient: Page, customId?: string): Promise<string> {
-  await registerAccount(sender);
+async function inviteMember(sender: Page, recipient: Page, customId?: string) {
+  const senderId = await registerAccount(sender);
   const handle = customId ?? await registerAccount(recipient);
   if (customId) {
     await openRegister(recipient);
@@ -386,7 +386,7 @@ async function inviteMember(sender: Page, recipient: Page, customId?: string): P
   await expect(sender.getByText("Connection request sent.", { exact: true })).toBeVisible();
   await openDrawer(recipient);
   await recipient.getByTestId("drawer-nav-people").click();
-  return handle;
+  return { handle, senderId };
 }
 
 async function acceptInvitation(recipient: Page): Promise<void> {
@@ -418,7 +418,7 @@ test("TC-CON-003-A both members see a final contact decision and cannot approve 
   const requester = await browser.newPage({ baseURL, colorScheme: "light" });
   const owner = await browser.newPage({ baseURL, colorScheme: "dark" });
   try {
-    const handle = await inviteMember(requester, owner);
+    const { handle } = await inviteMember(requester, owner);
     await acceptInvitation(owner);
 
     for (const decision of ["decline", "withdraw"] as const) {
@@ -483,12 +483,12 @@ test("TC-CON-003-A both members see a final contact decision and cannot approve 
   }
 });
 
-test("TC-CON-006-A TC-PRF-006-A mobile shows only granted details, with both parties and expiry in history", async ({ browser, baseURL }) => {
+test("TC-CON-006-A TC-PRF-006-A TC-CON-009-A TC-PRF-009-A mobile reviews shared edits and shows only granted details through revocation", async ({ browser, baseURL }) => {
   test.setTimeout(90_000);
-  const requester = await browser.newPage({ baseURL, colorScheme: "light" });
-  const owner = await browser.newPage({ baseURL, colorScheme: "dark" });
+  const requester = await browser.newPage({ baseURL, colorScheme: "light", timezoneId: "Asia/Kolkata" });
+  const owner = await browser.newPage({ baseURL, colorScheme: "dark", timezoneId: "UTC" });
   try {
-    const handle = await inviteMember(requester, owner, makeUser("both").username.padStart(40, "w"));
+    const { handle, senderId } = await inviteMember(requester, owner, makeUser("both").username.padStart(40, "w"));
     await owner.getByTestId("tab-home").click();
     await expect(owner.getByTestId("home-count-incoming")).toHaveText("1");
     await expect(owner.getByTestId("home-count-accepted")).toHaveText("0");
@@ -533,10 +533,51 @@ test("TC-CON-006-A TC-PRF-006-A mobile shows only granted details, with both par
     await owner.getByRole("checkbox", { name: "Share Phone number" }).click();
     await expect(owner.getByRole("checkbox", { name: "Share Alternate phone" })).toBeChecked();
     await owner.getByLabel("Why are you sharing?", { exact: true }).fill("Use only my spare phone");
-    await owner.getByLabel("End date and time (optional)", { exact: true }).fill("2090-10-02 10:00");
+    await owner.getByLabel("End date and time (optional)", { exact: true }).fill("2090-05-01 18:31");
     await owner.getByTestId("consent-grant-submit").click();
     await expect(owner.getByTestId("consent-success-banner")).toHaveText("Contact details shared.");
     await checkProfile("+919800000012");
+    await owner.setViewportSize({ width: 320, height: 720 });
+    await owner.getByTestId("tab-profile").click();
+    await owner.getByRole("button", { name: "Edit profile", exact: true }).click();
+    await expect(owner.getByText(/Changing your contact email/)).toBeVisible();
+    const alternate = owner.getByLabel("Alternate phone", { exact: true });
+    const save = owner.getByTestId("profile-save");
+    const confirm = owner.getByTestId("profile-confirm");
+    const recipient = owner.getByTestId(`profile-recipient-${senderId}`);
+    await owner.getByLabel("City").fill("Mumbai");
+    await save.click();
+    await expect(owner.getByTestId("profile-saved")).toHaveText("Profile updated.");
+    await expect(alternate).toHaveValue("+919800000012");
+    await alternate.fill("+919800000013");
+    await save.click();
+    await expect(recipient).toContainText(`@${senderId}`);
+    await expect(recipient).toContainText("Alternate phone");
+    await expect(recipient).not.toContainText("+919800000013");
+    expect(await recipient.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    await owner.getByTestId("profile-cancel").click();
+    await expect(alternate).toHaveValue("+919800000013");
+    await checkProfile("+919800000012");
+    await save.click();
+    await confirm.click();
+    await expect(owner.getByTestId("profile-saved")).toHaveText("Profile updated.");
+    await checkProfile("+919800000013");
+    await alternate.fill("");
+    await save.click();
+    await expect(owner.getByTestId("profile-removals")).toContainText("Alternate phone");
+    await expect(recipient).toContainText("Alternate phone");
+    await confirm.click();
+    await expect(owner.getByTestId("profile-saved")).toHaveText("Profile updated.");
+    await expect(alternate).toHaveValue("");
+    await expect(owner.getByLabel("Phone", { exact: true })).toHaveValue("+919812345678");
+    await checkProfile("Not shared");
+    await alternate.fill("+919800000014");
+    await save.click();
+    await expect(recipient).toContainText("Alternate phone");
+    await confirm.click();
+    await expect(owner.getByTestId("profile-saved")).toHaveText("Profile updated.");
+    await checkProfile("+919800000014");
+    await owner.getByTestId("tab-privacy").click();
     await requester.getByTestId("tab-privacy").click();
     await requester.getByTestId("consent-view-history").click();
     const grant = requester.getByTestId(/^consent-history-grant-/);
@@ -547,7 +588,7 @@ test("TC-CON-006-A TC-PRF-006-A mobile shows only granted details, with both par
     };
     await checkAlternate();
     await expect(requester.getByTestId("consent-can-view-allowed-banner")).toContainText(/Shared when checked · .*\d{1,2}:\d{2}/);
-    for (const value of [handle, "Use only my spare phone", "Alternate phone", "2090"]) {
+    for (const value of [handle, "Use only my spare phone", "Alternate phone", /Ends 2 May 2090.*12:01\s*am/i]) {
       await expect(grant).toContainText(value);
     }
     expect(await grant.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
@@ -568,6 +609,44 @@ test("TC-CON-006-A TC-PRF-006-A mobile shows only granted details, with both par
     await expect(requester.getByTestId("consent-can-view-denied-banner")).toContainText(/Not shared when checked · .*\d{1,2}:\d{2}/);
   } finally {
     await Promise.all([requester.close(), owner.close()]);
+  }
+});
+
+test("TC-PRF-009-B mobile requires a reload instead of overwriting a newer contact edit", async ({ page: owner, browser, baseURL }) => {
+  const other = await browser.newPage({ baseURL, colorScheme: "dark" });
+  try {
+    await openRegister(owner);
+    const ownerId = await fillRegister(owner);
+    const password = makeUser("both").password;
+    await owner.getByLabel("Password").fill(password);
+    await owner.getByTestId("auth-register-legal-acceptance").click();
+    await owner.getByRole("button", { name: "Create account" }).click();
+    await expect(owner.getByTestId("home-post-job")).toBeVisible();
+    await other.goto("/");
+    await other.getByRole("button", { name: "Decline analytics" }).click();
+    await other.getByTestId("auth-login-username").fill(ownerId);
+    await other.getByTestId("auth-login-password").fill(password);
+    await other.getByTestId("auth-login-submit").click();
+    for (const editor of [owner, other]) {
+      await editor.getByTestId("tab-profile").click();
+      await editor.getByRole("button", { name: "Edit profile", exact: true }).click();
+    }
+    await other.getByLabel("Area").fill("Hadapsar");
+    await owner.getByLabel("Phone", { exact: true }).fill("+919800000017");
+    await owner.getByTestId("profile-save").click();
+    await expect(owner.getByTestId("profile-saved")).toHaveText("Profile updated.");
+    await other.getByTestId("profile-save").click();
+    await expect(other.getByTestId("profile-edit-error")).toContainText("Reload");
+    await other.getByTestId("profile-edit-toggle").click();
+    await expect(other.getByTestId("profile-reload")).toBeHidden();
+    await other.getByTestId("profile-edit-toggle").click();
+    await expect(other.getByTestId("profile-edit-error")).toContainText("Reload");
+    await expect(other.getByTestId("profile-save")).toBeHidden();
+    await other.getByTestId("profile-reload").click();
+    await expect(other.getByLabel("Phone", { exact: true })).toHaveValue("+919800000017");
+    await expect(other.getByLabel("Area")).toHaveValue("");
+  } finally {
+    await other.close();
   }
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatShareEnd } from "@illamhelp/shared-types";
-import { ownerStopReason, profileRating, visibleContacts } from "./member-details";
+import { applicantPreview, localShareExpiry, ownerStopReason, profileRating, visibleContacts } from "./member-details";
 
 describe("contact visibility and history", () => {
   const contact = {
@@ -8,6 +8,21 @@ describe("contact visibility and history", () => {
     phoneMasked: "****123", emailMasked: "m***@example.test"
   };
   const visibility = { phone: false, alternatePhone: false, email: false, fullAddress: false };
+
+  it("only retains the visible phone with an applicant’s public details", () => {
+    const member = { userId: "worker", displayName: "Worker", area: null, city: "Pune", serviceCategories: ["plumbing"] };
+    expect(applicantPreview({ ...member, contact, visibility })).toEqual({ ...member, phone: "****123" });
+    expect(applicantPreview({ ...member, contact, visibility: { ...visibility, phone: true, email: true } }))
+      .toEqual({ ...member, phone: contact.phone });
+  });
+
+  it("converts local sharing deadlines once and rejects calendar dates that roll over", () => {
+    expect(localShareExpiry("2090-05-01 18:31")).toBe(new Date(2090, 4, 1, 18, 31).toISOString());
+    expect(localShareExpiry("2092-02-29T00:00")).toBe(new Date(2092, 1, 29, 0, 0).toISOString());
+    for (const date of ["2090-02-29 12:00", "2090-04-31 11:59", "2090-02-28 24:00", "2090-02-28 10:60", ""]) {
+      expect(localShareExpiry(date)).toBeUndefined();
+    }
+  });
 
   it("keeps independent grants separate and hides ungranted values even if supplied", () => {
     expect(visibleContacts({ contact, visibility: { ...visibility, alternatePhone: true } })).toEqual({

@@ -2,7 +2,9 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { formatShareEnd } from "@illamhelp/shared-types";
-import { contactAccessChanged, memberContact, useContactMembers } from "./contact-members";
+import {
+  contactAccessChanged, memberContact, profileSummary, useApplicantPreview, useContactMembers, watchContactVisibility
+} from "./contact-members";
 import { ApiRequestError, type ConsentGrantRecord } from "./api";
 
 const member = (id: number) => ({
@@ -11,6 +13,7 @@ const member = (id: number) => ({
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -64,6 +67,82 @@ it("keeps alternate phone independent of every other permission and hides unearn
   expect(memberContact({ ...profile, ratingCount: 2 })).toEqual({
     email: "private", phone: "main", alternatePhone: false, address: "home", rating: "5.0 (2)"
   });
+});
+
+const summary = { userId: "worker", displayName: "Sam", city: "Pune", area: null, serviceCategories: ["Repairs"] };
+const applicant = {
+  ...summary,
+  editToken: "private",
+  contact: { phone: "shared", phoneMasked: "masked", fullAddress: "private" },
+  visibility: { phone: true }
+};
+
+it("keeps job summaries contact-free and requires a new applicant read after hiding or a history restore", async () => {
+  expect(profileSummary(applicant)).toEqual(summary);
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json(applicant))
+    .mockResolvedValueOnce(Response.json({ ...applicant, visibility: { phone: false } }));
+  vi.stubGlobal("fetch", request);
+  const { result } = renderHook(() => useApplicantPreview("token"));
+  await act(() => result.current.openPreview("worker"));
+  expect(result.current.preview?.profile).toEqual({ ...summary, phone: "shared" });
+  visibility.mockReturnValue("hidden");
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(result.current.preview).toBeNull();
+  await act(() => result.current.openPreview("worker"));
+  expect(request).toHaveBeenCalledTimes(1);
+  visibility.mockReturnValue("visible");
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(result.current.preview).toBeNull();
+  await act(() => result.current.openPreview("worker"));
+  expect(result.current.preview?.profile).toEqual({ ...summary, phone: "masked" });
+  act(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  expect(result.current.preview).toBeNull();
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it.each(["close", "hide", "account change", "navigation"])("discards late applicant contacts after %s", async (reason) => {
+  let resolve!: (value: Response) => void;
+  const request = vi.fn<(url: string, options: RequestInit) => Promise<Response>>(
+    () => new Promise<Response>(done => { resolve = done; })
+  );
+  vi.stubGlobal("fetch", request);
+  const { result, rerender, unmount } = renderHook(token => useApplicantPreview(token), { initialProps: "a" });
+  let pending!: Promise<void>;
+  act(() => { pending = result.current.openPreview("worker"); });
+  expect(result.current.preview).toEqual({});
+  if (reason === "account change") rerender("b");
+  else if (reason === "navigation") unmount();
+  else if (reason === "hide") act(() => { window.dispatchEvent(new Event("pagehide")); });
+  else act(() => { result.current.closePreview(); });
+  expect(request.mock.calls[0][1].signal?.aborted).toBe(true);
+  await act(async () => {
+    resolve(Response.json(applicant));
+    await pending;
+  });
+  expect(result.current.preview?.profile).toBeUndefined();
+});
+
+it("refreshes public contact permissions on return and never starts a hidden read", () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const clear = vi.fn();
+  const refresh = vi.fn();
+  const stop = watchContactVisibility(clear, refresh);
+  expect(refresh).not.toHaveBeenCalled();
+  visibility.mockReturnValue("visible");
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(refresh).toHaveBeenCalledTimes(1);
+  window.dispatchEvent(new Event("pagehide"));
+  expect(clear).toHaveBeenCalledTimes(2);
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  expect(refresh).toHaveBeenCalledTimes(2);
+  stop();
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(refresh).toHaveBeenCalledTimes(2);
 });
 
 it("describes the effective expiry even when a share ends while the page is open", () => {

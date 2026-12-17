@@ -1,5 +1,5 @@
 import { staffCode } from "../../../scripts/e2e-staff-otp.cjs";
-import { expect, Locator, Page, test } from "@playwright/test";
+import { type Browser, expect, Locator, Page, test } from "@playwright/test";
 
 import {
   openSignedOutMemberHome,
@@ -552,24 +552,112 @@ async function loginToAdminPortalByUi(page: Page, user: AdminPortalUser): Promis
   }, 10_000);
 }
 
-test("web UI full flow: auth -> jobs -> connections -> consent TC-CON-006-A TC-PRF-006-A", async ({ browser }) => {
+async function checkReloadRequired(page: Page, message: string) {
+  const notice = page.getByRole("alert").filter({ hasText: message });
+  await expect(notice).toBeVisible();
+  await page.getByRole("button", { name: "Hide profile editor" }).click();
+  await expect(notice).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit profile", exact: true }).click();
+  await expect(notice).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save profile" })).toHaveCount(0);
+  await expect(page.getByTestId("profile-alt-phone-input")).toHaveCount(0);
+}
+
+test("TC-PRF-009-A TC-PRF-009-B profile edits preserve other details, clear one field and reject a stale tab", async ({ page }) => {
+  // This journey signs up, saves three times and checks the result in two tabs.
+  test.slow();
+  const member = makeUser("both");
+  await registerByUi(page, member);
+  await clickMainNav(page, "Profile");
+  await page.getByRole("button", { name: "Edit profile", exact: true }).click();
+  const alternate = page.getByTestId("profile-alt-phone-input");
+  const email = page.getByLabel("Contact email", { exact: true });
+  const save = page.getByRole("button", { name: "Save profile" });
+  await expect(page.getByText("Your sign-in and recovery email stays the same.")).toBeVisible();
+  await email.fill("work@example.test");
+  await alternate.fill("+919000012345");
+  await save.click();
+  await waitForSuccessMessage(page, "Profile updated.");
+
+  const older = await page.context().newPage();
+  try {
+    await older.goto("/profile");
+    await older.getByRole("button", { name: "Edit profile", exact: true }).click();
+    await expect(older.getByTestId("profile-alt-phone-input")).toHaveValue("+919000012345");
+    await older.getByLabel("City", { exact: true }).fill("Kochi");
+
+    await page.getByRole("button", { name: "Clear alternate phone" }).click();
+    await save.click();
+    const confirmation = page.getByRole("dialog", { name: "Review contact changes" });
+    await expect(confirmation).toContainText("alternate phone");
+    await confirmation.getByRole("button", { name: "Save changes" }).click();
+    await waitForSuccessMessage(page, "Profile updated.");
+    await older.getByRole("button", { name: "Save profile" }).click();
+    await checkReloadRequired(older, "discard this draft");
+    await older.getByRole("button", { name: "Reload profile" }).click();
+    await expect(older.getByTestId("profile-alt-phone-input")).toHaveValue("");
+    await expect(older.getByLabel("City", { exact: true })).toHaveValue("");
+    await older.getByLabel("City", { exact: true }).fill("Pune");
+    await older.getByRole("button", { name: "Save profile" }).click();
+    await waitForSuccessMessage(older, "Profile updated.");
+  } finally {
+    await older.close();
+  }
+  await page.reload();
+  await page.getByRole("button", { name: "Edit profile", exact: true }).click();
+  await expect(page.getByLabel("City", { exact: true })).toHaveValue("Pune");
+  await expect(email).toHaveValue("work@example.test");
+  await expect(page.getByTestId("profile-phone-input")).toHaveValue("+919876543210");
+  await expect(alternate).toHaveValue("");
+});
+
+test("TC-PRF-009-B a lost profile save requires a fresh read even after reopening", async ({ page }) => {
+  await registerByUi(page, makeUser("both"));
+  await clickMainNav(page, "Profile");
+  await page.getByRole("button", { name: "Edit profile", exact: true }).click();
+  const save = page.getByRole("button", { name: "Save profile" });
+  const savedCity = await page.getByLabel("City", { exact: true }).inputValue();
+  await page.getByLabel("City", { exact: true }).fill("Mumbai");
+  await page.context().setOffline(true);
+  try {
+    await save.click();
+    await checkReloadRequired(page, "couldn’t confirm the save");
+  } finally {
+    await page.context().setOffline(false);
+  }
+  await page.getByRole("button", { name: "Reload profile" }).click();
+  await expect(page.getByLabel("City", { exact: true })).toHaveValue(savedCity);
+  await expect(save).toBeEnabled();
+});
+
+// Each actor gets independent Playwright teardown, even on a timed-out UI step.
+const desktop = { width: 1440, height: 900 };
+async function memberPage({ browser, baseURL }: { browser: Browser; baseURL: string | undefined }, use: (page: Page) => Promise<void>) {
+  const context = await browser.newContext({ baseURL, viewport: desktop });
+  try {
+    await use(await context.newPage());
+  } finally {
+    await context.close();
+  }
+}
+
+const pairTest = test.extend<{ seekerPage: Page; providerPage: Page }>({
+  seekerPage: memberPage,
+  providerPage: memberPage
+});
+
+pairTest("web UI full flow: auth -> jobs -> connections -> consent TC-CON-006-A TC-PRF-006-A TC-CON-009-A", async ({ seekerPage, providerPage }) => {
   test.setTimeout(75_000);
   const seeker = makeUser("seeker");
   seeker.username = seeker.username.padEnd(40, "x");
   const provider = makeUser("provider");
-  const webBaseUrl = process.env.PW_WEB_BASE_URL ?? "http://localhost:3100";
-  const desktop = { width: 1440, height: 900 };
-  const seekerContext = await browser.newContext({ baseURL: webBaseUrl, viewport: desktop });
-  const providerContext = await browser.newContext({ baseURL: webBaseUrl, viewport: desktop });
-  const seekerPage = await seekerContext.newPage();
-  const providerPage = await providerContext.newPage();
 
   const shortId = Date.now().toString(36).slice(-4);
   const jobTitle = `E2E job ${shortId}`;
   const requestPurpose = `E2E req ${shortId}`;
   const grantPurpose = `E2E grant ${shortId}`;
 
-  try {
+  const { seekerUserId, providerUserId } = await test.step("Assign a job and verify recent jobs", async () => {
     await registerByUi(seekerPage, seeker);
     const seekerUserId = await readCurrentUserId(seekerPage);
     await seekerPage.getByRole("button", { name: "Edit profile", exact: true }).click();
@@ -626,6 +714,10 @@ test("web UI full flow: auth -> jobs -> connections -> consent TC-CON-006-A TC-P
     await seekerPage.setViewportSize(desktop);
     await seekerPage.emulateMedia({ colorScheme: "light" });
 
+    return { seekerUserId, providerUserId };
+  });
+
+  await test.step("Review recipients, change a shared phone and stop sharing", async () => {
     await requestConsentAccessByUi(providerPage, seekerUserId, requestPurpose, true);
     await grantConsentByUi(seekerPage, providerUserId, grantPurpose);
     await providerPage.getByRole("button", { name: "Refresh", exact: true }).click();
@@ -640,6 +732,30 @@ test("web UI full flow: auth -> jobs -> connections -> consent TC-CON-006-A TC-P
     await expect(providerPage.getByText("Rating: No rating yet", { exact: true })).toBeVisible();
     await expect.poll(() => providerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await providerPage.setViewportSize(desktop);
+    await clickMainNav(seekerPage, "Profile");
+    await seekerPage.getByRole("button", { name: "Edit profile", exact: true }).click();
+    await seekerPage.setViewportSize({ width: 390, height: 844 });
+    await seekerPage.emulateMedia({ colorScheme: "dark" });
+    const replacement = "+919000054321";
+    await seekerPage.getByTestId("profile-alt-phone-input").fill(replacement);
+    const save = seekerPage.getByRole("button", { name: "Save profile" });
+    await save.click();
+    const review = seekerPage.getByRole("dialog", { name: "Review contact changes" });
+    await expect(review).toContainText(`@${providerUserId}`);
+    await expect(review).toContainText("Alternate phone");
+    await expect(review).not.toContainText(replacement);
+    await expect.poll(() => review.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await review.getByRole("button", { name: "Keep editing" }).click();
+    await expect(seekerPage.getByTestId("profile-alt-phone-input")).toHaveValue(replacement);
+    await providerPage.reload();
+    await expect(providerPage.getByText("Alternate phone: +919000012345", { exact: true })).toBeVisible();
+    await save.click();
+    await review.getByRole("button", { name: "Save changes" }).click();
+    await waitForSuccessMessage(seekerPage, "Profile updated.");
+    await providerPage.reload();
+    await expect(providerPage.getByText(`Alternate phone: ${replacement}`, { exact: true })).toBeVisible();
+    await seekerPage.setViewportSize(desktop);
+    await seekerPage.emulateMedia({ colorScheme: "light" });
     await revokeConsentByUi(seekerPage, providerUserId, "E2E revoke validation");
     await providerPage.reload();
     await expect(providerPage.getByRole("heading", { name: "Contact details" })).toBeVisible();
@@ -676,10 +792,7 @@ test("web UI full flow: auth -> jobs -> connections -> consent TC-CON-006-A TC-P
       await tasks.getByRole("button", { name: member === seekerPage ? /^Requests to you/ : /^Request details/ }).click();
       await expect(member.getByRole("article").filter({ hasText: pendingPurpose })).toHaveCount(0);
     }
-  } finally {
-    await seekerContext.close();
-    await providerContext.close();
-  }
+  });
 });
 
 test("TC-APP-006-A only the job owner sees the shortlist", async ({ browser, baseURL }) => {

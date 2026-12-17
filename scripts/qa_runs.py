@@ -17,8 +17,10 @@ from pathlib import Path
 
 if __package__:
     from . import qa_catalogue as qa
+    from .fixture_provenance import check_redacted
 else:
     import qa_catalogue as qa
+    from fixture_provenance import check_redacted
 
 
 HEADER = next(qa.run_sheet({}))
@@ -89,6 +91,10 @@ def start(root: Path, run_id: str, build: str, environment: str, platform: str, 
     values = [build, environment, platform, variant]
     qa.require(all(isinstance(v, str) and v.strip() == v and v for v in values),
                "Supply a build, environment, platform and variant without outer whitespace")
+    # The validated GitHub run ID is long enough to resemble a phone number.
+    if not re.fullmatch(r"ci-[1-9][0-9]{0,19}-[1-9][0-9]{0,19}", run_id):
+        check_redacted([run_id])
+    check_redacted(values)
     qa.as_csv([values])
     cases, digest = _catalogue()
     _, *blank = qa.run_sheet(cases)
@@ -185,6 +191,8 @@ def _validate(sheet, cases):
 def _commit(path, cases, rows, batches, attempts):
     if not attempts:
         return
+    for row in attempts:
+        check_redacted(row[field] for field in qa.RUN_EXTRA if field != "UTC")
     # A single immutable batch is the commit point. Validate intermediate retries
     # as well as the final sheet so a later pass cannot hide missing evidence.
     with tempfile.TemporaryDirectory(dir=path) as tmp:

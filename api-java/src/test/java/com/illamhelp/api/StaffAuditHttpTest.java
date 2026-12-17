@@ -84,7 +84,8 @@ class StaffAuditHttpTest extends MemberHttpContract {
   @Test void badgeReceiptContainsNoProfileAndTargetsOnlyThePublicName(
       @Autowired ProfilesService profiles) throws Exception {
     profiles.updateOwnProfile(owner.toString(), new ProfilesService.UpdateProfileRequest(
-        null, null, null, null, null, "private@example.test", "+910000000001", "+910000000002", "Private fixture lane"));
+        null, null, null, null, null, "private@example.test", "+910000000001", "+910000000002", "Private fixture lane",
+        profiles.getOwnProfile(owner.toString()).editToken(), null, null));
     String username = staff.toString();
     database.update("UPDATE users SET username=? WHERE id=?", username, owner);
     assertThat(changeBadge("illamhelp-member-web", username).statusCode()).isEqualTo(403);

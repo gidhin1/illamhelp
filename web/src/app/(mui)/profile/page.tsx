@@ -5,7 +5,6 @@ import { formatUiError } from "@illamhelp/shared-types";
 import type { CSSProperties } from "react";
 import {
   ChangeEvent,
-  FormEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -47,44 +46,9 @@ import {
   MediaAssetRecord,
   MediaKind,
   PublicMediaAssetRecord,
-  ProfileRecord,
-  updateMyProfile
+  ProfileRecord
 } from "@/lib/api";
-
-
-
-interface ProfileFormState {
-  firstName: string;
-  lastName: string;
-  city: string;
-  area: string;
-  serviceCategories: string;
-  email: string;
-  phone: string;
-  alternatePhone: string;
-  fullAddress: string;
-}
-
-function buildForm(profile: ProfileRecord): ProfileFormState {
-  return {
-    firstName: profile.firstName,
-    lastName: profile.lastName ?? "",
-    city: profile.city ?? "",
-    area: profile.area ?? "",
-    serviceCategories: profile.serviceCategories.join(", "),
-    email: profile.contact.email ?? "",
-    phone: profile.contact.phone ?? "",
-    alternatePhone: profile.contact.alternatePhone ?? "",
-    fullAddress: profile.contact.fullAddress ?? ""
-  };
-}
-
-function parseServiceCategories(value: string): string[] {
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0);
-}
+import { ProfileEditor } from "./ProfileEditor";
 
 function inferMediaKind(contentType: string): MediaKind | null {
   if (contentType.startsWith("image/")) return "image";
@@ -139,17 +103,22 @@ async function sha256Hex(file: File): Promise<string> {
 }
 
 export default function ProfilePage(): JSX.Element {
+  const { user } = useSession();
+  return <MemberProfile key={user?.userId} />;
+}
+
+function MemberProfile(): JSX.Element {
   const { accessToken, user } = useSession();
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
-  const [form, setForm] = useState<ProfileFormState | null>(null);
   const [editing, setEditing] = useState(false);
   const [verified, setVerified] = useState(false);
   const [ownApprovedMedia, setOwnApprovedMedia] = useState<PublicMediaAssetRecord[]>([]);
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Closing the editor must not turn an unconfirmed save into an editable snapshot.
+  const [reloadNotice, setReloadNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [mediaAssets, setMediaAssets] = useState<MediaAssetRecord[]>([]);
   const [mediaCursor, setMediaCursor] = useState<string | null>(null);
   const [uploadFiles, setUploadFiles] = useState<File[]>([]);
@@ -170,6 +139,7 @@ export default function ProfilePage(): JSX.Element {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const profilePictureInputRef = useRef<HTMLInputElement | null>(null);
   const [recentJobs, setRecentJobs] = useState<DashboardResponse["recentJobs"]>([]);
+  const profileRead = useRef(0);
 
   const profileApprovedMedia = useMemo(
     () => approvedMedia(ownApprovedMedia.filter((asset) => asset.purpose === "profile")),
@@ -204,20 +174,22 @@ export default function ProfilePage(): JSX.Element {
   }, [accessToken]);
 
   const loadProfileData = useCallback(async (): Promise<void> => {
-    if (!accessToken) return;
+    if (!accessToken || !user) return;
+    const read = ++profileRead.current;
     setLoading(true);
     setError(null);
     try {
       const dashboard = await getMyDashboard(accessToken);
+      if (read !== profileRead.current || dashboard.profile.userId !== user.publicUserId) return;
       setRecentJobs(dashboard.recentJobs);
       setProfile(dashboard.profile);
-      setForm(buildForm(dashboard.profile));
       setPublicGalleryOwner(dashboard.profile.userId);
       const [mediaPage, publicMediaPage, verification] = await Promise.all([
         listMyMediaPage(accessToken).catch(() => ({ items: [], nextCursor: null })),
         listPublicApprovedMediaPage(dashboard.profile.userId, accessToken).catch(() => ({ items: [], nextCursor: null })),
         getMyVerification(accessToken).catch(() => null)
       ]);
+      if (read !== profileRead.current) return;
       setMediaAssets(mediaPage.items);
       setMediaCursor(mediaPage.nextCursor);
       setOwnApprovedMedia(publicMediaPage.items);
@@ -225,11 +197,12 @@ export default function ProfilePage(): JSX.Element {
       setPublicMediaAssets(publicMediaPage.items);
       setPublicMediaCursor(publicMediaPage.nextCursor);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Unable to load profile analytics");
+      if (read !== profileRead.current) return;
+      setError(formatUiError(requestError, "Couldn’t load your profile. Refresh to try again."));
     } finally {
-      setLoading(false);
+      if (read === profileRead.current) setLoading(false);
     }
-  }, [accessToken]);
+  }, [accessToken, user]);
 
   const loadMoreMedia = async (): Promise<void> => {
     if (!accessToken || !mediaCursor) return;
@@ -247,8 +220,8 @@ export default function ProfilePage(): JSX.Element {
   };
 
   useEffect(() => {
-    void loadProfileData();
-  }, [loadProfileData]);
+    if (!profile) void loadProfileData();
+  }, [loadProfileData, profile]);
 
   const onFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
     const selected = Array.from(event.target.files ?? []);
@@ -367,37 +340,6 @@ export default function ProfilePage(): JSX.Element {
     }
   };
 
-  const onSave = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault();
-    if (!accessToken || !form) return;
-    setSaving(true);
-    setError(null);
-    setSaveMessage(null);
-    try {
-      const updated = await updateMyProfile(
-        {
-          firstName: form.firstName.trim(),
-          lastName: form.lastName.trim() || undefined,
-          city: form.city.trim() || undefined,
-          area: form.area.trim() || undefined,
-          serviceCategories: parseServiceCategories(form.serviceCategories),
-          email: form.email.trim() || undefined,
-          phone: form.phone.trim() || undefined,
-          alternatePhone: form.alternatePhone.trim() || undefined,
-          fullAddress: form.fullAddress.trim() || undefined
-        },
-        accessToken
-      );
-      setProfile(updated);
-      setForm(buildForm(updated));
-      setSaveMessage("Profile updated.");
-    } catch (requestError) {
-      setError(formatUiError(requestError, "Couldn’t save your changes. Check the details and try again."));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
     <PageShell>
       <section className="section">
@@ -410,7 +352,6 @@ export default function ProfilePage(): JSX.Element {
           <RequireSession>
             <div className="stack">
               {error ? <Banner tone="error">{error}</Banner> : null}
-              {saveMessage ? <Banner tone="success">{saveMessage}</Banner> : null}
 
               <div className="card-workspace">
                 <div className="stack">
@@ -441,7 +382,7 @@ export default function ProfilePage(): JSX.Element {
                     <div className="card-record-heading">
                       {verified ? <StatusLabel tone="success">Verified profile</StatusLabel> : null}
                       <Link className="button ghost" href="/verification">View verification</Link>
-                      <Button type="button" variant="secondary" disabled={!form} aria-expanded={editing} aria-controls={editing ? "profile-editor" : undefined} onClick={() => setEditing((open) => !open)}>
+                      <Button type="button" variant="secondary" disabled={!profile || saving} aria-expanded={editing} aria-controls={editing ? "profile-editor" : undefined} onClick={() => setEditing((open) => !open)}>
                         {editing ? "Hide profile editor" : "Edit profile"}
                       </Button>
                     </div>
@@ -451,47 +392,10 @@ export default function ProfilePage(): JSX.Element {
                   <p className="muted-text">See who can view your contact details, review requests, or stop sharing.</p>
                   <div><LinkButton href="/consent" variant="secondary">Manage contact sharing</LinkButton></div>
                 </Card>
-                {form && editing && (
-                <Card id="profile-editor" variant="action" className="stack profile-edit-card">
-                  <div className="media-section-title">
-                    <div>
-                      <h3>Edit profile</h3>
-                    </div>
-                    <StatusLabel tone="info">Private fields protected</StatusLabel>
-                  </div>
-                  <form className="grid two" onSubmit={onSave}>
-                    <Field label="First name" hint="Required">
-                      <TextInput value={form.firstName} onChange={(e) => setForm(prev => prev ? { ...prev, firstName: e.target.value } : prev)} required />
-                    </Field>
-                    <Field label="Last name">
-                      <TextInput value={form.lastName} onChange={(e) => setForm(prev => prev ? { ...prev, lastName: e.target.value } : prev)} />
-                    </Field>
-                    <Field label="City">
-                      <TextInput value={form.city} onChange={(e) => setForm(prev => prev ? { ...prev, city: e.target.value } : prev)} />
-                    </Field>
-                    <Field label="Area">
-                      <TextInput value={form.area} onChange={(e) => setForm(prev => prev ? { ...prev, area: e.target.value } : prev)} />
-                    </Field>
-                    <Field label="Services you offer" hint="Separate services with commas. For example, plumbing, cleaning.">
-                      <TextInput value={form.serviceCategories} onChange={(e) => setForm(prev => prev ? { ...prev, serviceCategories: e.target.value } : prev)} />
-                    </Field>
-                    <Field label="Email" hint={profile?.contact.emailMasked ? `Masked for others: ${profile.contact.emailMasked}` : "Shared only with connections you approve."}>
-                      <TextInput type="email" value={form.email} onChange={(e) => setForm(prev => prev ? { ...prev, email: e.target.value } : prev)} />
-                    </Field>
-                    <Field label="Phone" hint={profile?.contact.phoneMasked ? `Masked for others: ${profile.contact.phoneMasked}` : "Shared only with connections you approve."}>
-                      <TextInput data-testid="profile-phone-input" value={form.phone} onChange={(e) => setForm(prev => prev ? { ...prev, phone: e.target.value } : prev)} />
-                    </Field>
-                    <Field label="Alternate phone">
-                      <TextInput data-testid="profile-alt-phone-input" value={form.alternatePhone} onChange={(e) => setForm(prev => prev ? { ...prev, alternatePhone: e.target.value } : prev)} />
-                    </Field>
-                    <Field label="Address" hint="Shared only with connections you approve.">
-                      <TextInput value={form.fullAddress} onChange={(e) => setForm(prev => prev ? { ...prev, fullAddress: e.target.value } : prev)} />
-                    </Field>
-                    <div style={{ display: "flex", alignItems: "flex-end" }}>
-                      <Button type="submit" disabled={saving}>{saving ? "Saving profile" : "Save profile"}</Button>
-                    </div>
-                  </form>
-                </Card>
+                {profile && editing && accessToken && (
+                  <ProfileEditor profile={profile} accessToken={accessToken} onUpdated={setProfile}
+                    reloadNotice={reloadNotice} setReloadNotice={setReloadNotice}
+                    busy={saving} setBusy={setSaving} />
                 )}
 
                 </div>

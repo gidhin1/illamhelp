@@ -28,6 +28,7 @@ sql,profiles,pii_email_encrypted,contact
 sql,profiles,pii_phone_encrypted,contact
 sql,profiles,pii_alternate_phone_encrypted,contact
 sql,profiles,pii_full_address_encrypted,contact
+sql,profiles,edit_token,cursor
 sql,profiles,created_at,profile
 sql,profiles,updated_at,profile
 sql,command_receipts,actor_id,receipt
@@ -299,6 +300,15 @@ http,ProfilesService.UpdateProfileRequest,email,contact
 http,ProfilesService.UpdateProfileRequest,phone,contact
 http,ProfilesService.UpdateProfileRequest,alternatePhone,contact
 http,ProfilesService.UpdateProfileRequest,fullAddress,contact
+http,ProfilesService.UpdateProfileRequest,editToken,cursor
+http,ProfilesService.UpdateProfileRequest,clearFields,profile
+http,ProfilesService.UpdateProfileRequest,sharingToken,cursor
+http,ProfilesService.SharingRecipient,userId,profile
+http,ProfilesService.SharingRecipient,fields,grant
+http,ProfilesService.SharingPage,items,grant
+http,ProfilesService.SharingPage,nextCursor,cursor
+http,ProfilesService.SharingPage,sharingToken,cursor
+http,ProfilesService.SharingPage,editToken,cursor
 http,ProfilesService.ProfileContact,email,contact
 http,ProfilesService.ProfileContact,phone,contact
 http,ProfilesService.ProfileContact,alternatePhone,contact
@@ -317,6 +327,7 @@ http,ProfilesService.ProfileRecord,ratingCount,profile
 http,ProfilesService.ProfileRecord,verified,profile
 http,ProfilesService.ProfileRecord,contact,contact
 http,ProfilesService.ProfileRecord,visibility,grant
+http,ProfilesService.ProfileRecord,editToken,cursor
 http,ProfilesService.DashboardMetrics,totalJobs,job
 http,ProfilesService.DashboardMetrics,totalConnections,connection
 http,ProfilesService.DashboardMetrics,pendingConnections,connection

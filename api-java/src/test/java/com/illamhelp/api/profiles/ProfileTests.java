@@ -12,22 +12,35 @@ import static org.mockito.Mockito.when;
 
 import com.illamhelp.api.audit.AuditService;
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.ScopedListCursor;
+import com.illamhelp.api.config.AppProperties;
 import com.illamhelp.api.consent.ConsentService;
 import com.illamhelp.api.notifications.NotificationService;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
 import tools.jackson.databind.node.NullNode;
 
 class ProfileTests {
+  private ProfilesService service(ProfileRepository repository, ConsentService consent) {
+    var config = properties();
+    return new ProfilesService(repository, consent, config, new ScopedListCursor(config));
+  }
+
   @Test
   void controllerDelegatesProfileAndVerificationActions() {
     ProfilesService profiles = mock(ProfilesService.class);
     VerificationService verification = mock(VerificationService.class);
     ProfilesController controller = new ProfilesController(profiles, verification, mock(com.illamhelp.api.audit.AuditService.class));
-    var update = new ProfilesService.UpdateProfileRequest("A", null, null, null, null, null, null, null, null);
+    var update = new ProfilesService.UpdateProfileRequest("First", null, null, null, null, null, null, null, null,
+        UUID.randomUUID().toString(), List.of("area"), null);
     controller.me(jwt("u"));
     controller.dashboard(jwt("u"));
     controller.updateMe(update, jwt("u"));
@@ -41,7 +54,7 @@ class ProfileTests {
   @Test
   void registrationEncryptsPiiAndMasksContact() {
     ProfileRepository repository = mock(ProfileRepository.class);
-    ProfilesService service = new ProfilesService(repository, mock(ConsentService.class), properties());
+    ProfilesService service = service(repository, mock(ConsentService.class));
 
     service.upsertFromRegistration("u", " First ", " Last ", "me@example.com", "+974 5555 1234");
 
@@ -54,7 +67,7 @@ class ProfileTests {
   @Test
   void encryptedRegistrationPiiRoundTripsOnlyForTheOwner() {
     ProfileRepository repository = mock(ProfileRepository.class);
-    ProfilesService service = new ProfilesService(repository, mock(ConsentService.class), properties());
+    ProfilesService service = service(repository, mock(ConsentService.class));
     ArgumentCaptor<byte[]> email = ArgumentCaptor.forClass(byte[].class);
     ArgumentCaptor<byte[]> phone = ArgumentCaptor.forClass(byte[].class);
 
@@ -76,7 +89,7 @@ class ProfileTests {
   @Test
   void returnsOwnProfileAndRejectsMissingProfile() {
     ProfileRepository repository = mock(ProfileRepository.class);
-    ProfilesService service = new ProfilesService(repository, mock(ConsentService.class), properties());
+    ProfilesService service = service(repository, mock(ConsentService.class));
     ProfileRepository.ProfileRow ownRow = profileRow();
     when(repository.profileRow("u")).thenReturn(ownRow);
 
@@ -94,7 +107,7 @@ class ProfileTests {
   void viewerReceivesOnlyConsentGrantedContactFields() {
     ProfileRepository repository = mock(ProfileRepository.class);
     ConsentService consent = mock(ConsentService.class);
-    ProfilesService service = new ProfilesService(repository, consent, properties());
+    ProfilesService service = service(repository, consent);
     when(repository.findInternalUserIdByUsername("member")).thenReturn("owner");
     ProfileRepository.ProfileRow ownerRow = profileRow();
     when(repository.profileRow("owner")).thenReturn(ownerRow);
@@ -111,14 +124,68 @@ class ProfileTests {
   @Test
   void malformedEncryptedContactIsNotExposed() {
     ProfileRepository repository = mock(ProfileRepository.class);
-    ProfilesService service = new ProfilesService(repository, mock(ConsentService.class), properties());
+    ProfilesService service = service(repository, mock(ConsentService.class));
     ProfileRepository.ProfileRow row = profileRow();
     when(row.getPiiEmailEncrypted()).thenReturn("unprotected@example.com".getBytes());
     when(repository.profileRow("u")).thenReturn(row);
 
-    ProfilesService.ProfileContact contact = service.getOwnProfile("u").contact();
+    assertThatThrownBy(() -> service.getOwnProfile("u"))
+        .isInstanceOfSatisfying(ApiException.class, error -> {
+          assertThat(error.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+          assertThat(error.getMessage()).doesNotContain("unprotected@example.com");
+        });
+  }
 
-    assertThat(contact.email()).isNull();
+  @Test
+  void wrongKeyFailsClosedForProtectedFieldsWithoutReadingThemForStrangers() {
+    ProfileRepository repository = mock(ProfileRepository.class);
+    var config = mock(AppProperties.class);
+    when(config.profilePiiEncryptionKey()).thenReturn("different-encryption-key");
+    ProfilesService service = new ProfilesService(repository, mock(ConsentService.class), config, new ScopedListCursor(config));
+    var row = profileRow();
+    when(repository.profileRow("u")).thenReturn(row);
+    when(repository.findInternalUserIdByUsername("member")).thenReturn("u");
+
+    assertThatThrownBy(() -> service.getOwnProfile("u"))
+        .isInstanceOfSatisfying(ApiException.class, error -> {
+          assertThat(error.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+          assertThat(error.getMessage()).doesNotContain("email@example.com", "different-encryption-key");
+        });
+    var stranger = service.getProfileForViewer("member", "other");
+    assertThat(stranger.contact().email()).isNull();
+    assertThat(stranger.editToken()).isNull();
+  }
+
+  @Test
+  void expiredSharingReviewCannotAuthorizeAnEditEvenWhenTheProfileIsUnchanged() {
+    var repository = mock(ProfileRepository.class);
+    var consent = mock(ConsentService.class);
+    var row = profileRow();
+    String editToken = UUID.randomUUID().toString();
+    when(row.getEditToken()).thenReturn(editToken);
+    when(repository.editToken("u")).thenReturn(editToken);
+    when(repository.profileRow("u")).thenReturn(row);
+    var recipient = mock(ProfileRepository.SharingRow.class);
+    when(recipient.getUsername()).thenReturn("recipient");
+    when(recipient.getGrantedFields()).thenReturn(new String[]{"phone"});
+    when(repository.sharingRecipients("u", new String[]{"phone"}, null, 51)).thenReturn(List.of(recipient));
+
+    var config = properties();
+    var start = Instant.parse("2026-11-01T10:00:00Z");
+    var issued = new ScopedListCursor(config.profilePiiEncryptionKey(), Clock.fixed(start, ZoneOffset.UTC));
+    var review = new ProfilesService(repository, consent, config, issued).sharingImpact("u", "phone", null);
+    assertThat(review.items()).hasSize(1);
+    assertThat(review.sharingToken()).isNotBlank();
+    var expiry = start.plusSeconds(ScopedListCursor.TTL_SECONDS);
+    var expired = new ScopedListCursor(config.profilePiiEncryptionKey(), Clock.fixed(expiry, ZoneOffset.UTC));
+    var service = new ProfilesService(repository, consent, config, expired);
+    var patch = new ProfilesService.UpdateProfileRequest(null, null, null, null, null, null, "+910000005678",
+        null, null, editToken, null, review.sharingToken());
+    assertThatThrownBy(() -> service.updateOwnProfile("u", patch))
+        .isInstanceOfSatisfying(ApiException.class, error -> {
+          assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT);
+          assertThat(error.code()).isEqualTo("SHARING_REVIEW_REQUIRED");
+        });
   }
 
   @Test
@@ -240,7 +307,7 @@ class ProfileTests {
     ProfileRepository repository = mock(ProfileRepository.class);
     var email = ArgumentCaptor.forClass(byte[].class);
     var phone = ArgumentCaptor.forClass(byte[].class);
-    new ProfilesService(repository, mock(ConsentService.class), properties())
+    service(repository, mock(ConsentService.class))
         .upsertFromRegistration("u", "First", "Last", "email@example.com", "5555");
     verify(repository).upsertRegistrationProfile(eq("u"), eq("First"), eq("Last"), any(String[].class),
         email.capture(), phone.capture());
@@ -256,6 +323,7 @@ class ProfileTests {
   }
 
   private void mockDefaultProfileRow(ProfileRepository.ProfileRow row) {
+    when(row.getUserId()).thenReturn("u");
     when(row.getUsername()).thenReturn("member");
     when(row.getFirstName()).thenReturn("First");
     when(row.getLastName()).thenReturn("Last");

@@ -49,6 +49,23 @@ class CycleTest(unittest.TestCase):
             writer.writerows(rows)
         return path
 
+    def test_unredacted_attempts_never_enter_history_including_manual_and_retry_batches(self):
+        original = self.sheet.read_bytes()
+        with self.assertRaisesRegex(ValueError, "sensitive"):
+            runs.start(self.root, "leak", "build", "qa@example.invalid", "Web", "dark")
+        self.assertFalse((self.root / "leak").exists())
+        for leak in ("mock%40example.invalid", "०००० ०००० ००००", "Authorization: Bearer demo",
+                     "https://example.invalid/test?X-Amz-Signature=demo", "ABCDE0000Z"):
+            with self.assertRaisesRegex(ValueError, "sensitive"):
+                runs.record_many(self.root, self.run, [{**OBSERVED, "actual": leak}, OBSERVED])
+        rows = self.load()
+        rows[0].update(Result="Pass", UTC="2026-12-15T10:30:00Z", Tester="manual",
+                       Evidence="cookie=mock", Actual="Expected result")
+        with self.assertRaisesRegex(ValueError, "sensitive"):
+            runs.import_sheet(self.root, self.run, self.manual(rows))
+        self.assertEqual(self.history(), [])
+        self.assertEqual(self.sheet.read_bytes(), original)
+
     def test_private_complete_sheet_and_metadata(self):
         rows = self.load()
         self.assertEqual([row["Case"] for row in rows], sorted(self.cases))

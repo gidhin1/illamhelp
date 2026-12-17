@@ -1,5 +1,26 @@
 import type { ConsentGrantRecord, PeopleRelationship, ProfileRecord } from "./api";
 
+// Numeric components mean device-local time on both Hermes and web. Reject
+// dates that roll into a different month or skip a nonexistent local hour.
+export function localShareExpiry(value: string): string | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/.exec(value.trim());
+  if (!match) return undefined;
+  const [, year, month, day, hour, minute] = match.map(Number);
+  const date = new Date(year, month - 1, day, hour, minute);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day ||
+      date.getHours() !== hour || date.getMinutes() !== minute) return undefined;
+  return date.toISOString();
+}
+
+export function applicantPreview({
+  userId, displayName, area, city, serviceCategories, visibility, contact
+}: Pick<ProfileRecord, "userId" | "displayName" | "area" | "city" | "serviceCategories" | "visibility" | "contact">) {
+  return {
+    userId, displayName, area, city, serviceCategories,
+    phone: visibility.phone ? contact.phone ?? "Not provided" : contact.phoneMasked ?? "Hidden"
+  };
+}
+
 export function contactPeople(rows: PeopleRelationship[], me: string) {
   return rows.flatMap(row => {
     if (row.status !== "accepted" || (row.userAId !== me && row.userBId !== me)) return [];

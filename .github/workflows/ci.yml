@@ -74,6 +74,9 @@ jobs:
           endpoint=$(docker port "$postgres" 5432/tcp)
           P13_DB="$postgres" PEOPLE_TEST_DB_PORT="${endpoint##*:}" bash scripts/with-media-storage-fixture.sh bash scripts/with-outbox-fixtures.sh pnpm test
 
+      - name: Rehearse encrypted profile recovery and rotation with the packaged API
+        run: node tests/postgres/profile_rotation.mjs
+
       - name: Record shared QA journeys without retries
         if: >-
           always() && (steps.workspace-tests.outcome == 'success' || steps.workspace-tests.outcome == 'failure') &&

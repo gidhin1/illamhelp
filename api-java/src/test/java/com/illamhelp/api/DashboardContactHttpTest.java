@@ -154,7 +154,7 @@ class DashboardContactHttpTest extends MemberHttpContract {
     String username = uuidShaped ? viewer.toString() : prefix + "x".repeat(40 - prefix.length());
     database.update("UPDATE users SET username = ? WHERE id = ?", username, owner);
     profiles.updateOwnProfile(owner.toString(), new ProfilesService.UpdateProfileRequest(null, null, "Pune", null,
-        null, null, "+910000000001", null, null));
+        null, null, "+910000000001", null, null, profiles.getOwnProfile(owner.toString()).editToken(), null, null));
     when(policy.canViewPii(any())).thenReturn(true);
 
     var peer = read(PHONE, "/people/accepted").at("/items/0");
@@ -196,7 +196,8 @@ class DashboardContactHttpTest extends MemberHttpContract {
   void eachPermissionRevealsExactlyTheSelectedField(String field, String visible) throws Exception {
     var values = Map.of("email","owner@example.test","phone","+910000000001","alternatePhone","+910000000002","fullAddress","Test lane in Pune");
     profiles.updateOwnProfile(owner.toString(), new ProfilesService.UpdateProfileRequest(null, null, "Pune", null,
-        null, values.get("email"), values.get("phone"), values.get("alternatePhone"), values.get("fullAddress")));
+        null, values.get("email"), values.get("phone"), values.get("alternatePhone"), values.get("fullAddress"),
+        profiles.getOwnProfile(owner.toString()).editToken(), null, null));
     database.update("UPDATE profiles SET rating_average=5, rating_count=0 WHERE user_id=?",owner);
     when(policy.canViewPii(any())).thenReturn(true);
     var request = result(send(PHONE, "/consent/request-access", """

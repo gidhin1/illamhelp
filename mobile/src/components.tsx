@@ -239,6 +239,7 @@ export function AppButton({
 
 export function InputField({
   label,
+  editable = true,
   value,
   onChangeText,
   placeholder,
@@ -253,6 +254,7 @@ export function InputField({
   testID
 }: {
   label: string;
+  editable?: boolean;
   value: string;
   onChangeText: (next: string) => void;
   placeholder?: string;
@@ -281,6 +283,7 @@ export function InputField({
       ) : null}
       <PaperTextInput
         mode="outlined"
+        editable={editable}
         label={showExternalLabel ? undefined : label}
         style={{ backgroundColor: theme.colors.surface }}
         contentStyle={{ minHeight }}
