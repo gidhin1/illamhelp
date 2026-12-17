@@ -23,6 +23,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -235,6 +236,7 @@ class StaffPagingHttpTest extends MemberHttpContract {
         .contains("member_timeline_viewed", "member_timeline_denied", "member_timeline_not_found");
   }
 
+  @DisplayName("TC-INT-006-H60 Reject approval after a private review copy changes")
   @Test void approvalChecksEveryPrivateDocumentAndRechecksTheStoredBindingBeforeCommit() throws Exception {
     var request = UUID.randomUUID();
     String endpoint = VERIFICATIONS + "/" + request + "/review";
@@ -267,35 +269,57 @@ class StaffPagingHttpTest extends MemberHttpContract {
         .isEqualTo("pending");
     var result = send("first", endpoint, approve);
     assertThat(result.statusCode()).as(result.body()).isEqualTo(201);
-    assertThat(send("second", endpoint, approve).statusCode()).isIn(400, 409);
+    assertThat(send("second", endpoint, approve).statusCode()).isEqualTo(409);
     assertThat(database.queryForList("SELECT body FROM notifications WHERE user_id=?", String.class, owner))
         .singleElement().asString().contains("documents stay private");
   }
 
-  @ParameterizedTest @CsvSource({"pending,approved", "under_review,rejected"})
-  void concurrentReviewersProduceOnePrivateVerificationAlert(String status, String decision) throws Exception {
+  @DisplayName("TC-INT-006-H60 TC-VER-008-A TC-REL-004-A Concurrent staff decisions and recovery after loss of access")
+  @ParameterizedTest @CsvSource({"pending,approved,approved", "under_review,rejected,rejected",
+      "pending,approved,rejected", "under_review,rejected,approved"})
+  void concurrentReviewersProduceOnePrivateVerificationAlert(String status, String first, String second) throws Exception {
     UUID request = UUID.randomUUID(), document = document(owner, "verification_document");
+    boolean previouslyVerified = first.equals("rejected") && first.equals(second);
+    if (previouslyVerified) database.update("UPDATE users SET verified=true WHERE id=?", owner);
     database.update("""
         INSERT INTO verification_requests(id,user_id,document_type,document_media_ids,status,notes)
         VALUES (?,?,'identity',ARRAY[?],cast(? AS verification_status),'private submission context')
         """, request, owner, document, status);
     String endpoint = VERIFICATIONS + "/" + request + "/review";
-    String body = "{\"decision\":\"" + decision + "\",\"notes\":\"private review context\"}";
+    String body = "{\"decision\":\"%s\",\"notes\":\"private review context\"}";
+    String decision;
+    UUID reviewer;
     var gate = new CyclicBarrier(2);
     try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
       var attempts = List.of("first", "second").stream().map(actor -> pool.submit(() -> {
         gate.await(5, TimeUnit.SECONDS);
-        return send(actor, endpoint, body).statusCode();
+        return send(actor, endpoint, body.formatted(actor.equals("first") ? first : second)).statusCode();
       })).toList();
       var left = attempts.getFirst().get(10, TimeUnit.SECONDS);
       var right = attempts.getLast().get(10, TimeUnit.SECONDS);
-      assertThat(List.of(left, right)).containsOnlyOnce(201);
-      assertThat(left == 201 ? right : left).isIn(400, 409);
+      assertThat(List.of(left, right)).containsExactlyInAnyOrder(201, 409);
+      decision = left == 201 ? first : second;
+      reviewer = left == 201 ? staff : other;
     }
-    assertThat(database.queryForObject("""
-        SELECT count(*) FROM audit_events WHERE target_user_id=? AND event_type=?
+    // Discard both response bodies. Reconcile from the queue before attempting any further action.
+    String lookup = VERIFICATIONS + "?query=" + request;
+    var saved = read(lookup).path("items").get(0);
+    assertThat(saved.path("id").asText()).isEqualTo(request.toString());
+    assertThat(saved.path("status").asText()).isEqualTo(decision);
+    assertThat(saved.path("reviewerUserId").asText()).isEqualTo(reviewer.toString());
+    assertThat(saved.path("reviewedAt").asText()).isNotBlank().isNotEqualTo("null");
+    assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner))
+        .isEqualTo(previouslyVerified || "approved".equals(decision));
+    database.update("UPDATE users SET role='both' WHERE id=?", staff);
+    var denied = get("first", lookup);
+    assertThat(denied.statusCode()).isEqualTo(403);
+    assertThat(denied.body()).doesNotContain(document.toString(), "private review context", "private submission context");
+    assertThat(send("first", endpoint, body.formatted(first)).statusCode()).isEqualTo(403);
+    assertThat(database.queryForList("""
+        SELECT event_type FROM audit_events WHERE target_user_id=?
+          AND event_type IN ('verification_request_approved','verification_request_rejected')
           AND metadata->>'verificationRequestId'=?
-        """, Integer.class, owner, "verification_request_" + decision, request.toString())).isOne();
+        """, String.class, owner, request.toString())).containsExactly("verification_request_" + decision);
     var response = get("illamhelp-member-web", "/notifications");
     assertThat(response.statusCode()).isEqualTo(200);
     assertThat(response.body()).doesNotContain("private submission context", "private review context",

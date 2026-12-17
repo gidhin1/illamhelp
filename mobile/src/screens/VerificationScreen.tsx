@@ -1,6 +1,6 @@
 import { mediaChecksum } from "../media-checksum";
 import type { JSX } from "react";
-import { readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes, verificationPrivacy, verificationStatus } from "@illamhelp/shared-types";
+import { checkVerificationUpload, mustRecheckMutation, readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes, verificationPrivacy, verificationStatus } from "@illamhelp/shared-types";
 
 import {
   completeMediaUpload,
@@ -18,7 +18,7 @@ import {
   shouldForceSignOut, asError
 } from "../utils";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Checkbox } from "react-native-paper";
 import * as DocumentPicker from "expo-document-picker";
@@ -46,6 +46,8 @@ export function VerificationScreen({
   const [verification, setVerification] = useState<VerificationRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const writing = useRef(false);
+  const revision = useRef(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -59,17 +61,18 @@ export function VerificationScreen({
 
   const [reuseDocuments, setReuseDocuments] = useState(false);
   const rejectedRequest = verification?.status === "rejected" ? verification : null;
-  const previousDocuments = rejectedRequest
-    ? readyVerificationDocuments(documentMediaAssets).filter((item) => rejectedRequest.documentMediaIds.includes(item.id))
-    : [];
-  const readyDocuments = [
-    ...readyVerificationDocuments(documentMediaAssets, rejectedRequest?.createdAt),
-    ...(reuseDocuments ? previousDocuments : [])
-  ];
+  const { previousDocuments, readyDocuments } = readyVerificationDocuments(
+    documentMediaAssets, rejectedRequest, reuseDocuments
+  );
   const canSubmitNew = !verification || verification.status === "rejected";
 
   const load = useCallback(async (): Promise<void> => {
+    const read = ++revision.current;
     setLoading(true);
+    setSubmitting(false);
+    setDocumentUploading(false);
+    setSuccess(null);
+    setDocumentSuccess(null);
     setLoadError(null);
     setError(null);
     setDocumentError(null);
@@ -78,31 +81,42 @@ export function VerificationScreen({
         getMyVerification(accessToken),
         listVerificationDocumentsPage(accessToken)
       ]);
+      if (read !== revision.current) return;
       setVerification(record);
+      setReuseDocuments(false);
       setDocumentMediaAssets(documentsPage.items.filter((item) => item.purpose === "verification_document"));
     } catch (requestError) {
+      if (read !== revision.current) return;
+      setVerification(null);
+      setDocumentMediaAssets([]);
       const message = asError(requestError, "Couldn’t load your verification status. Refresh and try again.");
       setLoadError(message);
-      if (shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {
-      setLoading(false);
+      if (read === revision.current) setLoading(false);
     }
   }, [accessToken, onSessionInvalid]);
 
   useEffect(() => {
     void load();
+    return () => {
+      revision.current++;
+      writing.current = false;
+    };
   }, [load]);
 
   const onSubmit = async (): Promise<void> => {
-    if (loading || loadError || submitting || documentUploading || pickedDocumentFile || !canSubmitNew) return;
+    if (writing.current || loading || loadError || submitting || documentUploading || pickedDocumentFile || !canSubmitNew) return;
     const ids = readyDocuments.map((item) => item.id);
     if (ids.length === 0) {
       setError("Upload at least one private document, then submit your request.");
       return;
     }
 
+    const read = revision.current;
+    writing.current = true;
     setSubmitting(true);
     setError(null);
     setSuccess(null);
@@ -115,17 +129,27 @@ export function VerificationScreen({
         },
         accessToken
       );
+      if (read !== revision.current) return;
       setVerification(created);
       setReuseDocuments(false);
       setSuccess("Request sent. Check this page for the review result.");
     } catch (requestError) {
-      const message = asError(requestError, "Couldn’t submit your request. Check the document type and try again.");
-      setError(message);
-      if (shouldForceSignOut(message)) {
+      if (read !== revision.current) return;
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
+      } else if (mustRecheckMutation(requestError)) {
+        // Only a fresh read may reopen the form after an uncertain commit.
+        setVerification(null);
+        setDocumentSuccess(null);
+        setLoadError(asError(requestError, "We couldn’t confirm your request. Refresh verification to check its status before sending another."));
+      } else {
+        setError(asError(requestError, "Check the document type and try again."));
       }
     } finally {
-      setSubmitting(false);
+      if (read === revision.current) {
+        writing.current = false;
+        setSubmitting(false);
+      }
     }
   };
 
@@ -162,7 +186,7 @@ export function VerificationScreen({
   }, []);
 
   const onUploadDocument = useCallback(async (): Promise<void> => {
-    if (documentUploading || submitting || loading || loadError) return;
+    if (writing.current || documentUploading || submitting || loading || loadError) return;
     if (!pickedDocumentFile) {
       setDocumentError("Choose a private verification document first.");
       return;
@@ -173,6 +197,9 @@ export function VerificationScreen({
       return;
     }
 
+    const read = revision.current;
+    writing.current = true;
+    let completing = false;
     setDocumentUploading(true);
     setDocumentError(null);
     setDocumentSuccess(null);
@@ -189,6 +216,7 @@ export function VerificationScreen({
         accessToken
       );
 
+      if (read !== revision.current) return;
       const uploadResponse = await fetch(ticket.uploadUrl, {
         method: "PUT",
         headers: ticket.requiredHeaders,
@@ -204,12 +232,16 @@ export function VerificationScreen({
       }
 
       const etag = uploadResponse.headers.get("etag")?.replace(/"/g, "");
+      if (read !== revision.current) return;
+      completing = true;
       const completed = await completeMediaUpload(
         ticket.mediaId,
         { etag: etag || undefined },
         accessToken
       );
 
+      if (read !== revision.current) return;
+      checkVerificationUpload(ticket.mediaId, completed);
       setDocumentMediaAssets((previous) => [
         completed,
         ...previous.filter((item) => item.id !== completed.id)
@@ -217,13 +249,20 @@ export function VerificationScreen({
       setPickedDocumentFile(null);
       setDocumentSuccess("Document uploaded. Submit your request when you’re ready.");
     } catch (requestError) {
-      const message = asError(requestError, "Couldn’t upload the document. Choose the file and try again.");
-      setDocumentError(message);
-      if (shouldForceSignOut(message)) {
+      if (read !== revision.current) return;
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
+      } else if (completing && mustRecheckMutation(requestError)) {
+        setPickedDocumentFile(null);
+        setLoadError("We couldn’t confirm your upload. Refresh verification to check your documents before uploading again.");
+      } else {
+        setDocumentError(asError(requestError, "Couldn’t upload the document. Choose the file and try again."));
       }
     } finally {
-      setDocumentUploading(false);
+      if (read === revision.current) {
+        writing.current = false;
+        setDocumentUploading(false);
+      }
     }
   }, [accessToken, documentUploading, loadError, loading, onSessionInvalid, pickedDocumentFile, submitting]);
 
@@ -308,7 +347,7 @@ export function VerificationScreen({
           </SectionCard>
           <SectionCard title="3. Send for review">
             {error ? <Banner tone="error" message={error} testID="verification-error-banner" /> : null}
-            <InputField label="Notes for the reviewer (optional)" value={notes} onChangeText={setNotes} multiline testID="verification-notes" />
+            <InputField label="Notes for the reviewer (optional)" value={notes} onChangeText={setNotes} maxLength={500} multiline testID="verification-notes" />
             <Text style={styles.cardBodyMuted}>
               {pickedDocumentFile ? "Upload or remove the selected file before submitting." : readyDocuments.length ? "The reviewer will receive the documents and your notes." : "Upload a private document to enable submission."}
             </Text>

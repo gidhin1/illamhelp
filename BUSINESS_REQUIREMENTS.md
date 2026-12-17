@@ -1,6 +1,6 @@
 # IllamHelp business requirements document
 
-**India • Pre-production • 17 December 2026 • Review base [c36bf13](https://github.com/gidhin1/illamhelp/commit/c36bf13bc4988b314d89824a824289d777bb671e) plus [local contact editing and data protection checks](docs/qa/local-results.md)**
+**India • Pre-production • 17 December 2026 • Review base [5255bca](https://github.com/gidhin1/illamhelp/commit/5255bcaf5855b8df164aabe9fabedc4513206f23) plus [local validation and recovery checks](docs/qa/local-results.md)**
 
 **Decision requested.** Approve the scope and assign owners for a controlled launch. Hold public release until the [release gates](docs/brd/acceptance.md) pass. This is a requirements baseline for review. Product, legal, privacy, security, operations and engineering approvals are outstanding.
 

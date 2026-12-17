@@ -92,6 +92,7 @@ export function PublicProfileScreen({
   const localStyles = useMemo(() => createLocalStyles(theme.colors), [theme.colors]);
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
   const [mediaAssets, setMediaAssets] = useState<PublicMediaAssetRecord[]>([]);
+  const [mediaError, setMediaError] = useState<string | null>(null);
   const [mediaCursor, setMediaCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -113,22 +114,28 @@ export function PublicProfileScreen({
     setProfile(null);
     setMediaAssets([]);
     setMediaCursor(null);
+    setMediaError(null);
     setError(null);
     setRequestMessage(null);
     setRequestLoading(false);
     try {
-      const [profileRecord, mediaPage] = await Promise.all([
-        getProfileByUserId(targetUserId, accessToken),
-        listPublicApprovedMediaPage(targetUserId, accessToken).catch(() => ({ items: [], nextCursor: null }))
-      ]);
+      const profileRecord = await getProfileByUserId(targetUserId, accessToken);
       if (read !== profileRead.current) return;
       if (profileRecord.userId !== targetUserId) {
         setError("Couldn’t confirm this profile. Go back to People and try again.");
         return;
       }
       setProfile(profileRecord);
-      setMediaAssets(mediaPage.items);
-      setMediaCursor(mediaPage.nextCursor);
+      try {
+        const mediaPage = await listPublicApprovedMediaPage(targetUserId, accessToken);
+        if (read !== profileRead.current) return;
+        setMediaAssets(mediaPage.items);
+        setMediaCursor(mediaPage.nextCursor);
+      } catch (mediaFailure) {
+        if (read !== profileRead.current) return;
+        if (shouldForceSignOut(mediaFailure)) throw mediaFailure;
+        setMediaError(asError(mediaFailure, "Couldn’t load photos and videos. Refresh this profile."));
+      }
     } catch (requestError) {
       if (read !== profileRead.current) return;
       const message = asError(requestError, "Couldn’t load this profile. Go back and try opening it again.");
@@ -136,7 +143,7 @@ export function PublicProfileScreen({
       setProfile(null);
       setMediaAssets([]);
       setMediaCursor(null);
-      if (shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {
@@ -163,10 +170,22 @@ export function PublicProfileScreen({
   const loadMoreMedia = async (): Promise<void> => {
     if (!mediaCursor) return;
     const read = profileRead.current;
-    const page = await listPublicApprovedMediaPage(targetUserId, accessToken, mediaCursor);
-    if (read !== profileRead.current) return;
-    setMediaAssets((previous) => [...previous, ...page.items]);
-    setMediaCursor(page.nextCursor);
+    if (loading) return;
+    setLoading(true);
+    try {
+      const page = await listPublicApprovedMediaPage(targetUserId, accessToken, mediaCursor);
+      if (read !== profileRead.current) return;
+      setMediaAssets((previous) => [...previous, ...page.items]);
+      setMediaCursor(page.nextCursor);
+    } catch (cause) {
+      if (read !== profileRead.current) return;
+      setMediaAssets([]);
+      setMediaCursor(null);
+      setMediaError(asError(cause, "Couldn’t load photos and videos. Refresh this profile."));
+      if (shouldForceSignOut(cause)) onSessionInvalid();
+    } finally {
+      if (read === profileRead.current) setLoading(false);
+    }
   };
 
   const onRequestConnection = async (): Promise<void> => {
@@ -181,7 +200,7 @@ export function PublicProfileScreen({
       if (read !== profileRead.current) return;
       const message = asError(requestError, "Couldn’t send the request. Return to People and check your connection status.");
       setError(message);
-      if (shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {
@@ -230,24 +249,34 @@ export function PublicProfileScreen({
           </View>
 
           <SectionCard variant="record" title="Approved photos and videos">
-            <Text style={styles.cardBodyMuted}>
-              {profileMedia.length} approved {profileMedia.length === 1 ? "file" : "files"} you can see. Verification documents stay private.
-            </Text>
-            <MediaPreviewList
-              items={profileMedia}
-              emptyText="No approved profile photos or videos are visible to you."
-              testID="public-profile-media"
-            />
-            {mediaCursor ? (
-              <AppButton
-                label="Load more media"
-                onPress={() => {
-                  void loadMoreMedia();
-                }}
-                variant="secondary"
-                testID="public-profile-media-load-more"
-              />
-            ) : null}
+            {mediaError ? (
+              <>
+                <Banner tone="error" message={mediaError} />
+                <AppButton label="Refresh profile" onPress={() => void loadProfile()} variant="secondary" />
+              </>
+            ) : loading && !profileMedia.length ? <Text style={styles.cardBodyMuted}>Loading photos and videos…</Text> : (
+              <>
+                <Text style={styles.cardBodyMuted}>
+                  {profileMedia.length} approved {profileMedia.length === 1 ? "file" : "files"} you can see. Verification documents stay private.
+                </Text>
+                <MediaPreviewList
+                  items={profileMedia}
+                  emptyText="No approved profile photos or videos are visible to you."
+                  testID="public-profile-media"
+                />
+                {mediaCursor ? (
+                  <AppButton
+                    label="Load more media"
+                    disabled={loading}
+                    onPress={() => {
+                      void loadMoreMedia();
+                    }}
+                    variant="secondary"
+                    testID="public-profile-media-load-more"
+                  />
+                ) : null}
+              </>
+            )}
           </SectionCard>
 
           <SectionCard title="Contact details">

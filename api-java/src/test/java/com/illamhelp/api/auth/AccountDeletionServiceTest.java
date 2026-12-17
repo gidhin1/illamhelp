@@ -1,6 +1,7 @@
 package com.illamhelp.api.auth;
 
 import static com.illamhelp.api.TestFixtures.properties;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -43,7 +44,8 @@ class AccountDeletionServiceTest {
   void anActiveBookingBlocksDeletion() {
     when(deletions.hasActiveBooking(member)).thenReturn(true);
     assertThatThrownBy(() -> service.request(token().claim("auth_time", Instant.now().getEpochSecond()).build(), "DELETE"))
-        .isInstanceOf(ApiException.class).hasMessageContaining("active bookings");
+        .hasMessageContaining("active bookings")
+        .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("DELETION_ACTIVE_BOOKING"));
     verifyNoInteractions(keycloak);
   }
 

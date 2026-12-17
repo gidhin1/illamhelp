@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import { formatUiError, mustRecheckMutation, safeResponseMessage } from "../src/ui-errors";
+
+describe("TC-INT-004-A safe error translation", () => {
+  const fallback = "Check the queue.";
+  it("TC-INT-004-A uses only reviewed copy when the server or an exception includes private details", () => {
+    for (const message of ["", "__proto__", "PRIVATE parameter", "TypeError: PRIVATE", "Bearer PRIVATE", "constructor"]) {
+      expect(formatUiError(new Error(message), fallback)).toBe(fallback);
+      expect(safeResponseMessage({ message }, 400)).toBe("Request failed with 400");
+    }
+    expect(safeResponseMessage({ message: ["PRIVATE", null, {}] }, 422)).toBe("Request failed with 422");
+    expect(safeResponseMessage({ error: "PRIVATE" }, 401)).toBe("Request failed with 401");
+    expect(safeResponseMessage({ message: "Invalid credentials" }, 401)).toBe("Invalid credentials");
+    expect(formatUiError(Object.assign(new Error("Invalid credentials"), { status: 503 }), fallback)).toBe(fallback);
+  });
+
+  it("uses a known code or HTTP status and never displays unknown codes", () => {
+    expect(formatUiError(Object.assign(new Error("PRIVATE"), { code: "VERIFICATION_PENDING" }), fallback)).toMatch(/already/);
+    expect(formatUiError(Object.assign(new Error("PRIVATE"), { status: 403, code: "PRIVATE" }), fallback)).toMatch(/permission/);
+    expect(formatUiError(Object.assign(new Error("PRIVATE"), { statusCode: 401 }), fallback)).toMatch(/Sign in/);
+    expect(formatUiError(Object.assign(new Error("PRIVATE"), { statusCode: 413 }), fallback)).toMatch(/Reduce/);
+    expect(formatUiError(Object.assign(new Error("PRIVATE"), { status: 429 }), fallback)).toMatch(/Wait/);
+  });
+
+  it("requires a fresh read when a write or access is uncertain", () => {
+    const blocked = Object.assign(new Error(), { status: 409, code: "DELETION_ACTIVE_BOOKING" });
+    expect(formatUiError(blocked, fallback)).toContain("active bookings");
+    expect(mustRecheckMutation(blocked)).toBe(false);
+    blocked.status = 503;
+    expect(formatUiError(blocked, fallback)).toBe(fallback);
+    expect(mustRecheckMutation(blocked)).toBe(true);
+    for (const status of [0, 401, 403, 404, 408, 409, 412, 500, 503, 504]) {
+      expect(mustRecheckMutation(Object.assign(new Error(), { status }))).toBe(true);
+      expect(mustRecheckMutation(Object.assign(new Error(), { statusCode: status }))).toBe(true);
+    }
+    for (const status of [400, 413, 422, 429]) {
+      expect(mustRecheckMutation(Object.assign(new Error(), { status }))).toBe(false);
+    }
+    expect(mustRecheckMutation(null)).toBe(true);
+  });
+});

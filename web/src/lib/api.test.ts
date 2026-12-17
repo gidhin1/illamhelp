@@ -1,3 +1,5 @@
+import { rpcAsset, rpcTicket } from "../../../packages/media-client/test/fixture";
+import { formatUiError, mustRecheckMutation } from "@illamhelp/shared-types";
 import directoryCards from "../../../tests/postgres/fixtures/people-search-response.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WEB_SESSION } from "./member-session";
@@ -11,6 +13,9 @@ import {
   createJob,
   formatDate,
   getJob,
+  getMyVerification,
+  requestAccountDeletion,
+  submitVerification,
   getProfileByUserId,
   getProfileSharingImpact,
   grantConsent,
@@ -215,16 +220,52 @@ describe("web API client", () => {
     await expect(listConsentRequests("token")).resolves.toEqual([{ id: "request-1" }]);
   });
 
-  it("preserves API error status and validation messages", async () => {
+  it("TC-INT-004-A keeps the validation status without forwarding rejected values", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
-      message: ["Username is required", "Password is required"]
+      message: ["Username is required", "Password rejected for private@example.test"]
     }, 400)));
 
     await expect(login({ username: "", password: "" })).rejects.toMatchObject({
       name: "ApiRequestError",
       statusCode: 400,
-      message: "Username is required, Password is required"
+      message: "Request failed with 400"
     } satisfies Partial<ApiRequestError>);
+  });
+
+  it("TC-REL-004-A reconciles a lost verification response with an uncached read", async () => {
+    const details = { documentType: "government_id", documentMediaIds: ["owned"] };
+    const pending = { ...details, id: "submitted", status: "pending", createdAt: "2026-06-15 11:59:59.920112+00" };
+    const send = vi.fn()
+      .mockRejectedValueOnce(new TypeError("network failed at private URL"))
+      .mockResolvedValueOnce(jsonResponse(pending));
+    vi.stubGlobal("fetch", send);
+    const error = await submitVerification(details, "token").catch((failure) => failure);
+    expect(mustRecheckMutation(error)).toBe(true);
+    expect(formatUiError(error, "Check verification.")).toBe("Check verification.");
+    await expect(getMyVerification("token")).resolves.toEqual(pending);
+    expect(send.mock.calls.map(([, options]) => options.method ?? "GET")).toEqual(["POST", "GET"]);
+    expect(send.mock.calls[1][1].cache).toBe("no-store");
+  });
+
+  it("TC-REL-004-A refuses uncertain deletion and verification receipts", async () => {
+    const send = vi.fn().mockResolvedValueOnce(jsonResponse({ accepted: false }))
+      .mockResolvedValueOnce(jsonResponse({ id: "other", status: "pending", documentType: "government_id", documentMediaIds: ["other"], createdAt: "2026-06-15T12:00:00Z" }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse(null));
+    vi.stubGlobal("fetch", send);
+    await expect(requestAccountDeletion("DELETE", "token")).rejects.toThrow();
+    await expect(submitVerification({ documentType: "government_id", documentMediaIds: ["owned"] }, "token")).rejects.toThrow();
+    await expect(getMyVerification("token")).rejects.toThrow();
+    await expect(getMyVerification("token")).resolves.toBeNull();
+    expect(send).toHaveBeenCalledTimes(4);
+  });
+
+  it("VER-003 rejects incomplete decisions before preparing a resubmission", async () => {
+    const prior = { id: "previous", status: "rejected", documentType: "government_id", documentMediaIds: ["old"] };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(prior))
+      .mockResolvedValueOnce(jsonResponse({ ...prior, createdAt: "invalid" }))
+      .mockResolvedValueOnce(jsonResponse({ ...prior, createdAt: "2026-06-15T12:00:00Z", documentType: "" })));
+    for (let read = 0; read < 3; read++) await expect(getMyVerification("token")).rejects.toThrow();
   });
 
   it("serializes policy acceptance during registration", async () => {
@@ -341,8 +382,8 @@ describe("web API client", () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ allowed: true }))
       .mockResolvedValueOnce(jsonResponse({ id: "request-1" }))
-      .mockResolvedValueOnce(jsonResponse({ mediaId: "media-1" }))
-      .mockResolvedValueOnce(jsonResponse({ id: "media-1", state: "approved", purpose: "profile", kind: "image" }))
+      .mockResolvedValueOnce(rpcTicket())
+      .mockResolvedValueOnce(rpcAsset("approved", "image", "profile"))
       .mockResolvedValueOnce(jsonResponse({ updated: 3 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -385,12 +426,7 @@ describe("web API client", () => {
       },
       dataLayer
     });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
-      id: "media-1",
-      state: "approved",
-      purpose: "job",
-      kind: "video"
-    })));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(rpcAsset("approved", "video", "job")));
 
     await completeMediaUpload("media-1", { etag: "etag" }, "token");
 

@@ -1,4 +1,5 @@
-import { PeoplePager } from "@illamhelp/shared-types";
+import { rpcAsset, rpcPage, rpcTicket } from "../../packages/media-client/test/fixture";
+import { PeoplePager, formatUiError, mustRecheckMutation } from "@illamhelp/shared-types";
 import { contactPeople } from "./member-details";
 import directoryCards from "../../tests/postgres/fixtures/people-search-response.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +18,8 @@ import {
   formatDate,
   getJob,
   getProfileByUserId,
+  getMyVerification,
+  submitVerification,
   getProfileSharingImpact,
   getUnreadNotificationCount,
   grantConsent,
@@ -31,6 +34,7 @@ import {
   refreshSession,
   register,
   relationshipPage,
+  requestAccountDeletion,
   requestConsentAccess,
   resolveConsentRequest,
   revokeConsent,
@@ -50,6 +54,64 @@ describe("mobile API client", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+  });
+
+  it("TC-INT-004-A translates failures without exposing validation details, paths or query values", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ message: ["SQL failed", "private"], code: "sensitive-failure" }, 400))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(jsonResponse({ code: "VERIFICATION_PENDING", message: "private" }, 409))
+      .mockRejectedValueOnce(new Error("private")));
+    for (const expected of [
+      "Check the details you entered and try again.",
+      "Refresh to check.",
+      "You already have a request in review. Refresh verification to check its status.",
+      "Refresh to check."
+    ]) {
+      const failure = await getMyVerification("member").catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(Error);
+      expect(String(failure)).not.toMatch(/private|SQL|profiles/);
+      expect(formatUiError(failure, "Refresh to check.")).toBe(expected);
+    }
+  });
+
+  it.each([408, 409, 503])("TC-REL-004-A checks verification status after %i without a second write", async status => {
+    const current = { id: "request", documentMediaIds: ["file"], status: "pending",
+      documentType: "government_id", createdAt: "2026-06-15 11:59:59.920112+00" };
+    const send = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ code: status === 409 ? "VERIFICATION_PENDING" : undefined }, status))
+      .mockResolvedValueOnce(jsonResponse(current));
+    vi.stubGlobal("fetch", send);
+    const failure = await submitVerification({ documentType: "government_id", documentMediaIds: ["file"] }, "member")
+      .catch((error: unknown) => error);
+    expect(mustRecheckMutation(failure)).toBe(true);
+    await expect(getMyVerification("member")).resolves.toMatchObject(current);
+    expect(send.mock.calls.map(([, init]) => init.method || "GET")).toEqual(["POST", "GET"]);
+    expect(trackEvent).not.toHaveBeenCalled();
+  });
+
+  it("rejects mismatched verification receipts and unconfirmed deletions", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ id: "request", status: "pending", documentMediaIds: ["another"],
+        documentType: "government_id", createdAt: "2026-06-15T12:00:00Z" }))
+      .mockResolvedValueOnce(jsonResponse({}))
+      .mockResolvedValueOnce(jsonResponse(null))
+      .mockResolvedValueOnce(jsonResponse({ accepted: false })));
+    await expect(submitVerification({ documentType: "government_id", documentMediaIds: ["file"] }, "member"))
+      .rejects.toThrow("Couldn’t confirm the submitted documents.");
+    await expect(getMyVerification("member")).rejects.toThrow("Couldn’t confirm verification status.");
+    await expect(getMyVerification("member")).resolves.toBeNull();
+    await expect(requestAccountDeletion("DELETE", "member")).rejects.toThrow("Couldn’t confirm the deletion request.");
+    expect(trackEvent).not.toHaveBeenCalled();
+  });
+
+  it("VER-003 rejects missing document types and unusable rejection cutoffs before rendering", async () => {
+    const prior = { id: "previous", status: "rejected", documentMediaIds: ["old"] };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ ...prior, createdAt: "2026-06-15T12:00:00Z" }))
+      .mockResolvedValueOnce(jsonResponse({ ...prior, documentType: "government_id" }))
+      .mockResolvedValueOnce(jsonResponse({ ...prior, documentType: "government_id", createdAt: "bad date" })));
+    for (let read = 0; read < 3; read++) await expect(getMyVerification("member")).rejects.toThrow();
   });
 
   it("reaches the 101st accepted contact after a retry without bulk profile lookups", async () => {
@@ -104,7 +166,7 @@ describe("mobile API client", () => {
     vi.stubGlobal("fetch", send);
     const posted = { applicationId: null, reason: "No longer needed." };
     const assigned = { ...posted, applicationId: "9dce24d7-66e8-4ba5-99c3-f96c623b8b45" };
-    await expect(cancelBooking("job", posted, "owner")).rejects.toThrow("offline");
+    await expect(cancelBooking("job", posted, "owner")).rejects.toThrow("Couldn’t confirm the response.");
     await expect(cancelBooking("job", posted, "owner")).rejects.toMatchObject({ status: 409 });
     await expect(cancelBooking("job", assigned, "owner")).resolves.toMatchObject({ status: "cancelled" });
     const [[, first], [, second], [, third]] = send.mock.calls;
@@ -142,7 +204,7 @@ describe("mobile API client", () => {
       .mockResolvedValueOnce(jsonResponse({ id: "a", status: "shortlisted" }, 201))
       .mockResolvedValueOnce(jsonResponse({ id: "a", status: "applied" }, 201));
     vi.stubGlobal("fetch", send);
-    await expect(setApplicantShortlisted("a", true, "first")).rejects.toThrow("lost response");
+    await expect(setApplicantShortlisted("a", true, "first")).rejects.toThrow("Couldn’t confirm the response.");
     await expect(setApplicantShortlisted("a", true, "owner")).resolves.toMatchObject({ status: "shortlisted" });
     await expect(setApplicantShortlisted("a", false, "owner")).resolves.toMatchObject({ status: "applied" });
     const [[url, first], [retryUrl, retry], [removeUrl, remove]] = send.mock.calls;
@@ -183,7 +245,7 @@ describe("mobile API client", () => {
   it("uses the iOS local API and encodes cursor requests", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ items: [], partial: true, limit: 50, nextCursor: null }))
-      .mockResolvedValueOnce(jsonResponse({ items: [], limit: 50, nextCursor: null }));
+      .mockResolvedValueOnce(rpcPage(50));
     vi.stubGlobal("fetch", fetchMock);
 
     const result = await listJobInventory("discover", "token", { q: " tap ", sort: "newest" }, "timestamp/id");
@@ -276,7 +338,7 @@ describe("mobile API client", () => {
     await expect(getUnreadNotificationCount("user")).resolves.toEqual({ unreadCount: 0 });
   });
 
-  it("passes notification filters and exposes server errors", async () => {
+  it("passes notification filters and keeps the status without server details", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ items: [], limit: 50, nextCursor: "more", unreadCount: 2 }))
       .mockResolvedValueOnce(jsonResponse({ message: "Authentication required" }, 401));
@@ -287,7 +349,7 @@ describe("mobile API client", () => {
     expect(fetchMock.mock.calls[0][0]).toBe(
       "http://localhost:4000/api/notifications?unreadOnly=true&limit=50&cursor=more"
     );
-    await expect(listJobInventory("discover", "expired")).rejects.toThrow("Authentication required");
+    await expect(listJobInventory("discover", "expired")).rejects.toMatchObject({ status: 401, message: "Request failed with 401" });
   });
 
   it("serializes mobile policy acceptance during registration", async () => {
@@ -392,8 +454,8 @@ describe("mobile API client", () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ allowed: true }))
       .mockResolvedValueOnce(jsonResponse({ id: "request-1" }))
-      .mockResolvedValueOnce(jsonResponse({ mediaId: "media-1" }))
-      .mockResolvedValueOnce(jsonResponse({ id: "media-1", state: "approved", purpose: "profile", kind: "image" }));
+      .mockResolvedValueOnce(rpcTicket())
+      .mockResolvedValueOnce(rpcAsset("approved", "image", "profile"));
     vi.stubGlobal("fetch", fetchMock);
 
     await canViewConsent({ ownerUserId: "owner", field: "phone" }, "token");
@@ -428,7 +490,7 @@ describe("mobile API client", () => {
   it("adds request context to network failures and formats dates defensively", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Network down")));
 
-    await expect(listJobInventory("discover", "token")).rejects.toThrow("Network down (/jobs/discover)");
+    await expect(listJobInventory("discover", "token")).rejects.toThrow("Couldn’t confirm the response.");
     expect(formatDate(null)).toBe("-");
     expect(formatDate("not-a-date")).toBe("not-a-date");
     expect(formatDate("2026-11-19 12:05:32.855548+03")).toBe(

@@ -286,6 +286,10 @@ function ContactSharing(): JSX.Element {
   const onRequestAccess = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (!accessToken) return;
+    if (requestPurpose.trim().length < 3 || requestPurpose.trim().length > 200) {
+      setActionError("Explain why you need these details in 3 to 200 characters.");
+      return;
+    }
     await withSubmission(async () => {
       if (!requestPerson) throw new Error("Select a connected person first.");
       return requestConsentAccess(
@@ -341,6 +345,10 @@ function ContactSharing(): JSX.Element {
   const onGrant = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (!accessToken) return;
+    if (grantPurpose.trim().length < 3 || grantPurpose.trim().length > 200) {
+      setActionError("Explain why you’re sharing these details in 3 to 200 characters.");
+      return;
+    }
     await withSubmission(async () => {
       const expiresAt = toOptionalIsoString(grantExpiresAt);
       if (grantExpiresAt.trim() && (!expiresAt || Date.parse(expiresAt) <= Date.now())) {

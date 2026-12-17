@@ -5,7 +5,7 @@ import { contactRequestStatusLabel, contactShareStatus, formatContactDecisionTim
 import { validateApplicationMessage } from "../src/job-application";
 import { canEmailLegalContact, filterFaqEntries, legalSectionId } from "../src/legal-ui";
 import { formatUiError } from "../src/ui-errors";
-import { readyVerificationDocuments, verificationStatus } from "../src/verification-ui";
+import { checkVerificationUpload, readyVerificationDocuments, verificationStatus } from "../src/verification-ui";
 import type { JobDto } from "../src/index";
 
 describe("member workflow contracts", () => {
@@ -104,14 +104,30 @@ describe("member workflow contracts", () => {
   });
 
   it("leaves old, incomplete, and unrelated files out of a fresh verification submission", () => {
-    const file = { purpose: "verification_document", state: "approved", createdAt: "2026-06-15T12:00:00Z" };
+    const file = { id: "fresh", purpose: "verification_document", state: "approved", createdAt: "2026-06-15T12:00:00Z" };
     const cutoff = "2026-06-14T12:00:00Z";
     expect(readyVerificationDocuments([
-      { ...file, createdAt: cutoff }, { ...file, purpose: "profile" },
+      { ...file, id: "old", createdAt: cutoff }, { ...file, purpose: "profile" },
       { ...file, state: "uploaded" }, { ...file, state: "rejected" }, file,
-    ], cutoff)).toEqual([file]);
+    ], { createdAt: cutoff, documentMediaIds: ["earlier"] }, false).readyDocuments).toEqual([file]);
     expect(verificationStatus("rejected").label).toBe("Needs changes");
     expect(verificationStatus("constructor").tone).toBe("info");
+  });
+
+  it("TC-VER-003-A requires explicit reuse even if a previous attachment appears newer than the request", () => {
+    const fresh = { id: "fresh", purpose: "verification_document", state: "scanning", createdAt: "2026-06-15T12:00:00Z" };
+    const previous = { ...fresh, id: "previous" };
+    const rejected = { documentMediaIds: ["previous"], createdAt: "2026-06-15 11:59:59.920112+00" };
+    const files = [fresh, previous, previous, { ...fresh, id: "unknown", createdAt: "" }];
+    expect(readyVerificationDocuments(files, rejected, false)).toEqual({
+      previousDocuments: [previous], readyDocuments: [fresh]
+    });
+    expect(readyVerificationDocuments(files, rejected, true).readyDocuments).toEqual([fresh, previous]);
+    expect(readyVerificationDocuments(files, { ...rejected, createdAt: "" }, false).readyDocuments).toEqual([]);
+    expect(() => checkVerificationUpload("fresh", fresh)).not.toThrow();
+    expect(() => checkVerificationUpload("fresh", previous)).toThrow();
+    expect(() => checkVerificationUpload("fresh", { ...fresh, purpose: "profile" })).toThrow();
+    expect(() => checkVerificationUpload("fresh", { ...fresh, state: "uploaded" })).toThrow();
   });
 
   it("finds FAQ terms across the question and answer and keeps placeholder addresses inactive", () => {

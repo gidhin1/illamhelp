@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { staffCode } from "../../../scripts/e2e-staff-otp.cjs";
+import { freshStaffCode } from "../utils/staff-code";
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
@@ -94,7 +94,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(page.getByRole("navigation", { name: "Admin navigation" })).toHaveCount(0);
         await page.getByLabel("Username or email").fill(admin.username!);
         await page.getByLabel("Password", { exact: true }).fill(admin.password!);
-        await page.getByLabel("Authenticator code").fill(staffCode());
+        await page.getByLabel("Authenticator code").fill(await freshStaffCode());
         await page.getByRole("main").getByRole("button", { name: "Sign in", exact: true }).click();
         await expect(page.getByRole("heading", { name: "Review work", exact: true })).toBeVisible();
         for (const [route, queueName, detailId] of [

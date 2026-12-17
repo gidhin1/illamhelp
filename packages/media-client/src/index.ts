@@ -116,11 +116,11 @@ export class GrpcWebError extends Error {
   readonly statusCode: number;
   readonly grpcStatus: number;
 
-  constructor(message: string, grpcStatus: number) {
-    super(message);
+  constructor(grpcStatus: number, statusCode = grpcStatusToHttp(grpcStatus)) {
+    super(mediaErrorMessage(statusCode));
     this.name = "GrpcWebError";
     this.grpcStatus = grpcStatus;
-    this.statusCode = grpcStatusToHttp(grpcStatus);
+    this.statusCode = statusCode;
   }
 }
 
@@ -202,7 +202,7 @@ export function createMediaClient(options: MediaClientOptions = {}) {
         stringField(1, profileUserId),
         intField(2, 50),
         stringField(3, cursor ?? "")
-      ]), accessToken));
+      ]), accessToken), "profile");
     },
 
     async listJobMediaPage(jobId: string, accessToken: string, cursor?: string): Promise<CursorPageResponse<PublicMediaAssetRecord>> {
@@ -210,7 +210,7 @@ export function createMediaClient(options: MediaClientOptions = {}) {
         stringField(1, jobId),
         intField(2, 50),
         stringField(3, cursor ?? "")
-      ]), accessToken));
+      ]), accessToken), "job");
     },
 
     async listVerificationDocumentsPage(accessToken: string, cursor?: string): Promise<CursorPageResponse<MediaAssetRecord>> {
@@ -267,29 +267,38 @@ export function createMediaClient(options: MediaClientOptions = {}) {
 
 async function grpcWebFetch(fetchImpl: typeof fetch, url: string, payload: Uint8Array, accessToken: string): Promise<Uint8Array> {
   const requestBody = frame(payload);
-  const response = await fetchImpl(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/grpc-web+proto",
-      "X-Grpc-Web": "1",
-      "Authorization": `Bearer ${accessToken}`
-    },
-    body: requestBody.buffer.slice(requestBody.byteOffset, requestBody.byteOffset + requestBody.byteLength) as ArrayBuffer
-  });
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/grpc-web+proto",
+        "X-Grpc-Web": "1",
+        "Authorization": `Bearer ${accessToken}`
+      },
+      body: requestBody.buffer.slice(requestBody.byteOffset, requestBody.byteOffset + requestBody.byteLength) as ArrayBuffer
+    });
+  } catch {
+    // Transport failures may include a URL, credential or internal server detail.
+    throw new GrpcWebError(14);
+  }
   if (!response.ok) {
-    if (response.status === 401) {
-      dispatchAuthExpired();
-    }
-    throw new GrpcWebError(`Request failed with ${response.status}`, response.status === 401 ? 16 : 13);
+    if (response.status === 401) dispatchAuthExpired();
+    const httpToGrpc: Record<number, number> = {
+      400: 3, 401: 16, 403: 7, 404: 5, 408: 4, 409: 6, 413: 8, 429: 8, 502: 14, 503: 14, 504: 4
+    };
+    throw new GrpcWebError(httpToGrpc[response.status] ?? 13, response.status);
   }
-  // Immediate gRPC errors can arrive in the HTTP headers without a body.
-  assertGrpcStatus(response.headers.get("grpc-status"), response.headers.get("grpc-message"));
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  const first = String.fromCharCode(bytes[0] ?? 0).trim();
-  if (first === "{" || first === "[") {
-    return bytes;
+  // A trailers-only rejection can arrive in headers. Never expose grpc-message.
+  const headerStatus = response.headers.get("grpc-status");
+  if (headerStatus !== null) assertGrpcStatus(headerStatus);
+  let body: ArrayBuffer;
+  try {
+    body = await response.arrayBuffer();
+  } catch {
+    throw new GrpcWebError(14);
   }
-  return unframe(bytes);
+  return unframe(new Uint8Array(body), headerStatus !== null);
 }
 
 function frame(message: Uint8Array): Uint8Array {
@@ -300,38 +309,59 @@ function frame(message: Uint8Array): Uint8Array {
   return framed;
 }
 
-function unframe(bytes: Uint8Array): Uint8Array {
+function invalidResponse(): never {
+  throw new GrpcWebError(15);
+}
+
+function unframe(bytes: Uint8Array, hasHeaderStatus: boolean): Uint8Array {
   let offset = 0;
-  const messages: Uint8Array[] = [];
-  while (offset + 5 <= bytes.length) {
+  let message: Uint8Array | undefined;
+  let confirmed = hasHeaderStatus;
+  while (offset < bytes.length) {
+    if (bytes.length - offset < 5) invalidResponse();
     const flags = bytes[offset];
     const length = readUint32(bytes, offset + 1);
     offset += 5;
-    const payload = bytes.slice(offset, offset + length);
+    if (length > bytes.length - offset) invalidResponse();
+    const payload = bytes.subarray(offset, offset + length);
     offset += length;
-    if ((flags & 0x80) === 0x80) {
-      const trailers = textDecoder.decode(payload);
-      const status = trailers.match(/grpc-status:\s*(\d+)/i);
-      const message = trailers.match(/grpc-message:\s*([^\r\n]+)/i);
-      assertGrpcStatus(status?.[1], message?.[1]);
+    if (flags === 0x80) {
+      if (offset !== bytes.length) invalidResponse();
+      const lines = textDecoder.decode(payload).split(/\r?\n/);
+      const statuses = lines.filter(line => /^grpc-status:/i.test(line));
+      if (statuses.length !== 1) invalidResponse();
+      assertGrpcStatus(statuses[0].slice("grpc-status:".length).trim());
+      confirmed = true;
     } else {
-      messages.push(payload);
+      if (flags !== 0 || message !== undefined) invalidResponse();
+      message = payload;
     }
   }
-  return messages[0] ?? new Uint8Array();
+  // All calls are unary. A missing data frame or final status is a lost reply,
+  // even for a list RPC. Never manufacture an empty page from an outage.
+  if (!confirmed || message === undefined) invalidResponse();
+  return message;
 }
 
-function assertGrpcStatus(value: string | null | undefined, encodedMessage: string | null | undefined): void {
-  if (value == null || value === "0") return;
-  const status = /^\d+$/.test(value) ? Number(value) : 13;
-  let message = encodedMessage ?? "";
-  try {
-    message = decodeURIComponent(message);
-  } catch {
-    // Keep the original message if the server sends invalid percent encoding.
-  }
+function assertGrpcStatus(value: string): void {
+  if (value === "0") return;
+  const status = /^(?:[1-9]|1[0-6])$/.test(value) ? Number(value) : 13;
   if (status === 16) dispatchAuthExpired();
-  throw new GrpcWebError(message || `gRPC call failed with status ${status}`, status);
+  throw new GrpcWebError(status);
+}
+
+function mediaErrorMessage(status: number): string {
+  switch (status) {
+    case 400: return "Check the file and your details, then try again.";
+    case 401: return "Sign in again to continue.";
+    case 403: return "You don’t have permission to access this file.";
+    case 404: return "This file is unavailable. Refresh the list.";
+    case 409:
+    case 412: return "This file has changed. Refresh its status before continuing.";
+    case 413: return "Choose a smaller file.";
+    case 429: return "Too many requests. Wait a moment and try again.";
+    default: return "We couldn’t confirm the result. Refresh to check the file’s status.";
+  }
 }
 
 function encodeMessage(parts: Uint8Array[]): Uint8Array {
@@ -385,7 +415,8 @@ function readFields(bytes: Uint8Array): Array<{ field: number; wire: number; val
   while (offset < bytes.length) {
     const key = readVarint(bytes, offset);
     offset = key.offset;
-    const field = key.value >> 3;
+    if (key.value < 8 || key.value > 0xffffffff) invalidResponse();
+    const field = key.value >>> 3;
     const wire = key.value & 7;
     if (wire === 0) {
       const read = readVarint(bytes, offset);
@@ -394,10 +425,11 @@ function readFields(bytes: Uint8Array): Array<{ field: number; wire: number; val
     } else if (wire === 2) {
       const length = readVarint(bytes, offset);
       offset = length.offset;
-      fields.push({ field, wire, value: bytes.slice(offset, offset + length.value) });
+      if (length.value > bytes.length - offset) invalidResponse();
+      fields.push({ field, wire, value: bytes.subarray(offset, offset + length.value) });
       offset += length.value;
     } else {
-      throw new Error(`Unsupported protobuf wire type ${wire}`);
+      invalidResponse();
     }
   }
   return fields;
@@ -407,19 +439,19 @@ function readVarint(bytes: Uint8Array, offset: number): { value: number; offset:
   let value = 0;
   let shift = 0;
   while (offset < bytes.length) {
+    if (shift > 49) invalidResponse();
     const byte = bytes[offset++];
     value += (byte & 0x7f) * 2 ** shift;
     if ((byte & 0x80) === 0) {
+      if (!Number.isSafeInteger(value)) invalidResponse();
       return { value, offset };
     }
     shift += 7;
   }
-  return { value, offset };
+  invalidResponse();
 }
 
 function decodeUploadTicket(bytes: Uint8Array): UploadTicketRecord {
-  const json = parseJsonBytes<UploadTicketRecord>(bytes);
-  if (json) return json;
   const out: UploadTicketRecord = {
     uploadUrl: "",
     expiresAt: "",
@@ -445,96 +477,93 @@ function decodeUploadTicket(bytes: Uint8Array): UploadTicketRecord {
     if (item.field === 5) out.bucketName = value;
     if (item.field === 6) out.objectKey = value;
   }
+  if (!out.uploadUrl || !out.mediaId) invalidResponse();
   return out;
 }
 
 function decodeMediaPage(bytes: Uint8Array): CursorPageResponse<MediaAssetRecord> {
-  const json = parseJsonBytes<CursorPageResponse<MediaAssetRecord>>(bytes);
-  if (json) return json;
   const page: CursorPageResponse<MediaAssetRecord> = { items: [], limit: 0, nextCursor: null };
   for (const item of readFields(bytes)) {
     if (item.field === 1 && item.value instanceof Uint8Array) page.items.push(decodeMediaAsset(item.value));
     if (item.field === 2 && typeof item.value === "number") page.limit = item.value;
     if (item.field === 3) page.nextCursor = stringValue(item.value) || null;
   }
+  if (!page.limit || page.items.length > page.limit) invalidResponse();
   return page;
 }
 
-function decodeDownloadableMediaPage(bytes: Uint8Array): CursorPageResponse<PublicMediaAssetRecord> {
-  const json = parseJsonBytes<CursorPageResponse<PublicMediaAssetRecord>>(bytes);
-  if (json) return json;
+function decodeDownloadableMediaPage(bytes: Uint8Array, purpose: "job" | "profile"): CursorPageResponse<PublicMediaAssetRecord> {
   const page: CursorPageResponse<PublicMediaAssetRecord> = { items: [], limit: 0, nextCursor: null };
   for (const item of readFields(bytes)) {
-    if (item.field === 1 && item.value instanceof Uint8Array) page.items.push(decodeDownloadableMedia(item.value));
+    if (item.field === 1 && item.value instanceof Uint8Array) {
+      const media = decodeDownloadableMedia(item.value);
+      if (media.purpose !== purpose) invalidResponse();
+      page.items.push(media);
+    }
     if (item.field === 2 && typeof item.value === "number") page.limit = item.value;
     if (item.field === 3) page.nextCursor = stringValue(item.value) || null;
   }
+  if (!page.limit || page.items.length > page.limit) invalidResponse();
   return page;
 }
 
 function decodeMediaAsset(bytes: Uint8Array): MediaAssetRecord {
-  const json = parseJsonBytes<MediaAssetRecord>(bytes);
-  if (json) return json;
-  const media = emptyMediaAsset();
-  for (const item of readFields(bytes)) {
+  const fields = readFields(bytes);
+  const mediaType = mediaEnums(fields, 5, 6, 12);
+  const media = emptyMediaAsset(mediaType);
+  for (const item of fields) {
     if (item.field === 1) media.id = stringValue(item.value);
     if (item.field === 2) media.ownerUserId = stringValue(item.value);
     if (item.field === 3) media.profileUserId = stringValue(item.value) || null;
     if (item.field === 4) media.jobId = stringValue(item.value) || null;
-    if (item.field === 5 && typeof item.value === "number") media.kind = enumToKind(item.value);
-    if (item.field === 6 && typeof item.value === "number") media.purpose = enumToPurpose(item.value);
     if (item.field === 7) media.bucketName = stringValue(item.value);
     if (item.field === 8) media.objectKey = stringValue(item.value);
     if (item.field === 9) media.contentType = stringValue(item.value);
     if (item.field === 10 && typeof item.value === "number") media.fileSizeBytes = item.value;
     if (item.field === 11) media.checksumSha256 = stringValue(item.value);
-    if (item.field === 12 && typeof item.value === "number") media.state = enumToState(item.value);
     if (item.field === 13) media.createdAt = stringValue(item.value);
     if (item.field === 14) media.updatedAt = stringValue(item.value);
     if (item.field === 15) media.rejectionReasonCode = stringValue(item.value) || null;
     if (item.field === 16) media.rejectionMessage = stringValue(item.value) || null;
     if (item.field === 17) media.appealEligible = item.value === 1;
   }
+  if (!media.id) invalidResponse();
   return media;
 }
 
 function decodeDownloadableMedia(bytes: Uint8Array): PublicMediaAssetRecord {
+  const fields = readFields(bytes);
+  const mediaType = mediaEnums(fields, 5, 6, 9);
   const media: PublicMediaAssetRecord = {
     id: "",
     ownerUserId: "",
     profileUserId: null,
     jobId: null,
-    kind: "image",
-    purpose: "profile",
+    ...mediaType,
     contentType: "",
     fileSizeBytes: 0,
-    state: "approved",
     createdAt: "",
     updatedAt: "",
     downloadUrl: "",
     downloadUrlExpiresAt: ""
   };
-  for (const item of readFields(bytes)) {
+  for (const item of fields) {
     if (item.field === 1) media.id = stringValue(item.value);
     if (item.field === 2) media.ownerUserId = stringValue(item.value);
     if (item.field === 3) media.profileUserId = stringValue(item.value) || null;
     if (item.field === 4) media.jobId = stringValue(item.value) || null;
-    if (item.field === 5 && typeof item.value === "number") media.kind = enumToKind(item.value);
-    if (item.field === 6 && typeof item.value === "number") media.purpose = enumToPurpose(item.value);
     if (item.field === 7) media.contentType = stringValue(item.value);
     if (item.field === 8 && typeof item.value === "number") media.fileSizeBytes = item.value;
-    if (item.field === 9 && typeof item.value === "number") media.state = enumToState(item.value);
     if (item.field === 10) media.createdAt = stringValue(item.value);
     if (item.field === 11) media.updatedAt = stringValue(item.value);
     if (item.field === 12) media.downloadUrl = stringValue(item.value);
     if (item.field === 13) media.downloadUrlExpiresAt = stringValue(item.value);
   }
+  if (!media.id || media.state !== "approved" || !media.downloadUrl) invalidResponse();
   return media;
 }
 
 function decodeModerationQueuePage(bytes: Uint8Array): ModerationQueuePage {
-  const json = parseJsonBytes<ModerationQueuePage>(bytes);
-  if (json) return json;
   const page: ModerationQueuePage = { items: [], limit: 0, nextCursor: null, total: 0 };
   for (const field of readFields(bytes)) {
     if (field.field === 1 && field.value instanceof Uint8Array) page.items.push(decodeModerationQueueItem(field.value));
@@ -542,10 +571,13 @@ function decodeModerationQueuePage(bytes: Uint8Array): ModerationQueuePage {
     if (field.field === 3) page.nextCursor = stringValue(field.value) || null;
     if (field.field === 4 && typeof field.value === "number") page.total = field.value;
   }
+  if (!page.limit || page.items.length > page.limit) invalidResponse();
   return page;
 }
 
 function decodeModerationQueueItem(bytes: Uint8Array): ModerationQueueItem {
+  const fields = readFields(bytes);
+  const mediaType = mediaEnums(fields, 9, 10, 7);
   const item: ModerationQueueItem = {
     moderationJobId: "",
     ownerDisplayName: "",
@@ -554,58 +586,54 @@ function decodeModerationQueueItem(bytes: Uint8Array): ModerationQueueItem {
     status: "pending",
     reasonCode: null,
     moderationCreatedAt: "",
-    mediaState: "human_review_pending",
+    mediaState: mediaType.state,
     ownerUserId: "",
-    kind: "image",
-    purpose: "profile",
+    kind: mediaType.kind,
+    purpose: mediaType.purpose,
     contentType: "",
     fileSizeBytes: 0
   };
-  for (const field of readFields(bytes)) {
+  for (const field of fields) {
     if (field.field === 1) item.moderationJobId = stringValue(field.value);
     if (field.field === 2) item.mediaId = stringValue(field.value);
     if (field.field === 3) item.stage = stringValue(field.value) as ModerationQueueItem["stage"];
     if (field.field === 4) item.status = stringValue(field.value) as ModerationQueueItem["status"];
     if (field.field === 5) item.reasonCode = stringValue(field.value) || null;
     if (field.field === 6) item.moderationCreatedAt = stringValue(field.value);
-    if (field.field === 7 && typeof field.value === "number") item.mediaState = enumToState(field.value);
     if (field.field === 8) item.ownerUserId = stringValue(field.value);
-    if (field.field === 9 && typeof field.value === "number") item.kind = enumToKind(field.value);
-    if (field.field === 10 && typeof field.value === "number") item.purpose = enumToPurpose(field.value);
     if (field.field === 11) item.contentType = stringValue(field.value);
     if (field.field === 12 && typeof field.value === "number") item.fileSizeBytes = field.value;
     if (field.field === 13) item.ownerDisplayName = stringValue(field.value);
   }
+  if (!item.mediaId) invalidResponse();
   return item;
 }
 
 function decodeModerationDetails(bytes: Uint8Array): ModerationDetails {
-  const json = parseJsonBytes<ModerationDetails>(bytes);
-  if (json) return json;
   let media: ModerationDetails["media"] | null = null;
   const moderationJobs: ModerationJobRecord[] = [];
   for (const field of readFields(bytes)) {
     if (field.field === 1 && field.value instanceof Uint8Array) media = decodeModerationMedia(field.value);
     if (field.field === 2 && field.value instanceof Uint8Array) moderationJobs.push(decodeModerationJob(field.value));
   }
-  return { media: media ?? { ...emptyMediaAsset(), moderationReasonCodes: [], aiScores: null, previewUrl: "", previewUrlExpiresAt: "" }, moderationJobs };
+  if (!media) invalidResponse();
+  return { media, moderationJobs };
 }
 
 function decodeModerationMedia(bytes: Uint8Array): ModerationDetails["media"] {
-  const media = { ...emptyMediaAsset(), moderationReasonCodes: [] as string[], aiScores: null as Record<string, unknown> | null, previewUrl: "", previewUrlExpiresAt: "" };
-  for (const field of readFields(bytes)) {
+  const fields = readFields(bytes);
+  const mediaType = mediaEnums(fields, 5, 6, 12);
+  const media = { ...emptyMediaAsset(mediaType), moderationReasonCodes: [] as string[], aiScores: null as Record<string, unknown> | null, previewUrl: "", previewUrlExpiresAt: "" };
+  for (const field of fields) {
     if (field.field === 1) media.id = stringValue(field.value);
     if (field.field === 2) media.ownerUserId = stringValue(field.value);
     if (field.field === 3) media.profileUserId = stringValue(field.value) || null;
     if (field.field === 4) media.jobId = stringValue(field.value) || null;
-    if (field.field === 5 && typeof field.value === "number") media.kind = enumToKind(field.value);
-    if (field.field === 6 && typeof field.value === "number") media.purpose = enumToPurpose(field.value);
     if (field.field === 7) media.bucketName = stringValue(field.value);
     if (field.field === 8) media.objectKey = stringValue(field.value);
     if (field.field === 9) media.contentType = stringValue(field.value);
     if (field.field === 10 && typeof field.value === "number") media.fileSizeBytes = field.value;
     if (field.field === 11) media.checksumSha256 = stringValue(field.value);
-    if (field.field === 12 && typeof field.value === "number") media.state = enumToState(field.value);
     if (field.field === 13) media.moderationReasonCodes.push(stringValue(field.value));
     if (field.field === 14) media.aiScores = parseJson(stringValue(field.value));
     if (field.field === 15) media.createdAt = stringValue(field.value);
@@ -613,6 +641,7 @@ function decodeModerationMedia(bytes: Uint8Array): ModerationDetails["media"] {
     if (field.field === 17) media.previewUrl = stringValue(field.value);
     if (field.field === 18) media.previewUrlExpiresAt = stringValue(field.value);
   }
+  if (!media.id) invalidResponse();
   return media;
 }
 
@@ -643,8 +672,6 @@ function decodeModerationJob(bytes: Uint8Array): ModerationJobRecord {
 }
 
 function decodeProcessModeration(bytes: Uint8Array): ModerationProcessResult {
-  const json = parseJsonBytes<ModerationProcessResult>(bytes);
-  if (json) return json;
   const result: ModerationProcessResult = { selected: 0, processed: 0, technicalApproved: 0, technicalRejected: 0, aiCompleted: 0, errors: 0 };
   for (const field of readFields(bytes)) {
     if (typeof field.value !== "number") continue;
@@ -658,20 +685,27 @@ function decodeProcessModeration(bytes: Uint8Array): ModerationProcessResult {
   return result;
 }
 
-function emptyMediaAsset(): MediaAssetRecord {
+function mediaEnums(fields: ReturnType<typeof readFields>, kind: number, purpose: number, state: number) {
+  function required(field: number): number {
+    const matches = fields.filter(entry => entry.field === field);
+    if (matches.length !== 1 || typeof matches[0].value !== "number") invalidResponse();
+    return matches[0].value;
+  }
+  return { kind: enumToKind(required(kind)), purpose: enumToPurpose(required(purpose)), state: enumToState(required(state)) };
+}
+
+function emptyMediaAsset(mediaType: ReturnType<typeof mediaEnums>): MediaAssetRecord {
   return {
     id: "",
     ownerUserId: "",
     profileUserId: null,
     jobId: null,
-    kind: "image",
-    purpose: "profile",
+    ...mediaType,
     bucketName: "",
     objectKey: "",
     contentType: "",
     fileSizeBytes: 0,
     checksumSha256: "",
-    state: "uploaded",
     createdAt: "",
     updatedAt: ""
   };
@@ -682,23 +716,29 @@ function stringValue(value: Uint8Array | number | undefined): string {
 }
 
 function kindToEnum(kind: MediaKind): number {
-  return kind === "video" ? 2 : 1;
+  if (kind === "video") return 2;
+  if (kind === "image") return 1;
+  throw new GrpcWebError(3);
 }
 
 function enumToKind(value: number): MediaKind {
-  return value === 2 ? "video" : "image";
+  if (value === 1) return "image";
+  if (value === 2) return "video";
+  invalidResponse();
 }
 
 function purposeToEnum(purpose: MediaPurpose): number {
   if (purpose === "job") return 2;
   if (purpose === "verification_document") return 3;
-  return 1;
+  if (purpose === "profile") return 1;
+  throw new GrpcWebError(3);
 }
 
 function enumToPurpose(value: number): MediaPurpose {
   if (value === 2) return "job";
   if (value === 3) return "verification_document";
-  return "profile";
+  if (value === 1) return "profile";
+  invalidResponse();
 }
 
 function enumToState(value: number): MediaState {
@@ -712,7 +752,7 @@ function enumToState(value: number): MediaState {
     7: "appeal_pending",
     8: "appeal_resolved"
   };
-  return values[value] ?? "uploaded";
+  return values[value] ?? invalidResponse();
 }
 
 function parseJson(value: string): Record<string, unknown> | null {
@@ -720,17 +760,6 @@ function parseJson(value: string): Record<string, unknown> | null {
   try {
     const parsed = JSON.parse(value);
     return parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : null;
-  } catch {
-    return null;
-  }
-}
-
-function parseJsonBytes<T>(bytes: Uint8Array): T | null {
-  if (bytes.length === 0) return null;
-  const first = String.fromCharCode(bytes[0]).trim();
-  if (first !== "{" && first !== "[") return null;
-  try {
-    return JSON.parse(textDecoder.decode(bytes)) as T;
   } catch {
     return null;
   }
@@ -750,12 +779,15 @@ function readUint32(bytes: Uint8Array, offset: number): number {
 function grpcStatusToHttp(status: number): number {
   if (status === 0) return 200;
   if (status === 3) return 400;
+  if (status === 4) return 504;
   if (status === 5) return 404;
   if (status === 6) return 409;
   if (status === 7) return 403;
   if (status === 8) return 429;
   if (status === 9) return 412;
+  if (status === 10) return 409;
   if (status === 14) return 503;
+  if (status === 15) return 502;
   if (status === 16) return 401;
   return 500;
 }

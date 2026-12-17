@@ -55,7 +55,8 @@ public class AccountDeletionService {
     if (users.isDeleted(userId)) return;
     users.lockMember(userId).ifPresent(member -> rejectStaff(member.getRole()));
     if (deletions.hasActiveBooking(userId)) {
-      throw new ApiException(HttpStatus.CONFLICT, "Finish or cancel your active bookings before deleting your account.");
+      throw new ApiException(HttpStatus.CONFLICT, "Finish or cancel your active bookings before deleting your account.",
+          "DELETION_ACTIVE_BOOKING");
     }
     deletions.enqueue(userId);
     deletions.deleteMemberData(userId);

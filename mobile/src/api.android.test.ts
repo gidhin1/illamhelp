@@ -1,3 +1,4 @@
+import { rpcPage } from "../../packages/media-client/test/fixture";
 import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
@@ -67,10 +68,9 @@ it.each([["decline", "rejected"], ["withdraw", "cancelled"]] as const)(
 );
 
 it("routes Android API and media requests to the emulator host", async () => {
-  const fetchMock = vi.fn().mockImplementation(async () => new Response(
-    JSON.stringify({ items: [], limit: 50, nextCursor: null }),
-    { status: 200, headers: { "Content-Type": "application/json" } }
-  ));
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [], limit: 50, nextCursor: null }))
+    .mockResolvedValueOnce(rpcPage(50));
   vi.stubGlobal("fetch", fetchMock);
 
   await listJobInventory("discover", "token");

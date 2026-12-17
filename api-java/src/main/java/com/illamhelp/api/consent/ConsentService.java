@@ -273,9 +273,12 @@ public class ConsentService {
     if (fields.length == 0) {
       throw new ApiException(HttpStatus.BAD_REQUEST, fieldName + " must include at least one field");
     }
+    if (Set.copyOf(Arrays.asList(fields)).size() != fields.length) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Choose each contact detail only once.", "DUPLICATE_CONTACT_FIELD");
+    }
     for (String field : fields) {
       if (!CONSENT_FIELDS.contains(field)) {
-        throw new ApiException(HttpStatus.BAD_REQUEST, "Unsupported consent field: " + field);
+        throw new ApiException(HttpStatus.BAD_REQUEST, "Unsupported consent field", "INVALID_INPUT");
       }
     }
   }

@@ -345,6 +345,25 @@ test("mobile settings change appearance and open Help and FAQ before signing out
   await expect(page.getByRole("tab", { name: "Sign in" })).toBeVisible();
 });
 
+test("TC-REL-004-A mobile offers sign-out after an interrupted deletion", async ({ page }) => {
+  await registerAccount(page);
+  await openDrawer(page);
+  await page.getByTestId("drawer-nav-settings").click();
+  await page.getByTestId("settings-deletion-open").click();
+  await page.getByTestId("settings-deletion-confirmation").fill("DELETE");
+  await page.context().setOffline(true);
+  try {
+    await page.getByTestId("settings-deletion-submit").click();
+    await expect(page.getByTestId("settings-deletion-recheck")).toBeVisible();
+    await expect(page.getByTestId("settings-deletion-submit")).toHaveCount(0);
+    await expect(page.getByTestId("settings-deletion-confirmation")).toHaveCount(0);
+  } finally {
+    await page.context().setOffline(false);
+  }
+  await page.getByTestId("settings-deletion-recheck").click();
+  await expect(page.getByRole("tab", { name: "Sign in" })).toBeVisible();
+});
+
 test("mobile verification route supports doc-type switching and refresh interactions", async ({ page }) => {
   await registerAccount(page);
 

@@ -44,19 +44,18 @@ public class VerificationService {
     if (body.documentMediaIds() == null || body.documentMediaIds().isEmpty()) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "At least one document media ID is required");
     }
-    if (!verificationRequestRepository.activeForUser(userId).isEmpty()) {
-      throw new ApiException(HttpStatus.BAD_REQUEST,
-          "You already have a pending verification request. Please wait for it to be reviewed.");
-    }
-
-    String[] mediaIds = body.documentMediaIds().stream().map(String::valueOf).toArray(String[]::new);
+    String[] mediaIds = body.documentMediaIds().toArray(String[]::new);
     if (verificationRequestRepository.countInvalidVerificationDocumentMedia(userId, mediaIds) > 0) {
       throw new ApiException(HttpStatus.BAD_REQUEST,
-          "Verification requests can only use your completed verification document media");
+          "Choose each completed verification document from your account only once.", "INVALID_DOCUMENT_SELECTION");
     }
     String documentType = body.documentType() == null || body.documentType().isBlank() ? "identity" : body.documentType().trim();
     VerificationRequestRepository.VerificationRecordRow record = verificationRequestRepository.insertRequest(
         userId, mediaIds, documentType, body.notes());
+    if (record == null) {
+      throw new ApiException(HttpStatus.CONFLICT,
+          "You already have a request in review. Refresh Verify to see its status.", "VERIFICATION_PENDING");
+    }
     auditService.logEvent(userId, userId, "verification_request_submitted", null,
         Map.of(
             "verificationRequestId", record.getId(),
@@ -93,8 +92,7 @@ public class VerificationService {
     }
     String currentStatus = existing.getStatus();
     if (!List.of("pending", "under_review").contains(currentStatus)) {
-      throw new ApiException(HttpStatus.BAD_REQUEST,
-          "Cannot review a verification request in '" + currentStatus + "' status");
+      throw new ApiException(HttpStatus.CONFLICT, "This request or its documents changed. Refresh and review again.");
     }
     String decision = body == null || body.decision() == null ? "rejected" : body.decision();
     String status = "approved".equals(decision) ? "approved" : "rejected";

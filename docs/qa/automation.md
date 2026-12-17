@@ -2,6 +2,12 @@
 
 [Master plan](../../TEST_PLAN.md) · [Fixture guardrails](fixtures.md) · [Execution](execution.md) · [Dated local results](local-results.md)
 
+## API validation and uncertain actions
+
+Use the database and identity fixtures below. Run `ApiBoundaryHttpTest`, `MemberMutationContractHttpTest`, `StaffPagingHttpTest`, `ConsentInputBoundaryTest`, `ConsentCommandHttpTest`, `ProfileSharingHttpTest` and `AdmissionHttpTest` with the Java suite. Compare [reviewed signatures](interface-shapes.md) with the test output. Investigate changes before amending the expected entries. Run the shared, media, web, admin and mobile suites for error handling. Run the member Playwright verification lifecycle with retries disabled, followed by the staff and Expo Web journeys. Use a fresh staff authenticator code per login.
+
+For each [operation](mutation-recovery.md), record the original intended action, observed state after recovery and count of durable effects without private request or response data. Distinguish disconnection before sending from a lost reply after commit. Test role removal or sign-out before reconciliation. Record missing variants as open.
+
 ## Personal data and processors
 
 Run from the repository root with Python 3.10 or later. CI discovers the [field](../../tests/qa/test_privacy_fields.py), [documentary](../../tests/qa/test_privacy_register.py), [processor exit](../../tests/qa/test_processor_exit.py) and [rights and breach](../../tests/qa/test_privacy_drills.py) tests through the existing QA suite. They use source declarations and synthetic fixtures.

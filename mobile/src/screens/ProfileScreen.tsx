@@ -154,6 +154,7 @@ export function ProfileScreen({
   const [mediaAssets, setMediaAssets] = useState<MediaAssetRecord[]>([]);
   const [mediaCursor, setMediaCursor] = useState<string | null>(null);
   const [mediaUploading, setMediaUploading] = useState(false);
+  const [galleryLoadError, setGalleryLoadError] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [mediaSuccess, setMediaSuccess] = useState<string | null>(null);
   const [pickedProfileMediaFiles, setPickedProfileMediaFiles] = useState<PickedMediaFile[]>([]);
@@ -176,11 +177,15 @@ export function ProfileScreen({
     [profileApprovedMedia]
   );
 
+  const galleryRead = useRef(0);
   const loadPublicGallery = useCallback(async (ownerUserId: string): Promise<void> => {
+    const read = ++galleryRead.current;
     const normalizedOwnerId = ownerUserId.trim().toLowerCase();
     if (!normalizedOwnerId) {
       setPublicGalleryError("Enter a member ID to load approved media.");
       setPublicMediaAssets([]);
+      setPublicMediaCursor(null);
+      setPublicGalleryLoading(false);
       return;
     }
 
@@ -188,20 +193,26 @@ export function ProfileScreen({
     setPublicGalleryError(null);
     try {
       const page = await listPublicApprovedMediaPage(normalizedOwnerId, accessToken);
+      if (read !== galleryRead.current) return;
       setPublicMediaAssets(page.items);
       setPublicMediaCursor(page.nextCursor);
     } catch (requestError) {
+      if (read !== galleryRead.current) return;
+      if (shouldForceSignOut(requestError)) onSessionInvalid();
       setPublicGalleryError(asError(requestError, "Couldn’t load these photos or videos. Check the member ID and your connection."));
       setPublicMediaAssets([]);
       setPublicMediaCursor(null);
     } finally {
-      setPublicGalleryLoading(false);
+      if (read === galleryRead.current) setPublicGalleryLoading(false);
     }
-  }, [accessToken]);
+  }, [accessToken, onSessionInvalid]);
 
   const loadProfile = useCallback(async (): Promise<void> => {
     const read = ++profileRead.current;
     const write = profileWrite.current;
+    const gallery = ++galleryRead.current;
+    setPublicGalleryLoading(false);
+    setGalleryLoadError(null);
     setLoading(true);
     setError(null);
     try {
@@ -213,22 +224,32 @@ export function ProfileScreen({
       }
       // A faster save supersedes this snapshot, but its gallery still belongs to this member.
       if (write === profileWrite.current) setProfile(record);
-      setPublicGalleryOwner(record.userId);
-      const [mediaPage, publicMediaPage] = await Promise.all([
-        listMyMediaPage(accessToken).catch(() => ({ items: [], nextCursor: null })),
-        listPublicApprovedMediaPage(record.userId, accessToken).catch(() => ({ items: [], nextCursor: null }))
+      const [uploads, approved] = await Promise.allSettled([
+        listMyMediaPage(accessToken), listPublicApprovedMediaPage(record.userId, accessToken)
       ]);
       if (read !== profileRead.current) return;
-      setMediaAssets(mediaPage.items);
-      setMediaCursor(mediaPage.nextCursor);
-      setOwnApprovedMedia(publicMediaPage.items);
-      setPublicMediaAssets(publicMediaPage.items);
-      setPublicMediaCursor(publicMediaPage.nextCursor);
+      if ([uploads, approved].some(result => result.status === "rejected" && shouldForceSignOut(result.reason))) {
+        onSessionInvalid();
+        return;
+      }
+      setMediaAssets(uploads.status === "fulfilled" ? uploads.value.items : []);
+      setMediaCursor(uploads.status === "fulfilled" ? uploads.value.nextCursor : null);
+      const own = approved.status === "fulfilled" ? approved.value.items : [];
+      setOwnApprovedMedia(own);
+      if (uploads.status === "rejected" || approved.status === "rejected") {
+        setGalleryLoadError("Couldn’t load all your photos and videos. Refresh your profile.");
+      }
+      if (gallery === galleryRead.current) {
+        setPublicGalleryOwner(record.userId);
+        setPublicGalleryError(approved.status === "rejected" ? "Couldn’t load your approved media. Try again." : null);
+        setPublicMediaAssets(own);
+        setPublicMediaCursor(approved.status === "fulfilled" ? approved.value.nextCursor : null);
+      }
     } catch (requestError) {
       if (read !== profileRead.current || write !== profileWrite.current) return;
       const message = asError(requestError, "Couldn’t load your profile. Refresh and try again.");
       setError(message);
-      if (shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {
@@ -237,22 +258,46 @@ export function ProfileScreen({
   }, [accessToken, onSessionInvalid, user.publicUserId]);
 
   const loadMoreMedia = async (): Promise<void> => {
-    if (!mediaCursor) return;
-    const page = await listMyMediaPage(accessToken, mediaCursor);
-    setMediaAssets((previous) => [...previous, ...page.items]);
-    setMediaCursor(page.nextCursor);
+    if (!mediaCursor || loading) return;
+    const read = profileRead.current;
+    setLoading(true);
+    try {
+      const page = await listMyMediaPage(accessToken, mediaCursor);
+      if (read !== profileRead.current) return;
+      setMediaAssets(previous => [...previous, ...page.items]);
+      setMediaCursor(page.nextCursor);
+    } catch (cause) {
+      if (read !== profileRead.current) return;
+      if (shouldForceSignOut(cause)) onSessionInvalid();
+      setGalleryLoadError("Couldn’t load more uploads. Refresh your profile.");
+    } finally {
+      if (read === profileRead.current) setLoading(false);
+    }
   };
 
   const loadMorePublicMedia = async (): Promise<void> => {
-    if (!publicMediaCursor) return;
-    const page = await listPublicApprovedMediaPage(publicGalleryOwner.trim().toLowerCase(), accessToken, publicMediaCursor);
-    setPublicMediaAssets((previous) => [...previous, ...page.items]);
-    setPublicMediaCursor(page.nextCursor);
+    if (!publicMediaCursor || publicGalleryLoading) return;
+    const read = ++galleryRead.current;
+    setPublicGalleryLoading(true);
+    try {
+      const page = await listPublicApprovedMediaPage(publicGalleryOwner.trim().toLowerCase(), accessToken, publicMediaCursor);
+      if (read !== galleryRead.current) return;
+      setPublicMediaAssets(previous => [...previous, ...page.items]);
+      setPublicMediaCursor(page.nextCursor);
+    } catch (cause) {
+      if (read !== galleryRead.current) return;
+      setPublicMediaAssets([]);
+      setPublicMediaCursor(null);
+      setPublicGalleryError(asError(cause, "Couldn’t load more files. Check the member ID and try again."));
+      if (shouldForceSignOut(cause)) onSessionInvalid();
+    } finally {
+      if (read === galleryRead.current) setPublicGalleryLoading(false);
+    }
   };
 
   useEffect(() => {
     void loadProfile();
-    return () => { profileRead.current++; };
+    return () => { profileRead.current++; galleryRead.current++; };
   }, [loadProfile]);
 
   const onPickProfileMedia = useCallback(async (): Promise<void> => {
@@ -396,7 +441,7 @@ export function ProfileScreen({
     } catch (requestError) {
       const message = asError(requestError, "Unable to upload media");
       setMediaError(message);
-      if (shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {
@@ -475,7 +520,7 @@ export function ProfileScreen({
     } catch (requestError) {
       const message = asError(requestError, "Couldn’t upload your profile picture. Choose an image and try again.");
       setProfilePictureError(message);
-      if (shouldForceSignOut(message)) {
+      if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {
@@ -646,12 +691,16 @@ export function ProfileScreen({
             void onUploadProfileMedia();
           }}
         />
-        {mediaAssets.length === 0 ? (
+        {galleryLoadError ? <>
+          <Banner tone="error" message={galleryLoadError} />
+          <AppButton label="Refresh profile" onPress={() => void loadProfile()} variant="secondary" disabled={loading} />
+        </> : null}
+        {!galleryLoadError && !loading && mediaAssets.length === 0 ? (
           <Text style={styles.cardBodyMuted}>No media uploaded yet.</Text>
         ) : null}
-        {mediaCursor ? (
+        {!galleryLoadError && mediaCursor ? (
           <AppButton
-            label="Load more media"
+            label="Load more media" disabled={loading}
             onPress={() => {
               void loadMoreMedia();
             }}
@@ -660,11 +709,11 @@ export function ProfileScreen({
           />
         ) : null}
         <Text style={styles.fieldLabel}>Approved photos and videos</Text>
-        <MediaPreviewList
+        {!galleryLoadError && !loading && <MediaPreviewList
           items={profileApprovedMedia}
           emptyText="No approved profile media yet."
           testID="profile-own-approved-media"
-        />
+        />}
       </SectionCard>
       <AppButton
         label={galleryOpen ? "Hide member media preview" : "Preview a member’s approved media"}
@@ -683,7 +732,14 @@ export function ProfileScreen({
         <InputField
           label="Member to preview"
           value={publicGalleryOwner}
-          onChangeText={setPublicGalleryOwner}
+          onChangeText={value => {
+            galleryRead.current++;
+            setPublicGalleryOwner(value);
+            setPublicMediaAssets([]);
+            setPublicMediaCursor(null);
+            setPublicGalleryLoading(false);
+            setPublicGalleryError(null);
+          }}
           placeholder="anita_worker_01"
           testID="profile-public-owner-input"
         />
@@ -695,14 +751,14 @@ export function ProfileScreen({
           disabled={publicGalleryLoading}
           testID="profile-public-load"
         />
-	        <MediaPreviewList
-	          items={approvedMedia(publicMediaAssets.filter((asset) => asset.purpose === "profile"))}
+        {!publicGalleryError && !publicGalleryLoading && <MediaPreviewList
+          items={approvedMedia(publicMediaAssets.filter((asset) => asset.purpose === "profile"))}
           emptyText="No approved profile media yet."
           testID="profile-public"
-        />
+        />}
         {publicMediaCursor ? (
           <AppButton
-            label="Show more approved photos and videos"
+            label="Show more approved photos and videos" disabled={publicGalleryLoading}
             onPress={() => {
               void loadMorePublicMedia();
             }}

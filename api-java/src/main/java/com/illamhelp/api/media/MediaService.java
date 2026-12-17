@@ -124,7 +124,7 @@ public class MediaService {
     String profileUserId = switch (purpose) {
       case "profile", "verification_document" -> userId;
       case "job" -> null;
-      default -> throw new ApiException(HttpStatus.BAD_REQUEST, "Unsupported media purpose: " + body.purpose());
+      default -> throw new ApiException(HttpStatus.BAD_REQUEST, "Unsupported media purpose", "INVALID_INPUT");
     };
     if ("job".equals(purpose)) {
       mediaAccessPolicy.requireCanAttachJobMedia(userId, jobId);

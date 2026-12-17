@@ -257,9 +257,9 @@ class MediaModerationServiceTest {
     assertThatThrownBy(() -> service.listModerationQueue("staff", null, null, 1, "", true, null, "verification_document"))
         .isInstanceOf(ApiException.class).hasMessageContaining("media purpose");
     assertThatThrownBy(() -> service.listModerationQueue("staff", "manual", "pending", 10, "", false, null, null))
-        .isInstanceOf(ApiException.class).hasMessage("Unsupported moderation stage: manual");
+        .isInstanceOf(ApiException.class).hasMessage("Unsupported moderation stage");
     assertThatThrownBy(() -> service.listModerationQueue("staff", "human_review", "done", 10, "", false, null, null))
-        .isInstanceOf(ApiException.class).hasMessage("Unsupported moderation status: done");
+        .isInstanceOf(ApiException.class).hasMessage("Unsupported moderation status");
     assertThatThrownBy(() -> service.listModerationQueue("staff", null, "pending", 10, "a".repeat(161), false, null, null))
         .isInstanceOf(ApiException.class).hasMessage("Search must be 160 characters or fewer");
   }

@@ -8,7 +8,7 @@ export * from "./booking-ui";
 
 export * from "./analytics";
 export * from "./legal";
-export { formatUiError, needsPageRestart } from "./ui-errors";
+export { formatUiError, mustRecheckMutation, needsPageRestart, safeResponseMessage } from "./ui-errors";
 
 export type UserRole = "seeker" | "provider" | "admin" | "support";
 

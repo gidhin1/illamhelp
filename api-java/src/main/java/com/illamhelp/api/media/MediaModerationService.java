@@ -239,7 +239,7 @@ public class MediaModerationService {
 
   private void validateFilter(String value, Set<String> choices, String field) {
     if (value != null && !choices.contains(value)) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Unsupported " + field + ": " + value);
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Unsupported " + field, "INVALID_INPUT");
     }
   }
 

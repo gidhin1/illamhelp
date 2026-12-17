@@ -17,7 +17,7 @@ type Actions = {
 };
 
 function useSessionError(error: Error | null, invalid: () => void) {
-  useEffect(() => { if (error && shouldForceSignOut(error.message)) invalid(); }, [error, invalid]);
+  useEffect(() => { if (error && shouldForceSignOut(error)) invalid(); }, [error, invalid]);
 }
 
 const idleDirectory = new PeoplePager<DirectoryMember>(async () => ({ items: [], nextCursor: null }), member => member.userId);
@@ -161,7 +161,7 @@ function People({ accessToken: token, user, onSessionInvalid, onDiscoverProfile,
       setNotice({ error: false, text: message });
     } catch (e) {
       const text = asError(e, "Refresh connections and try again.");
-      setNotice({ error: true, text }); if (shouldForceSignOut(text)) onSessionInvalid();
+      setNotice({ error: true, text }); if (shouldForceSignOut(e)) onSessionInvalid();
     } finally { changed(n => n + 1); setBusy(false); }
   };
   const position = useListPosition(active);

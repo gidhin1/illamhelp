@@ -117,6 +117,12 @@ def check_contract(cases):
             for rpc in re.findall(r"rpc\s+(\w+)\s*\(", body)}
     documented_rpc = set(re.findall(r"^\| \x60(\w+Service\.\w+)\x60", contracts, re.M))
     require(rpcs == documented_rpc, f"BRD and RPC disagree: {sorted(rpcs ^ documented_rpc)}")
+    # New actions require a recovery entry. Classify new read-only RPCs explicitly.
+    read_only = {"MediaService.ListMyMedia", "MediaService.ListProfileMedia",
+                 "MediaService.ListJobMedia", "MediaService.ListVerificationDocuments",
+                 "AdminMediaService.ListModerationQueue", "AdminMediaService.GetModerationDetails"}
+    writes = {r for r in routes if not r.startswith("GET ")} | (rpcs - read_only)
+    validate_recovery(writes, (QA / "mutation-recovery.md").read_text(encoding="utf-8"))
     app = ROOT / "web/src/app"
     edge = {"/" + p.parent.relative_to(app).as_posix() for p in app.rglob("route.ts")}
     expected = routes | rpcs | edge
@@ -135,6 +141,12 @@ def check_contract(cases):
         for src in base.rglob(glob):
             require(src.relative_to(ROOT).as_posix() in screens, f"Missing screen in BRD: {src.name}")
     print(f"Operation inventory: {len(routes)} HTTP, {len(rpcs)} RPC, {len(edge)} browser handlers")
+
+
+def validate_recovery(writes, text):
+    rows = re.findall(r"^\| \x60([^\x60]+)\x60 \|", text, re.M)
+    require(len(rows) == len(set(rows)), "Duplicate recovery entry")
+    require(set(rows) == writes, f"Recovery entry drift: {sorted(set(rows) ^ writes)}")
 
 
 def validate_links(paths):
@@ -177,7 +189,12 @@ def named_assertions(cases):
                         add(key, suite, source, number)
 
     collect("browser", (ROOT / "tests/playwright").rglob("*.spec.ts"),
-            r"""\s*(?:test|pairTest)\(["'](.+?)["'],\s*""")
+            r"""\s*(?:test|pairTest)\(["'`](.+?)["'`],\s*""")
+    # The dedicated unit catalogue above has stricter completeness checks.
+    # Only link individual component tests, never an enclosing describe block.
+    for directory in ("packages/shared-types/test", "packages/media-client/test", "web/src", "admin/src", "mobile/src"):
+        files = (file for file in (ROOT / directory).rglob("*.test.ts") if file != tests)
+        collect("component", files, r"""\s*(?:it|test)(?:\.each\(\[[^\]]*\]\))?\(["'`](.+?)["'`],\s*""")
     collect("JUnit", (ROOT / "api-java/src/test").rglob("*Test.java"),
             r'\s*@DisplayName\("([^"]+)"\)')
     collect("QA", (ROOT / "tests/qa").glob("test_*.py"),

@@ -1,3 +1,5 @@
+import { rpcAsset, rpcPage, rpcResponse } from "../../../packages/media-client/test/fixture";
+import { formatUiError, mustRecheckMutation } from "@illamhelp/shared-types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -37,8 +39,8 @@ describe("admin API client", () => {
 
   it("serializes moderation and verification mutations", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ selected: 1, processed: 1 }))
-      .mockResolvedValueOnce(jsonResponse({ id: "verification", status: "rejected" }));
+      .mockResolvedValueOnce(rpcResponse([8, 1, 16, 1]))
+      .mockResolvedValueOnce(jsonResponse({ id: "verification", status: "rejected", documentType: "government_id", documentMediaIds: ["doc"] }));
     vi.stubGlobal("fetch", fetchMock);
 
     await processModerationQueue("token", 3);
@@ -53,17 +55,41 @@ describe("admin API client", () => {
     });
   });
 
-  it("surfaces server-provided errors to operators", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ message: "Review already completed" }, 409)));
+  it("TC-INT-004-A distinguishes stale access from rejected input without internal details", async () => {
+    const send = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ message: "SQL state with subject", code: "COMMAND_SUPERSEDED" }, 409))
+      .mockResolvedValueOnce(new Response("", { status: 422 }))
+      .mockResolvedValueOnce(jsonResponse({ message: ["private@example.test"] }, 502));
+    vi.stubGlobal("fetch", send);
+    const review = () => reviewVerification("verification", { decision: "approved" }, "token").catch(err => err);
+    const stale = await review();
+    expect(stale).toMatchObject({ statusCode: 409, code: "COMMAND_SUPERSEDED", message: "Request failed with 409" });
+    expect(mustRecheckMutation(stale)).toBe(true);
+    expect(formatUiError(stale, "fallback")).toContain("Refresh");
+    const rejected = await review();
+    expect(mustRecheckMutation(rejected)).toBe(false);
+    expect(formatUiError(rejected, "fallback")).toContain("Check the details");
+    const failure = await review();
+    expect(mustRecheckMutation(failure)).toBe(true);
+    expect(formatUiError(failure, "Check the queue.")).toBe("Check the queue.");
+    expect(send).toHaveBeenCalledTimes(3);
+  });
 
-    await expect(
-      reviewVerification("verification", { decision: "approved" }, "token")
-    ).rejects.toThrow("Review already completed");
+  it("TC-REL-004-A refuses malformed queues, stale receipts and unrelated media decisions", async () => {
+    const send = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ total: 0 }))
+      .mockResolvedValueOnce(jsonResponse({ id: "other", status: "approved", documentType: "government_id", documentMediaIds: ["doc"] }))
+      .mockResolvedValueOnce(rpcAsset("rejected", "image", "profile"));
+    vi.stubGlobal("fetch", send);
+    await expect(listVerifications({}, "token")).rejects.toThrow();
+    await expect(reviewVerification("expected", { decision: "approved" }, "token")).rejects.toThrow();
+    await expect(reviewMedia("media-1", { decision: "approved", reviewedSha256: "a".repeat(64) }, "token")).rejects.toThrow();
+    expect(send).toHaveBeenCalledTimes(3);
   });
 
   it("builds moderation filters and member timeline lookups", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ items: [], limit: 25, total: 0, nextCursor: null }))
+      .mockResolvedValueOnce(rpcPage(25))
       .mockResolvedValueOnce(jsonResponse({ member: { userId: "member" }, accessRequests: [], consentGrants: [], auditEvents: [] }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -97,14 +123,14 @@ describe("admin API client", () => {
       }
     });
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ id: "media-1", state: "rejected" }))
+      .mockResolvedValueOnce(rpcAsset("rejected", "image", "profile"))
       .mockResolvedValueOnce(jsonResponse({}, 401));
     vi.stubGlobal("fetch", fetchMock);
 
     await reviewMedia("media-1", { decision: "rejected", reasonCode: "policy_unrelated_media", reviewedSha256: "c".repeat(64), notes: "Mismatch" }, "admin-token");
     await expect(listModerationQueue("expired")).rejects.toMatchObject({
       statusCode: 401,
-      message: "Request failed with 401"
+      message: "Sign in again to continue."
     });
 
     expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:9091/media.AdminMediaService/ReviewMedia");

@@ -86,13 +86,13 @@ public class RequestGuardFilter extends OncePerRequestFilter {
   protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
       throws ServletException, IOException {
     if (!originAllowed(request)) {
-      writeError(response, 403, "Origin is not allowed");
+      HttpAdmissionFilter.error(response, 403, "ACCESS_DENIED", "Origin is not allowed");
       return;
     }
     Rule rule = matchingRule(request);
     if (rule != null && !consume(rule, clientKey(request, rule))) {
       response.setHeader("Retry-After", Long.toString(Math.max(1,(rule.windowMs()+999)/1000)));
-      writeError(response, 429, rule.message());
+      HttpAdmissionFilter.error(response, 429, "RATE_LIMITED", rule.message());
       return;
     }
     filterChain.doFilter(request, response);
@@ -170,13 +170,6 @@ public class RequestGuardFilter extends OncePerRequestFilter {
     if (existing.count() >= rule.max()) return false;
     buckets.put(key, new Bucket(existing.resetAt(), existing.count() + 1));
     return true;
-  }
-
-  private void writeError(HttpServletResponse response, int status, String message) throws IOException {
-    response.setStatus(status);
-    response.setContentType("application/json");
-    response.getWriter().write("{\"statusCode\":" + status + ",\"message\":\"" + message + "\",\"error\":\"" +
-        (status == 429 ? "Too Many Requests" : "Forbidden") + "\"}");
   }
 
   private record Rule(String id, String method, Pattern pathPattern, long windowMs, int max, String message) {
