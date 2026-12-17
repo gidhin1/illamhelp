@@ -117,7 +117,10 @@ export async function registerAuditMember(page: Page, origin: string): Promise<E
   const main = page.getByRole("main");
   const firstName = main.getByLabel("First name", { exact: true });
   await expect(firstName).toBeVisible();
-  await declineMemberAnalytics(page);
+  if (!analyticsChoiceHandled.has(page.context())) {
+    await declineMemberAnalytics(page);
+    analyticsChoiceHandled.add(page.context());
+  }
   await firstName.fill(user.firstName);
   await main.getByLabel("Last name", { exact: true }).fill(user.lastName);
   await main.getByLabel("Email", { exact: true }).fill(user.email);
@@ -133,13 +136,15 @@ const analyticsChoiceHandled = new WeakSet<ReturnType<Page["context"]>>();
 
 export async function openSignedOutMemberHome(page: Page, origin: string): Promise<void> {
   await page.goto(origin);
+  // Navigation initially offers sign-in while Home is restoring the cookie.
+  // Only the resolved member or visitor page renders a main heading.
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { level: 1 }).first()).toBeVisible();
   const signOut = page.getByRole("button", { name: "Sign out", exact: true }).first();
-  const signIn = page.getByRole("link", { name: "Sign in", exact: true }).first();
-  await expect(signOut.or(signIn).first()).toBeVisible();
   if (await signOut.isVisible()) {
     await signOut.click();
-    await expect(signIn).toBeVisible();
   }
+  await expect(main.getByRole("link", { name: "Sign in", exact: true }).first()).toBeVisible();
   if (analyticsChoiceHandled.has(page.context())) return;
 
   await declineMemberAnalytics(page);

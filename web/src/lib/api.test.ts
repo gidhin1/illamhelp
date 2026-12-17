@@ -1,8 +1,9 @@
-import { rpcAsset, rpcTicket } from "../../../packages/media-client/test/fixture";
+import { rpcAsset, rpcResponse, rpcTicket } from "../../../packages/media-client/test/fixture";
 import { formatUiError, mustRecheckMutation } from "@illamhelp/shared-types";
 import directoryCards from "../../../tests/postgres/fixtures/people-search-response.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { WEB_SESSION } from "./member-session";
+import { WEB_SESSION, WEB_SESSION_MARKER } from "./member-session";
+import { subscribeMemberExpiry } from "./session-expiry";
 
 import {
   ApiRequestError,
@@ -24,6 +25,7 @@ import {
   listConsentRequestsPage,
   listVerifications,
   listJobInventory,
+  listMyMediaPage,
   listNotifications,
   login,
   markAllNotificationsRead,
@@ -299,23 +301,88 @@ describe("web API client", () => {
     });
   });
 
-  it("dispatches auth-expired events for unauthorized browser responses", async () => {
-    const dispatchEvent = vi.fn();
-    vi.stubGlobal("window", { dispatchEvent });
-    vi.stubGlobal("CustomEvent", class {
-      readonly type: string;
+  it.each(["REST", "media HTTP", "media gRPC"])("TC-SES-007-A ignores %s expiry after member credential rotation", async transport => {
+    const expire = vi.fn();
+    const cookie = { cookie: "illamhelp_access_token=first" };
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("document", cookie);
+    const unsubscribe = subscribeMemberExpiry(expire);
+    const request = (token: string) => transport === "REST" ? listConnections(token) : listMyMediaPage(token);
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      cookie.cookie = "illamhelp_access_token=rotated";
+      return transport === "media gRPC" ? rpcResponse([], "16") : jsonResponse({}, 401);
+    }));
+    try {
+      await expect(request("first")).rejects.toMatchObject({ statusCode: 401 });
+      expect(expire).not.toHaveBeenCalled();
+      await expect(request("rotated")).rejects.toMatchObject({ statusCode: 401 });
+      expect(expire).toHaveBeenCalledExactlyOnceWith();
+    } finally {
+      unsubscribe();
+    }
+  });
 
-      constructor(type: string) {
-        this.type = type;
-      }
+  it.each(["REST", "media gRPC"])("TC-SES-007-A ignores %s expiry after hosted login in another tab", async transport => {
+    const expire = vi.fn();
+    const cookie = { cookie: WEB_SESSION_MARKER + "=" + "a".repeat(43) };
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("document", cookie);
+    const unsubscribe = subscribeMemberExpiry(expire);
+    const denied = vi.fn(async () => {
+      cookie.cookie = WEB_SESSION_MARKER + "=" + "b".repeat(43);
+      return transport === "REST" ? jsonResponse({}, 401) : rpcResponse([], "16");
     });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({}, 401)));
+    vi.stubGlobal("fetch", denied);
+    try {
+      const request = transport === "REST" ? listConnections(WEB_SESSION) : listMyMediaPage(WEB_SESSION);
+      await expect(request).rejects.toMatchObject({ statusCode: 401 });
+      expect(denied).toHaveBeenCalledTimes(1);
+      expect(expire).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  });
 
-    await expect(listConnections("expired")).rejects.toMatchObject({
-      statusCode: 401,
-      message: "Request failed with 401"
-    });
-    expect(dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "illamhelp:auth-expired" }));
+  it.each([200, 401, 503])("TC-SES-007-A checks hosted credentials after an in-place refresh and expires only on confirmed 401 (got %i)", async status => {
+    const expire = vi.fn();
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("document", { cookie: WEB_SESSION_MARKER + "=" + "a".repeat(43) });
+    const unsubscribe = subscribeMemberExpiry(expire);
+    const request = vi.fn()
+      .mockResolvedValueOnce(rpcResponse([], "16"))
+      .mockResolvedValueOnce(jsonResponse({}, status));
+    vi.stubGlobal("fetch", request);
+    try {
+      await expect(listMyMediaPage(WEB_SESSION)).rejects.toMatchObject({ statusCode: 401 });
+      expect(request).toHaveBeenLastCalledWith("/api/member/auth/me", { cache: "no-store" });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(expire).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it.each(["hosted", "direct"])("TC-SES-007-A ignores delayed hosted confirmation after a new %s login", async login => {
+    const expire = vi.fn();
+    const cookie = { cookie: WEB_SESSION_MARKER + "=" + "a".repeat(43) };
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("document", cookie);
+    const unsubscribe = subscribeMemberExpiry(expire);
+    let confirm!: (response: Response) => void;
+    const confirmation = new Promise<Response>(resolve => { confirm = resolve; });
+    const fetchMock = vi.fn((url: string) => url === "/api/member/auth/me" ? confirmation : Promise.resolve(jsonResponse({}, 401)));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await expect(listConnections(WEB_SESSION)).rejects.toMatchObject({ statusCode: 401 });
+      await expect(listMyMediaPage(WEB_SESSION)).rejects.toMatchObject({ statusCode: 401 });
+      expect(fetchMock.mock.calls.filter(([url]) => url === "/api/member/auth/me")).toHaveLength(1);
+      cookie.cookie = login === "direct" ? "illamhelp_access_token=another" : WEB_SESSION_MARKER + "=" + "b".repeat(43);
+      confirm(jsonResponse({}, 401));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(expire).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
   });
 
   it("encodes IDs and cursor parameters for profile and consent pages", async () => {

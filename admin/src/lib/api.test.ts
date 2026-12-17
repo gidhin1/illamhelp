@@ -3,6 +3,7 @@ import { formatUiError, mustRecheckMutation } from "@illamhelp/shared-types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  authMe,
   fetchMemberTimeline,
   formatDate,
   listModerationQueue,
@@ -10,6 +11,7 @@ import {
   processModerationQueue,
   reviewMedia,
   reviewVerification,
+  staffExpiry,
   type VerificationRecord
 } from "./api";
 
@@ -178,32 +180,35 @@ describe("admin API client", () => {
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ cache: "no-store" });
   });
 
-  it("serializes media review decisions and dispatches auth-expired events", async () => {
-    const dispatchEvent = vi.fn();
-    vi.stubGlobal("window", { dispatchEvent });
-    vi.stubGlobal("CustomEvent", class {
-      readonly type: string;
-
-      constructor(type: string) {
-        this.type = type;
-      }
-    });
+  it("serializes media review decisions", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(rpcAsset("rejected", "image", "profile"))
-      .mockResolvedValueOnce(jsonResponse({}, 401));
+      .mockResolvedValueOnce(rpcAsset("rejected", "image", "profile"));
     vi.stubGlobal("fetch", fetchMock);
 
     await reviewMedia("media-1", { decision: "rejected", reasonCode: "policy_unrelated_media", reviewedSha256: "c".repeat(64), notes: "Mismatch" }, "admin-token");
-    await expect(listModerationQueue("expired")).rejects.toMatchObject({
-      statusCode: 401,
-      message: "Sign in again to continue."
-    });
 
     expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:9091/media.AdminMediaService/ReviewMedia");
     expect(fetchMock.mock.calls[0][1]).toMatchObject({
       method: "POST"
     });
-    expect(dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "illamhelp:auth-expired" }));
+  });
+
+  it.each(["REST", "media HTTP", "media gRPC"])("TC-SES-007-A expires only the initiating staff session on %s rejection", async transport => {
+    let token = "first";
+    const expire = vi.fn();
+    const unsubscribe = staffExpiry.subscribe(() => token, expire);
+    const request = () => transport === "REST" ? authMe(token) : listModerationQueue(token);
+    vi.stubGlobal("fetch", vi.fn(async () => transport === "media gRPC" ? rpcResponse([], "16") : jsonResponse({}, 401)));
+    try {
+      const stale = request();
+      token = "rotated";
+      await expect(stale).rejects.toMatchObject({ statusCode: 401 });
+      expect(expire).not.toHaveBeenCalled();
+      await expect(request()).rejects.toMatchObject({ statusCode: 401 });
+      expect(expire).toHaveBeenCalledExactlyOnceWith();
+    } finally {
+      unsubscribe();
+    }
   });
 
   it("formats missing and invalid dates defensively", () => {

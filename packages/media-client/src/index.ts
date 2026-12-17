@@ -127,6 +127,7 @@ export class GrpcWebError extends Error {
 export interface MediaClientOptions {
   baseUrl?: string;
   fetchImpl?: typeof fetch;
+  captureExpiry?: (accessToken: string) => () => void;
 }
 
 const textEncoder = new TextEncoder();
@@ -139,8 +140,14 @@ export function createMediaClient(options: MediaClientOptions = {}) {
   const baseUrl = (options.baseUrl ?? defaultGrpcWebBaseUrl()).replace(/\/$/, "");
   const fetchImpl = options.fetchImpl;
 
-  function call(path: string, payload: Uint8Array, accessToken: string): Promise<Uint8Array> {
-    return grpcWebFetch(fetchImpl ?? fetch, `${baseUrl}/${path}`, payload, accessToken);
+  async function call(path: string, payload: Uint8Array, accessToken: string): Promise<Uint8Array> {
+    const expire = options.captureExpiry?.(accessToken);
+    try {
+      return await grpcWebFetch(fetchImpl ?? fetch, `${baseUrl}/${path}`, payload, accessToken);
+    } catch (error) {
+      if (error instanceof GrpcWebError && error.statusCode === 401) expire?.();
+      throw error;
+    }
   }
 
   async function listMyMediaPage(accessToken: string, cursor?: string): Promise<CursorPageResponse<MediaAssetRecord>> {
@@ -283,7 +290,6 @@ async function grpcWebFetch(fetchImpl: typeof fetch, url: string, payload: Uint8
     throw new GrpcWebError(14);
   }
   if (!response.ok) {
-    if (response.status === 401) dispatchAuthExpired();
     const httpToGrpc: Record<number, number> = {
       400: 3, 401: 16, 403: 7, 404: 5, 408: 4, 409: 6, 413: 8, 429: 8, 502: 14, 503: 14, 504: 4
     };
@@ -346,7 +352,6 @@ function unframe(bytes: Uint8Array, hasHeaderStatus: boolean): Uint8Array {
 function assertGrpcStatus(value: string): void {
   if (value === "0") return;
   const status = /^(?:[1-9]|1[0-6])$/.test(value) ? Number(value) : 13;
-  if (status === 16) dispatchAuthExpired();
   throw new GrpcWebError(status);
 }
 
@@ -790,16 +795,6 @@ function grpcStatusToHttp(status: number): number {
   if (status === 15) return 502;
   if (status === 16) return 401;
   return 500;
-}
-
-function dispatchAuthExpired(): void {
-  const maybeWindow = globalThis as unknown as {
-    window?: { dispatchEvent?: (event: Event) => void };
-    CustomEvent?: new (type: string) => Event;
-  };
-  if (maybeWindow.window?.dispatchEvent && maybeWindow.CustomEvent) {
-    maybeWindow.window.dispatchEvent(new maybeWindow.CustomEvent("illamhelp:auth-expired"));
-  }
 }
 
 function defaultGrpcWebBaseUrl(): string {

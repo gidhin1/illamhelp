@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { POST } from "../../app/api/member/[...path]/route";
 
 vi.mock("@/lib/server/member-auth", async () => ({
-  apiFetch: (await import("./member-auth")).apiFetch,
+  apiFetch: (await vi.importActual<typeof import("./member-auth")>("./member-auth")).apiFetch,
   memberAuthConfig: () => ({ origin: "https://member.example" }),
   sessionAccessToken: async () => "session-token"
 }));

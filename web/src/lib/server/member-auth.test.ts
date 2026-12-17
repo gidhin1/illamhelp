@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { beginLogin, finishLogin, memberAuthConfig } from "./member-auth";
+import { POST } from "../../app/api/member/[...path]/route";
+import { CONFIRMED_LOGIN_HEADER, WEB_SESSION_MARKER } from "../member-session";
 
 const fixtures = vi.hoisted(() => ({
   store: new Map<string, string>(),
@@ -13,6 +15,7 @@ vi.mock("redis", () => ({
     on: vi.fn(),
     connect: vi.fn().mockResolvedValue(undefined),
     set: async (key: string, value: string) => fixtures.store.set(key, value),
+    get: async (key: string) => fixtures.store.get(key),
     getDel: async (key: string) => {
       const value = fixtures.store.get(key);
       fixtures.store.delete(key);
@@ -81,6 +84,43 @@ function mockProvider(nonce: string | null) {
 }
 
 describe("hosted member sign-in", () => {
+  it("TC-SES-005-B binds deletion to the confirmed login before forwarding to the API", async () => {
+    const { location, callback } = await googleFlow();
+    const provider = mockProvider(location.searchParams.get("nonce"));
+    const login = await finishLogin(config(), callback());
+    const id = login.cookies.get("illamhelp_member_session")!.value;
+    const marker = login.cookies.get(WEB_SESSION_MARKER)!.value;
+    const post = (confirmed?: string) => {
+      const headers = new Headers({ Origin: origin, Cookie: "illamhelp_member_session=" + id });
+      if (confirmed) headers.set(CONFIRMED_LOGIN_HEADER, confirmed);
+      const request = new NextRequest(origin + "/api/member/auth/account-deletion",
+        { method: "POST", headers, body: JSON.stringify({ text: "DELETE" }) });
+      return POST(request, { params: Promise.resolve({ path: ["auth", "account-deletion"] }) });
+    };
+    provider.mockClear().mockResolvedValueOnce(Response.json({ accepted: true }));
+    expect((await post()).status).toBe(401);
+    expect((await post("b".repeat(43))).status).toBe(401);
+    expect(provider).not.toHaveBeenCalled();
+    expect((await post(marker)).status).toBe(200);
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(new Headers(provider.mock.calls[0][1].headers).has(CONFIRMED_LOGIN_HEADER)).toBe(false);
+  });
+
+  it("TC-SES-007-A issues a separate non-secret login marker that changes on every sign-in", async () => {
+    async function signIn() {
+      const { location, callback } = await googleFlow();
+      mockProvider(location.searchParams.get("nonce"));
+      const response = await finishLogin(config(), callback());
+      const marker = response.cookies.get("illamhelp_member_active");
+      expect(marker?.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(marker?.httpOnly).toBeFalsy();
+      expect(marker?.value).not.toEqual(response.cookies.get("illamhelp_member_session")?.value);
+      return marker?.value;
+    }
+    const first = await signIn();
+    expect(await signIn()).not.toEqual(first);
+  });
+
   it("binds Google and recovery to distinct Keycloak entry points", async () => {
     const { location, cookie } = await googleFlow();
     expect(location.pathname).toMatch(/\/auth$/);

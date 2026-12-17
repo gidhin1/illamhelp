@@ -41,6 +41,7 @@ export function memberAuthConfig() {
 type Config = NonNullable<ReturnType<typeof memberAuthConfig>>;
 interface LoginFlow { verifier: string; nonce: string; returnTo?: "/delete-account" }
 interface Session {
+  marker: string;
   accessToken: string;
   refreshToken: string;
   accessExpires: number;
@@ -134,7 +135,7 @@ async function keycloak(config: Config, endpoint: string, data: Record<string, s
   return response;
 }
 
-function parseSession(token: Record<string, unknown>, previousExpiry = Infinity): Session {
+function parseSession(token: Record<string, unknown>, previous?: Session): Session {
   const { access_token, refresh_token, expires_in, refresh_expires_in } = token;
   if (typeof access_token !== "string" || typeof refresh_token !== "string"
       || typeof expires_in !== "number" || expires_in <= 0) {
@@ -143,8 +144,8 @@ function parseSession(token: Record<string, unknown>, previousExpiry = Infinity)
   const now = Date.now();
   const lifetime = typeof refresh_expires_in === "number" && refresh_expires_in > 0
     ? Math.min(refresh_expires_in, SESSION_LIFETIME) : SESSION_LIFETIME;
-  return { accessToken: access_token, refreshToken: refresh_token,
-    accessExpires: now + expires_in * 1000, expires: Math.min(previousExpiry, now + lifetime * 1000) };
+  return { marker: previous?.marker ?? randomId(), accessToken: access_token, refreshToken: refresh_token,
+    accessExpires: now + expires_in * 1000, expires: Math.min(previous?.expires ?? Infinity, now + lifetime * 1000) };
 }
 
 function ttl(session: Session) {
@@ -200,7 +201,9 @@ export async function finishLogin(config: Config, request: NextRequest) {
     await store.set(sessionKey(sessionId), JSON.stringify(session), { EX: ttl(session) });
     const response = redirect(config, returnTo === "/delete-account" ? returnTo : complete ? "/jobs/discover" : "/auth/onboarding");
     response.cookies.set(SESSION_COOKIE, sessionId, cookieOptions(config, ttl(session)));
-    response.cookies.set(WEB_SESSION_MARKER, "1", { ...cookieOptions(config, ttl(session)), httpOnly: false });
+    // A separate, non-credential marker lets tabs distinguish a new login from
+    // an in-place server-side token refresh without reading the session ID.
+    response.cookies.set(WEB_SESSION_MARKER, session.marker, { ...cookieOptions(config, ttl(session)), httpOnly: false });
     response.cookies.set(FLOW_COOKIE, "", cookieOptions(config, 0));
     response.cookies.set("illamhelp_access_token", "", { path: "/", maxAge: 0 });
     response.cookies.set("illamhelp_refresh_token", "", { path: "/", maxAge: 0 });
@@ -236,7 +239,7 @@ const compareSet = `
   return 1
 `;
 
-export async function sessionAccessToken(config: Config, request: NextRequest) {
+export async function sessionAccessToken(config: Config, request: NextRequest, confirmedLogin?: string | null) {
   const id = cookieId(request, SESSION_COOKIE);
   if (!id) return null;
   const store = await redis(config);
@@ -246,6 +249,7 @@ export async function sessionAccessToken(config: Config, request: NextRequest) {
     const value = await store.get(key);
     if (!value) return null;
     const session = JSON.parse(value) as Session;
+    if (confirmedLogin !== undefined && (!confirmedLogin || confirmedLogin !== session.marker)) return null;
     if (session.expires <= Date.now()) return null;
     if (session.accessExpires > Date.now() + 1000) return session.accessToken;
     const owner = randomId();
@@ -258,7 +262,7 @@ export async function sessionAccessToken(config: Config, request: NextRequest) {
       const token = await (await keycloak(config, "token", {
         grant_type: "refresh_token", refresh_token: session.refreshToken
       })).json();
-      const updated = parseSession(token, session.expires);
+      const updated = parseSession(token, session);
       const saved = await store.eval(compareSet, { keys: [key], arguments: [value, JSON.stringify(updated), String(ttl(updated))] });
       if (saved) return updated.accessToken;
       await revoke(config, updated.refreshToken);

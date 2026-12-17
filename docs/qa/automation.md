@@ -12,6 +12,12 @@ For TC-QAQ-003-B run [the packaged rehearsal](../../tests/overload/rehearse.py) 
 
 For each [operation](mutation-recovery.md), record the original intended action, observed state after recovery and count of durable effects without private request or response data. Distinguish disconnection before sending from a lost reply after commit. Test role removal or sign-out before reconciliation. Record missing variants as open.
 
+## Session expiry
+
+For TC-SES-005-B run [deletion confirmation](../../tests/playwright/web/deletion-session.spec.ts) with the member web Playwright configuration. Use an isolated realm and a member origin on `127.0.0.1`. Set `PW_DISPOSABLE_SIGNUP` to `true`. The browser registers disposable members through the UI, changes login in a second tab and verifies both a stale confirmation and an accepted deletion. The [form component tests](../../web/src/app/%28mui%29/delete-account/page.test.tsx) control the delayed receipt for unchanged, replaced and signed-out sessions. Verify the reload action at 320 through 1440 pixels. The [proxy tests](../../web/src/lib/server/member-auth.test.ts) exercise marker validation. Run the [Redis test](../../web/src/lib/server/session-renewal.test.ts) with an isolated `REDIS_URL` to check rotation and logout. Cache isolation and recovery on real clients still need separate qualification.
+
+For TC-SES-007-A run the [member](../../web/src/lib/api.test.ts), [hosted sign-in](../../web/src/lib/server/member-auth.test.ts), [staff](../../admin/src/lib/api.test.ts), [media](../../packages/media-client/test/index.test.ts) and [native](../../mobile/src/session-refresh.test.ts) tests. Delay expiry until credentials change and verify that the current session survives. Check a hosted renewal, a second sign-in and an outage while checking the current login. Confirm a current denial still triggers recovery. Repeat the [system scenario](cases/membership.md) with separate devices, including offline logout and remote revocation.
+
 ## Personal data and processors
 
 Run from the repository root with Python 3.10 or later. CI discovers the [field](../../tests/qa/test_privacy_fields.py), [documentary](../../tests/qa/test_privacy_register.py), [processor exit](../../tests/qa/test_processor_exit.py) and [rights and breach](../../tests/qa/test_privacy_drills.py) tests through the existing QA suite. They use source declarations and synthetic fixtures.
@@ -87,6 +93,18 @@ mvn -B -f api-java/pom.xml -Dtest=DiscoverRankingTest,RankedWindowsTest,HealthCo
 
 The last line is a focused backend sample. The Redis renewal case requires `REDIS_URL` for a test-only instance. To verify the backend with its full coverage gate use the existing quality job and its fixtures. A standalone startup test command does not reproduce that job.
 
+## Dependency and package checks
+
+Run from the root after the frozen workspace install and Maven verification. The pinned pnpm and Maven dependencies must be available locally.
+
+```sh
+python3 -B -m unittest discover -s tests/qa -p 'test_package_inputs.py'
+python3 -B tests/qa/check_api_rebuild.py --tested-jar api-java/target/*.jar
+```
+
+- [TC-QAQ-005-B](cases/service-quality.md) runs the real pinned pnpm offline using temporary registry metadata and a child process clock. Check 10,079 minutes, one millisecond before seven days, exactly seven days, the single minimatch exception, a different version and a publisher trust downgrade. The synthetic packages are never installed. Separate frozen checks copy the real manifests, lock and patches, then alter the copies. Verify patch hashes and check that the three installed packages contain the patched hunks. When the resolver changes, review the fixture format and repeat both positive and negative checks.
+- [TC-QAQ-005-P01](cases/engineering.md) checks the tested JAR before the build passes it to image jobs. Keep the source commit, build input and dependency manifest hashes and both artifact digests. Stop on any difference. CI exports the tested digest only after an exact match. Verify the staged copy against that digest again before upload. The image job checks the downloaded file and packaged JAR against the same digest. Without a JAR argument the script compares two fresh local builds. Both modes use a shared Maven cache. Independent builders, signing identities, licence review, provenance and target-platform checks remain separate release requirements.
+
 ## Integration and delivery
 
 The private same-repository quality job also collects Surefire XML and an explicit, no-retry shared journey run into a sanitized seven-day QA artifact. Follow the [workspace guide](workspace.md) for local history, interpretation and publication. Tests that lack a unique case ID contribute runner counts only. Native and browser reports require a separate run on the specified platform.
@@ -95,7 +113,7 @@ Use the [CI workflow](../../.github/workflows/ci.yml) as the exact runnable sour
 
 | Current job | Evidence | Review before promotion |
 |---|---|---|
-| quality | Frozen pnpm install, lint, typecheck, catalogue validation, three Python suites, PostgreSQL search and concurrency, Redis, workspace and Maven verify with storage and broker fixtures, API overload and member cache rehearsals | Inspect all conditional skips, including missing environment variables. [JaCoCo](../../api-java/pom.xml) thresholds apply to the configured bundle and exclusions. A pass at 80% lines and 50% branches leaves individual critical paths to verify. |
+| quality | Frozen pnpm install, age and patch tests, offline API rebuild comparison, lint, typecheck, catalogue validation, three Python suites, PostgreSQL search and concurrency, Redis, workspace and Maven verify with storage and broker fixtures, API overload and member cache rehearsals | Inspect all conditional skips, including missing environment variables. [JaCoCo](../../api-java/pom.xml) thresholds apply to the configured bundle and exclusions. A pass at 80% lines and 50% branches leaves individual critical paths to verify. |
 | gitleaks, trivy, trivy-images, semgrep | History, filesystem, pinned images and static analysis | Reconcile severity, ignored unfixed findings, [image exceptions](../../infra/trivy-image-exceptions.txt) and project rules. Require disposition and independent review of launch blockers. |
 | build, helm | Java compile, chart lint and rendering, alternate dependencies, budgets and rejected over-allocation | Verify actual promoted origins, TLS, ingress, security, probes, rollback and resource counts in the identified environment. |
 | app-images | API, speech, visual, member and staff images, offline model checks, image scan and push-event publication | Check that the JAR in all three API images matches the SHA-256 from the quality job. Record each image digest. Confirm speech assets and the 15-second AMD64 smoke constraint independently from quality and full video duration. |

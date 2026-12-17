@@ -6,41 +6,62 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import { PageShell } from "@/components/PageShell";
 import { useSession } from "@/components/session/SessionProvider";
+import { readAccessToken } from "@/components/session/session-storage";
 import { Banner, Button, Card, SectionHeader } from "@/components/ui/primitives";
 import { requestAccountDeletion } from "@/lib/api";
-import { WEB_SESSION, WEB_SESSION_MARKER } from "@/lib/member-session";
+import { hostedSessionMarker, WEB_SESSION } from "@/lib/member-session";
 
 export default function DeleteAccountPage(): JSX.Element {
-  const { accessToken, loading, finishAccountDeletion } = useSession();
-  const [confirmation, setConfirmation] = useState("");
+  const { accessToken, hostedLogin, loading, finishAccountDeletion } = useSession();
+  const [confirmation, setConfirmation] = useState<{ text: string; token: string; marker: string | null }>();
   const [submitting, setSubmitting] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState("");
-  const [onboardingSession, setOnboardingSession] = useState(false);
+  const [onboardingSession, setOnboardingSession] = useState<string | null>(null);
   const token = accessToken ?? (onboardingSession ? WEB_SESSION : null);
+  const marker = accessToken ? hostedLogin : onboardingSession;
 
   useEffect(() => {
-    if (loading || accessToken || !document.cookie.split(";").some((entry) => entry.trim() === `${WEB_SESSION_MARKER}=1`)) return;
+    const marker = hostedSessionMarker();
+    if (loading || accessToken || !marker) return;
     const controller = new AbortController();
     void fetch("/api/member/auth/member-onboarding", { cache: "no-store", signal: controller.signal })
-      .then((response) => setOnboardingSession(response.ok))
+      .then((response) => {
+        if (!controller.signal.aborted && response.ok && hostedSessionMarker() === marker) setOnboardingSession(marker);
+      })
       .catch(() => {});
     return () => controller.abort();
   }, [accessToken, loading]);
 
+  function sameLogin(): boolean {
+    if (!confirmation || confirmation.token !== token || confirmation.marker !== marker) return false;
+    return token === WEB_SESSION
+      ? !!marker && hostedSessionMarker() === marker && !readAccessToken()
+      : !!token && readAccessToken() === token;
+  }
+
+  function requireReload(): void {
+    setConfirmation(undefined);
+    setUnconfirmed(true);
+    setError("Your sign-in changed. Reload to check which account you’re using.");
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (unconfirmed || !token || confirmation !== "DELETE" || submitting) return;
+    if (unconfirmed || !token || confirmation?.text !== "DELETE" || submitting) return;
+    if (!sameLogin()) return requireReload();
     setSubmitting(true);
     setError("");
     try {
-      await requestAccountDeletion(confirmation, token);
+      await requestAccountDeletion(confirmation.text, token, marker);
+      if (!sameLogin()) return requireReload();
       finishAccountDeletion(token);
       setAccepted(true);
     } catch (requestError) {
+      if (!sameLogin()) return requireReload();
       setUnconfirmed(mustRecheckMutation(requestError));
-      setConfirmation("");
+      setConfirmation(undefined);
       setError(formatUiError(requestError, "We couldn’t confirm deletion. Reload and check your account before sending another request."));
     } finally {
       setSubmitting(false);
@@ -64,14 +85,17 @@ export default function DeleteAccountPage(): JSX.Element {
                   <form className="stack" onSubmit={submit}>
                     <label className="field">
                       <span className="field-label">Type DELETE to confirm</span>
-                      <input value={confirmation} onChange={(event) => setConfirmation(event.target.value)}
+                      <input value={confirmation?.text ?? ""} disabled={submitting} onChange={(event) => {
+                        const text = event.target.value;
+                        setConfirmation(current => text ? { ...(current ?? { token, marker }), text } : undefined);
+                      }}
                         required maxLength={6} autoComplete="off" spellCheck={false} />
                     </label>
                     <div className="alert-actions">
-                      <Button type="submit" variant="secondary" disabled={submitting || confirmation !== "DELETE"}>
+                      <Button type="submit" variant="secondary" disabled={submitting || confirmation?.text !== "DELETE"}>
                         {submitting ? "Submitting…" : "Permanently delete account"}
                       </Button>
-                      <Link className="button ghost" href={onboardingSession ? "/auth/onboarding" : "/settings"}>Go back</Link>
+                      <Link className="button ghost" href={!accessToken && onboardingSession ? "/auth/onboarding" : "/settings"}>Go back</Link>
                     </div>
                   </form>
                 ) : <div><Link className="button" href="/auth/login?next=%2Fdelete-account">Sign in to delete your account</Link></div>}

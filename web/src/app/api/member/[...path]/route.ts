@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiFetch, endSession, memberAuthConfig, sessionAccessToken } from "@/lib/server/member-auth";
+import { CONFIRMED_LOGIN_HEADER } from "@/lib/member-session";
 
 const restRoots = new Set(["jobs", "people", "profiles", "connections", "consent", "notifications"]);
 const mediaMethods = new Set([
@@ -26,7 +27,10 @@ async function proxy(request: NextRequest, context: RouteContext<"/api/member/[.
     const auth = (route === "auth/me" && request.method === "GET") || route === "auth/member-onboarding"
       || (route === "auth/account-deletion" && request.method === "POST");
     if (!media && !auth && !restRoots.has(path[0])) return new NextResponse(null, { status: 404, headers: noStore });
-    const token = await sessionAccessToken(config, request);
+    // A different tab can change the session cookie between typing DELETE and
+    // sending the POST. Match against the login in Redis before forwarding.
+    const token = await sessionAccessToken(config, request,
+      route === "auth/account-deletion" ? request.headers.get(CONFIRMED_LOGIN_HEADER) : undefined);
     if (!token) return new NextResponse(null, { status: 401, headers: noStore });
     const headers = new Headers();
     for (const name of ["content-type", "accept", "x-grpc-web", "idempotency-key"]) {

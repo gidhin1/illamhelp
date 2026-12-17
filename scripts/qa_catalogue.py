@@ -193,7 +193,8 @@ def named_assertions(cases):
     # The dedicated unit catalogue above has stricter completeness checks.
     # Only link individual component tests, never an enclosing describe block.
     for directory in ("packages/shared-types/test", "packages/media-client/test", "web/src", "admin/src", "mobile/src"):
-        files = (file for file in (ROOT / directory).rglob("*.test.ts") if file != tests)
+        files = (file for file in (ROOT / directory).rglob("*.test.ts*")
+                 if file.suffix in {".ts", ".tsx"} and file != tests)
         collect("component", files, r"""\s*(?:it|test)(?:\.each\(\[[^\]]*\]\))?\(["'`](.+?)["'`],\s*""")
     collect("JUnit", (ROOT / "api-java/src/test").rglob("*Test.java"),
             r'\s*@DisplayName\("([^"]+)"\)')

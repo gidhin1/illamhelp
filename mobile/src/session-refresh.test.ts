@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AuthSessionResponse } from "./api";
-import { createSessionRefresh } from "./session-refresh";
+import { requestAccountDeletion, type AuthSessionResponse } from "./api";
+import { createMediaClient } from "@illamhelp/media-client";
+import { createSessionRefresh, createSessionTracker } from "./session-refresh";
+import { shouldForceSignOut } from "./utils";
+
+vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+vi.mock("./analytics", () => ({ trackEvent: vi.fn() }));
 
 const initialSession: AuthSessionResponse = {
   userId: "member",
@@ -30,7 +35,57 @@ function setup(session = initialSession) {
 
 describe("native session refresh", () => {
   beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it.each(["HTTP 401", "gRPC 16"])("TC-SES-007-A ignores a late %s after renewal or a new login", async transport => {
+    const beginLogin = createSessionTracker();
+    const signOut = vi.fn();
+    const media = createMediaClient({
+      fetchImpl: async () => transport === "HTTP 401"
+        ? new Response(null, { status: 401 })
+        : new Response(null, { headers: { "grpc-status": "16" } })
+    });
+    const request = (isCurrent: () => boolean, token: string) =>
+      media.listMyMediaPage(token).catch(error => {
+        if (isCurrent() && shouldForceSignOut(error)) signOut();
+      });
+    const login = beginLogin(initialSession.refreshToken);
+    const initial = request(login.isCurrent, initialSession.accessToken);
+    const current = login.rotate(rotated.refreshToken)!;
+    await initial;
+    expect(signOut).not.toHaveBeenCalled();
+    const renewed = request(current.isCurrent, rotated.accessToken);
+    const replacement = beginLogin("new-refresh");
+    await renewed;
+    expect(signOut).not.toHaveBeenCalled();
+    await request(replacement.isCurrent, "new-login");
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["rotation", "replacement"])("TC-SES-007-A handles accepted deletion after %s", async change => {
+    const beginLogin = createSessionTracker();
+    const login = beginLogin(initialSession.refreshToken);
+    let respond!: (result: Response) => void;
+    vi.stubGlobal("fetch", () => new Promise<Response>(resolve => { respond = resolve; }));
+    const deletion = requestAccountDeletion("DELETE", initialSession.accessToken).then(login.end);
+    const renewed = login.rotate(rotated.refreshToken)!;
+    expect(login.rotate("stale-refresh")).toBeNull();
+    const replacement = change === "replacement" ? beginLogin("new-refresh") : null;
+    respond(new Response(JSON.stringify({ accepted: true })));
+    if (replacement) {
+      expect(await deletion).toBeNull();
+      expect(replacement.isCurrent()).toBe(true);
+      expect(replacement.end()).toEqual({ refreshToken: "new-refresh" });
+    } else {
+      expect(await deletion).toEqual({ refreshToken: rotated.refreshToken });
+      expect(renewed.isCurrent()).toBe(false);
+    }
+    expect(renewed.end()).toBeNull();
+    expect(renewed.rotate("late-refresh")).toBeNull();
+  });
 
   it("refreshes ahead of expiry and delivers the rotated credentials", async () => {
     const first = setup();

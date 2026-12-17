@@ -3,6 +3,39 @@ import type { AuthSessionResponse } from "./api";
 const retryDelayMs = 5_000;
 const maximumRefreshLeadMs = 30_000;
 
+export interface SessionBinding {
+  isCurrent: () => boolean;
+  rotate: (refreshToken?: string) => SessionBinding | null;
+  end: () => { refreshToken?: string } | null;
+}
+
+// A rejected request belongs to one credential. Explicit sign-out and a
+// confirmed account deletion belong to the entire login, across rotations.
+export function createSessionTracker() {
+  type Login = { generation: number; refreshToken?: string };
+  let active: Login | null = null;
+
+  function bind(login: Login, refreshToken?: string): SessionBinding {
+    const generation = ++login.generation;
+    login.refreshToken = refreshToken;
+    const isCurrent = () => active === login && login.generation === generation;
+    return {
+      isCurrent,
+      rotate: token => isCurrent() ? bind(login, token) : null,
+      end() {
+        if (active !== login) return null;
+        active = null;
+        return { refreshToken: login.refreshToken };
+      }
+    };
+  }
+
+  return function beginLogin(refreshToken?: string): SessionBinding {
+    active = { generation: 0 };
+    return bind(active, refreshToken);
+  };
+}
+
 export function createSessionRefresh(
   session: AuthSessionResponse,
   receivedAt: number,

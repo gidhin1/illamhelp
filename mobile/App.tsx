@@ -30,7 +30,7 @@ import { AuthMode } from "./src/components";
 import { AuthScreen, LoginFormState, RegisterFormState } from "./src/screens/AuthScreen";
 import { jobIdFromLink } from "./src/navigation/job-link";
 import { AppNavigator } from "./src/navigation/AppNavigator";
-import { createSessionRefresh } from "./src/session-refresh";
+import { createSessionRefresh, createSessionTracker, type SessionBinding } from "./src/session-refresh";
 import type { TokenResponse } from "expo-auth-session";
 import {
   hostedAndroidAuth, nativeSession, renewHostedSession, restoreHostedSession, revokeHostedSession,
@@ -111,11 +111,12 @@ function AppContent(): JSX.Element {
   const [session, setSession] = useState<{
     credentials: AuthSessionResponse;
     source: "legacy" | "hosted";
+    binding: SessionBinding;
     receivedAt: number;
     user: AuthenticatedUser;
   } | null>(null);
   const stopSessionRefresh = useRef<(() => void) | null>(null);
-  const [hostedSetup, setHostedSetup] = useState<{ tokens: TokenResponse; status: OnboardingStatus } | null>(null);
+  const [hostedSetup, setHostedSetup] = useState<{ tokens: TokenResponse; status: OnboardingStatus; binding: SessionBinding } | null>(null);
   const [restoring, setRestoring] = useState(Boolean(hostedAndroidAuth));
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -139,59 +140,72 @@ function AppContent(): JSX.Element {
     return () => { acceptInitial = false; subscription.remove(); };
   }, []);
 
-  const sessionGeneration = useRef(0);
-  const signOut = useCallback((): void => {
-    sessionGeneration.current++;
+  const [beginLogin] = useState(createSessionTracker);
+  const signOut = useCallback((): boolean => {
+    const ended = (hostedSetup ?? session)?.binding.end();
+    if (!ended) return false;
     resetAnalytics();
     setFocusedJobId(null);
     memberCommands.clear();
     stopSessionRefresh.current?.();
     if (session?.source === "hosted" || hostedSetup) {
       void saveHostedRefresh().catch(() => undefined);
-      void revokeHostedSession(hostedSetup?.tokens.refreshToken ?? session?.credentials.refreshToken);
-    } else if (session?.credentials.refreshToken) {
-      void logoutSession(session.credentials.refreshToken).catch(() => undefined);
+      void revokeHostedSession(ended.refreshToken);
+    } else if (ended.refreshToken) {
+      void logoutSession(ended.refreshToken).catch(() => undefined);
     }
     setHostedSetup(null);
     setSession(null);
     setAuthError(null);
+    return true;
   }, [hostedSetup, session]);
 
-  const applySession = useCallback(async (credentials: AuthSessionResponse, source: "legacy" | "hosted" = "legacy"): Promise<void> => {
+  const onSessionInvalid = useCallback(() => {
+    if (session?.binding.isCurrent()) signOut();
+  }, [session, signOut]);
+
+  const applySession = useCallback(async (
+    credentials: AuthSessionResponse, source: "legacy" | "hosted" = "legacy", setup?: SessionBinding
+  ): Promise<void> => {
     const receivedAt = Date.now();
     const user = source === "hosted" ? mapSessionUser(credentials) : await authMe(credentials.accessToken);
     if (source === "hosted") await saveHostedRefresh(credentials.refreshToken);
+    const binding = setup ? setup.rotate(credentials.refreshToken) : beginLogin(credentials.refreshToken);
+    if (!binding) return;
     memberCommands.bind(user.userId, commandStorage);
-    setSession({ credentials, receivedAt, user, source });
+    setSession({ credentials, receivedAt, user, source, binding });
+    if (setup) setHostedSetup(null);
     identifyAnalyticsUser(user.userId);
-  }, []);
+  }, [beginLogin]);
 
   useEffect(() => {
     if (!session) return;
 
-    const generation = sessionGeneration.current;
     const refresh = createSessionRefresh(
       session.credentials,
       session.receivedAt,
       async token => {
         const hosted = session.source === "hosted";
         const updated = await (hosted ? renewHostedSession(token) : refreshSession(token));
-        if (generation !== sessionGeneration.current && updated.refreshToken) {
+        if (!session.binding.isCurrent() && updated.refreshToken) {
           await (hosted ? revokeHostedSession(updated.refreshToken) : logoutSession(updated.refreshToken)).catch(() => undefined);
         }
         return updated;
       },
       (error) => error instanceof ApiRequestError && [400, 401, 403].includes(error.status),
       (credentials) => {
+        const binding = session.binding.rotate(credentials.refreshToken);
+        if (!binding) return;
         const receivedAt = Date.now();
         const user = mapSessionUser(credentials);
         if (session.source === "hosted") {
           void saveHostedRefresh(credentials.refreshToken).catch(() => undefined);
         }
-        setSession({ credentials, receivedAt, user, source: session.source });
+        setSession({ credentials, receivedAt, user, source: session.source, binding });
         identifyAnalyticsUser(user.userId);
       },
       () => {
+        if (!session.binding.isCurrent()) return;
         signOut();
         setAuthMode("login");
         setAuthError("Your session expired. Sign in again.");
@@ -233,7 +247,7 @@ function AppContent(): JSX.Element {
       if (!tokens) return;
       const status = await memberOnboarding(tokens.accessToken);
       if (status.complete) await applySession(await nativeSession(tokens), "hosted");
-      else setHostedSetup({ tokens, status });
+      else setHostedSetup({ tokens, status, binding: beginLogin(tokens.refreshToken) });
     } catch (error) {
       void revokeHostedSession(tokens?.refreshToken);
       setAuthError(error instanceof ApiRequestError
@@ -241,7 +255,7 @@ function AppContent(): JSX.Element {
     } finally {
       setAuthBusy(false);
     }
-  }, [applySession]);
+  }, [applySession, beginLogin]);
 
   const onCompleteSetup = useCallback(async (profile: OnboardingProfile): Promise<void> => {
     if (!hostedSetup) return;
@@ -249,9 +263,11 @@ function AppContent(): JSX.Element {
     setAuthError(null);
     try {
       await completeMemberOnboarding(hostedSetup.tokens.accessToken, profile, hostedSetup.status);
-      await applySession(await nativeSession(hostedSetup.tokens), "hosted");
-      setHostedSetup(null);
+      const credentials = await nativeSession(hostedSetup.tokens);
+      if (!hostedSetup.binding.isCurrent()) return;
+      await applySession(credentials, "hosted", hostedSetup.binding);
     } catch (error) {
+      if (!hostedSetup.binding.isCurrent()) return;
       if (error instanceof ApiRequestError && error.status === 401) {
         signOut();
         setAuthError("Your session expired. Sign in again to finish your profile.");
@@ -345,6 +361,7 @@ function AppContent(): JSX.Element {
           accessToken={session.credentials.accessToken}
           user={session.user}
           signOut={signOut}
+          onSessionInvalid={onSessionInvalid}
           themePreference={preference}
           setThemePreference={setPreference}
         />
