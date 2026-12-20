@@ -1,5 +1,17 @@
 # Local verification record
 
+## Staff retries and overlapping media decisions
+
+**20 December 2026 · REL-002, REL-004, INT-002, VER-008 and MOD-010** · [Focused checks](automation.md#api-validation-and-uncertain-actions) · [Recovery by operation](mutation-recovery.md)
+
+- TC-VER-008-B and TC-INT-006-H58 exercised the staff badge PATCH. Two simultaneous deliveries with one key lost both successful replies. The member and audit trail showed one change. Reusing the key after a reversal returned 409 without restoring the badge. Reusing it with a changed flag or a reassigned username also conflicted. Staff removal denied replay. An injected audit failure rolled back both the badge and the command receipt.
+- A storage callback changed a support reviewer’s role to admin during document approval. The stale session received 403. The request stayed pending with no approval audit, member badge or notice. A fresh authorised decision succeeded. Removing staff access during a media check also prevented the review. Storage reads ran outside the write transaction.
+- TC-REL-004-A and TC-MOD-010-A held PostgreSQL rows until two gRPC calls reached the same write. Duplicate completion and appeal produced one completion event and one human review. Opposing reviewers produced one decision and one owner notice for that decision. The winning reviewer recovered the lost reply. The other reviewer could not adopt it. Removing the winner’s role blocked replay. The fixture used a synthetic scanner outcome and actual disposable object storage.
+- The 60 focused unit tests and 26 API integration tests passed. The complete Maven run passed coverage checks with 401 passes and five fixture skips. A separate clean build passed all 44 selected tests with local Keycloak, object storage, ClamAV, OCR and video tools. Matching the reports by class and test name confirmed 406 distinct passes across both runs. The QA, media and capacity suites passed 146 Python tests and four login budget evaluator checks.
+- With both fixture stacks running, background database tasks reported connection timeouts. A repeat of the complete standard suite using one stack passed with unchanged assertions and timeouts and no recurrence. These runs do not establish capacity under load.
+
+**Open for GAT-003 and GAT-005.** A new badge command still requires a fresh staff decision. A key protects retries of that action. It does not validate the staff member’s view for a different command. Scoped override authority, justification, additional authentication, live issuer revocation, physical device recovery and the remaining concurrency cases still require evidence.
+
 ## Private state across login changes
 
 **20 December 2026 · SES-005, SES-007, SES-013, ADM-002, SCR-039 and REL-004** · [Repeat the checks](automation.md#session-expiry) · [Recovery rules](mutation-recovery.md)

@@ -8,6 +8,15 @@ Use the database and identity fixtures below. Run `ApiBoundaryHttpTest`, `Docume
 
 The registration and session case requires a disposable local realm from the existing Keycloak bootstrap, the matching runtime service and client secrets, `P12_RUNTIME_IDENTITIES=true` and `P12_KC` equal to the loopback `KEYCLOAK_URL`. Use only a new test realm. The database tests require the disposable `people_contract` database. The RPC fixture also requires the [storage wrapper](../../scripts/with-media-storage-fixture.sh). Report a missing fixture as skipped. Scanner verdicts in the RPC failure test are synthetic.
 
+For TC-REL-004-A, TC-MOD-010-A and TC-VER-008-B, run the focused API checks from the project root with the local Maven cache and fixture images available.
+
+```sh
+bash scripts/with-workspace-fixtures.sh mvn -o -f api-java/pom.xml \
+  -Dtest=StaffAuditHttpTest,ApiBoundaryHttpTest,MediaLifecycleIntegrationTest,MediaRecoveryGrpcTest test
+```
+
+Check the test totals and require zero skips for these four classes. [StaffAuditHttpTest](../../api-java/src/test/java/com/illamhelp/api/StaffAuditHttpTest.java) changes staff access during a storage check and verifies that no partial decision survives. [MediaRecoveryGrpcTest](../../api-java/src/test/java/com/illamhelp/api/media/MediaRecoveryGrpcTest.java) waits for both writers to reach PostgreSQL before releasing the lock. Only a deliberately dropped successful RPC counts as a lost reply.
+
 For TC-QAQ-003-B run [the packaged rehearsal](../../tests/overload/rehearse.py) on the tested JAR. It checks the package and probes [the same paths](../../api-java/src/test/resources/api-documentation-paths.txt) on two replicas as a visitor. Run the Spring test for visitor and member, then repeat both roles through staging ingress. The schema fixture alone enables generation. For TC-VER-007-A run the approval and rejection journeys in [admin Chromium](../../tests/playwright/admin/admin-e2e.spec.ts) and compare with the direct API limits.
 
 For each [operation](mutation-recovery.md), record the original intended action, observed state after recovery and count of durable effects without private request or response data. Distinguish disconnection before sending from a lost reply after commit. Test role removal or sign-out before reconciliation. Record missing variants as open.

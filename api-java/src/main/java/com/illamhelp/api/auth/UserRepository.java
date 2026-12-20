@@ -40,6 +40,13 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
       """, nativeQuery = true)
   boolean activeStaff(@Param("id") UUID id, @Param("role") String role);
 
+  @Query(value = """
+      SELECT cast(role AS text) FROM users WHERE id=:id
+        AND NOT EXISTS (SELECT FROM account_deletions WHERE subject_hash=encode(digest(cast(:id AS text),'sha256'),'hex'))
+      FOR SHARE
+      """, nativeQuery = true)
+  String lockStaffRole(@Param("id") UUID id);
+
   @Modifying
   @Query(value = """
       INSERT INTO users (id, role, username)

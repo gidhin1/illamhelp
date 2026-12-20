@@ -2,7 +2,9 @@ package com.illamhelp.api.audit;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.illamhelp.api.auth.StaffDecisionGuard;
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.CommandReceipts;
 import com.illamhelp.api.common.CurrentUser;
 import com.illamhelp.api.common.JsonMaps;
 import com.illamhelp.api.common.ScopedListCursor;
@@ -31,6 +33,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -46,15 +49,20 @@ public class AdminOversightController {
   private final ObjectMapper objectMapper;
   private final AuditService audit;
   private final ScopedListCursor cursors;
+  private final StaffDecisionGuard staff;
+  private final CommandReceipts commands;
 
   public AdminOversightController(AuditEventRepository auditEventRepository, ProfilesService profilesService,
-      VerificationService verificationService, ObjectMapper objectMapper, AuditService audit, ScopedListCursor cursors) {
+      VerificationService verificationService, ObjectMapper objectMapper, AuditService audit, ScopedListCursor cursors,
+      StaffDecisionGuard staff, CommandReceipts commands) {
     this.auditEventRepository = auditEventRepository;
     this.profilesService = profilesService;
     this.verificationService = verificationService;
     this.objectMapper = objectMapper;
     this.audit = audit;
     this.cursors = cursors;
+    this.staff = staff;
+    this.commands = commands;
   }
 
   @GetMapping("/admin/oversight/timeline")
@@ -107,16 +115,27 @@ public class AdminOversightController {
   @Transactional
   @PatchMapping("/admin/oversight/members/{userId}/verify")
   public BadgeReceipt verifyMember(@PathVariable String userId, @Valid @RequestBody VerifyMemberRequest request,
-      @AuthenticationPrincipal Jwt jwt) {
-    var member = auditEventRepository.memberByUsername(userId);
+      @RequestHeader("Idempotency-Key") String key, @AuthenticationPrincipal Jwt jwt) {
+    var actor = CurrentUser.fromJwt(jwt);
+    staff.requireCurrent(actor);
+    var member = auditEventRepository.lockBadgeTarget(userId);
     if (member == null || member.get("userId") == null) {
       throw new ApiException(HttpStatus.NOT_FOUND, "Member not found. Check the member ID and try again.");
     }
     String targetId = member.get("userId").toString();
-    if (profilesService.setVerified(targetId, request.verified())) {
-      audit.logEvent(CurrentUser.fromJwt(jwt).userId(), targetId, "member_verification_changed", null,
-          Map.of("verified", request.verified()));
-    }
+    commands.run(actor.userId(), "staff.badge", key, targetId, request, () -> {
+      if (profilesService.setVerified(targetId, request.verified())) {
+        audit.logEvent(actor.userId(), targetId, "member_verification_changed", null,
+            Map.of("verified", request.verified()));
+      }
+      return new BadgeTarget(targetId);
+    }, savedId -> {
+      if (!targetId.equals(savedId) || !request.verified().equals(member.get("verified"))) {
+        throw new ApiException(HttpStatus.CONFLICT, "The badge changed. Refresh the member timeline before deciding again.",
+            "COMMAND_SUPERSEDED");
+      }
+      return new BadgeTarget(savedId);
+    });
     return new BadgeReceipt(request.verified());
   }
 
@@ -135,7 +154,7 @@ public class AdminOversightController {
       @PathVariable @Pattern(regexp = UUID_PATTERN) String id,
       @Valid @RequestBody VerificationReviewRequest request,
       @AuthenticationPrincipal Jwt jwt) {
-    return verificationService.review(id, CurrentUser.fromJwt(jwt).userId(),
+    return verificationService.review(id, CurrentUser.fromJwt(jwt),
         new VerificationService.ReviewVerificationInput(request.decision(), request.notes()));
   }
 
@@ -168,6 +187,8 @@ public class AdminOversightController {
 
   public record BadgeReceipt(boolean verified) {
   }
+
+  private record BadgeTarget(String id) implements CommandReceipts.Resource {}
 
   public record VerificationListRequest(
       @Pattern(regexp = "pending|under_review|approved|rejected") String status,

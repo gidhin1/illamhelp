@@ -95,7 +95,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
   }
 
   private HttpResponse<String> changeBadge(String token, String username) throws Exception {
-    return patch(token, "/admin/oversight/members/" + username + "/verify", "{\"verified\":true}");
+    return patch(token, "/admin/oversight/members/" + username + "/verify", "{\"verified\":true}", newCommandKey());
   }
 
   @Test
@@ -103,10 +103,11 @@ class StaffAuditHttpTest extends MemberHttpContract {
   void recoverBadgeFromProfileAndAudit() throws Exception {
     String path = "/admin/oversight/members/" + handle + "/verify";
     String timeline = "/admin/oversight/timeline?memberId=" + handle;
+    String command = newCommandKey();
     var gate = new CyclicBarrier(2);
     Callable<Void> attempt = () -> {
       gate.await(5, TimeUnit.SECONDS);
-      losePatchReply("staff", path, "{\"verified\":true}", 200);
+      losePatchReply("staff", path, "{\"verified\":true}", command, 200);
       return null;
     };
     try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -118,7 +119,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
     database.update("UPDATE users SET role='both' WHERE id=?", staff);
     assertThat(get("staff", timeline).statusCode()).isEqualTo(403);
     assertThat(changeBadge("staff", handle).statusCode()).isEqualTo(403);
-    assertThat(patch("staff", path, "{\"verified\":false}").statusCode()).isEqualTo(403);
+    assertThat(patch("staff", path, "{\"verified\":true}", command).statusCode()).isEqualTo(403);
     database.update("UPDATE users SET role='support' WHERE id=?", staff);
     var history = get("staff", timeline);
     assertThat(history.statusCode()).isEqualTo(200);
@@ -129,9 +130,10 @@ class StaffAuditHttpTest extends MemberHttpContract {
     var profile = get("staff", "/profiles/" + handle);
     assertThat(profile.statusCode()).isEqualTo(200);
     assertThat(json.readTree(profile.body()).path("verified").asBoolean()).isTrue();
-    var repeated = changeBadge("staff", handle);
+    var repeated = patch("staff", path, "{\"verified\":true}", command);
     assertThat(repeated.statusCode()).isEqualTo(200);
     assertThat(json.readTree(repeated.body())).isEqualTo(json.createObjectNode().put("verified", true));
+    assertThat(changeBadge("staff", handle).statusCode()).isEqualTo(200);
     assertThat(json.readTree(get("staff", timeline).body()).at("/member/updatedAt"))
         .isEqualTo(saved.at("/member/updatedAt"));
     assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isTrue();
@@ -139,6 +141,43 @@ class StaffAuditHttpTest extends MemberHttpContract {
         SELECT count(*) FROM audit_events WHERE actor_user_id=? AND target_user_id=?
           AND event_type='member_verification_changed'
         """, Integer.class, staff, owner)).isOne();
+  }
+
+  @Test
+  @DisplayName("TC-VER-008-B A superseded badge command never overrides a subsequent decision")
+  void badgeRetryIsBoundToTheOriginalMemberAndSetting() throws Exception {
+    String path = "/admin/oversight/members/" + handle + "/verify";
+    String grant = "{\"verified\":true}";
+    String remove = "{\"verified\":false}";
+    String command = newCommandKey();
+    assertThat(patch("staff", path, grant).statusCode()).isEqualTo(400);
+    assertThat(patch("staff", path, grant, "bad-key").statusCode()).isEqualTo(400);
+    assertThat(patch("staff", path, grant, "1000000000." + UUID.randomUUID()).statusCode()).isEqualTo(409);
+    losePatchReply("staff", path, grant, command, 200);
+    var changed = patch("staff", path, remove, command);
+    assertThat(changed.statusCode()).isEqualTo(409);
+    assertThat(json.readTree(changed.body()).path("code").asText()).isEqualTo("COMMAND_KEY_CONFLICT");
+    assertThat(patch("staff", path, remove, newCommandKey()).statusCode()).isEqualTo(200);
+    var stale = patch("staff", path, grant, command);
+    assertThat(stale.statusCode()).isEqualTo(409);
+    assertThat(json.readTree(stale.body()).path("code").asText()).isEqualTo("COMMAND_SUPERSEDED");
+    assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isFalse();
+    assertThat(database.queryForObject("""
+        SELECT count(*) FROM audit_events WHERE actor_user_id=? AND target_user_id=? AND event_type='member_verification_changed'
+        """, Integer.class, staff, owner)).isEqualTo(2);
+
+    // A public handle may later belong to a different account.
+    UUID replacement = UUID.randomUUID();
+    database.update("UPDATE users SET username=? WHERE id=?", handle + "_old", owner);
+    member(replacement, handle, "Replacement");
+    try {
+      var reused = patch("staff", path, grant, command);
+      assertThat(reused.statusCode()).isEqualTo(409);
+      assertThat(json.readTree(reused.body()).path("code").asText()).isEqualTo("COMMAND_KEY_CONFLICT");
+      assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, replacement)).isFalse();
+    } finally {
+      database.update("DELETE FROM users WHERE id=?", replacement);
+    }
   }
 
   @Test
@@ -261,9 +300,10 @@ class StaffAuditHttpTest extends MemberHttpContract {
         "member_verification_changed", null, Map.of("verified", true));
     assertThat(changeBadge("staff", handle).statusCode()).isEqualTo(500);
     assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isFalse();
+    assertThat(database.queryForObject("SELECT count(*) FROM command_receipts WHERE actor_id=?", Integer.class, staff)).isZero();
   }
 
-  @Test void reviewChecksStorageWithoutHoldingDatabaseTransactionAndDetectsReplacement() {
+  private void pendingReviewPhoto() {
     database.update("""
         INSERT INTO media_assets(id,owner_user_id,profile_user_id,purpose,kind,bucket_name,object_key,content_type,
           file_size_bytes,checksum_sha256,state,completion_etag,screened_etag,screened_sha256,review_bucket,review_key,
@@ -276,7 +316,46 @@ class StaffAuditHttpTest extends MemberHttpContract {
       assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
       return new com.illamhelp.api.storage.StorageService.UploadedObject("image/png",3L,"a".repeat(64),"etag");
     });
+  }
+
+  @Test
+  @DisplayName("TC-VER-008-A A staff role change during evidence reads prevents approval and all side effects")
+  void recheckStaffBeforeApprovingDocuments() throws Exception {
+    pendingReviewPhoto();
+    database.update("DELETE FROM moderation_jobs WHERE media_asset_id=?", media);
+    database.update("UPDATE media_assets SET purpose='verification_document', state='approved' WHERE id=?", media);
+    UUID request = UUID.randomUUID();
+    database.update("""
+        INSERT INTO verification_requests(id,user_id,document_media_ids,document_type) VALUES (?,?,ARRAY[?]::uuid[],'identity')
+        """, request, owner, media);
+    when(storage.matchesReviewCopy(org.mockito.ArgumentMatchers.eq(true),org.mockito.ArgumentMatchers.any()))
+        .thenAnswer(call -> {
+          assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+          // A different staff role still requires signing back in.
+          database.update("UPDATE users SET role='admin' WHERE id=?", staff);
+          return true;
+        }).thenReturn(true);
+    String path = "/admin/oversight/verifications/" + request + "/review";
+    String approval = "{\"decision\":\"approved\"}";
+    assertThat(send("staff", path, approval, null).statusCode()).isEqualTo(403);
+    assertThat(database.queryForObject("SELECT status::text FROM verification_requests WHERE id=?", String.class, request))
+        .isEqualTo("pending");
+    assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isFalse();
+    assertThat(database.queryForObject("SELECT count(*) FROM notifications WHERE user_id=?", Integer.class, owner)).isZero();
+    assertThat(database.queryForObject("SELECT count(*) FROM audit_events WHERE actor_user_id=? AND event_type='verification_request_approved'",
+        Integer.class, staff)).isZero();
+    database.update("UPDATE users SET role='support' WHERE id=?", staff);
+    assertThat(send("staff", path, approval, null).statusCode()).isEqualTo(201);
+    assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isTrue();
+  }
+
+  @Test void reviewChecksStorageWithoutHoldingDatabaseTransactionAndDetectsReplacement() {
+    pendingReviewPhoto();
     when(storage.matchesReviewCopy(org.mockito.ArgumentMatchers.eq(false),org.mockito.ArgumentMatchers.any()))
+        .thenAnswer(call -> {
+          database.update("UPDATE users SET role='both' WHERE id=?", staff);
+          return true;
+        })
         .thenAnswer(call -> {
           assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
           // Simulate a concurrent replacement after the last HEAD has read the old object.
@@ -284,15 +363,21 @@ class StaffAuditHttpTest extends MemberHttpContract {
           return true;
         }).thenReturn(true);
     var input = new MediaModerationService.ReviewMediaInput("approved", null, null, "b".repeat(64));
-    assertThatThrownBy(() -> moderation.reviewMedia(staff.toString(), media.toString(), input))
+    assertThatThrownBy(() -> moderation.reviewMedia(CurrentUser.fromJwt(jwt), media.toString(), input))
+        .isInstanceOfSatisfying(com.illamhelp.api.common.ApiException.class,
+            e -> assertThat(e.status()).isEqualTo(org.springframework.http.HttpStatus.FORBIDDEN));
+    assertThat(database.queryForObject("SELECT count(*) FROM audit_events WHERE actor_user_id=? AND event_type='media_human_review_decided'",
+        Integer.class, staff)).isZero();
+    database.update("UPDATE users SET role='support' WHERE id=?", staff);
+    assertThatThrownBy(() -> moderation.reviewMedia(CurrentUser.fromJwt(jwt), media.toString(), input))
         .hasMessageContaining("upload changed");
     assertThat(database.queryForObject("SELECT status::text FROM moderation_jobs WHERE media_asset_id=?", String.class, media))
         .isEqualTo("pending");
     assertThat(database.queryForObject("SELECT count(*) FROM notifications WHERE user_id=?", Integer.class, owner)).isZero();
-    assertThat(moderation.reviewMedia(staff.toString(), media.toString(), input).state()).isEqualTo("approved");
-    assertThat(moderation.reviewMedia(staff.toString(), media.toString(), input).state()).isEqualTo("approved");
+    assertThat(moderation.reviewMedia(CurrentUser.fromJwt(jwt), media.toString(), input).state()).isEqualTo("approved");
+    assertThat(moderation.reviewMedia(CurrentUser.fromJwt(jwt), media.toString(), input).state()).isEqualTo("approved");
     database.update("UPDATE media_assets SET review_version='third' WHERE id=?", media);
-    assertThatThrownBy(() -> moderation.reviewMedia(staff.toString(), media.toString(), input))
+    assertThatThrownBy(() -> moderation.reviewMedia(CurrentUser.fromJwt(jwt), media.toString(), input))
         .hasMessageContaining("No matching review");
     assertThat(database.queryForObject("SELECT count(*) FROM notifications WHERE user_id=?", Integer.class, owner)).isOne();
   }
@@ -324,7 +409,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
     when(storage.presignedGet("approved","review/key","pin")).thenReturn(
         new com.illamhelp.api.storage.StorageService.PresignedGetTicket("signed","expires"));
     moderation.getModerationDetails(staff.toString(),media.toString(),null);
-    moderation.reviewMedia(staff.toString(),media.toString(),new MediaModerationService.ReviewMediaInput("rejected","policy_unrelated_media",notes,"b".repeat(64)));
+    moderation.reviewMedia(CurrentUser.fromJwt(jwt),media.toString(),new MediaModerationService.ReviewMediaInput("rejected","policy_unrelated_media",notes,"b".repeat(64)));
     moderation.processPendingJobs(staff.toString(),new MediaModerationService.ProcessModerationInput(1));
 
     var events = database.queryForList("SELECT event_type FROM audit_events WHERE actor_user_id=?",String.class,staff);

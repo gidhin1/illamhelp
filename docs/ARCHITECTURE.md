@@ -12,10 +12,11 @@ Member web, Android and iPhone use the same marketplace API. Staff use a separat
 | Apply or assign | PostgreSQL checks the actor and current state in the write transaction. A caller-scoped command key lets a client retry after a lost response. Assignment selects one applicant. The required worker verification check is still open for assignment and start (APP-008). Audit records for committed changes participate in the transaction. |
 | Share contact details | An accepted connection can request selected fields. The owner chooses which to grant. The API checks the current relationship and grant, then uses OPA for contact disclosure. Verification documents stay outside peer sharing. |
 | Upload or play media | Web and native clients use the media RPCs through Envoy gRPC-Web. The API issues a signed upload ticket and checks the stored object on completion. Bytes flow directly between the client and private S3-compatible storage (Silo). Authorized playback uses a short-lived signed GET and supports range reads. |
+| Decide a staff review | Check storage outside the write transaction. Lock the reviewer’s account and recheck its role before writing a verification or media decision. A manual badge change also binds its command key to the staff actor, resolved member and requested setting. |
 | Deliver committed changes | PostgreSQL stores an outbox record with the business change. A lease-based relay publishes to NATS JetStream. Consumers tolerate redelivery. The job-search consumer reconciles its projection against current PostgreSQL state. |
 | Delete an account | The API requires recent sign-in and confirmation and checks for active bookings. The database records a deletion marker to deny old sessions. A durable worker resumes removal of the identity, search data and stored object versions after interruptions. |
 
-[Event delivery and recovery](PROTOBUF_INTERNAL_EVENTS.md) · [Consent policy](PII_CONSENT_POLICY.md) · [Media policy](MEDIA_MODERATION_POLICY.md) · [API retry contract](../api-java/README.md#retrying-member-commands)
+[Event delivery and recovery](PROTOBUF_INTERNAL_EVENTS.md) · [Consent policy](PII_CONSENT_POLICY.md) · [Media policy](MEDIA_MODERATION_POLICY.md) · [API retry contract](../api-java/README.md#retrying-member-and-staff-commands)
 
 ## Who can see a result
 

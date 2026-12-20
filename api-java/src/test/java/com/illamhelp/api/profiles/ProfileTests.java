@@ -11,7 +11,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.illamhelp.api.audit.AuditService;
+import com.illamhelp.api.auth.StaffDecisionGuard;
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.AuthenticatedUser;
 import com.illamhelp.api.common.ScopedListCursor;
 import com.illamhelp.api.config.AppProperties;
 import com.illamhelp.api.consent.ConsentService;
@@ -29,6 +31,8 @@ import org.springframework.http.HttpStatus;
 import tools.jackson.databind.node.NullNode;
 
 class ProfileTests {
+  private static final AuthenticatedUser ADMIN = new AuthenticatedUser("admin", "admin", List.of("admin"), "both", "admin");
+
   private ProfilesService service(ProfileRepository repository, ConsentService consent) {
     var config = properties();
     return new ProfilesService(repository, consent, config, new ScopedListCursor(config));
@@ -196,7 +200,8 @@ class ProfileTests {
     NotificationService notifications = mock(NotificationService.class);
     VerificationService service = new VerificationService(repository, audit, profiles, notifications,
         new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()),
-        mock(VerificationEvidence.class), org.springframework.transaction.support.TransactionOperations.withoutTransaction());
+        mock(VerificationEvidence.class), org.springframework.transaction.support.TransactionOperations.withoutTransaction(),
+        mock(StaffDecisionGuard.class));
     VerificationRequestRepository.VerificationRecordRow inserted = verificationRecordRow("r", "u", "identity", "pending", "2026-05-26T10:00:00Z");
     when(repository.insertRequest(org.mockito.ArgumentMatchers.eq("u"), any(String[].class), org.mockito.ArgumentMatchers.eq("identity"),
         org.mockito.ArgumentMatchers.isNull()))
@@ -212,7 +217,7 @@ class ProfileTests {
     when(repository.reviewUpdate("r", "admin", "approved", null, null))
         .thenReturn(approvedRow);
     VerificationService.VerificationRecord reviewed =
-        service.review("r", "admin", new VerificationService.ReviewVerificationInput("approved", null));
+        service.review("r", ADMIN, new VerificationService.ReviewVerificationInput("approved", null));
     assertThat(reviewed.status()).isEqualTo("approved");
     verify(profiles).setVerified("u", true);
     verify(notifications).create(org.mockito.ArgumentMatchers.eq("u"), org.mockito.ArgumentMatchers.eq("verification_approved"),
@@ -226,14 +231,15 @@ class ProfileTests {
     VerificationService service = new VerificationService(repository, mock(AuditService.class),
         mock(ProfilesService.class), notifications,
         new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()),
-        mock(VerificationEvidence.class), org.springframework.transaction.support.TransactionOperations.withoutTransaction());
+        mock(VerificationEvidence.class), org.springframework.transaction.support.TransactionOperations.withoutTransaction(),
+        mock(StaffDecisionGuard.class));
     VerificationRequestRepository.ReviewTargetRow reviewTarget = reviewTarget("r", "u", "pending");
     VerificationRequestRepository.VerificationRecordRow rejectedRow =
         verificationRecordRow("r", "u", "identity", "rejected", "2026-05-26T10:00:00Z");
     when(repository.findReviewTarget("r")).thenReturn(reviewTarget);
     when(repository.reviewUpdate("r", "admin", "rejected", "Resend ID", "[]")).thenReturn(rejectedRow);
 
-    var result = service.review("r", "admin", new VerificationService.ReviewVerificationInput("rejected", " Resend ID "));
+    var result = service.review("r", ADMIN, new VerificationService.ReviewVerificationInput("rejected", " Resend ID "));
     assertThat(result.status()).isEqualTo("rejected");
   }
 
@@ -243,7 +249,8 @@ class ProfileTests {
     VerificationService service = new VerificationService(repository, mock(AuditService.class),
         mock(ProfilesService.class), mock(NotificationService.class),
         new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()),
-        mock(VerificationEvidence.class), org.springframework.transaction.support.TransactionOperations.withoutTransaction());
+        mock(VerificationEvidence.class), org.springframework.transaction.support.TransactionOperations.withoutTransaction(),
+        mock(StaffDecisionGuard.class));
     when(repository.latestForUser("u")).thenReturn(null);
 
     assertThat(service.getMyVerification("u")).isNull();
@@ -255,7 +262,8 @@ class ProfileTests {
     VerificationService service = new VerificationService(repository, mock(AuditService.class),
         mock(ProfilesService.class), mock(NotificationService.class),
         new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()),
-        mock(VerificationEvidence.class), org.springframework.transaction.support.TransactionOperations.withoutTransaction());
+        mock(VerificationEvidence.class), org.springframework.transaction.support.TransactionOperations.withoutTransaction(),
+        mock(StaffDecisionGuard.class));
     VerificationRequestRepository.VerificationRecordRow row1 =
         verificationRecordRow(java.util.UUID.randomUUID().toString(), "u1", "identity", "pending", "2026-05-26T10:00:00Z");
     VerificationRequestRepository.VerificationRecordRow row2 =
@@ -276,20 +284,21 @@ class ProfileTests {
     VerificationService service = new VerificationService(repository, mock(AuditService.class),
         mock(ProfilesService.class), notifications,
         new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()),
-        mock(VerificationEvidence.class), org.springframework.transaction.support.TransactionOperations.withoutTransaction());
+        mock(VerificationEvidence.class), org.springframework.transaction.support.TransactionOperations.withoutTransaction(),
+        mock(StaffDecisionGuard.class));
 
-    assertThatThrownBy(() -> service.review("missing", "admin", new VerificationService.ReviewVerificationInput("approved", null)))
+    assertThatThrownBy(() -> service.review("missing", ADMIN, new VerificationService.ReviewVerificationInput("approved", null)))
         .isInstanceOf(ApiException.class).hasMessage("Verification request not found");
 
     var decided = reviewTarget("done", "u", "approved");
     when(repository.findReviewTarget("done")).thenReturn(decided);
-    assertThatThrownBy(() -> service.review("done", "admin", new VerificationService.ReviewVerificationInput("rejected", null)))
+    assertThatThrownBy(() -> service.review("done", ADMIN, new VerificationService.ReviewVerificationInput("rejected", null)))
         .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT));
 
     VerificationRequestRepository.ReviewTargetRow pendingTarget = reviewTarget("r", "u", "pending");
     when(repository.findReviewTarget("r")).thenReturn(pendingTarget);
     when(repository.reviewUpdate("r", "admin", "approved", null, null)).thenReturn(null);
-    assertThatThrownBy(() -> service.review("r", "admin", new VerificationService.ReviewVerificationInput("approved", null)))
+    assertThatThrownBy(() -> service.review("r", ADMIN, new VerificationService.ReviewVerificationInput("approved", null)))
         .isInstanceOf(ApiException.class).hasMessage("This request or its documents changed. Refresh and review again.");
     org.mockito.Mockito.verifyNoInteractions(notifications);
   }

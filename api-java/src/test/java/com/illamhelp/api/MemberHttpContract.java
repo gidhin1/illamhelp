@@ -74,7 +74,11 @@ public abstract class MemberHttpContract {
   }
 
   protected void losePatchReply(String token, String path, String body, int expectedStatus) throws Exception {
-    ReplyLoss.drop(client, request(token, path, "PATCH", body, null), expectedStatus);
+    losePatchReply(token, path, body, null, expectedStatus);
+  }
+
+  protected void losePatchReply(String token, String path, String body, String key, int expectedStatus) throws Exception {
+    ReplyLoss.drop(client, request(token, path, "PATCH", body, key), expectedStatus);
   }
 
   private HttpRequest request(String token, String path, String method, String body, String key) {
@@ -92,7 +96,11 @@ public abstract class MemberHttpContract {
   }
 
   protected HttpResponse<String> patch(String token, String path, String jsonBody) throws Exception {
-    return client.send(request(token, path, "PATCH", jsonBody, null), HttpResponse.BodyHandlers.ofString());
+    return patch(token, path, jsonBody, null);
+  }
+
+  protected HttpResponse<String> patch(String token, String path, String jsonBody, String key) throws Exception {
+    return client.send(request(token, path, "PATCH", jsonBody, key), HttpResponse.BodyHandlers.ofString());
   }
 
   protected void member(UUID id, String username, String firstName) {

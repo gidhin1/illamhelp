@@ -48,8 +48,7 @@ public class MemberOnboarding {
     if (!acceptsClient(token, properties.keycloakClientId())) return false;
     try {
       UUID id = UUID.fromString(token.getSubject());
-      var roles = CurrentUser.fromJwt(token, properties.keycloakClientId()).roles();
-      String staffRole = roles.contains("admin") ? "admin" : roles.contains("support") ? "support" : null;
+      String staffRole = CurrentUser.staffRole(CurrentUser.fromJwt(token, properties.keycloakClientId()).roles());
       if (STAFF_CLIENT.equals(token.getClaimAsString("azp"))) {
         return staffRole != null && users.activeStaff(id, staffRole);
       }

@@ -41,6 +41,8 @@ A ticket begins in `uploaded`. Confirmation sends an eligible job or profile ite
 
 **Safe files and private documents.** Require a clean malware result, complete digest check and sanitized copy before preview. Identity evidence skips public content rules. Only its matching active request can open the private copy. File clearance never verifies identity. A reviewer must check visible content, reject private identifiers, select an allowed reason and confirm the checksum of the copy reviewed. Missing evidence blocks publication. See [scanner operation](SEARCH_MODERATION.md#queue-operations-and-access).
 
+**Concurrent decisions.** Check the file and preview before opening the decision transaction. Recheck the reviewer’s staff role under lock before committing. If access has changed, close the preview and sign in again. Only the winning decision sends an owner notice. If a reply is lost, reload the item and verify the recorded reviewer and outcome before deciding whether anything remains to do.
+
 ## Download Policy
 
 - Issue member playback links only for approved media within the current viewer’s audience. Sign the reviewed storage version after checking the approval proof. Never sign the quarantine source.
