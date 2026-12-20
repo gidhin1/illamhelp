@@ -2,7 +2,7 @@
 
 [Interface register](../brd/contracts.md) · [HTTP and RPC regression check](../../api-java/src/test/java/com/illamhelp/api/ApiBoundaryHttpTest.java) · [Lost responses](mutation-recovery.md)
 
-The isolated Spring contract test generates the OpenAPI document. The deployed API omits the generator and Swagger UI. The test document produces 70 schema shapes and 70 route bindings. It includes eight retired media handlers. Its two parameterised People mappings expand to five operations in the active register. The 69 source record definitions in the BRD include declarations outside this projection. The protobuf descriptor contributes 22 messages, three enums and 11 procedures.
+The isolated Spring contract test generates the OpenAPI document. The deployed API omits the generator and Swagger UI. The test document produces 75 schema shapes and 74 route bindings. It includes eight retired media handlers. Its two parameterised People mappings expand to five operations in the active register. The 74 source record definitions in the BRD include declarations outside this projection. The protobuf descriptor contributes 22 messages, three enums and 11 procedures.
 
 Compare `api-java/target/observed-interfaces.txt` with the lines below on an isolated API test run. A change requires reviewing the affected client requests, validation, audiences, tests and BRD before replacing the corresponding entries. Do not approve by copying the generated file blindly. The check deliberately excludes operation IDs, server addresses, examples and explanatory metadata.
 
@@ -69,6 +69,7 @@ HTTP RequestAccessRequest {connectionId!={minLength=1, pattern="(?i)^[0-9a-f]{8}
 HTTP RevokeAccessRequest {reason!={maxLength=300, minLength=3, type="string"}}
 HTTP RevokeAssignmentRequest {applicationId!={format="uuid", type="string"}, reason={maxLength=240, minLength=2, type="string"}}
 HTTP SafetyReceipt {createdAt="string", id="string", status="string"}
+HTTP SafetyReceiptPage {items={items="SafetyReceipt", type="array"}, nextCursor="string"}
 HTTP SafetyReport {details={maxLength=500, minLength=0, type="string"}, reason!={minLength=1, pattern="harassment|fraud|privacy|threat|other", type="string"}, subjectId!={maxLength=64, minLength=0, type="string"}, subjectType!={minLength=1, pattern="member|job|media|interaction", type="string"}}
 HTTP Search {area={maxLength=120, minLength=0, type="string"}, cursor={maxLength=128, minLength=0, type="string"}, limit={format="int32", maximum=20, minimum=1, type="integer"}, q={maxLength=120, minLength=0, type="string"}, widerArea={maxLength=120, minLength=0, type="string"}}
 HTTP SearchJobsRequest {category="string", latitude={format="double", type="number"}, limit={format="int32", type="integer"}, locationText="string", longitude={format="double", type="number"}, minSeekerRating={format="double", type="number"}, q="string", radiusKm={format="double", type="number"}, statuses="string", visibility="string"}
@@ -149,6 +150,7 @@ Route GET /api/profiles/me/dashboard {response.200={*/*="DashboardResponse"}}
 Route GET /api/profiles/me/sharing-impact {query.cursor="string", query.fields!="string", response.200={*/*="SharingPage"}}
 Route GET /api/profiles/me/verification {response.200={*/*="object"}}
 Route GET /api/profiles/{userId} {path.userId!="string", response.200={*/*="ProfileRecord"}}
+Route GET /api/safety/reports {header.X-Report-Cursor="string", response.200={*/*="SafetyReceiptPage"}}
 Route GET /api/safety/reports/{id} {path.id!="string", response.200={*/*="SafetyReceipt"}}
 Route PATCH /api/admin/oversight/members/{userId}/verify {body!={application/json="VerifyMemberRequest"}, path.userId!="string", response.200={*/*="BadgeReceipt"}}
 Route PATCH /api/notifications/read-all {response.200={*/*="UpdatedCountResponse"}}

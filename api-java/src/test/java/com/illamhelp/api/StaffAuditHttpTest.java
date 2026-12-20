@@ -66,6 +66,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
     var created = send("illamhelp-member-web", "/safety/reports", body);
     assertThat(created.statusCode()).isEqualTo(201);
     String id = json.readTree(created.body()).get("id").asText();
+    assertThat(get("staff", "/safety/reports").statusCode()).isEqualTo(403);
     assertThat(get("staff", "/safety/reports/" + id).statusCode()).isEqualTo(403);
     assertThat(send("staff", "/safety/reports", body).statusCode()).isEqualTo(403);
     assertThat(send("staff", "/people/block", json.writeValueAsString(Map.of("targetUserId", handle))).statusCode())

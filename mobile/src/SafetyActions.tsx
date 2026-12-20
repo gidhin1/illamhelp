@@ -1,6 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { SAFETY_COPY, SAFETY_REASONS, type SafetyReportReason, type SafetySubjectType } from "@illamhelp/shared-types";
+import {
+  SAFETY_COPY, SAFETY_REASONS, SAFETY_SUBJECTS, safetySubjectError,
+  type SafetyReportReason, type SafetySubjectType
+} from "@illamhelp/shared-types";
 
 import { ApiRequestError, blockMember, reportSafety } from "./api";
 import { AppButton, Banner, InputField } from "./components";
@@ -9,26 +12,62 @@ import { asError, shouldForceSignOut } from "./utils";
 
 export type SafetySession = { accessToken: string; onSessionInvalid: () => void };
 type ReportTarget = { subjectType: SafetySubjectType; subjectId: string; label: string };
+type ManualTarget = { subjectType?: never; subjectId?: never; label: string };
+
+function SafetyChoices<T extends string>({ label, options, value, disabled, onChoose, testID }: {
+  label: string;
+  options: ReadonlyArray<{ value: T; label: string }>;
+  value: T | null;
+  disabled: boolean;
+  onChoose: (next: T) => void;
+  testID: string;
+}) {
+  const styles = useAppStyles();
+  return <>
+    <Text style={styles.dataTitle}>{label}</Text>
+    <View style={styles.roleRow} accessibilityRole="radiogroup" accessibilityLabel={label}>
+      {options.map(option => (
+        <Pressable key={option.value} accessibilityRole="radio"
+          accessibilityState={{ checked: value === option.value, disabled }}
+          style={[styles.roleChip, { maxWidth: "100%" }, value === option.value && styles.roleChipSelected]}
+          disabled={disabled} onPress={() => onChoose(option.value)} testID={`${testID}-${option.value}`}>
+          <Text style={[styles.roleChipLabel, value === option.value && styles.roleChipLabelSelected]}>{option.label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  </>;
+}
 
 export function ReportForm({
-  subjectType, subjectId, label, accessToken, onSessionInvalid, onClose
-}: SafetySession & ReportTarget & { onClose: () => void }) {
+  subjectType: fixedType, subjectId: fixedId, label, accessToken, onSessionInvalid, onClose, onReceived
+}: SafetySession & (ReportTarget | ManualTarget) & { onClose: () => void; onReceived?: () => void }) {
   const styles = useAppStyles();
+  const [type, setType] = useState<SafetySubjectType>("member");
+  const [input, setInput] = useState("");
+  const [checkedId, setCheckedId] = useState(false);
+  const subjectType = fixedType ?? type;
+  const subjectId = fixedId ?? input.trim();
+  const field = fixedType ? undefined : SAFETY_SUBJECTS.find(item => item.value === type);
+  const invalid = field ? safetySubjectError(type, subjectId) : "";
   const [reason, setReason] = useState<SafetyReportReason | null>(null);
   const [details, setDetails] = useState("");
   const [sending, setSending] = useState(false);
   const [retry, setRetry] = useState(false);
   const [error, setError] = useState("");
   const [reference, setReference] = useState("");
+  useEffect(() => {
+    if (reference) onReceived?.();
+  }, [reference, onReceived]);
   const pending = useRef(false);
   const locked = sending || retry;
   const submit = async () => {
-    if (!reason || pending.current || reference) return;
+    if (!reason || invalid || pending.current || reference) return;
     pending.current = true;
     setSending(true);
     setError("");
     try {
       const receipt = await reportSafety({ subjectType, subjectId, reason, details }, accessToken);
+      setInput("");
       setDetails("");
       setReference(receipt.id);
     } catch (cause) {
@@ -42,7 +81,7 @@ export function ReportForm({
     }
   };
   if (reference) return <View style={styles.stackSmall}>
-    <Banner tone="success" message="Report received. Save your case reference." />
+    <Banner tone="success" message={`Report received. ${SAFETY_COPY.received}`} />
     <Text style={styles.dataTitle} selectable testID="safety-reference">{reference}</Text>
     <AppButton label="Done" variant="secondary" onPress={onClose} />
   </View>;
@@ -50,21 +89,29 @@ export function ReportForm({
     <Text accessibilityRole="header" style={styles.dataTitle}>{label}</Text>
     <Text style={styles.cardBody}>{SAFETY_COPY.urgent}</Text>
     <Text style={styles.cardBodyMuted}>{SAFETY_COPY.privacy}</Text>
-    <Text style={styles.dataTitle}>What happened?</Text>
-    <View style={styles.roleRow} accessibilityRole="radiogroup">
-      {SAFETY_REASONS.map(({ value, label: choice }) => (
-        <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: reason === value, disabled: locked }}
-          style={[styles.roleChip, { maxWidth: "100%" }, reason === value && styles.roleChipSelected]}
-          disabled={locked} onPress={() => setReason(value)} testID={`safety-reason-${value}`}>
-          <Text style={[styles.roleChipLabel, reason === value && styles.roleChipLabelSelected]}>{choice}</Text>
-        </Pressable>
-      ))}
-    </View>
+    {field ? <>
+      <SafetyChoices label="What are you reporting?" options={SAFETY_SUBJECTS} value={type}
+        disabled={locked} testID="safety-subject" onChoose={next => {
+          if (type === next) return;
+          setInput("");
+          setCheckedId(false);
+          setType(next);
+          setError("");
+        }} />
+      <InputField label={field.field} editable={!locked} value={input} autoComplete="off" testID="safety-subject-id"
+        onBlur={() => setCheckedId(true)} onChangeText={text => { setInput(text); setError(""); }} />
+      <Text style={styles.cardBodyMuted}>{field.hint}</Text>
+      {checkedId && invalid ? <Banner tone="error" message={invalid} /> : null}
+    </> : null}
+    <SafetyChoices label="What happened?" options={SAFETY_REASONS} value={reason} onChoose={choice => {
+      setReason(choice);
+      setError("");
+    }} disabled={locked} testID="safety-reason" />
     <InputField label="Details (optional)" editable={!locked} value={details} maxLength={500} multiline autoComplete="off"
-      onChangeText={setDetails} autoCapitalize="sentences" testID="safety-details" />
+      onChangeText={text => { setDetails(text); setError(""); }} autoCapitalize="sentences" testID="safety-details" />
     <Text style={styles.cardBodyMuted}>{SAFETY_COPY.details} {details.length}/500</Text>
     {error ? <Banner tone="error" message={error} /> : null}
-    <AppButton label={retry ? "Retry report" : "Send report"} disabled={!reason || sending} loading={sending}
+    <AppButton label={retry ? "Retry report" : "Send report"} disabled={!reason || !!invalid || sending} loading={sending}
       onPress={() => void submit()} testID="safety-submit" />
     <AppButton label="Cancel" variant="ghost" disabled={sending} onPress={onClose} />
   </View>;

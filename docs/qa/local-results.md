@@ -1,5 +1,18 @@
 # Local verification record
 
+## Recovering a private report from Help
+
+**20 December 2026 · PPL-010, SUP-002 and HLP-004** · [Repeat the checks](automation.md#blocking-and-confidential-reports) · [API cases](cases/contracts.md)
+
+- TC-INT-006-H69 passed on fresh PostgreSQL. Reporters could recover their own references across clients in pages of five, including tied timestamps and a new report between reads. Tests covered a block, expired and altered cursors, reuse by another account, anonymous and staff access, and the shared read limit. Responses carried no subject, reason or note. A receipt means **received** only.
+- Member web passed four journeys in 16.5 seconds on desktop Chromium and compact WebKit in both themes. Two strangers registered, one filed a report, blocked the other member, reported by saved ID and recovered references after reload. The other account saw an empty history. Light mode covered older and latest pages and additional subject types.
+- Expo Web passed four journeys in 15.5 seconds using Pixel 7 and iPhone 14 browser profiles in both themes. Checks covered on-demand reads, invalid input, cancellation, receipt visibility and reopening. Pixel light also exercised all four subject types and six receipts across two pages. Visual review led to a compact dialog footer fix and scrolling the mobile confirmation into view.
+- Two intermediate web repeats failed during registration. One exceeded the original journey timeout. The other coincided with a clock jump and lost database connections while multiple stacks were active. The final run used isolated account contexts, a longer allowance for the multi-account journey, one disposable stack, one worker and zero retries. All eight journeys passed. Raw logs and masked screenshots stay in the private QA workspace.
+- Lint and type checks passed along with 335 JavaScript and TypeScript tests and 144 Python tests. The standard Java run passed 396 of 401 with five fixture skips. A separate 52-test integration run passed without skips and covered those five, giving 401 distinct Java passes. The focused 53-test run overlaps this coverage. PostgreSQL passed 21 search fixtures, lease recovery and appeal checks, plus the 25,000-profile exercise. The rebuilt API JAR matched byte for byte.
+- TC-UXQ-009-A passed on the production web build `2hsDnBnaciHDeVT3u8F_k` in Chromium 148.0.7778.96 at 1440 × 900. Each of five cold login loads measured 558,250 decoded script bytes against a limit of 632,005.
+
+These local results leave signed Android and iPhone testing, a monitored support route, staff assignment, response deadlines, appeals and closure open. GAT-007 still requires an operational rehearsal.
+
 ## Blocking and confidential reporting
 
 **17 December 2026 · PPL-010 and SUP-002** · [Repeat the tests](automation.md#blocking-and-confidential-reports)

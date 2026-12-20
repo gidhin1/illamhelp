@@ -231,7 +231,7 @@ CREATE TABLE safety_reports (
   details_encrypted BYTEA,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_safety_reports_reporter_time ON safety_reports (reporter_id, created_at DESC);
+CREATE INDEX idx_safety_reports_reporter_time ON safety_reports (reporter_id, created_at DESC, id DESC);
 
 CREATE TABLE pii_access_requests (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

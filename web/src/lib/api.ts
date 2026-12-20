@@ -1,5 +1,6 @@
 import {
-  checkedMemberBlock, checkedSafetyReport, checkedVerification, contactShareStatus, memberCommands, profileEditCount, safeResponseMessage,
+  checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification, contactShareStatus,
+  memberCommands, profileEditCount, safeResponseMessage,
   type ProfileContactKey, type ProfilePatch, type ProfileSharingPage, type SafetyReportInput
 } from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
@@ -641,6 +642,25 @@ export function blockConnection(
   );
 }
 
+function safetyHeaders(accessToken: string, hostedLogin?: string | null) {
+  const headers = new Headers();
+  if (accessToken === WEB_SESSION) {
+    if (!hostedLogin) throw new Error("Missing login confirmation");
+    headers.set(CONFIRMED_LOGIN_HEADER, hostedLogin);
+  }
+  return headers;
+}
+
+export async function listSafetyReports(accessToken: string, hostedLogin: string | null, cursor: string | null,
+  signal?: AbortSignal) {
+  const headers = safetyHeaders(accessToken, hostedLogin);
+  if (cursor) headers.set("X-Report-Cursor", cursor);
+  return checkedSafetyReportPage(await sendRequest("/safety/reports", {
+    method: "GET", cache: "no-store", headers,
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : undefined
+  }, accessToken));
+}
+
 function safetyCommand<T>(
   path: "/people/block" | "/safety/reports",
   payload: { targetUserId: string } | SafetyReportInput,
@@ -650,11 +670,8 @@ function safetyCommand<T>(
 ) {
   const body = JSON.stringify(payload);
   return memberCommands.send(path, body, () => crypto.randomUUID(), async key => {
-    const headers = new Headers({ "Idempotency-Key": key });
-    if (accessToken === WEB_SESSION) {
-      if (!hostedLogin) throw new Error("Missing login confirmation");
-      headers.set(CONFIRMED_LOGIN_HEADER, hostedLogin);
-    }
+    const headers = safetyHeaders(accessToken, hostedLogin);
+    headers.set("Idempotency-Key", key);
     // An incomplete receipt is an uncertain outcome. Keep the key for retry.
     return check(await sendRequest(path, { method: "POST", headers, body }, accessToken));
   });

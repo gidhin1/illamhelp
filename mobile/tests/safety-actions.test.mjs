@@ -4,7 +4,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SafetyActions } from "../src/SafetyActions";
 import { MediaPreviewList } from "../src/MediaPreviewList";
-import { blockMember, reportSafety } from "../src/api";
+import { LegalHelpContent, LegalHelpScreen } from "../src/screens/LegalHelpScreen";
+import { ApiRequestError, blockMember, listSafetyReports, reportSafety } from "../src/api";
 
 // Exercise the native component's state transitions. The host controls here are
 // lightweight stand-ins, so device layout and screen readers still need device QA.
@@ -12,6 +13,7 @@ vi.mock("react-native", () => ({
   View: ({ children }) => h("div", null, children),
   Text: ({ children }) => h("span", null, children),
   Modal: ({ visible, children }) => visible ? children : null,
+  StyleSheet: { create: definition => definition },
   ScrollView: ({ children }) => children,
   Image: () => null,
   Pressable: ({ children, disabled, onPress }) => h("button", { disabled, onClick: onPress }, children)
@@ -20,13 +22,16 @@ vi.mock("expo-video", () => ({ VideoView: () => null, useVideoPlayer: () => ({})
 vi.mock("../src/components", () => ({
   AppButton: ({ label, disabled, onPress }) => h("button", { disabled, onClick: onPress }, label),
   Banner: ({ message }) => h("span", null, message),
-  InputField: ({ value, editable, onChangeText }) => h("textarea", {
-    value, disabled: !editable, onChange: event => onChangeText(event.target.value)
+  SectionCard: ({ title, children }) => h("section", null, title, children),
+  InputField: ({ value, editable, onChangeText, onBlur, label }) => h("textarea", {
+    value, disabled: !editable, onBlur, "aria-label": label, onChange: event => onChangeText(event.target.value)
   })
 }));
-vi.mock("../src/theme-context", () => ({ useAppStyles: () => ({}) }));
+vi.mock("../src/theme-context", () => ({ useAppStyles: () => ({}), useAppTheme: () => ({ colors: {} }) }));
 vi.mock("../src/api", () => ({
   ApiRequestError: class extends Error {},
+  formatDate: iso => iso,
+  listSafetyReports: vi.fn(),
   reportSafety: vi.fn(),
   blockMember: vi.fn()
 }));
@@ -40,6 +45,15 @@ const target = {
 let root;
 const button = label => [...globalThis.document.querySelectorAll("button")].find(item => item.textContent === label);
 const press = label => act(async () => button(label).click());
+const showHelp = (accessToken = "actor") => act(async () => root.render(h(LegalHelpScreen, {
+  accessToken, onSessionInvalid, onOpen: vi.fn()
+})));
+const field = label => globalThis.document.querySelector(`textarea[aria-label="${label}"]`);
+const edit = (label, value) => act(async () => {
+  const input = field(label);
+  Object.getOwnPropertyDescriptor(globalThis.HTMLTextAreaElement.prototype, "value").set.call(input, value);
+  input.dispatchEvent(new globalThis.Event("input", { bubbles: true }));
+});
 
 beforeEach(async () => {
   vi.stubGlobal("React", React);
@@ -106,4 +120,97 @@ it("TC-SUP-002-A keeps a report bound to the selected media ID across gallery re
     subjectType: "media", subjectId: video.id, reason: "privacy", details: ""
   }, "actor");
   expect(blockMember).not.toHaveBeenCalled();
+});
+
+it("TC-HLP-004-A keeps report actions out of signed-out Help and loads no receipts before a deliberate request", async () => {
+  await act(async () => root.render(h(LegalHelpContent, { compact: true, onScrollTo: vi.fn() })));
+  expect(button("Report a concern")).toBeUndefined();
+  expect(button("My reports")).toBeUndefined();
+  await showHelp();
+  expect(button("My reports")).toBeTruthy();
+  await press("Report a concern");
+  await press("Cancel");
+  expect(reportSafety).not.toHaveBeenCalled();
+  expect(listSafetyReports).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["Member", "Member ID", "member", "m".repeat(64)],
+  ["Job", "Job ID", "job", "673c446f-2d79-4d87-a939-c8c34a1ce102"],
+  ["Photo or video", "Media ID", "media", "673c446f-2d79-4d87-a939-c8c34a1ce103"],
+  ["Invitation or application", "Invitation or application ID", "interaction", "673c446f-2d79-4d87-a939-c8c34a1ce104"]
+])("TC-SUP-002-A files a removed or blocked %s by saved ID with a locked retry", async (label, input, subjectType, subjectId) => {
+  await showHelp();
+  await press("Report a concern");
+  await edit("Member ID", "previous");
+  if (subjectType !== "member") {
+    await press(label);
+    expect(field(input).value).toBe("");
+  }
+  await press("Something else");
+  await edit(input, "https://private.invalid");
+  await act(async () => field(input).dispatchEvent(new globalThis.FocusEvent("focusout", { bubbles: true })));
+  expect(button("Send report").disabled).toBe(true);
+  expect(globalThis.document.body.textContent).toContain(subjectType === "member" ? "3 to 64" : "36-character");
+  await edit(input, ` ${subjectId} `);
+  await edit("Details (optional)", "private note");
+  reportSafety.mockRejectedValueOnce(new Error("raw response")).mockResolvedValueOnce({ id: "receipt" });
+  await press("Send report");
+  expect(field(input).disabled).toBe(true);
+  expect(button("Member").disabled).toBe(true);
+  expect(button("Job").disabled).toBe(true);
+  expect(globalThis.document.body.textContent).not.toContain("raw response");
+  await press("Retry report");
+  expect(reportSafety).toHaveBeenCalledWith({ subjectType, subjectId, reason: "other", details: "private note" }, "actor");
+  expect(reportSafety.mock.calls[1]).toEqual(reportSafety.mock.calls[0]);
+  expect(globalThis.document.body.textContent).toContain("Help under My reports");
+  expect(field(input)).toBeNull();
+  await press("Done");
+  expect(listSafetyReports).not.toHaveBeenCalled();
+  expect(blockMember).not.toHaveBeenCalled();
+});
+
+it("TC-HLP-004-A only shows the selected receipt page and recovers from a timeout or expired continuation", async () => {
+  const item = { id: "first-case", createdAt: "2026-12-08T00:00:00Z", details: "secret" };
+  listSafetyReports.mockResolvedValueOnce({ items: [item], nextCursor: "cursor-a" })
+    .mockRejectedValueOnce(new Error("raw timeout"))
+    .mockResolvedValueOnce({ items: [{ ...item, id: "older-case" }], nextCursor: "cursor-b" })
+    .mockRejectedValueOnce(Object.assign(new ApiRequestError("secret"), { status: 400 }))
+    .mockResolvedValueOnce({ items: [], nextCursor: null });
+  await showHelp();
+  await press("My reports");
+  expect(globalThis.document.body.textContent).toContain("first-case");
+  expect(globalThis.document.body.textContent).not.toContain("secret");
+  await press("Older reports");
+  expect(globalThis.document.body.textContent).not.toMatch(/first-case|raw timeout/);
+  await press("Retry");
+  expect(globalThis.document.body.textContent).toContain("older-case");
+  expect(globalThis.document.body.textContent).not.toContain("first-case");
+  await press("Older reports");
+  expect(globalThis.document.body.textContent).toContain("expired");
+  expect(button("Retry")).toBeUndefined();
+  await press("Latest reports");
+  expect(globalThis.document.body.textContent).toContain("No reports yet.");
+  expect(button("Older reports")).toBeUndefined();
+  expect(listSafetyReports.mock.calls.map(([, cursor]) => cursor)).toEqual([undefined, "cursor-a", "cursor-a", "cursor-b", undefined]);
+});
+
+it("TC-HLP-004-A drops closed and stale receipts, aborts old requests and expires only the current session", async () => {
+  let resolve, reject;
+  listSafetyReports.mockReturnValueOnce(new Promise(done => { resolve = done; }))
+    .mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }))
+    .mockRejectedValueOnce(Object.assign(new Error("private"), { status: 401 }));
+  await showHelp();
+  await press("My reports");
+  expect(globalThis.document.body.textContent).toContain("Loading reports");
+  await press("Close");
+  expect(listSafetyReports.mock.calls[0][2].aborted).toBe(true);
+  await press("My reports");
+  await act(async () => resolve({ items: [{ id: "stale-case" }], nextCursor: null }));
+  expect(globalThis.document.body.textContent).not.toContain("stale-case");
+  await showHelp("renewed");
+  expect(listSafetyReports.mock.calls[1][2].aborted).toBe(true);
+  expect(onSessionInvalid).toHaveBeenCalledOnce();
+  await act(async () => reject(Object.assign(new Error("stale"), { status: 401 })));
+  expect(onSessionInvalid).toHaveBeenCalledOnce();
 });

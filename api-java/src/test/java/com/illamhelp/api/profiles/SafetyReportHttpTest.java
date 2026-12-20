@@ -5,7 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.illamhelp.api.MemberHttpContract;
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.ScopedListCursor;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
@@ -14,15 +17,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @EnabledIfEnvironmentVariable(named = "PEOPLE_TEST_DB_PORT", matches = "[0-9]+")
 class SafetyReportHttpTest extends MemberHttpContract {
   private static final String PATH = "/safety/reports";
+  private static final String CURSOR = "X-Report-Cursor";
   private static final String WEB = "illamhelp-member-web";
   private static final String ANDROID = "illamhelp-member-android";
   private static final String IOS = "illamhelp-member-ios";
   private final UUID reporter = UUID.randomUUID(), other = UUID.randomUUID();
   private final String target = "subject_" + other.toString().substring(0, 8);
+  @Autowired ScopedListCursor cursors;
 
   @BeforeEach void setup() {
     member(reporter, "reporter_" + reporter.toString().substring(0, 8), "Reporter");
@@ -60,6 +66,10 @@ class SafetyReportHttpTest extends MemberHttpContract {
     String path = PATH + "/" + id;
     assertThat(get(WEB, path).body()).isEqualTo(retry.body());
     assertThat(get(null, path).statusCode()).isEqualTo(401);
+    assertThat(get(null, PATH).statusCode()).isEqualTo(401);
+    assertThat(json.readTree(get(ANDROID, PATH).body())).isEqualTo(json.readTree("""
+        {"items":[],"nextCursor":null}
+        """));
     var forbidden = get(ANDROID, path);
     assertThat(forbidden.statusCode()).isEqualTo(404);
     assertThat(forbidden.body()).isEqualTo(get(ANDROID, PATH + "/" + UUID.randomUUID()).body());
@@ -77,10 +87,65 @@ class SafetyReportHttpTest extends MemberHttpContract {
     assertThatThrownBy(() -> new ProfileContacts("directory-contract-test-key")
         .decrypt(reporter.toString(), id + ":subject", ref)).isInstanceOf(ApiException.class);
     database.update("DELETE FROM users WHERE id=?", other);
+    assertThat(json.readTree(get(WEB, PATH).body()).path("items").path(0)).isEqualTo(receipt);
     assertThat(send(WEB, PATH, report, key).body()).isEqualTo(retry.body());
     assertThat(send(WEB, PATH, body("member", target, "fraud", null)).statusCode()).isEqualTo(201);
     database.update("DELETE FROM users WHERE id=?", reporter);
     assertThat(database.queryForObject("SELECT count(*) FROM safety_reports WHERE reporter_id=?", Integer.class, reporter)).isZero();
+    assertThat(get(WEB, PATH).statusCode()).isEqualTo(403);
+  }
+
+  @DisplayName("TC-INT-006-H69 Private receipt pages are stable across ties, new filings and changes of client")
+  @Test void receiptHistory() throws Exception {
+    String report = body("member", target, "harassment", "synthetic confidential note");
+    var ids = new ArrayList<String>();
+    for (int i = 0; i < 10; i++) {
+      var created = send(WEB, PATH, report);
+      assertThat(created.statusCode()).isEqualTo(201);
+      ids.add(json.readTree(created.body()).get("id").asText());
+    }
+    ids.sort(Comparator.reverseOrder());
+    var unrelated = send(ANDROID, PATH, report);
+    assertThat(unrelated.statusCode()).isEqualTo(201);
+    database.update("""
+        UPDATE safety_reports SET created_at='2025-01-01T10:00:00.123456Z' WHERE reporter_id IN (?, ?)
+        """, reporter, other);
+
+    var first = get(IOS, PATH);
+    assertThat(first.statusCode()).isEqualTo(200);
+    assertThat(first.headers().firstValue("Cache-Control").orElseThrow()).contains("private", "no-store");
+    assertThat(first.body()).doesNotContain(target, reporter.toString(), "harassment", "synthetic confidential note",
+        json.readTree(unrelated.body()).get("id").asText());
+    var page = json.readTree(first.body());
+    assertThat(page.size()).isEqualTo(2);
+    assertThat(page.get("items").size()).isEqualTo(5);
+    String cursor = page.get("nextCursor").asText();
+    assertThat(cursor).isNotBlank();
+
+    var latest = send(WEB, PATH, report);
+    assertThat(latest.statusCode()).isEqualTo(201);
+    var second = get(WEB, PATH, CURSOR, cursor);
+    assertThat(second.statusCode()).isEqualTo(200);
+    var older = json.readTree(second.body());
+    assertThat(older.get("items").size()).isEqualTo(5);
+    assertThat(older.get("nextCursor").isNull()).isTrue();
+    for (int i = 0; i < ids.size(); i++) {
+      var item = (i < 5 ? page : older).get("items").get(i % 5);
+      assertThat(item.size()).isEqualTo(3);
+      assertThat(item.get("id").asText()).isEqualTo(ids.get(i));
+      assertThat(item.get("status").asText()).isEqualTo("received");
+      assertThat(item.get("createdAt").asText()).isEqualTo("2025-01-01T10:00:00.123456Z");
+    }
+    assertThat(json.readTree(get(IOS, PATH).body()).get("items").get(0)).isEqualTo(json.readTree(latest.body()));
+
+    String scope = reporter + "/safety-receipts";
+    String expired = cursors.encodeUntil(scope, cursors.decode(scope, cursor), cursors.now().minusSeconds(1));
+    for (var invalid : java.util.List.of(get(ANDROID, PATH, CURSOR, cursor), get(IOS, PATH, CURSOR, expired),
+        get(WEB, PATH, CURSOR, "private-marker"))) {
+      assertThat(invalid.statusCode()).isEqualTo(400);
+      assertThat(json.readTree(invalid.body()).path("code").asText()).isEqualTo("PAGE_RESTART_REQUIRED");
+      assertThat(invalid.body()).doesNotContain("private-marker", cursor, expired, ids.getFirst());
+    }
   }
 
   @Test void longestRegisteredHandleCanBeReportedAndBlocked() throws Exception {

@@ -3544,6 +3544,48 @@ input, textarea, select {
   }
 }
 
+.help-safety {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--spacing-lg);
+}
+
+.help-safety h2 {
+  margin-bottom: var(--spacing-xs);
+}
+
+/* Scroll the fields, keeping the title and actions reachable. With a short
+   viewport (including a keyboard), let the whole dialog scroll instead. */
+@media (min-height: 520px) {
+  .safety-dialog-body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: var(--spacing-xs);
+    margin: calc(-1 * var(--spacing-xs));
+  }
+
+  .safety-dialog-body > *,
+  .safety-dialog-body ~ .people-card-actions {
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 719px) {
+  [role="dialog"]:has(> .safety-dialog-body) {
+    margin: var(--spacing-md);
+    width: calc(100% - 2 * var(--spacing-md));
+    max-height: calc(100% - 2 * var(--spacing-md));
+    padding: var(--spacing-lg);
+  }
+
+  .help-safety .legal-search-actions {
+    display: grid;
+    width: 100%;
+  }
+}
+
 .help-task-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

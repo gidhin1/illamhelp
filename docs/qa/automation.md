@@ -14,7 +14,17 @@ For each [operation](mutation-recovery.md), record the original intended action,
 
 ## Blocking and confidential reports
 
-Use only disposable accounts on loopback. Run [member safety](../../tests/playwright/web/member-safety.spec.ts) with the web Playwright configuration, `PW_DISPOSABLE_SIGNUP=true`, one worker and retries disabled. The test creates two strangers through registration for each desktop Chromium and compact WebKit theme. Check receipt wrapping, confirmation and both directions of lookup after blocking. Also run the TC-CON-006-A connection lifecycle. Repeat on signed Android and iPhone builds before device acceptance.
+Set both app and API URLs explicitly to `http://127.0.0.1` with their disposable ports. For member web use `PW_WEB_BASE_URL` and `PW_API_BASE_ORIGIN`. For [Expo Web reporting](../../tests/playwright/mobile/member-safety.spec.ts) use `PW_MOBILE_BASE_URL` and `PW_MOBILE_API_BASE_ORIGIN`. Confirm the clients were built against that same isolated API before enabling sign-up. Both suites skip unless `PW_DISPOSABLE_SIGNUP=true` and both configured hosts are loopback. Test recordings are disabled for these cases. Keep runner output private.
+
+```sh
+export PW_DISPOSABLE_SIGNUP=true PW_HEADLESS=true PW_VIDEO=off PW_REUSE_EXISTING_SERVERS=true
+corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts tests/playwright/web/member-safety.spec.ts --project=web-chromium --workers=1 --retries=0
+corepack pnpm exec playwright test -c tests/playwright/playwright.mobile.config.ts tests/playwright/mobile/member-safety.spec.ts --project=mobile-web-chromium --workers=1 --retries=0
+```
+
+For TC-INT-006-H69 run `SafetyReportHttpTest`, `StaffAuditHttpTest`, `ConfigurationTest` and `ApiBoundaryHttpTest`. Check that the reporter can continue across clients, references never appear in the history request URL, unrelated callers see no evidence and a stale page restarts without disclosing another account’s position. Use the five-item boundary, equal creation times, a new arrival between reads, a modified or expired cursor, a second account and an exhausted read allowance. History and single-receipt reads share a limit independent of filing.
+
+Use only disposable accounts on loopback. Run [member safety](../../tests/playwright/web/member-safety.spec.ts) with the web Playwright configuration, `PW_DISPOSABLE_SIGNUP=true`, one worker and retries disabled. The test creates two strangers through registration for each desktop Chromium and compact WebKit theme. Check receipt wrapping, confirmation and both directions of lookup after blocking. In Help, file by blocked member ID and reopen My reports after reload. Confirm the other account has an empty history. In light mode, add synthetic job, media and interaction references and navigate older and newest pages. Keep case references and cursors out of URLs and redact private screenshots. Also run the TC-CON-006-A connection lifecycle. Repeat on signed Android and iPhone builds before device acceptance.
 
 Run [safety report](../../api-java/src/test/java/com/illamhelp/api/profiles/SafetyReportHttpTest.java), [connection recovery](../../api-java/src/test/java/com/illamhelp/api/ConnectionRecoveryHttpTest.java), [race](../../api-java/src/test/java/com/illamhelp/api/MemberCommandHttpTest.java) and [staff](../../api-java/src/test/java/com/illamhelp/api/StaffAuditHttpTest.java) suites with the fresh PostgreSQL fixtures. Run `node tests/postgres/profile_rotation.mjs` against the freshly packaged API. Require rollback on swapped report fields after the first page and confirm reporter deletion before restoring reads. Exclude notes, targets, case references and tokens from shared reports.
 

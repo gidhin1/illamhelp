@@ -177,7 +177,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     title: "Handle verification and moderation",
     humanIdentity: "Staff review verification documents and check that profile and job uploads relate to the service.",
     privacyState: "ID documents stay private. Rejected photos and videos stay hidden unless the decision changes through an allowed appeal.",
-    nextSafeAction: "Open Verify to upload documents. Contact support with review questions or safety concerns."
+    nextSafeAction: "Open Verify to upload documents. For safety concerns, sign in and choose Report a concern in Help."
   }
 ];
 
@@ -200,7 +200,7 @@ export const FAQ_ENTRIES: FaqEntry[] = [
   },
   {
     question: "How do I report a safety or privacy issue?",
-    answer: "Contact support from Help or use the grievance contact in the Privacy Policy. Include the member ID, job, upload, or request if you can."
+    answer: "Sign in and report the item where you see it. If it’s gone or you’ve blocked the member, open Help and choose Report a concern. Enter the member or item ID. Find your case reference in Help under My reports."
   },
   {
     question: "Can I delete or correct my account data?",

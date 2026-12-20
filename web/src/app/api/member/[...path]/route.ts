@@ -26,10 +26,10 @@ async function proxy(request: NextRequest, context: RouteContext<"/api/member/[.
       && path[0] === "media.MediaService" && mediaMethods.has(path[1]);
     const auth = (route === "auth/me" && request.method === "GET") || route === "auth/member-onboarding"
       || (route === "auth/account-deletion" && request.method === "POST");
-    const safetyWrite = route === "safety/reports" || route === "people/block";
-    const safetyRead = /^safety\/reports\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(route);
-    const safety = safetyRead || safetyWrite;
-    const permitted = safety ? request.method === (safetyRead ? "GET" : "POST")
+    const reportList = route === "safety/reports" && request.method === "GET";
+    const safetyRead = reportList || /^safety\/reports\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(route);
+    const safety = safetyRead || route === "safety/reports" || route === "people/block";
+    const permitted = safety ? !request.nextUrl.search && request.method === (safetyRead ? "GET" : "POST")
       : media || auth || restRoots.has(path[0]);
     if (!permitted) {
       return new NextResponse(null, { status: 404, headers: noStore });
@@ -43,6 +43,8 @@ async function proxy(request: NextRequest, context: RouteContext<"/api/member/[.
       const value = request.headers.get(name);
       if (value) headers.set(name, value);
     }
+    const reportCursor = request.headers.get("X-Report-Cursor");
+    if (reportList && reportCursor !== null) headers.set("X-Report-Cursor", reportCursor);
     const init = { method: request.method, headers, body: request.body, duplex: "half" as const };
     let upstream: Response;
     if (media) {

@@ -24,7 +24,7 @@ The inventory covers the member and staff applications, API, shared packages, me
 | Baseline comparison | Inventory at the reviewed commit | Recheck when changing scope |
 |---|---|---|
 | Web and native navigation | 22 member pages, five staff pages, two missing-page handlers, four web route handlers, 12 signed-in native destinations and 14 native screen source files | Compare file-system routes and native navigation cases with SCR rows. Inspect dialogs, cards, links and shared controls separately. |
-| Application contract | 68 active HTTP method and path combinations after expanding People modes, 73 documented Java record shapes, 11 media RPCs and 22 media messages | Compare controller prefixes, method mappings, validation, response audiences and protobuf field names. The eight retired HTTP media paths returning 410 are excluded from the active count. |
+| Application contract | 69 active HTTP method and path combinations after expanding People modes, 74 documented Java record shapes, 11 media RPCs and 22 media messages | Compare controller prefixes, method mappings, validation, response audiences and protobuf field names. The eight retired HTTP media paths returning 410 are excluded from the active count. |
 | Data contract | 27 tables, two views and 14 enumerated types | Compare the fresh schema, columns, allowed values, keys, deletion behavior and projection rebuilds to the [data dictionary](contracts.md#storage-vocabulary). |
 
 ## Business traceability

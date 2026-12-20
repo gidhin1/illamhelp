@@ -31,6 +31,7 @@ import {
   listJobInventory,
   listNotifications,
   listPublicApprovedMediaPage,
+  listSafetyReports,
   logoutSession,
   refreshSession,
   register,
@@ -101,6 +102,29 @@ describe("mobile API client", () => {
       expect(trackEvent).not.toHaveBeenCalled();
     }
   );
+
+  it("TC-HLP-004-A reads private iPhone receipts without sending a reference in the URL or telemetry", async () => {
+    const receipt = { id: crypto.randomUUID(), status: "received", createdAt: new Date().toISOString() };
+    const send = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ items: [{ ...receipt, details: "private" }], nextCursor: "next_older" }))
+      .mockResolvedValueOnce(jsonResponse({ items: [], nextCursor: null }))
+      .mockResolvedValueOnce(jsonResponse({ items: [receipt, receipt], nextCursor: null }));
+    vi.stubGlobal("fetch", send);
+    await expect(listSafetyReports("first")).resolves.toEqual({ items: [receipt], nextCursor: "next_older" });
+    await expect(listSafetyReports("renewed", "next_older")).resolves.toEqual({ items: [], nextCursor: null });
+    await expect(listSafetyReports("renewed")).rejects.toThrow("load your reports");
+    for (const [url, options] of send.mock.calls) {
+      expect(url).toBe("http://localhost:4000/api/safety/reports");
+      expect(options.method).toBe("GET");
+      expect(options.cache).toBe("no-store");
+      expect(options.headers.has("Idempotency-Key")).toBe(false);
+      expect(options.body).toBeUndefined();
+    }
+    expect(send.mock.calls[0][1].headers.has("X-Report-Cursor")).toBe(false);
+    expect(send.mock.calls[1][1].headers.get("X-Report-Cursor")).toBe("next_older");
+    expect(send.mock.calls[1][1].headers.get("Authorization")).toBe("Bearer renewed");
+    expect(trackEvent).not.toHaveBeenCalled();
+  });
 
   it("TC-INT-004-A translates failures without exposing validation details, paths or query values", async () => {
     vi.stubGlobal("fetch", vi.fn()

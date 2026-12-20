@@ -509,6 +509,8 @@ http,SafetyReportsController.SafetyReport,details,support
 http,SafetyReportsController.SafetyReceipt,id,support
 http,SafetyReportsController.SafetyReceipt,status,support
 http,SafetyReportsController.SafetyReceipt,createdAt,support
+http,SafetyReportsController.SafetyReceiptPage,items,support
+http,SafetyReportsController.SafetyReceiptPage,nextCursor,cursor
 http,ConnectionsService.ConnectionRecord,id,connection
 http,ConnectionsService.ConnectionRecord,invitationId,connection
 http,ConnectionsService.ConnectionRecord,userAId,connection

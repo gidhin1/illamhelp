@@ -1,6 +1,36 @@
 import { expect, test, webkit, type Page } from "@playwright/test";
 import { registerAuditMember, UUID_PATTERN } from "../utils/flow-helpers";
 
+// Keep private references and notes out of failure artifacts.
+test.use({ trace: "off", screenshot: "off", video: "off" });
+
+async function receipt(page: Page) {
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Report received" })).toBeVisible();
+  const status = dialog.getByRole("status");
+  await expect(status).toContainText(UUID_PATTERN);
+  return (await status.innerText()).match(UUID_PATTERN)![0];
+}
+
+async function fileFromHelp(page: Page, type: string, field: string, value: string) {
+  await page.getByRole("button", { name: "Report a concern" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole("button", { name: "Send report" })).toBeInViewport({ ratio: 1 });
+  await dialog.getByLabel("What are you reporting?").selectOption(type);
+  await dialog.getByLabel(field).fill(value);
+  await dialog.getByLabel("What happened?").selectOption("privacy");
+  await dialog.getByRole("button", { name: "Send report" }).click();
+  const id = await receipt(page);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  return id;
+}
+
+async function openReports(page: Page) {
+  await page.getByRole("button", { name: "My reports" }).click();
+  return page.getByRole("dialog");
+}
+
 async function search(page: Page, handle: string) {
   await page.goto("/connections");
   await page.getByLabel("Find a person").fill(handle);
@@ -9,10 +39,13 @@ async function search(page: Page, handle: string) {
 
 for (const mobile of [false, true]) {
   for (const colorScheme of ["light", "dark"] as const) {
-    test(`TC-PPL-010-A TC-SUP-002-A report a stranger then block • ${mobile ? "compact WebKit" : "desktop Chromium"} • ${colorScheme}`,
+    test(`TC-PPL-010-A TC-SUP-002-A TC-HLP-004-A recover receipts after blocking • ${mobile ? "compact WebKit" : "desktop Chromium"} • ${colorScheme}`,
       async ({ browser, baseURL }) => {
-        test.skip(process.env.PW_DISPOSABLE_SIGNUP !== "true" || !baseURL || new URL(baseURL).hostname !== "127.0.0.1",
-          "Only run with disposable accounts on an isolated loopback server.");
+        test.skip(process.env.PW_DISPOSABLE_SIGNUP !== "true" ||
+          ![baseURL, process.env.PW_API_BASE_URL].every(url => url && new URL(url).hostname === "127.0.0.1"),
+          "Only run with disposable accounts on isolated loopback services.");
+        // Two isolated registrations, a block and up to six filings share one journey.
+        test.slow();
         const compact = mobile ? await webkit.launch({ headless: true }) : null;
         const client = compact ?? browser;
         const options = {
@@ -22,8 +55,10 @@ for (const mobile of [false, true]) {
         const reporter = await client.newPage(options);
         const other = await client.newPage(options);
         try {
-          const actor = await registerAuditMember(reporter, baseURL!);
-          const stranger = await registerAuditMember(other, baseURL!);
+          const [actor, stranger] = await Promise.all([
+            registerAuditMember(reporter, baseURL!),
+            registerAuditMember(other, baseURL!),
+          ]);
           await search(reporter, stranger.username);
           await expect(reporter.locator("html")).toHaveAttribute("data-theme", colorScheme);
           const match = reporter.getByRole("article").filter({ hasText: stranger.username });
@@ -37,8 +72,7 @@ for (const mobile of [false, true]) {
           const note = "Synthetic private safety note";
           await dialog.getByLabel("Details (optional)").fill(note);
           await submit.click();
-          await expect(dialog.getByRole("heading", { name: "Report received" })).toBeVisible();
-          await expect(dialog.getByRole("status")).toContainText(UUID_PATTERN);
+          const first = await receipt(reporter);
           await expect(dialog).not.toContainText(note);
           expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
           await dialog.getByRole("button", { name: /^Block / }).click();
@@ -51,6 +85,43 @@ for (const mobile of [false, true]) {
             await expect(page.getByText(/No people found/)).toBeVisible();
             await expect(page.getByText(note)).toHaveCount(0);
             await expect(page.getByText("Request sent", { exact: true })).toHaveCount(0);
+          }
+          await other.goto("/help");
+          const empty = await openReports(other);
+          await expect(empty.getByText("No reports yet.")).toBeVisible();
+          await expect(empty.getByText(first)).toHaveCount(0);
+
+          await reporter.goto("/help");
+          const second = await fileFromHelp(reporter, "member", "Member ID", stranger.username);
+          expect(second === first).toBe(false);
+          await reporter.reload();
+          await expect(reporter.getByText(first)).toHaveCount(0);
+          const history = await openReports(reporter);
+          await expect(history.getByText(second)).toBeVisible();
+          await expect(history.getByText(first)).toBeVisible();
+          await expect(history).not.toContainText(note);
+          await expect(history).not.toContainText(stranger.username);
+          expect(await history.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+          await history.getByRole("button", { name: "Close", exact: true }).click();
+          await expect(reporter.getByText(first)).toHaveCount(0);
+
+          if (colorScheme === "light") {
+            // No underlying object is required. A deleted reference must still work.
+            const targets = [["job", "Job ID"], ["media", "Media ID"],
+              ["interaction", "Invitation or application ID"], ["job", "Job ID"]];
+            let latest = second;
+            for (const [index, [type, label]] of targets.entries()) {
+              latest = await fileFromHelp(reporter, type, label, `d67bc914-45ac-4c23-a6c8-e93c41ff184${index}`);
+            }
+            await openReports(reporter);
+            await expect(history.getByText(latest)).toBeVisible();
+            await expect(history.getByText(first)).toHaveCount(0);
+            await history.getByRole("button", { name: "Older reports" }).click();
+            await expect(history.getByText(first)).toBeVisible();
+            await expect(history.getByText(second)).toHaveCount(0);
+            await history.getByRole("button", { name: "Latest reports" }).click();
+            await expect(history.getByText(latest)).toBeVisible();
+            expect(new URL(reporter.url()).search).toBe("");
           }
         } finally {
           await Promise.all([reporter.close(), other.close()]);

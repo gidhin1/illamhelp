@@ -1,6 +1,7 @@
 import {
-  checkedMemberBlock, checkedSafetyReport, checkedVerification, contactShareStatus, memberCommands, profileEditCount, safeResponseMessage,
-  type SafetyReportInput, type SafetyReportReceipt,
+  checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification,
+  contactShareStatus, memberCommands, profileEditCount, safeResponseMessage,
+  type SafetyReportInput, type SafetyReportPage, type SafetyReportReceipt,
   type ProfileContactKey, type ProfilePatch, type ProfileSharingPage
 } from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
@@ -746,6 +747,20 @@ export function reportSafety(
 ): Promise<SafetyReportReceipt> {
   const body = JSON.stringify({ subjectType, subjectId, reason, details: details?.trim() || undefined });
   return sendMemberCommand("/safety/reports", { method: "POST", body }, accessToken, checkedSafetyReport);
+}
+
+export async function listSafetyReports(
+  accessToken: string, cursor?: string, signal?: AbortSignal
+): Promise<SafetyReportPage> {
+  // Expo Web supports fetch cache controls. Native also relies on the server's
+  // private, no-store response, since the native RequestInit omits cache.
+  const options = {
+    method: "GET",
+    cache: "no-store",
+    headers: cursor ? { "X-Report-Cursor": cursor } : undefined,
+    signal: signal as RequestInit["signal"]
+  } as const;
+  return checkedSafetyReportPage(await apiRequest<unknown>("/safety/reports", options, accessToken));
 }
 
 export function getMyProfile(accessToken: string): Promise<ProfileRecord> {

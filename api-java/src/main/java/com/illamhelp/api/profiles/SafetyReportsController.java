@@ -6,7 +6,10 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.util.List;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,6 +39,13 @@ public class SafetyReportsController {
         () -> reports.receive(actor, request), id -> reports.receipt(actor, id));
   }
 
+  @GetMapping("/safety/reports")
+  public ResponseEntity<SafetyReceiptPage> history(@AuthenticationPrincipal Jwt jwt,
+      @RequestHeader(name = "X-Report-Cursor", required = false) String cursor) {
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate())
+        .body(reports.history(CurrentUser.fromJwt(jwt).userId(), cursor));
+  }
+
   @GetMapping("/safety/reports/{id}")
   public SafetyReceipt receipt(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
     return reports.receipt(CurrentUser.fromJwt(jwt).userId(), id);
@@ -50,4 +60,5 @@ public class SafetyReportsController {
   }
 
   public record SafetyReceipt(String id, String status, String createdAt) implements CommandReceipts.Resource {}
+  public record SafetyReceiptPage(List<SafetyReceipt> items, String nextCursor) {}
 }

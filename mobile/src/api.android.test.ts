@@ -5,9 +5,26 @@ vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 
 import { needsPageRestart, revokeRemainingMs } from "@illamhelp/shared-types";
-import { blockMember, cancelBooking, getJob, listJobApplications, listJobInventory, listPublicApprovedMediaPage, reportSafety, resolveConsentRequest, revokeJobAssignment, setApplicantShortlisted } from "./api";
+import { blockMember, cancelBooking, getJob, listJobApplications, listJobInventory, listPublicApprovedMediaPage, listSafetyReports, reportSafety, resolveConsentRequest, revokeJobAssignment, setApplicantShortlisted } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("TC-HLP-004-A keeps Android receipt paging private and distinguishes expiry from revoked access", async () => {
+  const send = vi.fn()
+    .mockResolvedValueOnce(Response.json({ code: "PAGE_RESTART_REQUIRED" }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ message: "internal text" }, { status: 401 }));
+  vi.stubGlobal("fetch", send);
+  await expect(listSafetyReports("actor", "expired").catch(needsPageRestart)).resolves.toBe(true);
+  await expect(listSafetyReports("actor")).rejects.toMatchObject({ status: 401 });
+  expect(send).toHaveBeenCalledTimes(2);
+  for (const [url, options] of send.mock.calls) {
+    expect(url).toBe("http://10.0.2.2:4000/api/safety/reports");
+    expect(options.method).toBe("GET");
+    expect(options.headers.get("Authorization")).toBe("Bearer actor");
+  }
+  expect(send.mock.calls[0][1].headers.get("X-Report-Cursor")).toBe("expired");
+  expect(send.mock.calls[1][1].headers.has("X-Report-Cursor")).toBe(false);
+});
 
 it("TC-SUP-002-A retries the same Android report after a lost response and throttling, independently of blocking", async () => {
   const request = { subjectType: "member", subjectId: "neighbour_11", reason: "threat", details: "  Synthetic note. " } as const;

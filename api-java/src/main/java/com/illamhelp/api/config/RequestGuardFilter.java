@@ -75,7 +75,7 @@ public class RequestGuardFilter extends OncePerRequestFilter {
         new Rule("safety-reports", "POST", Pattern.compile("^/api/safety/reports$"),
             properties.connectionsWriteRateLimitWindowMs(), properties.connectionsWriteRateLimitMax(),
             "Too many report attempts. Try again shortly."),
-        new Rule("safety-receipts", "GET", Pattern.compile("^/api/safety/reports/[^/]+$"),
+        new Rule("safety-receipts", "GET", Pattern.compile("^/api/safety/reports(?:/[^/]+)?$"),
             properties.searchRateLimitWindowMs(), properties.searchRateLimitMax(),
             "Too many receipt requests. Try again shortly."),
         new Rule("consent-write", "POST", RequestCapacity.CONTACT,

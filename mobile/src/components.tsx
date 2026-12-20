@@ -242,6 +242,7 @@ export function InputField({
   editable = true,
   value,
   onChangeText,
+  onBlur,
   placeholder,
   maxLength,
   secureTextEntry = false,
@@ -257,6 +258,7 @@ export function InputField({
   editable?: boolean;
   value: string;
   onChangeText: (next: string) => void;
+  onBlur?: () => void;
   placeholder?: string;
   maxLength?: number;
   secureTextEntry?: boolean;
@@ -290,6 +292,7 @@ export function InputField({
         value={value}
         maxLength={maxLength}
         onChangeText={onChangeText}
+        onBlur={onBlur}
         placeholder={placeholder}
         placeholderTextColor={theme.colors.muted}
         secureTextEntry={secureTextEntry}
