@@ -37,7 +37,7 @@ RUN set -e; if [ "$TARGETARCH" = "arm64" ]; then \
 # Pick up Ubuntu security fixes between Temurin image rebuilds in every runtime.
 RUN apt-get -o Acquire::Retries=3 update && \
     DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --only-upgrade \
-      --no-install-recommends libc6 libc-bin libc-gconv-modules-extra locales && \
+      --no-install-recommends libc6 libc-bin libc-gconv-modules-extra locales login.defs passwd && \
     rm -rf /var/lib/apt/lists/*
 
 FROM api-runtime AS whisper-build
