@@ -1,6 +1,7 @@
 "use client";
 
 import { browserCommandStorage, memberCommands } from "@illamhelp/shared-types";
+import { flushSync } from "react-dom";
 import { usePathname } from "next/navigation";
 import { clearListReturn, leaveListJourney } from "@/lib/list-return";
 
@@ -16,6 +17,7 @@ import {
 } from "react";
 
 import {
+  ApiRequestError,
   AuthSessionResponse,
   AuthenticatedUser,
   authMe,
@@ -24,16 +26,17 @@ import {
 
 import { resetAnalytics } from "@/lib/analytics";
 import { renewSession } from "./renew-session";
-import { hostedSessionMarker, WEB_SESSION } from "@/lib/member-session";
+import { clearHostedMarker, CONFIRMED_LOGIN_HEADER, hostedMarkerFor, hostedSession, hostedSessionMarker } from "@/lib/member-session";
 import { subscribeMemberExpiry } from "@/lib/session-expiry";
 
 import {
-  SESSION_CHANGE,
+  SESSION_CHANGE, SESSION_RENEWED, loginSignal,
   announceSessionChange,
   clearAccessToken,
   clearRefreshToken,
   readAccessToken,
   remainingTokenSeconds,
+  sameDirectLogin,
   readRefreshToken,
   writeAccessToken,
   writeRefreshToken
@@ -45,7 +48,7 @@ interface SessionContextValue {
   user: AuthenticatedUser | null;
   loading: boolean;
   error: string | null;
-  applyAuthSession: (session: AuthSessionResponse) => Promise<void>;
+  applyAuthSession: (request: () => Promise<AuthSessionResponse>) => Promise<boolean>;
   refreshUser: () => Promise<void>;
   signOut: () => void;
   finishAccountDeletion: (token: string) => void;
@@ -53,13 +56,19 @@ interface SessionContextValue {
 
 const SessionContext = createContext<SessionContextValue | undefined>(undefined);
 
+function browserSession() {
+  const token = readAccessToken();
+  const marker = hostedSessionMarker();
+  return token ?? (marker ? hostedSession(marker) : null);
+}
+
 export function SessionProvider({
   children
 }: {
   children: ReactNode;
 }): JSX.Element {
   const [accessToken, setAccessToken] = useState<string | null>(null);
-  const [hostedLogin, setHostedLogin] = useState<string | null>(null);
+  const hostedLogin = hostedMarkerFor(accessToken);
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -68,220 +77,266 @@ export function SessionProvider({
   const pathname = usePathname();
   useEffect(() => { if (pathname) leaveListJourney(pathname); }, [pathname]);
 
-  const clearSession = useCallback(() => {
+  const generation = useRef(0);
+  const loginAttempt = useRef(0);
+  // Visitors may still have a registration draft or a deletion receipt.
+  // An onboarding session can also have a cookie before it has a profile.
+  const observed = useRef<string | null | undefined>(undefined);
+  const active = useRef<{ userId: string; token: string; signal: string | null } | null>(null);
+  const [boundary, setBoundary] = useState(0);
+  const [suspended, setSuspended] = useState(false);
+
+  const invalidatePending = useCallback(() => {
+    ++generation.current;
+    ++loginAttempt.current;
+    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    refreshTimerRef.current = null;
+  }, []);
+
+  // Discard private state before resolving another login, including page-local
+  // forms, object URLs and overlays which outlive an ordinary context update.
+  const discard = useCallback((preserveReceipt = false) => {
+    invalidatePending();
+    active.current = null;
+    observed.current = null;
+    if (!preserveReceipt) setBoundary(value => value + 1);
     resetAnalytics();
     memberCommands.clear();
     clearListReturn();
+    setAccessToken(null);
+    setUser(null);
+    setError(null);
+    setLoading(false);
+  }, [invalidatePending]);
+
+  // Only a definitive refusal for the credentials still in this browser can
+  // end a login. A service outage must leave recovery possible.
+  const rejectDenied = useCallback((cause: unknown, expected: string) => {
+    if (!(cause instanceof ApiRequestError) || ![400, 401, 403].includes(cause.statusCode)
+      || readAccessToken() !== expected) return false;
     clearAccessToken();
     clearRefreshToken();
-    setAccessToken(null);
-    setHostedLogin(null);
-    setUser(null);
-    if (refreshTimerRef.current) {
-      clearTimeout(refreshTimerRef.current);
-      refreshTimerRef.current = null;
-    }
-  }, []);
+    announceSessionChange();
+    discard();
+    setError("Your session expired. Sign in again.");
+    return true;
+  }, [discard]);
 
   const scheduleRefresh = useCallback((expiresInSeconds: number) => {
-    if (refreshTimerRef.current) {
-      clearTimeout(refreshTimerRef.current);
-    }
-    // Refresh 60 seconds before expiry, minimum 10 seconds
-    const refreshMs = Math.max((expiresInSeconds - 60) * 1000, 10_000);
+    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    const owner = active.current;
     refreshTimerRef.current = setTimeout(async () => {
       const token = readRefreshToken();
-      if (!token) {
-        return;
-      }
+      if (!token || !owner || active.current !== owner || browserSession() !== owner.token) return;
       try {
-        const session = await renewSession(token);
-        if (!session || readAccessToken() !== session.accessToken) return;
+        const session = await renewSession(token, owner.userId);
+        if (!session || active.current !== owner || readAccessToken() !== session.accessToken) return;
+        owner.token = session.accessToken;
         setAccessToken(session.accessToken);
         scheduleRefresh(session.expiresIn);
-      } catch {
-        // Silent refresh failed — user will be prompted to re-login on next API call
+      } catch (cause) {
+        if (active.current === owner && readRefreshToken() === token) rejectDenied(cause, owner.token);
       }
-    }, refreshMs);
-  }, []);
+    }, Math.max((expiresInSeconds - 60) * 1000, 10_000));
+  }, [rejectDenied]);
 
   const refreshUser = useCallback(async (): Promise<void> => {
-    const token = readAccessToken();
-    if (!token) {
-      const marker = hostedSessionMarker();
-      if (marker) {
-        try {
-          const response = await fetch("/api/member/auth/me", { cache: "no-store" });
-          if (response.ok) {
-            const me = await response.json() as AuthenticatedUser;
-            if (readAccessToken() || hostedSessionMarker() !== marker) return refreshUser();
-            memberCommands.bind(me.userId, browserCommandStorage);
-            setUser(me);
-            setAccessToken(WEB_SESSION);
-            setHostedLogin(marker);
-            setError(null);
-            setLoading(false);
-            return;
-          }
-        } catch {
-          // Visitors can still use signed-out pages when authentication is unavailable.
-        }
-        if (readAccessToken() || hostedSessionMarker() !== marker) return refreshUser();
-      }
-      clearSession();
-      setError(null);
-      setLoading(false);
-      return;
+    let token = browserSession();
+    const marker = hostedMarkerFor(token);
+    const signal = loginSignal();
+    const previous = active.current;
+    const sameLogin = previous && (previous.token === token || (
+      token && !marker && !hostedMarkerFor(previous.token) && signal && signal === previous.signal
+        && sameDirectLogin(previous.token, token)
+    ));
+    if (previous ? !sameLogin : observed.current !== undefined && observed.current !== token) {
+      discard();
+      setLoading(!!token);
     }
-
+    observed.current = token;
+    const check = ++generation.current;
+    const current = () => check === generation.current && browserSession() === token;
     try {
-      const me = await authMe(token);
-      if (readAccessToken() !== token) return;
-      const remaining = remainingTokenSeconds(token);
-      if (remaining !== null && readRefreshToken()) scheduleRefresh(remaining);
-      setAccessToken(token);
+      if (!token) return;
+      let me: AuthenticatedUser;
+      if (marker) {
+        const response = await fetch("/api/member/auth/me", {
+          cache: "no-store", headers: { [CONFIRMED_LOGIN_HEADER]: marker }
+        });
+        if (!response.ok) throw new Error("Session unavailable");
+        me = await response.json() as AuthenticatedUser;
+      } else {
+        try {
+          me = await authMe(token);
+        } catch (cause) {
+          const refresh = readRefreshToken();
+          if (!current() || !refresh || !(cause instanceof ApiRequestError) || cause.statusCode !== 401) throw cause;
+          const session = await renewSession(refresh, sameLogin ? previous.userId : undefined);
+          if (!session || check !== generation.current) return;
+          token = session.accessToken;
+          if (!current()) return;
+          me = await authMe(token);
+        }
+      }
+      if (!current()) return;
+      if (sameLogin && previous.userId !== me.userId) discard();
+      active.current = { userId: me.userId, token, signal };
       memberCommands.bind(me.userId, browserCommandStorage);
+      setAccessToken(token);
       setUser(me);
       setError(null);
-    } catch {
-      if (readAccessToken() !== token) return;
-      // Access token expired — attempt refresh
-      const refresh = readRefreshToken();
-      if (refresh) {
-        try {
-          const session = await renewSession(refresh);
-          if (!session || readAccessToken() !== session.accessToken) return;
-          setAccessToken(session.accessToken);
-          const me = await authMe(session.accessToken);
-          if (readAccessToken() !== session.accessToken) return;
-          memberCommands.bind(me.userId, browserCommandStorage);
-          setUser(me);
-          setError(null);
-          scheduleRefresh(session.expiresIn);
-          return;
-        } catch {
-          if (readRefreshToken() !== refresh) return;
-          // An active renewal failed.
-        }
-      }
-      clearSession();
-      setError("Your session expired. Sign in again.");
-    } finally {
       setLoading(false);
+      if (!marker && readRefreshToken()) {
+        const remaining = remainingTokenSeconds(token);
+        if (remaining !== null) scheduleRefresh(remaining);
+      }
+    } catch (cause) {
+      if (!current()) return;
+      if (!marker && token && rejectDenied(cause, token)) return;
+      // A hosted login can be valid but awaiting profile setup. Leave its
+      // login marker intact for onboarding and account deletion.
+      if (active.current) discard();
+      if (!marker) {
+        setError("We couldn’t verify your sign-in. Try again.");
+      }
+    } finally {
+      if (current()) setLoading(false);
     }
-  }, [clearSession, scheduleRefresh]);
+  }, [discard, rejectDenied, scheduleRefresh]);
 
   useEffect(() => {
     void refreshUser();
     const onStorage = (event: StorageEvent) => {
-      if (event.key === SESSION_CHANGE) {
-        resetAnalytics();
-        void refreshUser();
-      }
+      if (event.key === SESSION_CHANGE || event.key === SESSION_RENEWED || event.key === null) void refreshUser();
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") void refreshUser();
     };
+    const onFocus = () => {
+      if (browserSession() !== (active.current?.token ?? observed.current) || (!active.current && browserSession())) {
+        void refreshUser();
+      }
+    };
+    const hide = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      flushSync(() => { discard(); setLoading(true); setSuspended(true); });
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      setSuspended(false);
+      void refreshUser();
+    };
     window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", restore);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      invalidatePending();
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", restore);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [refreshUser]);
+  }, [discard, invalidatePending, refreshUser]);
 
-  const applyAuthSession = useCallback(
-    async (session: AuthSessionResponse): Promise<void> => {
-      writeAccessToken(session.accessToken);
-      if (session.refreshToken) {
-        writeRefreshToken(session.refreshToken);
+  const applyAuthSession = useCallback(async (request: () => Promise<AuthSessionResponse>): Promise<boolean> => {
+    const attempt = ++loginAttempt.current;
+    const initial = browserSession();
+    const signal = loginSignal();
+    const session = await request();
+    if (attempt !== loginAttempt.current || initial !== browserSession() || signal !== loginSignal()) {
+      if (session.refreshToken && session.refreshToken !== readRefreshToken()) {
+        void logoutSession(session.refreshToken).catch(() => undefined);
       }
-      setAccessToken(session.accessToken);
-      setLoading(true);
+      return false;
+    }
+    const previousHosted = hostedSessionMarker();
+    if (previousHosted) {
+      clearHostedMarker(previousHosted);
+      void fetch("/api/member/logout", { method: "POST", keepalive: true,
+        headers: { [CONFIRMED_LOGIN_HEADER]: previousHosted } }).catch(() => {});
+    }
+    discard();
+    writeAccessToken(session.accessToken);
+    observed.current = session.accessToken;
+    if (session.refreshToken) writeRefreshToken(session.refreshToken);
+    else clearRefreshToken();
+    setLoading(true);
+    await refreshUser();
+    // Notify other tabs only once the new login has been verified. WebKit
+    // can deliver a storage event before a sibling process sees cookie writes.
+    if (active.current?.token === session.accessToken && browserSession() === session.accessToken) {
       announceSessionChange();
-      await refreshUser();
-      if (session.expiresIn) {
-        scheduleRefresh(session.expiresIn);
-      }
-    },
-    [refreshUser, scheduleRefresh]
-  );
+      active.current.signal = loginSignal();
+      return true;
+    }
+    return false;
+  }, [discard, refreshUser]);
 
-  const signOut = useCallback(() => {
-    if (accessToken === WEB_SESSION) {
-      void fetch("/api/member/logout", { method: "POST" }).then((response) => {
-        if (!response.ok) throw new Error();
-        clearSession();
-        announceSessionChange();
-        setError(null);
-      }).catch(() => setError("We couldn’t sign you out. Try again."));
+  const endLogin = useCallback((expected: string | null, preserveReceipt = false) => {
+    if (!expected || browserSession() !== expected) {
+      void refreshUser();
       return;
     }
+    const marker = hostedMarkerFor(expected);
     const refresh = readRefreshToken();
-    clearSession();
-    setError(null);
+    if (marker) clearHostedMarker(marker);
+    clearAccessToken();
+    clearRefreshToken();
+    discard(preserveReceipt);
     announceSessionChange();
-    // Fire-and-forget server-side logout
-    if (refresh) {
-      void logoutSession(refresh).catch(() => {
-        // Best effort — local state is already cleared
-      });
-    }
-  }, [accessToken, clearSession]);
-
-  const finishAccountDeletion = useCallback((token: string) => {
-    // The server has already accepted deletion. End local and cross-tab state even if
-    // the separate request to expire the hosted session cookie cannot complete.
-    const refresh = readRefreshToken();
-    clearSession();
-    announceSessionChange();
-    setError(null);
-    if (token === WEB_SESSION) {
-      void fetch("/api/member/logout", { method: "POST", keepalive: true }).catch(() => {});
-    } else if (refresh) {
-      void logoutSession(refresh).catch(() => {});
-    }
-  }, [clearSession]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-
-    const unsubscribe = subscribeMemberExpiry(() => {
-      // Attempt silent refresh before signing out
-      const refresh = readRefreshToken();
-      if (refresh) {
-        void renewSession(refresh)
-          .then((session) => {
-            if (!session || readAccessToken() !== session.accessToken) return;
-            setAccessToken(session.accessToken);
-            scheduleRefresh(session.expiresIn);
-          })
-          .catch(() => {
-            if (readRefreshToken() !== refresh) return;
-            clearSession();
-            setError("Your session expired. Sign in again.");
-            setLoading(false);
-          });
-      } else {
-        clearSession();
-        setError("Your session expired. Sign in again.");
-        setLoading(false);
+    const revoke = marker ? fetch("/api/member/logout", {
+      method: "POST", keepalive: true, headers: { [CONFIRMED_LOGIN_HEADER]: marker }
+    }).then(response => { if (!response.ok && response.status !== 401) throw new Error(); })
+      : refresh ? logoutSession(refresh) : null;
+    const ended = generation.current;
+    void revoke?.catch(() => {
+      if (!preserveReceipt && generation.current === ended && !browserSession()) {
+        setError("You’re signed out here. We couldn’t confirm sign-out with the server.");
       }
     });
-    return () => {
-      unsubscribe();
-      if (refreshTimerRef.current) {
-        clearTimeout(refreshTimerRef.current);
-      }
-    };
-  }, [clearSession, scheduleRefresh]);
+  }, [discard, refreshUser]);
+
+  const signOut = useCallback(() => {
+    // A sibling tab can rotate the credentials while /auth/me is still pending.
+    // Only an explicit sign-out can follow that rotation. Delayed callbacks
+    // (including a deletion receipt) remain bound to their original token.
+    const current = readAccessToken();
+    const owner = active.current;
+    const rotated = accessToken && current && current !== accessToken && owner?.token === accessToken
+      && owner.signal === loginSignal() && sameDirectLogin(accessToken, current);
+    endLogin(rotated ? current : accessToken);
+  }, [accessToken, endLogin]);
+  const finishAccountDeletion = useCallback((token: string) => endLogin(token, true), [endLogin]);
+
+  useEffect(() => subscribeMemberExpiry(() => {
+    const owner = active.current;
+    if (!owner || browserSession() !== owner.token) return;
+    const refresh = readRefreshToken();
+    if (refresh && !hostedMarkerFor(owner.token)) {
+      void renewSession(refresh, owner.userId).then(session => {
+        if (!session || active.current !== owner || readAccessToken() !== session.accessToken) return;
+        owner.token = session.accessToken;
+        setAccessToken(session.accessToken);
+        scheduleRefresh(session.expiresIn);
+      }).catch(cause => {
+        if (active.current !== owner || readRefreshToken() !== refresh || browserSession() !== owner.token) return;
+        if (rejectDenied(cause, owner.token)) return;
+        discard();
+        setError("We couldn’t renew your sign-in. Try again.");
+      });
+    } else {
+      endLogin(owner.token);
+      setError("Your session expired. Sign in again.");
+    }
+  }), [discard, endLogin, rejectDenied, scheduleRefresh]);
 
   const value = useMemo<SessionContextValue>(
     () => ({
       accessToken,
-      hostedLogin: accessToken === WEB_SESSION ? hostedLogin : null,
+      hostedLogin,
       user,
       loading,
       error,
@@ -293,7 +348,7 @@ export function SessionProvider({
     [accessToken, hostedLogin, user, loading, error, applyAuthSession, refreshUser, signOut, finishAccountDeletion]
   );
 
-  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+  return <SessionContext.Provider key={boundary} value={value}>{suspended ? null : children}</SessionContext.Provider>;
 }
 
 export function useSession(): SessionContextValue {

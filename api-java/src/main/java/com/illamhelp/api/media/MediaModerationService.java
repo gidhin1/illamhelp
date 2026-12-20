@@ -3,7 +3,9 @@ package com.illamhelp.api.media;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.illamhelp.api.audit.AuditService;
+import com.illamhelp.api.auth.StaffDecisionGuard;
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.AuthenticatedUser;
 import com.illamhelp.api.common.JsonMaps;
 import com.illamhelp.api.common.ScopedListCursor;
 import com.illamhelp.api.common.StaffWindow;
@@ -32,12 +34,14 @@ public class MediaModerationService {
   private final MediaAutomatedModerationWorker automatedWorker;
   private final ScopedListCursor cursors;
   private final TransactionOperations transactions;
+  private final StaffDecisionGuard guard;
   @org.springframework.beans.factory.annotation.Value("${illamhelp.manual-scanning-enabled:true}")
   private boolean manualScanningEnabled = true;
 
   public MediaModerationService(MediaAssetRepository mediaAssetRepository, NotificationService notificationService,
       AuditService auditService, StorageService storageService, ObjectMapper objectMapper,
-      MediaAutomatedModerationWorker automatedWorker, ScopedListCursor cursors, TransactionOperations transactions) {
+      MediaAutomatedModerationWorker automatedWorker, ScopedListCursor cursors, TransactionOperations transactions,
+      StaffDecisionGuard guard) {
     this.mediaAssetRepository = mediaAssetRepository;
     this.notificationService = notificationService;
     this.auditService = auditService;
@@ -46,6 +50,7 @@ public class MediaModerationService {
     this.automatedWorker = automatedWorker;
     this.cursors = cursors;
     this.transactions = transactions;
+    this.guard = guard;
   }
 
   @Transactional(isolation = Isolation.REPEATABLE_READ)
@@ -148,7 +153,7 @@ public class MediaModerationService {
     return result;
   }
 
-  public MediaService.MediaAssetRecord reviewMedia(String moderatorUserId, String mediaId, ReviewMediaInput body) {
+  public MediaService.MediaAssetRecord reviewMedia(AuthenticatedUser actor, String mediaId, ReviewMediaInput body) {
     String decision = body == null ? null : body.decision();
     if (!"approved".equals(decision) && !"rejected".equals(decision)) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Unsupported media review decision");
@@ -168,8 +173,11 @@ public class MediaModerationService {
     if (copy == null || proof == null || !copy.sha256().equals(body.reviewedSha256())) {
       throw new ApiException(HttpStatus.CONFLICT, "A verified preview is required. Refresh the review queue.");
     }
-    // Storage can be slow. Recheck the database binding under the write lock after both HEAD calls finish.
-    return transactions.execute(status -> recordReview(moderatorUserId, mediaId, body, copy, proof));
+    // Storage can be slow. Recheck the reviewer and the binding after both HEAD calls finish.
+    return transactions.execute(status -> {
+      guard.requireCurrent(actor);
+      return recordReview(actor.userId(), mediaId, body, copy, proof);
+    });
   }
 
   private MediaService.MediaAssetRecord recordReview(String moderatorUserId, String mediaId, ReviewMediaInput body,

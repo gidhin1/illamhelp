@@ -1,4 +1,4 @@
-"""TC-QAQ-005-P01. Compare two offline Maven builds, or one against a tested JAR."""
+"""TC-QAQ-005-P01. Check packaged contracts and compare clean, incremental or tested builds."""
 import argparse
 import hashlib
 import subprocess
@@ -9,6 +9,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 INPUTS = ("api-java/pom.xml", "api-java/src", "infra/db/migrations", "proto/internal/events")
+PROTO_ROOTS = (Path("api-java/src/main/protobuf"), Path("proto/internal/events"))
 
 
 def snapshot():
@@ -35,6 +36,10 @@ def rebuild(directory, files):
         dest = directory / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
+    return package(directory)
+
+
+def package(directory):
     try:
         subprocess.run(["mvn", "-B", "-o", "-q", "-f", "api-java/pom.xml", "-DskipTests", "package"],
                        cwd=directory, check=True)
@@ -44,6 +49,19 @@ def rebuild(directory, files):
     if len(jars) != 1:
         raise SystemExit(f"Expected one runnable JAR, found {len(jars)}")
     return jars[0]
+
+
+def check_contracts(jar_path, files):
+    """Even identical builds can both omit a contract or package stale content."""
+    with ZipFile(jar_path) as jar:
+        for root in PROTO_ROOTS:
+            sources = [name for name in files if name.is_relative_to(root) and name.suffix == ".proto"]
+            if not sources:
+                raise SystemExit(f"No Protobuf contracts found under {root}")
+            for name in sources:
+                entry = "BOOT-INF/classes/" + name.relative_to(root).as_posix()
+                if entry not in jar.namelist() or jar.read(entry) != files[name]:
+                    raise SystemExit(f"Missing or changed packaged Protobuf contract: {entry}")
 
 
 def digest(stream):
@@ -100,7 +118,16 @@ def main():
     files = snapshot()
     with tempfile.TemporaryDirectory(prefix="illamhelp-rebuild-") as temp:
         first = args.tested_jar or rebuild(Path(temp) / "first", files)
-        verified = compare(first, rebuild(Path(temp) / "second", files))
+        workspace = Path(temp) / "second"
+        clean = rebuild(workspace, files)
+        verified = compare(first, clean)
+        check_contracts(clean, files)
+        if not args.tested_jar:
+            # Only move outputs in our own scratch build. Keep the protoc cache
+            # and source mtimes intact so Maven exercises incremental packaging.
+            (clean.parent / "classes").rename(workspace / "previous-classes")
+            clean.rename(workspace / "previous.jar")
+            compare(first, package(workspace))
     if args.github_output:
         with args.github_output.open("a", encoding="utf-8") as output:
             output.write(f"sha256={verified}\n")

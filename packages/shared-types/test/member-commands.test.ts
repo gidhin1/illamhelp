@@ -3,6 +3,33 @@ import { createHash } from "node:crypto";
 import { MemberCommands, type CommandStorage } from "../src/member-commands";
 
 describe("member command retries", () => {
+  it.each(["read", "write", "send"])("TC-SES-007-A invalidates an old command during %s even if the same member signs back in", async stage => {
+    const commands = new MemberCommands();
+    let release!: () => void;
+    let started!: () => void;
+    const paused = new Promise<void>(resolve => { started = resolve; });
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const pause = async (at: string) => {
+      if (stage === at) { started(); await wait; }
+    };
+    const storage = {
+      fingerprint: async () => "digest",
+      read: async () => { await pause("read"); return null; },
+      write: vi.fn(() => pause("write")), remove: vi.fn(async () => {})
+    };
+    commands.bind("first", storage);
+    const send = vi.fn(() => pause("send"));
+    const pending = commands.send("/jobs", "draft", () => "intent", send);
+    await paused;
+    commands.clear();
+    commands.bind("first", storage);
+    release();
+    await expect(pending).rejects.toThrow("sign-in changed");
+    expect(send).toHaveBeenCalledTimes(stage === "send" ? 1 : 0);
+    expect(storage.write).toHaveBeenCalledTimes(stage === "read" ? 0 : 1);
+    expect(storage.remove).not.toHaveBeenCalled();
+  });
+
   it("keeps the key through a lost reply and starts a new intent after success", async () => {
     const commands = new MemberCommands();
     const uuid = vi.fn().mockReturnValueOnce("first").mockReturnValueOnce("second");

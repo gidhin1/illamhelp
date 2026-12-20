@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import { LinkButton } from "@/components/ui/LinkButton";
 
 import { Button, Card } from "@/components/ui/primitives";
@@ -7,7 +8,7 @@ import { Button, Card } from "@/components/ui/primitives";
 import { useSession } from "./SessionProvider";
 
 export function RequireAdminSession({ children }: { children: React.JSX.Element }): React.JSX.Element {
-  const { loading, user, error, hasAdminAccess, signOut } = useSession();
+  const { loginId, loading, user, error, hasAdminAccess, signOut } = useSession();
 
   if (loading) {
     return (
@@ -43,5 +44,7 @@ export function RequireAdminSession({ children }: { children: React.JSX.Element 
     );
   }
 
-  return children;
+  // Never retain a decision, preview or audit result after a change of operator or role.
+  const workspace = JSON.stringify([loginId, user.userId, [...user.roles].sort()]);
+  return <Fragment key={workspace}>{children}</Fragment>;
 }

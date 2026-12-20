@@ -102,6 +102,16 @@ describe("native session refresh", () => {
     expect(next.request).toHaveBeenCalledExactlyOnceWith(rotated.refreshToken);
   });
 
+  it("TC-SES-007-A refuses to turn a renewal into a switch to another member", async () => {
+    const { controller, request, onExpire, onRefresh } = setup();
+    request.mockResolvedValueOnce({ ...rotated, userId: "other-member" });
+    controller.setActive(true);
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(onRefresh).not.toHaveBeenCalled();
+    expect(onExpire).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it("recovers on foreground after expiry and shares an in-flight refresh", async () => {
     const { controller, request, onRefresh } = setup();
     let resolveRefresh!: (response: AuthSessionResponse) => void;

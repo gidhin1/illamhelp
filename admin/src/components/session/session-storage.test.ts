@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { currentSession, endSession, readSession, saveSession } from "./session-storage";
+import { currentSession, endSession, readSession, saveSession, STAFF_SESSION_KEY } from "./session-storage";
 import { logoutStaff, refreshStaff, type AuthSessionResponse } from "../../lib/api";
 
 vi.mock("../../lib/api", () => ({ logoutStaff: vi.fn(), refreshStaff: vi.fn() }));
@@ -33,5 +33,24 @@ describe("staff sessions", () => {
     expect(await pending).toBeNull();
     expect(logoutStaff).toHaveBeenCalledWith("rotated");
     expect(readSession()).toBeNull();
+  });
+  it("keeps a replacement login when an earlier renewal returns using the same refresh token", async () => {
+    let release!: (session: AuthSessionResponse) => void;
+    vi.mocked(refreshStaff).mockReturnValue(new Promise(resolve => { release = resolve; }));
+    const previous = readSession()!;
+    const pending = currentSession();
+    const replacement = saveSession({ ...initial, accessToken: "replacement", expiresIn: 90 });
+    expect(replacement.loginId).not.toBe(previous.loginId);
+    release(rotated);
+    expect(await pending).toBeNull();
+    expect(readSession()).toEqual(replacement);
+    expect(logoutStaff).toHaveBeenCalledExactlyOnceWith("rotated");
+  });
+  it("treats invalid tab data as signed out without attempting renewal", async () => {
+    for (const malformed of ["{", "null", '{"accessToken":"x"}', '{"loginId":"x","accessToken":"y","expires":"future"}']) {
+      sessionStorage.setItem(STAFF_SESSION_KEY, malformed);
+      expect(await currentSession()).toBeNull();
+    }
+    expect(refreshStaff).not.toHaveBeenCalled();
   });
 });

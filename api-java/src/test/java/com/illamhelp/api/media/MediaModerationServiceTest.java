@@ -12,7 +12,9 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.illamhelp.api.audit.AuditService;
+import com.illamhelp.api.auth.StaffDecisionGuard;
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.AuthenticatedUser;
 import com.illamhelp.api.notifications.NotificationService;
 import com.illamhelp.api.storage.StorageService;
 import java.util.List;
@@ -20,6 +22,10 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class MediaModerationServiceTest {
+  private final StaffDecisionGuard guard = mock(StaffDecisionGuard.class);
+  private final AuthenticatedUser admin = new AuthenticatedUser("admin", "admin", List.of("admin"), "both", "admin");
+  private final AuthenticatedUser staff = new AuthenticatedUser("staff", "staff", List.of("support"), "both", "staff");
+
   @Test
   void processesTechnicalValidationAndQueuesAiReviewUsingConfiguredPolicy() {
     MediaAssetRepository repository = mock(MediaAssetRepository.class);
@@ -214,14 +220,14 @@ class MediaModerationServiceTest {
     screened(repository, storage);
     when(storage.headObject("quarantine","file")).thenReturn(new StorageService.UploadedObject("image/png",5L,"source","other"));
     assertThat(service.getModerationDetails("staff","media",null).media().previewUrl()).isEmpty();
-    assertThatThrownBy(() -> service.reviewMedia("staff","media",new MediaModerationService.ReviewMediaInput(
+    assertThatThrownBy(() -> service.reviewMedia(staff,"media",new MediaModerationService.ReviewMediaInput(
         "approved",null,null,"sha"))).isInstanceOf(ApiException.class);
     screened(repository,storage);
     when(storage.matchesReviewCopy(org.mockito.ArgumentMatchers.eq(false),any())).thenReturn(false);
     assertThat(service.getModerationDetails("staff","media",null).media().previewUrl()).isEmpty();
     verify(storage,org.mockito.Mockito.never()).presignedGet(any(),any(),any());
     for (String reason : List.of("", "manual", "policy_unknown")) {
-      assertThatThrownBy(() -> service.reviewMedia("staff","media",new MediaModerationService.ReviewMediaInput(
+      assertThatThrownBy(() -> service.reviewMedia(staff,"media",new MediaModerationService.ReviewMediaInput(
           "rejected",reason,null,"sha"))).hasMessageContaining("valid reason");
     }
   }
@@ -276,13 +282,35 @@ class MediaModerationServiceTest {
         org.mockito.ArgumentMatchers.eq("admin"), org.mockito.ArgumentMatchers.isNull(), anyString())).thenReturn(1);
     when(repository.updateHumanReviewState("media", "approved", null, "proof")).thenReturn(Map.of("ownerUserId", "owner"));
 
-    assertThat(service.reviewMedia("admin", "media", new MediaModerationService.ReviewMediaInput("approved", null, null, "sha"))
+    assertThat(service.reviewMedia(admin, "media", new MediaModerationService.ReviewMediaInput("approved", null, null, "sha"))
         .ownerUserId()).isEqualTo("owner");
     verify(notifications).create(org.mockito.ArgumentMatchers.eq("owner"),
         org.mockito.ArgumentMatchers.eq("media_approved"), anyString(), anyString(), any());
-    assertThatThrownBy(() -> service.reviewMedia("admin", "media",
+    assertThatThrownBy(() -> service.reviewMedia(admin, "media",
         new MediaModerationService.ReviewMediaInput("perhaps", null, null, "sha")))
         .isInstanceOf(ApiException.class).hasMessage("Unsupported media review decision");
+  }
+
+  @Test
+  void withdrawnStaffAccessStopsTheReviewAfterStorageChecks() {
+    var repository = mock(MediaAssetRepository.class);
+    var storage = mock(StorageService.class);
+    var notifications = mock(NotificationService.class);
+    var audit = mock(AuditService.class);
+    screened(repository, storage);
+    var service = service(repository, notifications, audit, storage);
+    var denied = new ApiException(org.springframework.http.HttpStatus.FORBIDDEN, "Access withdrawn");
+    org.mockito.Mockito.doThrow(denied).when(guard).requireCurrent(staff);
+
+    assertThatThrownBy(() -> service.reviewMedia(staff, "media",
+        new MediaModerationService.ReviewMediaInput("approved", null, null, "sha"))).isSameAs(denied);
+    var order = org.mockito.Mockito.inOrder(storage, guard);
+    order.verify(storage).headObject("quarantine", "file");
+    order.verify(storage).matchesReviewCopy(org.mockito.ArgumentMatchers.eq(false), any());
+    order.verify(guard).requireCurrent(staff);
+    verify(repository).findModerationMedia("media");
+    org.mockito.Mockito.verifyNoMoreInteractions(repository);
+    verifyNoInteractions(notifications, audit);
   }
 
   @Test
@@ -296,7 +324,7 @@ class MediaModerationServiceTest {
     when(repository.completeHumanReviewJob(org.mockito.ArgumentMatchers.eq("review"), org.mockito.ArgumentMatchers.eq("approved"),
         org.mockito.ArgumentMatchers.eq("admin"), org.mockito.ArgumentMatchers.isNull(), anyString())).thenReturn(0);
 
-    assertThatThrownBy(() -> service.reviewMedia("admin", "media",
+    assertThatThrownBy(() -> service.reviewMedia(admin, "media",
         new MediaModerationService.ReviewMediaInput("approved", null, null, "sha")))
         .isInstanceOf(ApiException.class).hasMessage("No matching review is pending. Refresh the review queue.");
     verifyNoInteractions(notifications);
@@ -349,7 +377,7 @@ class MediaModerationServiceTest {
       AuditService audit, StorageService storage, MediaAutomatedModerationWorker worker) {
     return new MediaModerationService(repository, notifications, audit, storage, new ObjectMapper(), worker,
         new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()),
-        org.springframework.transaction.support.TransactionOperations.withoutTransaction());
+        org.springframework.transaction.support.TransactionOperations.withoutTransaction(), guard);
   }
 
   @SuppressWarnings("unchecked")

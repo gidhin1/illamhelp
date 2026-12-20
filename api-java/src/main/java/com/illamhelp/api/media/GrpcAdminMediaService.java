@@ -90,7 +90,7 @@ public class GrpcAdminMediaService extends com.illamhelp.api.proto.media.AdminMe
     try {
       AuthenticatedUser user = GrpcAuth.currentUser(onboarding);
       GrpcAuth.requireStaff(user);
-      responseObserver.onNext(GrpcMediaMappers.mediaAsset(moderationService.reviewMedia(user.userId(), request.getMediaId(),
+      responseObserver.onNext(GrpcMediaMappers.mediaAsset(moderationService.reviewMedia(user, request.getMediaId(),
           new MediaModerationService.ReviewMediaInput(request.getDecision(), blankToNull(request.getReasonCode()),
               blankToNull(request.getNotes()), blankToNull(request.getReviewedSha256())))));
       responseObserver.onCompleted();

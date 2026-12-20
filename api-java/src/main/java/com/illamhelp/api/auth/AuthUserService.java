@@ -1,6 +1,7 @@
 package com.illamhelp.api.auth;
 
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.CurrentUser;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -21,14 +22,14 @@ public class AuthUserService {
     UUID subject = UUID.fromString(userId);
     userRepository.lockIdentity(subject);
     if (userRepository.isDeleted(subject)) throw new ApiException(HttpStatus.UNAUTHORIZED, "This account was deleted.");
-    String role = roles.contains("admin") ? "admin" : roles.contains("support") ? "support" : "both";
+    String role = java.util.Objects.requireNonNullElse(CurrentUser.staffRole(roles), "both");
     String username = normalizePublicUserId(publicUserId, userId);
     userRepository.upsertFromToken(userId, role, username);
   }
 
   public void requireActiveSession(String userId, List<String> roles) {
     UUID subject = UUID.fromString(userId);
-    String staffRole = roles.contains("admin") ? "admin" : roles.contains("support") ? "support" : null;
+    String staffRole = CurrentUser.staffRole(roles);
     boolean active = staffRole == null
         ? userRepository.activeMember(subject, LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY)
         : userRepository.activeStaff(subject, staffRole);

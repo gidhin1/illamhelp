@@ -46,7 +46,7 @@ Use [marketplace cases](cases/marketplace.md) APP-001–008 and BKG-001–011. F
 | payment_received | Close → closed. | None | No settlement instruction. |
 | closed or cancelled | None | None | Remain terminal under replay. Apply participant-history retention rules. |
 
-Set the default acceptance instant to 10:00:00 UTC. With the default 30-minute window, test successful revocation at 10:29:59 and 10:30:00 and denial at 10:30:01. Race revocation against Start on an independent fixture. Separate new intent from same-key retry. Check command expiry, current access and stale invitation behavior in the [API rules](../../api-java/README.md#retrying-member-commands).
+Set the default acceptance instant to 10:00:00 UTC. With the default 30-minute window, test successful revocation at 10:29:59 and 10:30:00 and denial at 10:30:01. Race revocation against Start on an independent fixture. Separate new intent from same-key retry. Check command expiry, current access and stale invitation behavior in the [API rules](../../api-java/README.md#retrying-member-and-staff-commands).
 
 | Relationship and viewer | Eligible open listing | New application | Profile gallery | Contact fields | Assigned job |
 |---|---|---|---|---|---|

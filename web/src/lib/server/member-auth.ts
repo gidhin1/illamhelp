@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "redis";
-import { WEB_SESSION_MARKER } from "../member-session";
+import { CONFIRMED_LOGIN_HEADER, WEB_SESSION_MARKER } from "../member-session";
 
 const CLIENT_ID = "illamhelp-member-web";
 const SESSION_COOKIE = "illamhelp_member_session";
@@ -218,18 +218,36 @@ async function revoke(config: Config, refreshToken: string) {
   await keycloak(config, "logout", { refresh_token: refreshToken }).catch(() => undefined);
 }
 
-async function removeSession(config: Config, id: string) {
-  const value = await (await redis(config)).getDel(sessionKey(id));
-  if (value) await revoke(config, (JSON.parse(value) as Session).refreshToken);
+function requestedSession(request: NextRequest) {
+  const id = cookieId(request, SESSION_COOKIE);
+  // The cookie follows the browser's most recent login. The header identifies
+  // the page that started this operation, even if another tab has signed in.
+  const marker = request.headers.get(CONFIRMED_LOGIN_HEADER);
+  return id && marker && identifierPattern.test(marker) ? { key: sessionKey(id), marker } : null;
 }
 
+// Delete exactly the matching login and take its latest refresh token in one
+// operation. A refresh that loses this race revokes its rotated token below.
+const takeRefreshToken = `
+  local value = redis.call('GET', KEYS[1])
+  if not value then return false end
+  local session = cjson.decode(value)
+  if session.marker ~= ARGV[1] then return false end
+  redis.call('DEL', KEYS[1])
+  return session.refreshToken
+`;
+
 export async function endSession(config: Config, request: NextRequest) {
-  const id = cookieId(request, SESSION_COOKIE);
-  if (id) await removeSession(config, id);
-  const response = NextResponse.json({ success: true }, { headers: { "Cache-Control": "no-store" } });
-  response.cookies.set(SESSION_COOKIE, "", cookieOptions(config, 0));
-  response.cookies.set(WEB_SESSION_MARKER, "", { ...cookieOptions(config, 0), httpOnly: false });
-  return response;
+  const login = requestedSession(request);
+  const headers = { "Cache-Control": "no-store" };
+  const token = login && await (await redis(config)).eval(takeRefreshToken, {
+    keys: [login.key], arguments: [login.marker]
+  });
+  if (typeof token !== "string") return new NextResponse(null, { status: 401, headers });
+  await revoke(config, token);
+  // Never expire cookies from a delayed reply. The old HttpOnly ID no longer
+  // resolves in Redis and the initiating tab can clear only its own marker.
+  return NextResponse.json({ success: true }, { headers });
 }
 
 const compareSet = `
@@ -239,17 +257,17 @@ const compareSet = `
   return 1
 `;
 
-export async function sessionAccessToken(config: Config, request: NextRequest, confirmedLogin?: string | null) {
-  const id = cookieId(request, SESSION_COOKIE);
-  if (!id) return null;
+export async function sessionAccessToken(config: Config, request: NextRequest) {
+  const login = requestedSession(request);
+  if (!login) return null;
   const store = await redis(config);
-  const key = sessionKey(id);
+  const { key, marker } = login;
   const lock = `${key}:refresh`;
   for (let attempt = 0; attempt < 60; attempt += 1) {
     const value = await store.get(key);
     if (!value) return null;
     const session = JSON.parse(value) as Session;
-    if (confirmedLogin !== undefined && (!confirmedLogin || confirmedLogin !== session.marker)) return null;
+    if (marker !== session.marker) return null;
     if (session.expires <= Date.now()) return null;
     if (session.accessExpires > Date.now() + 1000) return session.accessToken;
     const owner = randomId();

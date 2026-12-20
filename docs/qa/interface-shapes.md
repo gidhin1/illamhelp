@@ -152,7 +152,7 @@ Route GET /api/profiles/me/verification {response.200={*/*="object"}}
 Route GET /api/profiles/{userId} {path.userId!="string", response.200={*/*="ProfileRecord"}}
 Route GET /api/safety/reports {header.X-Report-Cursor="string", response.200={*/*="SafetyReceiptPage"}}
 Route GET /api/safety/reports/{id} {path.id!="string", response.200={*/*="SafetyReceipt"}}
-Route PATCH /api/admin/oversight/members/{userId}/verify {body!={application/json="VerifyMemberRequest"}, path.userId!="string", response.200={*/*="BadgeReceipt"}}
+Route PATCH /api/admin/oversight/members/{userId}/verify {body!={application/json="VerifyMemberRequest"}, header.Idempotency-Key!="string", path.userId!="string", response.200={*/*="BadgeReceipt"}}
 Route PATCH /api/notifications/read-all {response.200={*/*="UpdatedCountResponse"}}
 Route PATCH /api/notifications/{id}/read {path.id!="string", response.200={*/*="NotificationRecord"}}
 Route PATCH /api/profiles/me {body!={application/json="UpdateProfileRequest"}, response.200={*/*="ProfileRecord"}}

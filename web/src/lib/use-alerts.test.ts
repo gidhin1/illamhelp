@@ -2,8 +2,10 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { WEB_SESSION } from "./member-session";
+import { hostedSession } from "./member-session";
 import { refreshAlertCount, useAlerts, useNavUnreadCount } from "./use-alerts";
+
+const hostedHandle = hostedSession("a".repeat(43));
 
 const alert = { id: "a", userId: "owner", read: false };
 const page = (items = [alert], unreadCount = items.length, nextCursor: string | null = null) =>
@@ -22,7 +24,7 @@ it("ignores a late badge reply after an account switch and distinguishes an outa
   const request = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { oldReply = resolve; }))
     .mockResolvedValueOnce(total(3)).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(total(0));
   vi.stubGlobal("fetch", request);
-  const { result, rerender } = renderHook(({ owner }) => useNavUnreadCount(owner, WEB_SESSION, "/"),
+  const { result, rerender } = renderHook(({ owner }) => useNavUnreadCount(owner, hostedHandle, "/"),
     { initialProps: { owner: "first" } });
   rerender({ owner: "second" });
   expect(result.current).toBeUndefined();
@@ -41,7 +43,7 @@ it("discards an old in-flight badge read when a conflicting job action needs a f
   const request = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { oldReply = resolve; }))
     .mockResolvedValueOnce(total(1));
   vi.stubGlobal("fetch", request);
-  const { result } = renderHook(() => useNavUnreadCount("owner", WEB_SESSION, "/jobs/applications"));
+  const { result } = renderHook(() => useNavUnreadCount("owner", hostedHandle, "/jobs/applications"));
   await act(async () => refreshAlertCount());
   expect(result.current).toBe(1);
   expect(request.mock.calls[0][1].signal.aborted).toBe(true);
@@ -54,7 +56,7 @@ it("refreshes only on a visible page and coalesces simultaneous resume events", 
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const request = vi.fn().mockResolvedValueOnce(total(2)).mockResolvedValueOnce(total(1)).mockResolvedValueOnce(total(0));
   vi.stubGlobal("fetch", request);
-  const { result } = renderHook(() => useNavUnreadCount("owner", WEB_SESSION, "/jobs"));
+  const { result } = renderHook(() => useNavUnreadCount("owner", hostedHandle, "/jobs"));
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(result.current).toBe(2);
   visibility.mockReturnValue("hidden");
@@ -78,7 +80,7 @@ it("uses the server count after single and bulk reads when new alerts arrive con
     .mockResolvedValueOnce(Response.json(read)).mockResolvedValueOnce(page([next, read], 1))
     .mockResolvedValueOnce(Response.json({ updated: 1 })).mockResolvedValueOnce(page([{ ...next, id: "c" }]));
   vi.stubGlobal("fetch", request);
-  const { result } = renderHook(() => useAlerts("owner", WEB_SESSION));
+  const { result } = renderHook(() => useAlerts("owner", hostedHandle));
   await waitFor(() => expect(result.current.unreadCount).toBe(1));
   await act(async () => {
     const mark = () => result.current.markRead(result.current.notifications[0]);
@@ -97,7 +99,7 @@ it("keeps the inbox on read failure, retries and clears another account's data",
   const request = vi.fn().mockResolvedValueOnce(page()).mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValueOnce(page()).mockResolvedValueOnce(page([{ ...alert, userId: "different" }]));
   vi.stubGlobal("fetch", request);
-  const { result } = renderHook(() => useAlerts("owner", WEB_SESSION));
+  const { result } = renderHook(() => useAlerts("owner", hostedHandle));
   await waitFor(() => expect(result.current.unreadCount).toBe(1));
   await act(() => result.current.markRead(result.current.notifications[0]));
   expect(result.current.error).toBeTruthy();
@@ -116,7 +118,7 @@ it("retains older pages on resume, signals a change, then refreshes the unread f
   const request = vi.fn().mockResolvedValueOnce(page([alert], 2, "page2")).mockResolvedValueOnce(page([next], 2))
     .mockResolvedValueOnce(page([{ ...alert, read: true }], 1, "page2")).mockResolvedValueOnce(page([next]));
   vi.stubGlobal("fetch", request);
-  const { result } = renderHook(() => useAlerts("owner", WEB_SESSION));
+  const { result } = renderHook(() => useAlerts("owner", hostedHandle));
   await waitFor(() => expect(result.current.unreadCount).toBe(2));
   await act(() => result.current.load("page2"));
   await act(async () => { window.dispatchEvent(new Event("focus")); });
@@ -136,7 +138,7 @@ it("reconciles a replacement with an unchanged total and preserves a loaded seco
     .mockResolvedValueOnce(page([older], 1)).mockResolvedValueOnce(page([replacement], 1, "older"))
     .mockResolvedValueOnce(page([alert], 1, "changed")).mockResolvedValueOnce(page([alert]));
   vi.stubGlobal("fetch", request);
-  const { result } = renderHook(() => useAlerts("owner", WEB_SESSION));
+  const { result } = renderHook(() => useAlerts("owner", hostedHandle));
   await waitFor(() => expect(result.current.unreadCount).toBe(1));
   const resume = () => act(async () => { window.dispatchEvent(new Event("focus")); });
   await resume();
@@ -159,7 +161,7 @@ it("allows retry when a read confirmation times out", async () => {
       signal.addEventListener("abort", () => reject(signal.reason))))
     .mockResolvedValueOnce(page([], 0));
   vi.stubGlobal("fetch", request);
-  const { result } = renderHook(() => useAlerts("owner", WEB_SESSION));
+  const { result } = renderHook(() => useAlerts("owner", hostedHandle));
   await act(() => vi.advanceTimersByTimeAsync(0));
   act(() => { void result.current.markRead(); });
   expect(result.current.busy).toBe(true);

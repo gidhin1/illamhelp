@@ -2,7 +2,7 @@ import { rpcAsset, rpcResponse, rpcTicket } from "../../../packages/media-client
 import { formatUiError, mustRecheckMutation } from "@illamhelp/shared-types";
 import directoryCards from "../../../tests/postgres/fixtures/people-search-response.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { WEB_SESSION, WEB_SESSION_MARKER } from "./member-session";
+import { hostedSession, WEB_SESSION_MARKER } from "./member-session";
 import { subscribeMemberExpiry } from "./session-expiry";
 
 import {
@@ -41,6 +41,8 @@ import {
   updateMyProfile
 } from "./api";
 
+const hostedHandle = hostedSession("a".repeat(43));
+
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
     status,
@@ -73,7 +75,7 @@ describe("web API client", () => {
     const send = vi.fn().mockRejectedValueOnce(new Error("timeout"))
       .mockResolvedValueOnce(jsonResponse({ ...receipt, reporterId: "private" }, 201));
     vi.stubGlobal("fetch", send);
-    await expect(reportSafetyConcern(input, WEB_SESSION)).rejects.toThrow();
+    await expect(reportSafetyConcern(input, hostedHandle)).rejects.toThrow();
     expect(send).not.toHaveBeenCalled();
     await expect(reportSafetyConcern(input, "token")).rejects.toThrow();
     await expect(reportSafetyConcern(input, "token")).resolves.toEqual(receipt);
@@ -101,7 +103,7 @@ describe("web API client", () => {
       .mockResolvedValueOnce(jsonResponse({ status: "shortlisted" }, 201))
       .mockResolvedValueOnce(jsonResponse({ status: "applied" }, 201));
     vi.stubGlobal("fetch", request);
-    const update = (add: boolean) => setJobApplicationShortlisted("application", add, WEB_SESSION);
+    const update = (add: boolean) => setJobApplicationShortlisted("application", add, hostedHandle);
     await expect(update(true)).rejects.toThrow();
     await expect(update(true)).resolves.toEqual({ status: "shortlisted" });
     await expect(update(false)).resolves.toEqual({ status: "applied" });
@@ -122,7 +124,7 @@ describe("web API client", () => {
       .mockResolvedValueOnce(jsonResponse({ status: "posted" }))
       .mockResolvedValueOnce(jsonResponse({ status: "posted" }));
     vi.stubGlobal("fetch", request);
-    const revoke = (applicationId: string) => revokeJobAssignment("job", { applicationId }, WEB_SESSION);
+    const revoke = (applicationId: string) => revokeJobAssignment("job", { applicationId }, hostedHandle);
     await expect(revoke("original")).rejects.toThrow();
     await revoke("original");
     await revoke("replacement");
@@ -143,7 +145,7 @@ describe("web API client", () => {
       .mockResolvedValueOnce(jsonResponse({ message: "Booking changed" }, 409))
       .mockResolvedValueOnce(jsonResponse({ status: "cancelled" }));
     vi.stubGlobal("fetch", request);
-    const cancel = (applicationId: string | null) => cancelBooking("job", { applicationId, reason: "Plans changed" }, WEB_SESSION);
+    const cancel = (applicationId: string | null) => cancelBooking("job", { applicationId, reason: "Plans changed" }, hostedHandle);
     await cancel(null);
     await expect(cancel("original")).rejects.toMatchObject({ statusCode: 409 });
     await cancel("replacement");
@@ -176,11 +178,11 @@ describe("web API client", () => {
     const commands = [
       ["request-access", () => requestConsentAccess({
         ownerUserId: "owner", connectionId: "connection", requestedFields: ["email"], purpose: "Plan visit"
-      }, WEB_SESSION)],
-      ["request/grant", () => grantConsent("request", { grantedFields: ["email"], purpose: "Plan visit" }, WEB_SESSION)],
-      ["request/decline", () => resolveConsentRequest("request", "decline", WEB_SESSION)],
-      ["request/withdraw", () => resolveConsentRequest("request", "withdraw", WEB_SESSION)],
-      ["grant/revoke", () => revokeConsent("grant", { reason: "Visit finished" }, WEB_SESSION)]
+      }, hostedHandle)],
+      ["request/grant", () => grantConsent("request", { grantedFields: ["email"], purpose: "Plan visit" }, hostedHandle)],
+      ["request/decline", () => resolveConsentRequest("request", "decline", hostedHandle)],
+      ["request/withdraw", () => resolveConsentRequest("request", "withdraw", hostedHandle)],
+      ["grant/revoke", () => revokeConsent("grant", { reason: "Visit finished" }, hostedHandle)]
     ] as const;
     const keys = new Set<string>();
     for (const [path, send] of commands) {
@@ -352,6 +354,21 @@ describe("web API client", () => {
     }
   });
 
+  it.each(["REST", "media gRPC"])("TC-SES-005-B binds %s to the caller even when a sibling tab has switched", async transport => {
+    vi.stubGlobal("document", { cookie: WEB_SESSION_MARKER + "=" + "b".repeat(43) });
+    const send = vi.fn().mockResolvedValue(jsonResponse({}, 401));
+    vi.stubGlobal("fetch", send);
+    const request = transport === "REST" ? listConnections(hostedHandle) : listMyMediaPage(hostedHandle);
+    await expect(request).rejects.toMatchObject({ statusCode: 401 });
+    const [url, init] = send.mock.calls[0];
+    const headers = new Headers(init.headers);
+    expect(url).toMatch(/^\/api\/member\//);
+    expect(url).not.toContain("a".repeat(43));
+    expect(headers.has("Authorization")).toBe(false);
+    expect(headers.get("X-IllamHelp-Confirmed-Login")).toBe("a".repeat(43));
+    expect(init.cache).toBe("no-store");
+  });
+
   it.each(["REST", "media gRPC"])("TC-SES-007-A ignores %s expiry after hosted login in another tab", async transport => {
     const expire = vi.fn();
     const cookie = { cookie: WEB_SESSION_MARKER + "=" + "a".repeat(43) };
@@ -364,7 +381,7 @@ describe("web API client", () => {
     });
     vi.stubGlobal("fetch", denied);
     try {
-      const request = transport === "REST" ? listConnections(WEB_SESSION) : listMyMediaPage(WEB_SESSION);
+      const request = transport === "REST" ? listConnections(hostedHandle) : listMyMediaPage(hostedHandle);
       await expect(request).rejects.toMatchObject({ statusCode: 401 });
       expect(denied).toHaveBeenCalledTimes(1);
       expect(expire).not.toHaveBeenCalled();
@@ -383,8 +400,8 @@ describe("web API client", () => {
       .mockResolvedValueOnce(jsonResponse({}, status));
     vi.stubGlobal("fetch", request);
     try {
-      await expect(listMyMediaPage(WEB_SESSION)).rejects.toMatchObject({ statusCode: 401 });
-      expect(request).toHaveBeenLastCalledWith("/api/member/auth/me", { cache: "no-store" });
+      await expect(listMyMediaPage(hostedHandle)).rejects.toMatchObject({ statusCode: 401 });
+      expect(request).toHaveBeenLastCalledWith("/api/member/auth/me", { cache: "no-store", headers: { "X-IllamHelp-Confirmed-Login": "a".repeat(43) } });
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(expire).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
     } finally {
@@ -403,8 +420,8 @@ describe("web API client", () => {
     const fetchMock = vi.fn((url: string) => url === "/api/member/auth/me" ? confirmation : Promise.resolve(jsonResponse({}, 401)));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      await expect(listConnections(WEB_SESSION)).rejects.toMatchObject({ statusCode: 401 });
-      await expect(listMyMediaPage(WEB_SESSION)).rejects.toMatchObject({ statusCode: 401 });
+      await expect(listConnections(hostedHandle)).rejects.toMatchObject({ statusCode: 401 });
+      await expect(listMyMediaPage(hostedHandle)).rejects.toMatchObject({ statusCode: 401 });
       expect(fetchMock.mock.calls.filter(([url]) => url === "/api/member/auth/me")).toHaveLength(1);
       cookie.cookie = login === "direct" ? "illamhelp_access_token=another" : WEB_SESSION_MARKER + "=" + "b".repeat(43);
       confirm(jsonResponse({}, 401));
@@ -462,13 +479,13 @@ describe("web API client", () => {
     const request = vi.fn().mockResolvedValueOnce(jsonResponse(preview))
       .mockResolvedValueOnce(jsonResponse({ message: "Reload", code: "PROFILE_CHANGED" }, 409));
     vi.stubGlobal("fetch", request);
-    await expect(getProfileSharingImpact(["email", "alternatePhone"], WEB_SESSION, "next/id"))
+    await expect(getProfileSharingImpact(["email", "alternatePhone"], hostedHandle, "next/id"))
       .resolves.toEqual(preview);
     expect(request.mock.calls[0][0]).toBe("/api/member/profiles/me/sharing-impact?fields=email%2CalternatePhone&cursor=next%2Fid");
     expect(request.mock.calls[0][1]).toMatchObject({ cache: "no-store" });
     await expect(updateMyProfile({
       editToken: "edit", sharingToken: "reviewed", email: "work@example.test", clearFields: ["alternatePhone"]
-    }, WEB_SESSION)).rejects.toMatchObject({ statusCode: 409, code: "PROFILE_CHANGED" });
+    }, hostedHandle)).rejects.toMatchObject({ statusCode: 409, code: "PROFILE_CHANGED" });
     expect(request).toHaveBeenCalledTimes(2);
     expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({
       editToken: "edit", sharingToken: "reviewed", email: "work@example.test", clearFields: ["alternatePhone"]

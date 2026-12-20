@@ -2,7 +2,6 @@ package com.illamhelp.api.media;
 
 import com.illamhelp.api.auth.MemberOnboarding;
 import com.illamhelp.api.common.AuthenticatedUser;
-import com.illamhelp.api.common.CurrentUser;
 import io.grpc.Status;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -20,7 +19,7 @@ final class GrpcAuth {
     if (!onboarding.allowsApiAccess(jwt)) {
       throw Status.PERMISSION_DENIED.withDescription("Complete member onboarding before accessing media").asRuntimeException();
     }
-    return CurrentUser.fromJwt(jwt);
+    return onboarding.currentUser(jwt);
   }
 
   static void requireStaff(AuthenticatedUser user) {

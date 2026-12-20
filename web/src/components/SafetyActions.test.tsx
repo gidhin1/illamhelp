@@ -7,10 +7,12 @@ import ConnectionsPage from "@/app/(mui)/connections/page";
 import PublicProfilePage from "@/app/(mui)/profile/[userId]/page";
 import ProfilePage from "@/app/(mui)/profile/page";
 import JobDetailPage from "@/app/(mui)/jobs/[id]/page";
-import { CONFIRMED_LOGIN_HEADER, WEB_SESSION, WEB_SESSION_MARKER } from "@/lib/member-session";
+import { CONFIRMED_LOGIN_HEADER, hostedSession, WEB_SESSION_MARKER } from "@/lib/member-session";
 import type { PublicMediaAssetRecord } from "@/lib/api";
 import { MediaPreviewGrid } from "./media/MediaPreviewGrid";
 import { SafetyActions } from "./SafetyActions";
+
+const hostedHandle = hostedSession("a".repeat(43));
 
 const marker = "a".repeat(43);
 const receipt = { id: "f9db124d-46d0-47ea-8edb-e734cb3ce982", createdAt: "2026-12-17T18:00:00Z", status: "received" };
@@ -34,7 +36,7 @@ vi.mock("@/lib/api", async importOriginal => ({
 }));
 vi.mock("@/components/PageShell", () => ({ PageShell: ({ children }: { children: ReactNode }) => children }));
 vi.mock("@/components/session/SessionProvider", () => ({
-  useSession: () => ({ accessToken: WEB_SESSION, hostedLogin: marker, user: viewer })
+  useSession: () => ({ accessToken: hostedHandle, hostedLogin: marker, user: viewer })
 }));
 
 beforeEach(() => { document.cookie = WEB_SESSION_MARKER + "=" + marker; });

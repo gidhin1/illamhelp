@@ -64,24 +64,46 @@ export function clearRefreshToken(): void {
   document.cookie = `${REFRESH_TOKEN_KEY}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
 }
 
-// Used only to schedule renewal after the API has authenticated the restored session.
-export function remainingTokenSeconds(token: string, now = Date.now()): number | null {
+// These local hints never grant access. Only the API authenticates a token.
+function tokenHints(token: string): { exp?: unknown; iss?: unknown; sub?: unknown; sid?: unknown } | null {
   try {
-    const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-    const { exp } = JSON.parse(atob(payload));
-    return typeof exp === "number" && Number.isFinite(exp) ? Math.max(0, exp - now / 1000) : null;
+    const parts = token.split(".");
+    if (parts.length !== 3 || !parts.every(Boolean)) return null;
+    return JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
   } catch {
     return null;
   }
 }
 
+export function remainingTokenSeconds(token: string, now = Date.now()): number | null {
+  const exp = tokenHints(token)?.exp;
+  return typeof exp === "number" && Number.isFinite(exp) ? Math.max(0, exp - now / 1000) : null;
+}
+
+// A member can have multiple independent Keycloak sessions.
+export function sameDirectLogin(previous: string, current: string): boolean {
+  const before = tokenHints(previous);
+  const after = tokenHints(current);
+  return (["iss", "sub", "sid"] as const).every(key => {
+    const value = before?.[key];
+    return typeof value === "string" && value.trim() !== "" && value === after?.[key];
+  });
+}
 
 // Only an invalidation signal is shared with other tabs. Credentials stay in the session cookies.
 export const SESSION_CHANGE = "illamhelp:session-change";
-export function announceSessionChange(): void {
+export const SESSION_RENEWED = "illamhelp:session-renewed";
+export function announceSessionChange(signal = SESSION_CHANGE): void {
   try {
-    window.localStorage.setItem(SESSION_CHANGE, crypto.randomUUID());
+    window.localStorage.setItem(signal, crypto.randomUUID());
   } catch {
     // Browsers that restrict storage recheck the cookies when the tab returns to the foreground.
   }
+}
+
+// The change signal is independent of token rotation. It also distinguishes
+// two separate sign-ins by the same user in different tabs.
+export function loginSignal(): string | null {
+  try { return window.localStorage.getItem(SESSION_CHANGE); }
+  catch { return null; }
 }

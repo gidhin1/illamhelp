@@ -10,7 +10,7 @@ import { useSession } from "@/components/session/SessionProvider";
 import { readAccessToken, SESSION_CHANGE } from "@/components/session/session-storage";
 import { Banner, Button, Field, SelectInput, TextArea, TextInput } from "@/components/ui/primitives";
 import { ApiRequestError, blockMember, reportSafetyConcern } from "@/lib/api";
-import { hostedSessionMarker, WEB_SESSION } from "@/lib/member-session";
+import { hostedMarkerFor, hostedSessionMarker } from "@/lib/member-session";
 
 type Subject = {
   subjectType: SafetySubjectType;
@@ -38,7 +38,7 @@ export function SafetyActions({ disabled, ...subject }: Subject & { disabled?: b
 export function useSafetyLogin(token: string, login: string | null) {
   const [changedLogin, setChangedLogin] = useState(false);
   const checkLogin = useCallback(() => {
-    const valid = token === WEB_SESSION
+    const valid = hostedMarkerFor(token)
       ? !!login && hostedSessionMarker() === login && !readAccessToken()
       : readAccessToken() === token;
     if (!valid) setChangedLogin(true);

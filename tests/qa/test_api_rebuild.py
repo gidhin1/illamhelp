@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from check_api_rebuild import compare, main
+from check_api_rebuild import check_contracts, compare, main
 
 
 class ApiRebuildTest(unittest.TestCase):
@@ -16,6 +16,10 @@ class ApiRebuildTest(unittest.TestCase):
         scratch = TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.directory = Path(scratch.name)
+        self.inputs = {
+            Path("api-java/src/main/protobuf/media/example.proto"): b"fixture",
+            Path("proto/internal/events/example.proto"): b"event",
+        }
 
     def compare(self, first, second):
         with redirect_stdout(io.StringIO()):
@@ -27,7 +31,8 @@ class ApiRebuildTest(unittest.TestCase):
             jar.writestr("BOOT-INF/classes/Example.class", code)
             jar.writestr("BOOT-INF/lib/example.jar", dependency)
             if proto:
-                jar.writestr("BOOT-INF/classes/example.proto", b"fixture")
+                jar.writestr("BOOT-INF/classes/media/example.proto", b"fixture")
+            jar.writestr("BOOT-INF/classes/example.proto", b"event")
             jar.comment = comment
         return path
 
@@ -44,15 +49,31 @@ class ApiRebuildTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "1 changed, 0 missing and 0 extra"):
             self.compare(clean, self.archive("dependency.jar", dependency=b"changed"))
 
+    def test_contracts_match_source_even_when_both_packages_agree(self):  # TC-QAQ-005-P01
+        jar = self.archive("equal.jar")
+        check_contracts(jar, self.inputs)
+        with self.assertRaisesRegex(SystemExit, "media/example.proto"):
+            check_contracts(self.archive("missing.jar", proto=False), self.inputs)
+        with self.assertRaisesRegex(SystemExit, "classes/example.proto"):
+            check_contracts(jar, {**self.inputs, Path("proto/internal/events/example.proto"): b"edited"})
+        with self.assertRaisesRegex(SystemExit, "No Protobuf contracts"):
+            check_contracts(jar, {})
+
     def test_ci_exports_only_a_verified_digest(self):  # TC-QAQ-005-P01
         reference = self.archive("tested.jar")
         output = self.directory / "output"
         args = ["check_api_rebuild.py", "--tested-jar", str(reference), "--github-output", str(output)]
-        with patch("sys.argv", args), patch("check_api_rebuild.snapshot", return_value={}), \
+        with patch("sys.argv", args), patch("check_api_rebuild.snapshot", return_value=self.inputs), \
                 patch("check_api_rebuild.rebuild") as rebuild, redirect_stdout(io.StringIO()):
             rebuild.return_value = self.archive("stale.jar", code=b"changed")
             with self.assertRaisesRegex(SystemExit, "API JAR mismatch"):
                 main()
+            self.assertFalse(output.exists())
+            with patch("check_api_rebuild.snapshot", return_value={**self.inputs,
+                    Path("proto/internal/events/example.proto"): b"stale"}):
+                rebuild.return_value = reference
+                with self.assertRaisesRegex(SystemExit, "packaged Protobuf contract"):
+                    main()
             self.assertFalse(output.exists())
             rebuild.return_value = reference
             main()

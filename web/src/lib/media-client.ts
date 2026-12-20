@@ -1,6 +1,6 @@
 import { createMediaClient } from "@illamhelp/media-client";
 
-import { WEB_SESSION } from "./member-session";
+import { CONFIRMED_LOGIN_HEADER, hostedMarkerFor } from "./member-session";
 import { captureMemberExpiry } from "./session-expiry";
 
 export const mediaClient = createMediaClient({
@@ -8,10 +8,12 @@ export const mediaClient = createMediaClient({
   captureExpiry: captureMemberExpiry,
   fetchImpl: (url, init) => {
     const headers = new Headers(init?.headers);
-    if (headers.get("Authorization") !== `Bearer ${WEB_SESSION}`) return fetch(url, init);
+    const login = hostedMarkerFor(headers.get("Authorization")?.replace(/^Bearer /, ""));
+    if (!login) return fetch(url, init);
     headers.delete("Authorization");
+    headers.set(CONFIRMED_LOGIN_HEADER, login);
     const path = String(url).match(/\/media\.MediaService\/[a-zA-Z]+$/)?.[0];
     if (!path) throw new Error("This action is unavailable for member sessions.");
-    return fetch(`/api/member${path}`, { ...init, headers });
+    return fetch(`/api/member${path}`, { ...init, cache: "no-store", headers });
   }
 });

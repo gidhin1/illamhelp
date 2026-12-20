@@ -8,6 +8,15 @@ Use the database and identity fixtures below. Run `ApiBoundaryHttpTest`, `Docume
 
 The registration and session case requires a disposable local realm from the existing Keycloak bootstrap, the matching runtime service and client secrets, `P12_RUNTIME_IDENTITIES=true` and `P12_KC` equal to the loopback `KEYCLOAK_URL`. Use only a new test realm. The database tests require the disposable `people_contract` database. The RPC fixture also requires the [storage wrapper](../../scripts/with-media-storage-fixture.sh). Report a missing fixture as skipped. Scanner verdicts in the RPC failure test are synthetic.
 
+For TC-REL-004-A, TC-MOD-010-A and TC-VER-008-B, run the focused API checks from the project root with the local Maven cache and fixture images available.
+
+```sh
+bash scripts/with-workspace-fixtures.sh mvn -o -f api-java/pom.xml \
+  -Dtest=StaffAuditHttpTest,ApiBoundaryHttpTest,MediaLifecycleIntegrationTest,MediaRecoveryGrpcTest test
+```
+
+Check the test totals and require zero skips for these four classes. [StaffAuditHttpTest](../../api-java/src/test/java/com/illamhelp/api/StaffAuditHttpTest.java) changes staff access during a storage check and verifies that no partial decision survives. [MediaRecoveryGrpcTest](../../api-java/src/test/java/com/illamhelp/api/media/MediaRecoveryGrpcTest.java) waits for both writers to reach PostgreSQL before releasing the lock. Only a deliberately dropped successful RPC counts as a lost reply.
+
 For TC-QAQ-003-B run [the packaged rehearsal](../../tests/overload/rehearse.py) on the tested JAR. It checks the package and probes [the same paths](../../api-java/src/test/resources/api-documentation-paths.txt) on two replicas as a visitor. Run the Spring test for visitor and member, then repeat both roles through staging ingress. The schema fixture alone enables generation. For TC-VER-007-A run the approval and rejection journeys in [admin Chromium](../../tests/playwright/admin/admin-e2e.spec.ts) and compare with the direct API limits.
 
 For each [operation](mutation-recovery.md), record the original intended action, observed state after recovery and count of durable effects without private request or response data. Distinguish disconnection before sending from a lost reply after commit. Test role removal or sign-out before reconciliation. Record missing variants as open.
@@ -30,9 +39,22 @@ Run [safety report](../../api-java/src/test/java/com/illamhelp/api/profiles/Safe
 
 ## Session expiry
 
-For TC-SES-005-B run [deletion confirmation](../../tests/playwright/web/deletion-session.spec.ts) with the member web Playwright configuration. Use an isolated realm and a member origin on `127.0.0.1`. Set `PW_DISPOSABLE_SIGNUP` to `true`. The browser registers disposable members through the UI, changes login in a second tab and verifies both a stale confirmation and an accepted deletion. The [form component tests](../../web/src/app/%28mui%29/delete-account/page.test.tsx) control the delayed receipt for unchanged, replaced and signed-out sessions. Verify the reload action at 320 through 1440 pixels. The [proxy tests](../../web/src/lib/server/member-auth.test.ts) exercise marker validation. Run the [Redis test](../../web/src/lib/server/session-renewal.test.ts) with an isolated `REDIS_URL` to check rotation and logout. Cache isolation and recovery on real clients still need separate qualification.
+For TC-SES-005-B start an isolated issuer, API and production member build on loopback using the existing disposable fixtures. Use direct registration with no real accounts. Run [account isolation](../../tests/playwright/web/account-isolation.spec.ts), [deletion confirmation](../../tests/playwright/web/deletion-session.spec.ts) and [private reporting](../../tests/playwright/web/member-safety.spec.ts) from the repository root.
 
-For TC-SES-007-A run the [member](../../web/src/lib/api.test.ts), [hosted sign-in](../../web/src/lib/server/member-auth.test.ts), [staff](../../admin/src/lib/api.test.ts), [media](../../packages/media-client/test/index.test.ts) and [native](../../mobile/src/session-refresh.test.ts) tests. Delay expiry until credentials change and verify that the current session survives. Check a hosted renewal, a second sign-in and an outage while checking the current login. Confirm a current denial still triggers recovery. Repeat the [system scenario](cases/membership.md) with separate devices, including offline logout and remote revocation.
+```sh
+PW_DISPOSABLE_SIGNUP=true PW_REUSE_EXISTING_SERVERS=true \
+PW_WEB_BASE_URL=http://127.0.0.1:3100 PW_API_BASE_ORIGIN=http://127.0.0.1:4011 \
+PW_E2E_ANALYTICS_CONSENT=denied PW_VIDEO=off PW_HEADLESS=true \
+corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts \
+  tests/playwright/web/account-isolation.spec.ts tests/playwright/web/deletion-session.spec.ts \
+  tests/playwright/web/member-safety.spec.ts --project=web-chromium --workers=1 --retries=0
+```
+
+The isolation spec runs desktop Chromium and launches compact WebKit in both themes. Switch between two users in two tabs while an edit and an unsubmitted photo are pending, navigate Back, then switch again with a private receipt open. Verify each user's own report, no retained file or draft, and a cleared deletion form on a login change. Check accepted deletion separately. Keep all run output private.
+
+The [form component tests](../../web/src/app/%28mui%29/delete-account/page.test.tsx) control the delayed receipt for unchanged, replaced and signed-out sessions. Verify the reload action at 320 through 1440 pixels. The [proxy tests](../../web/src/lib/server/member-auth.test.ts) exercise marker validation. Run the [Redis test](../../web/src/lib/server/session-renewal.test.ts) with an isolated `REDIS_URL` to check rotation and logout. Run [the two-server cache check](../../tests/overload/web_cache.py) against a production build. It seeds disposable Redis sessions. Live issuer, signed device and recovery tests remain separate.
+
+For TC-SES-007-A run the [member](../../web/src/lib/api.test.ts), [hosted sign-in](../../web/src/lib/server/member-auth.test.ts), [staff](../../admin/src/lib/api.test.ts), [media](../../packages/media-client/test/index.test.ts) and [native](../../mobile/src/session-refresh.test.ts) tests. Delay expiry until credentials change and verify that the current session survives. Check a hosted renewal, a second sign-in and an outage while checking the current login. Confirm a current denial still triggers recovery. Use the [staff session](../../admin/src/components/session/SessionProvider.test.tsx), [native app](../../mobile/tests/session-isolation.test.mjs) and [command journal](../../packages/shared-types/test/member-commands.test.ts) tests for stale dialogs, navigation and delayed commands. Repeat the [system scenario](cases/membership.md) with separate devices, including offline logout and remote revocation.
 
 ## Login size and list growth
 
@@ -151,7 +173,7 @@ python3 -B tests/qa/check_api_rebuild.py --tested-jar api-java/target/*.jar
 ```
 
 - [TC-QAQ-005-B](cases/service-quality.md) runs the real pinned pnpm offline using temporary registry metadata and a child process clock. Check 10,079 minutes, one millisecond before seven days, exactly seven days, the single minimatch exception, a different version and a publisher trust downgrade. The synthetic packages are never installed. Separate frozen checks copy the real manifests, lock and patches, then alter the copies. Verify patch hashes and check that the three installed packages contain the patched hunks. When the resolver changes, review the fixture format and repeat both positive and negative checks.
-- [TC-QAQ-005-P01](cases/engineering.md) compares the tested JAR with a clean offline rebuild. Keep the source commit, build input and dependency manifest hashes and both artifact digests. Stop on any difference. CI exports the tested digest only after an exact match. Each API image job verifies that digest before building and again inside the image. See [CI scope and visibility](#ci-scope-and-visibility) for the source of the JAR. Without a JAR argument the script compares two fresh local builds. Both modes use a shared Maven cache. Independent builders, signing identities, licence review, provenance and target-platform checks remain separate release requirements.
+- [TC-QAQ-005-P01](cases/engineering.md) compares the tested JAR with a clean offline rebuild. Keep the source commit, build input and dependency manifest hashes and both artifact digests. Stop on any difference. CI exports the tested digest only after an exact match. Each API image job verifies that digest before building and again inside the image. See [CI scope and visibility](#ci-scope-and-visibility) for the source of the JAR. Every comparison must also match the original media and internal event Protobuf files in `BOOT-INF/classes`. To exercise the cached generator, run `python3 -B tests/qa/check_api_rebuild.py` without a JAR argument. It compares two fresh builds and repackages the second with its class directory and JAR set aside. Only the temporary workspace is modified. Both modes use a shared Maven cache. Independent builders, signing identities, licence review, provenance and target-platform checks remain separate release requirements.
 
 ## Local push validation
 

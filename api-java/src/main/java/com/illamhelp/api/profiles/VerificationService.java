@@ -1,6 +1,8 @@
 package com.illamhelp.api.profiles;
 
+import com.illamhelp.api.auth.StaffDecisionGuard;
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.AuthenticatedUser;
 import com.illamhelp.api.common.ScopedListCursor;
 import com.illamhelp.api.common.StaffWindow;
 import com.illamhelp.api.audit.AuditService;
@@ -26,13 +28,14 @@ public class VerificationService {
   private final ScopedListCursor cursors;
   private final VerificationEvidence evidence;
   private final TransactionOperations transactions;
+  private final StaffDecisionGuard guard;
 
   public VerificationService(
       VerificationRequestRepository verificationRequestRepository,
       AuditService auditService,
       ProfilesService profilesService,
       NotificationService notificationService, ScopedListCursor cursors,
-      VerificationEvidence evidence, TransactionOperations transactions) {
+      VerificationEvidence evidence, TransactionOperations transactions, StaffDecisionGuard guard) {
     this.verificationRequestRepository = verificationRequestRepository;
     this.auditService = auditService;
     this.profilesService = profilesService;
@@ -40,6 +43,7 @@ public class VerificationService {
     this.cursors = cursors;
     this.evidence = evidence;
     this.transactions = transactions;
+    this.guard = guard;
   }
 
   @Transactional
@@ -88,7 +92,7 @@ public class VerificationService {
     return new VerificationPage(page.items(), safeLimit, page.nextCursor(), verificationRequestRepository.countForAdmin(status, term));
   }
 
-  public VerificationRecord review(String requestId, String actorUserId, ReviewVerificationInput body) {
+  public VerificationRecord review(String requestId, AuthenticatedUser actor, ReviewVerificationInput body) {
     VerificationRequestRepository.ReviewTargetRow existing = verificationRequestRepository.findReviewTarget(requestId);
     if (existing == null) {
       throw new ApiException(HttpStatus.NOT_FOUND, "Verification request not found");
@@ -111,8 +115,11 @@ public class VerificationService {
           "Explain what the applicant needs to fix in at least 8 characters.", "INVALID_INPUT");
     }
     String proof = "approved".equals(status) ? evidence.approvalProof(existing) : "[]";
-    return transactions.execute(tx -> commitReview(requestId, actorUserId, existing.getUserId(), status,
-        trimmed.isEmpty() ? null : trimmed, proof));
+    return transactions.execute(tx -> {
+      guard.requireCurrent(actor);
+      return commitReview(requestId, actor.userId(), existing.getUserId(), status,
+          trimmed.isEmpty() ? null : trimmed, proof);
+    });
   }
 
   private VerificationRecord commitReview(String requestId, String actorUserId, String targetUserId,

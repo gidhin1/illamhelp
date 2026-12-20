@@ -119,25 +119,48 @@ function AppContent(): JSX.Element {
   const [hostedSetup, setHostedSetup] = useState<{ tokens: TokenResponse; status: OnboardingStatus; binding: SessionBinding } | null>(null);
   const [restoring, setRestoring] = useState(Boolean(hostedAndroidAuth));
   const [authBusy, setAuthBusy] = useState(false);
+  const authInFlight = useRef(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loginForm, setLoginForm] = useState<LoginFormState>(initialLoginForm);
   const [registerForm, setRegisterForm] = useState<RegisterFormState>(initialRegisterForm);
 
+  // A second tap can arrive before the disabled button has rendered.
+  const beginAuth = useCallback(() => {
+    if (authInFlight.current) return false;
+    authInFlight.current = true;
+    setAuthBusy(true);
+    setAuthError(null);
+    return true;
+  }, []);
+  const endAuth = useCallback(() => {
+    authInFlight.current = false;
+    setAuthBusy(false);
+  }, []);
+  const clearAuthForms = useCallback(() => {
+    setLoginForm(initialLoginForm);
+    setRegisterForm(initialRegisterForm);
+    setAuthMode("login");
+  }, []);
+
   const [focusedJobId, setFocusedJobId] = useState<string | null>(null);
+  const acceptInitialLink = useRef(true);
+  const focusJob = useCallback((jobId: string | null) => {
+    if (session?.binding.isCurrent()) setFocusedJobId(jobId);
+  }, [session]);
   useEffect(() => {
-    let acceptInitial = true;
+    let mounted = true;
     const openLink = (url: string) => {
       const jobId = jobIdFromLink(url);
       if (jobId) setFocusedJobId(jobId);
     };
     const subscription = Linking.addEventListener("url", ({ url }) => {
-      acceptInitial = false;
+      acceptInitialLink.current = false;
       openLink(url);
     });
     void Linking.getInitialURL().then((url) => {
-      if (acceptInitial && url) openLink(url);
+      if (mounted && acceptInitialLink.current && url) openLink(url);
     }).catch(() => undefined);
-    return () => { acceptInitial = false; subscription.remove(); };
+    return () => { mounted = false; subscription.remove(); };
   }, []);
 
   const [beginLogin] = useState(createSessionTracker);
@@ -145,6 +168,8 @@ function AppContent(): JSX.Element {
     const ended = (hostedSetup ?? session)?.binding.end();
     if (!ended) return false;
     resetAnalytics();
+    clearAuthForms();
+    acceptInitialLink.current = false;
     setFocusedJobId(null);
     memberCommands.clear();
     stopSessionRefresh.current?.();
@@ -158,7 +183,7 @@ function AppContent(): JSX.Element {
     setSession(null);
     setAuthError(null);
     return true;
-  }, [hostedSetup, session]);
+  }, [clearAuthForms, hostedSetup, session]);
 
   const onSessionInvalid = useCallback(() => {
     if (session?.binding.isCurrent()) signOut();
@@ -169,14 +194,21 @@ function AppContent(): JSX.Element {
   ): Promise<void> => {
     const receivedAt = Date.now();
     const user = source === "hosted" ? mapSessionUser(credentials) : await authMe(credentials.accessToken);
+    if (!credentials.userId || user.userId !== credentials.userId) {
+      if (source !== "hosted" && credentials.refreshToken) {
+        void logoutSession(credentials.refreshToken).catch(() => undefined);
+      }
+      throw new ApiRequestError("Couldn’t confirm your account. Sign in again.", 401);
+    }
     if (source === "hosted") await saveHostedRefresh(credentials.refreshToken);
     const binding = setup ? setup.rotate(credentials.refreshToken) : beginLogin(credentials.refreshToken);
     if (!binding) return;
+    clearAuthForms();
     memberCommands.bind(user.userId, commandStorage);
     setSession({ credentials, receivedAt, user, source, binding });
     if (setup) setHostedSetup(null);
     identifyAnalyticsUser(user.userId);
-  }, [beginLogin]);
+  }, [beginLogin, clearAuthForms]);
 
   useEffect(() => {
     if (!session) return;
@@ -239,8 +271,7 @@ function AppContent(): JSX.Element {
   }, [applySession]);
 
   const onHosted = useCallback(async (method: HostedMethod): Promise<void> => {
-    setAuthBusy(true);
-    setAuthError(null);
+    if (!beginAuth()) return;
     let tokens: TokenResponse | null = null;
     try {
       tokens = await startHostedAuth(method);
@@ -253,14 +284,12 @@ function AppContent(): JSX.Element {
       setAuthError(error instanceof ApiRequestError
         ? asError(error, "Couldn’t sign in. Try again.") : "Couldn’t finish sign-in. Try again.");
     } finally {
-      setAuthBusy(false);
+      endAuth();
     }
-  }, [applySession, beginLogin]);
+  }, [applySession, beginAuth, beginLogin, endAuth]);
 
   const onCompleteSetup = useCallback(async (profile: OnboardingProfile): Promise<void> => {
-    if (!hostedSetup) return;
-    setAuthBusy(true);
-    setAuthError(null);
+    if (!hostedSetup || !hostedSetup.binding.isCurrent() || !beginAuth()) return;
     try {
       await completeMemberOnboarding(hostedSetup.tokens.accessToken, profile, hostedSetup.status);
       const credentials = await nativeSession(hostedSetup.tokens);
@@ -275,9 +304,9 @@ function AppContent(): JSX.Element {
         setAuthError(asError(error, "Couldn’t save your profile. Try again."));
       }
     } finally {
-      setAuthBusy(false);
+      endAuth();
     }
-  }, [applySession, hostedSetup, signOut]);
+  }, [applySession, beginAuth, endAuth, hostedSetup, signOut]);
 
   const onLogin = useCallback(async (): Promise<void> => {
     Keyboard.dismiss();
@@ -289,23 +318,20 @@ function AppContent(): JSX.Element {
       setAuthError("Enter your password.");
       return;
     }
-    setAuthBusy(true);
-    setAuthError(null);
+    if (!beginAuth()) return;
     try {
       const session = await login(loginForm);
       await applySession(session);
-      setLoginForm(initialLoginForm);
     } catch (requestError) {
       setAuthError(asError(requestError, "Couldn’t sign in. Try again."));
     } finally {
-      setAuthBusy(false);
+      endAuth();
     }
-  }, [applySession, loginForm]);
+  }, [applySession, beginAuth, endAuth, loginForm]);
 
   const onRegister = useCallback(async (): Promise<void> => {
     Keyboard.dismiss();
-    setAuthBusy(true);
-    setAuthError(null);
+    if (!beginAuth()) return;
     try {
       const normalizedUserId = registerForm.username.trim().toLowerCase();
       trackEvent("signup_started", {
@@ -331,13 +357,12 @@ function AppContent(): JSX.Element {
         acceptanceSource: "mobile"
       });
       await applySession(session);
-      setRegisterForm(initialRegisterForm);
     } catch (requestError) {
       setAuthError(asError(requestError, "Couldn’t create your account. Check your details and try again."));
     } finally {
-      setAuthBusy(false);
+      endAuth();
     }
-  }, [applySession, registerForm]);
+  }, [applySession, beginAuth, endAuth, registerForm]);
 
   if (hostedSetup) {
     return <MemberOnboardingScreen accessToken={hostedSetup.tokens.accessToken} busy={authBusy} error={authError} onSubmit={onCompleteSetup} onCancel={signOut} />;
@@ -357,7 +382,7 @@ function AppContent(): JSX.Element {
         <AppNavigator
           key={session.user.userId}
           focusedJobId={focusedJobId}
-          setFocusedJobId={setFocusedJobId}
+          setFocusedJobId={focusJob}
           accessToken={session.credentials.accessToken}
           user={session.user}
           signOut={signOut}

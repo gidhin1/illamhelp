@@ -2,6 +2,7 @@ package com.illamhelp.api.media;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
@@ -46,6 +47,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterEach;
@@ -63,6 +65,8 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @EnabledIfEnvironmentVariable(named = "PEOPLE_TEST_DB_PORT", matches = "[0-9]+")
 @EnabledIfEnvironmentVariable(named = "P12_S3", matches = "http://127[.]0[.]0[.]1:[0-9]+")
@@ -73,14 +77,23 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
   private static final String STAFF = "fixture-staff";
   private static final Metadata.Key<String> DROP = Metadata.Key.of("fixture-drop-reply", Metadata.ASCII_STRING_MARSHALLER);
   private static final String LOST = "Fixture dropped successful unary reply";
+  private static final String LOCK_UPLOAD = "SELECT pg_backend_pid() FROM media_assets WHERE id=?::uuid FOR UPDATE";
+  private static final String LOCK_REVIEW = """
+      SELECT pg_backend_pid() FROM moderation_jobs WHERE media_asset_id=?::uuid AND stage='human_review' FOR UPDATE
+      """;
   private final UUID owner = UUID.randomUUID(), staff = UUID.randomUUID(), other = UUID.randomUUID();
+  private final UUID reviewer = UUID.randomUUID();
   @Autowired GrpcServerLifecycle grpc;
   @Autowired JwtDecoder decoder;
   @Autowired StorageService storage;
+  @Autowired PlatformTransactionManager transactions;
   @MockitoBean ClamAvMediaScanner scanner;
   private ManagedChannel channel;
 
+  private static final String API_CLIENT = "media-test-api";
+
   @DynamicPropertySource static void settings(DynamicPropertyRegistry props) {
+    props.add("illamhelp.keycloak-client-id", () -> API_CLIENT);
     props.add("spring.grpc.server.enabled", () -> true);
     props.add("spring.grpc.server.address", () -> "127.0.0.1:0");
     props.add("illamhelp.minio-endpoint", () -> System.getenv("P12_S3"));
@@ -116,10 +129,14 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
     identity(owner, WEB);
     identity(owner, IOS);
     identity(other, OTHER);
-    database.update("UPDATE users SET role='support' WHERE id=?", staff);
-    when(decoder.decode(STAFF)).thenReturn(Jwt.withTokenValue(STAFF).header("alg", "test").subject(staff.toString())
-        .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of("illamhelp-api"))
-        .claim("resource_access", Map.of("illamhelp-api", Map.of("roles", List.of("support")))).build());
+    staffIdentity(staff, STAFF);
+  }
+
+  private void staffIdentity(UUID id, String token) {
+    database.update("UPDATE users SET role='support' WHERE id=?", id);
+    when(decoder.decode(token)).thenReturn(Jwt.withTokenValue(token).header("alg", "test").subject(id.toString())
+        .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of(API_CLIENT))
+        .claim("resource_access", Map.of(API_CLIENT, Map.of("roles", List.of("support")))).build());
   }
 
   @AfterEach void cleanup() throws InterruptedException {
@@ -131,9 +148,10 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
       if (item.get("review_key") != null) storage.eraseVersionPage((String)item.get("review_bucket"), (String)item.get("review_key"));
     }
     database.update("DELETE FROM notifications WHERE user_id=?", owner);
-    database.update("DELETE FROM audit_events WHERE actor_user_id IN (?,?) OR target_user_id=?", owner, staff, owner);
+    database.update("DELETE FROM audit_events WHERE actor_user_id IN (?,?,?) OR target_user_id=?", owner, staff, reviewer, owner);
+    database.update("DELETE FROM internal_event_outbox WHERE actor_user_id=?", owner);
     database.update("DELETE FROM media_assets WHERE owner_user_id=?", owner);
-    database.update("DELETE FROM users WHERE id IN (?,?,?)", owner, staff, other);
+    database.update("DELETE FROM users WHERE id IN (?,?,?,?)", owner, staff, other, reviewer);
   }
 
   private ClientInterceptor headers(String token, boolean drop) {
@@ -149,8 +167,12 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
   }
 
   private AdminMediaServiceGrpc.AdminMediaServiceBlockingStub adminRpc(boolean drop) {
+    return adminRpc(STAFF, drop);
+  }
+
+  private AdminMediaServiceGrpc.AdminMediaServiceBlockingStub adminRpc(String token, boolean drop) {
     return AdminMediaServiceGrpc.newBlockingStub(channel).withDeadlineAfter(10, TimeUnit.SECONDS)
-        .withInterceptors(headers(STAFF, drop));
+        .withInterceptors(headers(token, drop));
   }
 
   private static void expect(Status.Code code, Runnable request) {
@@ -161,6 +183,39 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
   }
 
   private int count(String sql, Object... args) { return database.queryForObject(sql, Integer.class, args); }
+
+  private static Status.Code droppedOutcome(Runnable call) {
+    try {
+      call.run();
+      throw new AssertionError("Expected a dropped success or a competing decision");
+    } catch (StatusRuntimeException error) {
+      if (error.getStatus().getCode() == Status.Code.UNAVAILABLE) {
+        assertThat(error.getStatus().getDescription()).isEqualTo(LOST);
+      }
+      return error.getStatus().getCode();
+    }
+  }
+
+  // Hold the write target until both RPCs reach PostgreSQL. A second writer can
+  // queue behind the first writer's tuple lock, so follow the whole wait chain.
+  private List<Status.Code> overlap(String lock, String id, Runnable first, Runnable second) throws Exception {
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      var calls = new TransactionTemplate(transactions).execute(tx -> {
+        int blocker = database.queryForObject(lock, Integer.class, id);
+        var pending = List.of(pool.submit(() -> droppedOutcome(first)), pool.submit(() -> droppedOutcome(second)));
+        await().pollInSameThread().pollInterval(Duration.ofMillis(20)).atMost(Duration.ofSeconds(5)).until(() ->
+            count("""
+                WITH RECURSIVE blocked(pid) AS (
+                  SELECT ?::integer UNION
+                  SELECT l.pid FROM pg_locks l JOIN blocked b ON b.pid=ANY(pg_blocking_pids(l.pid))
+                  WHERE NOT l.granted
+                ) SELECT count(*) FROM blocked
+                """, blocker) == 3);
+        return pending;
+      });
+      return List.of(calls.getFirst().get(10, TimeUnit.SECONDS), calls.getLast().get(10, TimeUnit.SECONDS));
+    }
+  }
 
   private MediaAsset reload() {
     var page = memberRpc(IOS, false).listMyMedia(ListMyMediaRequest.getDefaultInstance());
@@ -217,8 +272,7 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
     assertThat(count("SELECT count(*) FROM audit_events WHERE actor_user_id=? AND event_type='media_upload_completed'", owner)).isOne();
   }
 
-  @DisplayName("TC-REL-004-A Reconcile lost completion, moderation, appeal and review replies on the same photo")
-  @Test void lostDecisionsKeepOneReviewAndOneNoticePerOutcome() throws Exception {
+  private CompleteUploadRequest uploadAppealablePhoto() throws Exception {
     // The scanner verdict is synthetic. The upload, JPEG review copy and proof checks use the fixture object store.
     var png = new ByteArrayOutputStream();
     ImageIO.write(new BufferedImage(4, 3, BufferedImage.TYPE_INT_RGB), "png", png);
@@ -233,7 +287,13 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
       assertThat(response.statusCode()).isEqualTo(200);
       etag = response.headers().firstValue("ETag").orElseThrow();
     }
-    var completion = CompleteUploadRequest.newBuilder().setMediaId(id).setEtag(etag).build();
+    return CompleteUploadRequest.newBuilder().setMediaId(id).setEtag(etag).build();
+  }
+
+  @DisplayName("TC-REL-004-A Reconcile lost completion, moderation, appeal and review replies on the same photo")
+  @Test void lostDecisionsKeepOneReviewAndOneNoticePerOutcome() throws Exception {
+    var completion = uploadAppealablePhoto();
+    String id = completion.getMediaId();
     expect(Status.Code.UNAVAILABLE, () -> memberRpc(WEB, true).completeUpload(completion));
     assertThat(reload().getState()).isEqualTo(MediaState.MEDIA_STATE_SCANNING);
     expect(Status.Code.NOT_FOUND, () -> memberRpc(OTHER, false).completeUpload(completion));
@@ -278,5 +338,72 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
     }
     assertThat(database.queryForList("SELECT type FROM notifications WHERE user_id=?", String.class, owner))
         .containsExactlyInAnyOrder("media_approved", "media_rejected");
+  }
+
+  @DisplayName("TC-REL-004-A Overlapping completions, appeals and opposing reviewers leave one decision")
+  @Test void concurrentLostRepliesReconcileOnlyTheWinningReview() throws Exception {
+    member(reviewer, "rpc_" + reviewer.toString().substring(0, 10), "Reviewer");
+    String secondStaff = reviewer.toString();
+    staffIdentity(reviewer, secondStaff);
+    var completion = uploadAppealablePhoto();
+    String id = completion.getMediaId();
+    assertThat(overlap(LOCK_UPLOAD, id, () -> memberRpc(WEB, true).completeUpload(completion),
+        () -> memberRpc(IOS, true).completeUpload(completion)))
+        .containsExactly(Status.Code.UNAVAILABLE, Status.Code.UNAVAILABLE);
+    assertThat(reload().getState()).isEqualTo(MediaState.MEDIA_STATE_SCANNING);
+    assertThat(count("SELECT count(*) FROM moderation_jobs WHERE media_asset_id=?::uuid", id)).isOne();
+    assertThat(count("""
+        SELECT count(*) FROM internal_event_outbox WHERE actor_user_id=? AND event_name='internal.media.upload_completed'
+          AND payload_json->>'mediaId'=?
+        """, owner, id)).isOne();
+
+    var batch = ProcessModerationJobsRequest.newBuilder().setLimit(2).build();
+    assertThat(adminRpc(false).processModerationJobs(batch).getProcessed()).isEqualTo(2);
+    assertThat(reload().getAppealEligible()).isTrue();
+    var appeal = RequestMediaReviewRequest.newBuilder().setMediaId(id).build();
+    assertThat(overlap(LOCK_UPLOAD, id, () -> memberRpc(WEB, true).requestMediaReview(appeal),
+        () -> memberRpc(IOS, true).requestMediaReview(appeal)))
+        .containsExactly(Status.Code.UNAVAILABLE, Status.Code.UNAVAILABLE);
+    assertThat(reload().getState()).isEqualTo(MediaState.MEDIA_STATE_APPEAL_PENDING);
+    assertThat(count("SELECT count(*) FROM moderation_jobs WHERE media_asset_id=?::uuid AND stage='human_review'", id)).isOne();
+    assertThat(memberRpc(OTHER, false).listMyMedia(ListMyMediaRequest.getDefaultInstance()).getItemsCount()).isZero();
+
+    var details = GetModerationDetailsRequest.newBuilder().setMediaId(id).build();
+    var preview = adminRpc(false).getModerationDetails(details).getMedia();
+    assertThat(adminRpc(secondStaff, false).getModerationDetails(details).getMedia().getChecksumSha256())
+        .isNotBlank().isEqualTo(preview.getChecksumSha256());
+    var approve = ReviewMediaRequest.newBuilder().setMediaId(id).setDecision("approved")
+        .setReviewedSha256(preview.getChecksumSha256()).build();
+    var reject = approve.toBuilder().setDecision("rejected").setReasonCode("policy_contact_details").build();
+    var outcomes = overlap(LOCK_REVIEW, id, () -> adminRpc(true).reviewMedia(approve),
+        () -> adminRpc(secondStaff, true).reviewMedia(reject));
+    assertThat(outcomes).containsExactlyInAnyOrder(Status.Code.UNAVAILABLE, Status.Code.ALREADY_EXISTS);
+    boolean approved = outcomes.getFirst() == Status.Code.UNAVAILABLE;
+    var winner = approved ? staff : reviewer;
+    var winningToken = approved ? STAFF : secondStaff;
+    var losingToken = approved ? secondStaff : STAFF;
+    var decision = approved ? approve : reject;
+    var expected = approved ? MediaState.MEDIA_STATE_APPROVED : MediaState.MEDIA_STATE_REJECTED;
+    var current = reload();
+    assertThat(current.getState()).isEqualTo(expected);
+    assertThat(current.getRejectionReasonCode()).isEqualTo(decision.getReasonCode());
+    assertThat(current.getAppealEligible()).isFalse();
+    assertThat(adminRpc(winningToken, false).reviewMedia(decision).getState()).isEqualTo(expected);
+    expect(Status.Code.ALREADY_EXISTS, () -> adminRpc(losingToken, false).reviewMedia(decision));
+    expect(Status.Code.ALREADY_EXISTS, () -> memberRpc(WEB, false).requestMediaReview(appeal));
+    database.update("UPDATE users SET role='both' WHERE id=?", winner);
+    expect(Status.Code.PERMISSION_DENIED, () -> adminRpc(winningToken, false).reviewMedia(decision));
+    assertThat(count("""
+        SELECT count(*) FROM moderation_jobs WHERE media_asset_id=?::uuid AND stage='human_review'
+          AND assigned_moderator_user_id=? AND status::text=?
+        """, id, winner, decision.getDecision())).isOne();
+    for (String event : List.of("media_upload_completed", "media_review_requested", "media_human_review_decided")) {
+      assertThat(count("SELECT count(*) FROM audit_events WHERE event_type=? AND metadata->>'mediaId'=?", event, id))
+          .as(event).isOne();
+    }
+    assertThat(database.queryForList("""
+        SELECT coalesce(data->>'reasonCode', type::text) FROM notifications WHERE user_id=?
+        """, String.class, owner)).containsExactlyInAnyOrder("technical_photo_format_mismatch",
+        approved ? "media_approved" : "policy_contact_details");
   }
 }

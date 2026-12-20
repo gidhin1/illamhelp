@@ -12,6 +12,10 @@ public final class CurrentUser {
     return fromJwt(jwt, "illamhelp-api");
   }
 
+  public static String staffRole(List<String> roles) {
+    return roles.contains("admin") ? "admin" : roles.contains("support") ? "support" : null;
+  }
+
   public static AuthenticatedUser fromJwt(Jwt jwt, String applicationClientId) {
     List<String> roles = new ArrayList<>();
     Object resourceAccess = jwt.getClaim("resource_access");

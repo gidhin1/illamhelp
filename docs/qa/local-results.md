@@ -1,5 +1,40 @@
 # Local verification record
 
+## API packaging with cached generated sources
+
+**20 December 2026 · QAQ-005 and STD-007** · [Package checks](automation.md#dependency-and-package-checks) · [TC-QAQ-005-P01](cases/engineering.md)
+
+The tested JAR initially differed from its clean rebuild. Reproducing the build in a temporary directory with generated sources retained but compiled classes set aside dropped `media/media.proto`, `consent_events.proto` and `media_events.proto`. The dependency hashes still matched. Maven now copies these contracts as resources on every build, independently of whether the generator runs.
+
+The corrected package passed all **406 Java tests with zero skips** and both coverage thresholds in one run on disposable services. The database timeouts seen when operating two stacks did not recur. All 147 Python QA, media and capacity tests passed, along with four login budget evaluator checks. The new checks reject missing or altered contracts even if both packages contain the same error.
+
+The tested package, fresh offline builds and the cached rebuild were byte-identical. The local JAR SHA-256 was `f81313796e28e4e0cecfe167450480242f158a84aee669b52c4b9817107d4b5f`. All builds used the same machine and Maven cache. Independent provenance, signed release artifacts, image checks and promotion evidence remain open.
+
+## Staff retries and overlapping media decisions
+
+**20 December 2026 · REL-002, REL-004, INT-002, VER-008 and MOD-010** · [Focused checks](automation.md#api-validation-and-uncertain-actions) · [Recovery by operation](mutation-recovery.md)
+
+- TC-VER-008-B and TC-INT-006-H58 exercised the staff badge PATCH. Two simultaneous deliveries with one key lost both successful replies. The member and audit trail showed one change. Reusing the key after a reversal returned 409 without restoring the badge. Reusing it with a changed flag or a reassigned username also conflicted. Staff removal denied replay. An injected audit failure rolled back both the badge and the command receipt.
+- A storage callback changed a support reviewer’s role to admin during document approval. The stale session received 403. The request stayed pending with no approval audit, member badge or notice. A fresh authorised decision succeeded. Removing staff access during a media check also prevented the review. Storage reads ran outside the write transaction.
+- TC-REL-004-A and TC-MOD-010-A held PostgreSQL rows until two gRPC calls reached the same write. Duplicate completion and appeal produced one completion event and one human review. Opposing reviewers produced one decision and one owner notice for that decision. The winning reviewer recovered the lost reply. The other reviewer could not adopt it. Removing the winner’s role blocked replay. The fixture used a synthetic scanner outcome and actual disposable object storage.
+- The 60 focused unit tests and 26 API integration tests passed. The complete Maven run passed coverage checks with 401 passes and five fixture skips. A separate clean build passed all 44 selected tests with local Keycloak, object storage, ClamAV, OCR and video tools. Matching the reports by class and test name confirmed 406 distinct passes across both runs. The QA, media and capacity suites passed 146 Python tests and four login budget evaluator checks.
+- With both fixture stacks running, background database tasks reported connection timeouts. A repeat of the complete standard suite using one stack passed with unchanged assertions and timeouts and no recurrence. These runs do not establish capacity under load.
+
+**Open for GAT-003 and GAT-005.** A new badge command still requires a fresh staff decision. A key protects retries of that action. It does not validate the staff member’s view for a different command. Scoped override authority, justification, additional authentication, live issuer revocation, physical device recovery and the remaining concurrency cases still require evidence.
+
+## Private state across login changes
+
+**20 December 2026 · SES-005, SES-007, SES-013, ADM-002, SCR-039 and REL-004** · [Repeat the checks](automation.md#session-expiry) · [Recovery rules](mutation-recovery.md)
+
+- TC-SES-005-B passed on a production member build with a disposable API, Keycloak realm and database. Two members switched tabs with a city edit and an unsubmitted profile photo, returned through Back and switched again with private reports open. Desktop Chromium at 1440 × 900 and compact WebKit at 360 × 780 passed in light and dark themes. Chromium also checked deletion confirmations at six widths from 320 to 1440 and an accepted deletion followed by a new login.
+- Earlier WebKit runs intermittently stalled after Back. The client now signals the verified login after checking the account. Eight additional switch exercises passed on the intermediate build. Extending the deletion journey reproduced a receipt that survived the next login. The fix clears signed-out state on that transition. A later WebKit attempt timed out at the analytics prompt during a local clock jump. The unchanged final suite passed all ten journeys in 37.9 seconds with fresh accounts and retries disabled.
+- TC-SES-007-A covered late sign-in and logout replies, transient renewal failure, rejected refresh, mismatched identity and preserving drafts during ordinary renewal. The shared command tests paused journal reads, writes and dispatch across a fresh login by the same member. A dispatched action can still commit. Check its outcome before repeating it.
+- Proxy tests covered hosted REST and gRPC-Web markers and origin checks. Isolated Redis tests raced logout and renewal in both orders. Two production web processes checked account separation, revocation and cache headers for Discover and People. Browser registration used the direct password flow. Hosted sessions and issuer responses in the proxy fixtures were synthetic.
+- Three Chromium staff journeys passed in 19.4 seconds for protected navigation, sign-in and sign-out, and moderation. Component tests exercised a persisted page, role change, replacement login and delayed evidence. Native host tests exercised entry, pending links, sign-out, renewal and private previews. Offline Android and iPhone JavaScript exports completed with a Metro package export warning for `@noble/hashes/crypto.js`.
+- Lint and type checks passed. All 375 client and shared tests passed across member web (149), admin (33), mobile (119), shared types (62) and media client (12). The QA, media and capacity Python suites passed 146 tests. All four login budget evaluator tests passed. TC-UXQ-009-A measured 560,681 decoded bytes on each of five cold loads in Chromium 148.0.7778.96 at 1440 × 900, below the 632,005-byte limit.
+
+**Open for GAT-002 and GAT-005.** Direct password paths still collect credentials and the direct member web cookies remain script-readable. Verify hosted recovery with a live issuer, private-file caches, signed Android and iPhone builds, offline logout, remote revocation timing and the remaining mutation recovery scenarios. A successful hosted logout invalidates the Redis session. Its opaque browser cookie remains until replacement or expiry.
+
 ## Recovering a private report from Help
 
 **20 December 2026 · PPL-010, SUP-002 and HLP-004** · [Repeat the checks](automation.md#blocking-and-confidential-reports) · [API cases](cases/contracts.md)

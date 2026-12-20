@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiFetch, endSession, memberAuthConfig, sessionAccessToken } from "@/lib/server/member-auth";
-import { CONFIRMED_LOGIN_HEADER } from "@/lib/member-session";
 
 const restRoots = new Set(["jobs", "people", "profiles", "connections", "consent", "notifications"]);
 const mediaMethods = new Set([
@@ -12,7 +11,9 @@ const noStore = { "Cache-Control": "no-store" };
 async function proxy(request: NextRequest, context: RouteContext<"/api/member/[...path]">) {
   const config = memberAuthConfig();
   if (!config) return new NextResponse(null, { status: 404, headers: noStore });
-  if (request.method !== "GET" && request.headers.get("origin") !== config.origin) {
+  // Same-origin GET requests may omit Origin. Writes and gRPC-Web POSTs cannot.
+  const origin = request.headers.get("origin");
+  if (origin !== config.origin && (request.method !== "GET" || origin !== null)) {
     return new NextResponse(null, { status: 403, headers: noStore });
   }
   const { path } = await context.params;
@@ -24,7 +25,8 @@ async function proxy(request: NextRequest, context: RouteContext<"/api/member/[.
     if (route === "logout" && request.method === "POST") return await endSession(config, request);
     const media = request.method === "POST" && path.length === 2
       && path[0] === "media.MediaService" && mediaMethods.has(path[1]);
-    const auth = (route === "auth/me" && request.method === "GET") || route === "auth/member-onboarding"
+    const auth = (route === "auth/me" && request.method === "GET")
+      || (route === "auth/member-onboarding" && (request.method === "GET" || request.method === "POST"))
       || (route === "auth/account-deletion" && request.method === "POST");
     const reportList = route === "safety/reports" && request.method === "GET";
     const safetyRead = reportList || /^safety\/reports\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(route);
@@ -34,9 +36,7 @@ async function proxy(request: NextRequest, context: RouteContext<"/api/member/[.
     if (!permitted) {
       return new NextResponse(null, { status: 404, headers: noStore });
     }
-    // Another tab can switch accounts while a sensitive action is open.
-    const token = await sessionAccessToken(config, request,
-      safety || route === "auth/account-deletion" ? request.headers.get(CONFIRMED_LOGIN_HEADER) : undefined);
+    const token = await sessionAccessToken(config, request);
     if (!token) return new NextResponse(null, { status: 401, headers: noStore });
     const headers = new Headers();
     for (const name of ["content-type", "accept", "x-grpc-web", "idempotency-key"]) {

@@ -5,6 +5,8 @@ import Link from "next/link";
 import { AnalyticsConsentBanner } from "@/components/analytics/AnalyticsConsentBanner";
 import { PageShell } from "@/components/PageShell";
 import { SectionHeader } from "@illamhelp/ui-web/section-header";
+import { clearHostedMarker, CONFIRMED_LOGIN_HEADER, hostedSessionMarker } from "@/lib/member-session";
+import { announceSessionChange, SESSION_CHANGE } from "@/components/session/session-storage";
 import styles from "../auth-flow.module.css";
 
 type SetupStatus = { complete: boolean; termsVersion: string; privacyPolicyVersion: string };
@@ -14,34 +16,55 @@ export default function MemberOnboardingPage(): JSX.Element {
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [login, setLogin] = useState<string | null>(null);
 
   useEffect(() => {
+    const marker = hostedSessionMarker();
+    if (!marker) {
+      window.location.replace("/auth/login");
+      return;
+    }
+    setLogin(marker);
+    const check = () => {
+      if (hostedSessionMarker() !== marker) window.location.replace("/auth/login?signin=retry");
+    };
+    const onStorage = (event: StorageEvent) => { if (event.key === SESSION_CHANGE) check(); };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", check);
     const controller = new AbortController();
-    void fetch(setupPath, { cache: "no-store", signal: controller.signal }).then(async (response) => {
+    void fetch(setupPath, { cache: "no-store", signal: controller.signal,
+      headers: { [CONFIRMED_LOGIN_HEADER]: marker } }).then(async (response) => {
+      if (controller.signal.aborted || hostedSessionMarker() !== marker) return;
       if (response.status === 401 || response.status === 404) {
         window.location.replace("/auth/login");
         return;
       }
       if (!response.ok) throw new Error();
       const setup = await response.json() as SetupStatus;
+      if (controller.signal.aborted || hostedSessionMarker() !== marker) return;
       if (setup.complete) window.location.replace("/jobs/discover");
       else setStatus(setup);
     }).catch(() => {
       if (!controller.signal.aborted) setError("We couldn’t load your profile setup. Refresh this page to try again.");
     });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", check);
+    };
   }, []);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!status || saving) return;
+    if (!status || saving || !login) return;
+    if (login !== hostedSessionMarker()) return window.location.replace("/auth/login?signin=retry");
     const data = new FormData(event.currentTarget);
     setSaving(true);
     setError(null);
     try {
       const response = await fetch(setupPath, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", [CONFIRMED_LOGIN_HEADER]: login },
         body: JSON.stringify({
           username: String(data.get("username") ?? "").trim(),
           firstName: String(data.get("firstName") ?? "").trim(),
@@ -50,6 +73,7 @@ export default function MemberOnboardingPage(): JSX.Element {
           acceptedPrivacyPolicyVersion: status.privacyPolicyVersion
         })
       });
+      if (hostedSessionMarker() !== login) return;
       if (response.status === 401) {
         window.location.replace("/auth/login?signin=retry");
         return;
@@ -119,8 +143,14 @@ export default function MemberOnboardingPage(): JSX.Element {
             ) : null}
             <button type="button" className={`button ghost ${styles.provider}`} onClick={async () => {
               try {
-                const response = await fetch("/api/member/logout", { method: "POST" });
+                if (!login || hostedSessionMarker() !== login) return window.location.replace("/auth/login");
+                const response = await fetch("/api/member/logout", {
+                  method: "POST", headers: { [CONFIRMED_LOGIN_HEADER]: login }
+                });
+                if (hostedSessionMarker() !== login) return;
                 if (!response.ok) throw new Error();
+                clearHostedMarker(login);
+                announceSessionChange();
                 window.location.replace("/auth/login");
               } catch {
                 setError("We couldn’t sign you out. Try again.");

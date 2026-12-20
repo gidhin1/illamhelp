@@ -1,5 +1,5 @@
 import type { JSX } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { Image, Modal, Pressable, ScrollView, Text, View } from "react-native";
 import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
@@ -70,10 +70,17 @@ export function MediaPreviewList({
   const styles = useAppStyles();
   const purposeLabel = (purpose: string) => purpose.replace(/_/g, " ");
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const activeAsset = activeIndex === null ? null : items[activeIndex] ?? null;
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const activeIndex = activeId ? items.findIndex(asset => asset.id === activeId) : -1;
+  const activeAsset = items[activeIndex];
   const [reportId, setReportId] = useState<string | null>(null);
   const reportIndex = reportId ? items.findIndex(asset => asset.id === reportId) : -1;
+  // An authorisation refresh may remove or reorder items while a viewer is
+  // open. Never reveal the next item in that slot or reopen a dismissed view.
+  useEffect(() => {
+    if (activeIndex < 0) setActiveId(null);
+    if (reportIndex < 0) setReportId(null);
+  }, [activeIndex, reportIndex]);
   const canReport = (asset: PublicMediaAssetRecord) =>
     !!reporting && asset.state === "approved" && (asset.purpose === "job" || asset.purpose === "profile");
   const reportButton = (asset: PublicMediaAssetRecord, index: number, viewer = false) => {
@@ -81,7 +88,7 @@ export function MediaPreviewList({
     const label = asset.kind === "image" ? "Report photo" : "Report video";
     return <AppButton variant="ghost" label={label} accessibilityLabel={`${label} ${index + 1} of ${items.length}`}
       disabled={reportIndex >= 0} testID={`safety-report-${viewer ? "viewer" : "media"}-${asset.id}`}
-      onPress={() => { setActiveIndex(null); setReportId(asset.id); }} />;
+      onPress={() => { setActiveId(null); setReportId(asset.id); }} />;
   };
 
   const onCarouselScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
@@ -123,7 +130,7 @@ export function MediaPreviewList({
                 ]}
                 onPress={() => {
                   setCurrentIndex(index);
-                  setActiveIndex(index);
+                  setActiveId(asset.id);
                 }}
                 accessibilityRole="button"
                 accessibilityLabel={`Open full size: ${purposeLabel(asset.purpose)} photo`}
@@ -164,7 +171,7 @@ export function MediaPreviewList({
                   ]}
                   onPress={() => {
                     setCurrentIndex(index);
-                    setActiveIndex(index);
+                    setActiveId(asset.id);
                   }}
                   accessibilityRole="button"
                   accessibilityLabel={`Open full size: ${purposeLabel(asset.purpose)} photo`}
@@ -184,7 +191,7 @@ export function MediaPreviewList({
                 variant="secondary"
                 onPress={() => {
                   setCurrentIndex(index);
-                  setActiveIndex(index);
+                  setActiveId(asset.id);
                 }}
               />
             ) : null}
@@ -213,7 +220,7 @@ export function MediaPreviewList({
         visible={!!activeAsset}
         transparent
         animationType="fade"
-        onRequestClose={() => setActiveIndex(null)}
+        onRequestClose={() => setActiveId(null)}
       >
         <View style={styles.mediaViewerBackdrop}>
           <View
@@ -221,14 +228,14 @@ export function MediaPreviewList({
             accessibilityViewIsModal
             accessibilityLabel={activeAsset ? `${activeAsset.kind === "image" ? "Photo" : "Video"} viewer` : "Media viewer"}
           >
-            {activeAsset && activeIndex !== null ? (
+            {activeAsset ? (
               <ScrollView contentContainerStyle={{ gap: 12 }} bounces={false}>
                 <View style={styles.notificationMetaRow}>
                   <View>
                     <Text style={styles.dataTitle}>{activeAsset.kind === "image" ? "Photo" : "Video"}</Text>
                     <Text style={styles.dataMeta}>{formatBytes(activeAsset.fileSizeBytes)}</Text>
                   </View>
-                  <AppButton label="Close" onPress={() => setActiveIndex(null)} variant="ghost" />
+                    <AppButton label="Close" onPress={() => setActiveId(null)} variant="ghost" />
                 </View>
                 {activeAsset.kind === "image" ? (
                   <Image

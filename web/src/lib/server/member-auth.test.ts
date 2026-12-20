@@ -16,6 +16,15 @@ vi.mock("redis", () => ({
     connect: vi.fn().mockResolvedValue(undefined),
     set: async (key: string, value: string) => fixtures.store.set(key, value),
     get: async (key: string) => fixtures.store.get(key),
+    eval: async (_script: string, options: { keys: string[]; arguments: string[] }) => {
+      const [key] = options.keys;
+      const value = fixtures.store.get(key);
+      if (!value) return null;
+      const session = JSON.parse(value);
+      if (session.marker !== options.arguments[0]) return null;
+      fixtures.store.delete(key);
+      return session.refreshToken;
+    },
     getDel: async (key: string) => {
       const value = fixtures.store.get(key);
       fixtures.store.delete(key);
@@ -36,6 +45,7 @@ const issuer = "https://id.illamhelp.example/realms/illamhelp";
 beforeEach(() => {
   vi.stubEnv("WEB_AUTH_ORIGIN", origin);
   vi.stubEnv("WEB_AUTH_ISSUER", issuer);
+  vi.stubEnv("WEB_AUTH_INTERNAL_ISSUER", issuer);
   vi.stubEnv("WEB_AUTH_CLIENT_SECRET", "test-client-secret");
   vi.stubEnv("WEB_AUTH_REDIS_URL", "redis://localhost");
   vi.stubEnv("WEB_AUTH_GOOGLE", "true");
@@ -84,6 +94,38 @@ function mockProvider(nonce: string | null) {
 }
 
 describe("hosted member sign-in", () => {
+  it("TC-SES-007-A a stale logout cannot revoke or erase a replacement login", async () => {
+    const { location, callback } = await googleFlow();
+    const provider = mockProvider(location.searchParams.get("nonce"));
+    const login = await finishLogin(config(), callback());
+    const id = login.cookies.get("illamhelp_member_session")!.value;
+    const marker = login.cookies.get(WEB_SESSION_MARKER)!.value;
+    const cookie = "illamhelp_member_session=" + id;
+    const logout = async (confirmed: string | null, source: string | null, sessionCookie: string | null) => {
+      const headers = new Headers();
+      if (sessionCookie) headers.set("Cookie", sessionCookie);
+      if (source) headers.set("Origin", source);
+      if (confirmed) headers.set(CONFIRMED_LOGIN_HEADER, confirmed);
+      const reply = await POST(new NextRequest(origin + "/api/member/logout", { method: "POST", headers }),
+        { params: Promise.resolve({ path: ["logout"] }) });
+      expect(reply.headers.has("Set-Cookie")).toBe(false);
+      expect(reply.headers.get("Cache-Control")).toBe("no-store");
+      return reply.status;
+    };
+    provider.mockClear().mockResolvedValueOnce(new Response(null, { status: 204 }));
+    expect(await logout(marker, null, cookie)).toBe(403);
+    expect(await logout(marker, "https://other.example", cookie)).toBe(403);
+    expect(await logout(marker, origin, null)).toBe(401);
+    expect(await logout(null, origin, cookie)).toBe(401);
+    expect(await logout("b".repeat(43), origin, cookie)).toBe(401);
+    expect(provider).not.toHaveBeenCalled();
+    expect(await logout(marker, origin, cookie)).toBe(200);
+    expect(await logout(marker, origin, cookie)).toBe(401);
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(provider.mock.calls[0][0]).toBe(issuer + "/protocol/openid-connect/logout");
+    expect(provider.mock.calls[0][1].body.get("refresh_token")).toBe("refresh-secret");
+  });
+
   it("TC-SES-005-B binds deletion to the confirmed login before forwarding to the API", async () => {
     const { location, callback } = await googleFlow();
     const provider = mockProvider(location.searchParams.get("nonce"));

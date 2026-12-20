@@ -12,7 +12,7 @@ The API package omits Swagger UI and the OpenAPI generator. Use the [reviewed si
 
 ## Checking the API package
 
-Start from a clean checkout without earlier compiler output. From the repository root, after Maven verification, run `python3 -B tests/qa/check_api_rebuild.py --tested-jar api-java/target/*.jar`. It compares the tested JAR with an offline build in a new temporary directory. Omit the flag to compare two clean builds using the same local toolchain and populated Maven cache. The fixed archive timestamp is packaging metadata. Use the Git commit and CI run to identify a build. See [release checks](../docs/qa/automation.md#dependency-and-package-checks) for the remaining evidence.
+Start from a clean checkout without earlier compiler output. From the repository root, after Maven verification, run `python3 -B tests/qa/check_api_rebuild.py --tested-jar api-java/target/*.jar`. It compares the tested JAR with an offline build in a new temporary directory. Both JARs must match byte for byte and contain the Protobuf contracts from the API and internal events directories without changes. Omit the flag to compare two clean builds and repeat packaging in the second temporary directory with the code generator cache retained and the previous class output set aside. This uses the same local toolchain and populated Maven cache. The fixed archive timestamp is packaging metadata. Use the Git commit and CI run to identify a build. See [release checks](../docs/qa/automation.md#dependency-and-package-checks) for the remaining evidence.
 
 ## HTTP authentication
 
@@ -33,9 +33,11 @@ Lifecycle and consent mutations use conditional writes. PostgreSQL enforces one 
 
 HTTP requests and unary media RPCs share per-process admission limits. HTTP 413 means the request body exceeded 256 KiB. HTTP 429 carries the rate-limit retry interval. HTTP 503 with `Retry-After` signals temporary saturation. File uploads use the signed object-storage URL. The database pool requires at least six connections per process, one for each admission class at the minimum setting. [Probe behavior, pool sizing and operational metrics](../infra/kubernetes.md#interactive-overload)
 
-## Retrying member commands
+## Retrying member and staff commands
 
-Send `Idempotency-Key` on every authenticated POST to jobs and connections and on the five contact writes (request, grant, decline, withdraw and revoke). The read-only `/consent/can-view` check takes no key. Generate the key once per user action as Unix time in seconds, a dot and a lowercase UUID. Preserve it through timeouts, temporary service errors, rate limiting and token renewal. Retry the original target and request body with the current credentials. After an acknowledged success, a deliberate new post uses a new key.
+Send `Idempotency-Key` on jobs and connections POSTs, direct blocks, safety filings, the five contact writes (request, grant, decline, withdraw and revoke) and the staff badge PATCH. The read-only `/consent/can-view` check takes no key. Generate the key once per user action as Unix time in seconds, a dot and a lowercase UUID. Preserve it through timeouts, temporary service errors, rate limiting and token renewal. Retry the original target and request body with the current credentials. After an acknowledged success, a deliberate new action uses a new key.
+
+For `PATCH /api/admin/oversight/members/{userId}/verify`, use the public username. Retain the key with the original staff login and verified flag. A repeat checks the resolved member and current badge. A different account now using that username or a changed setting with the original key returns 409. When a later decision supersedes yours, refresh the timeline and check the member before considering a new action. The receipt contains only `verified`.
 
 Keys are scoped to the signed-in member and operation and expire after 24 hours. A successful replay returns the current authorized resource with the original success status, 200 for contact decline and withdrawal or 201 for the other commands. A missing or malformed header returns 400. HTTP 409 with `COMMAND_KEY_CONFLICT` means the input changed, `COMMAND_EXPIRED` means the key is outside its time window, and `COMMAND_SUPERSEDED` means the application or booking decision has since changed. Refresh the resource before submitting another action. An unavailable resource or replaced invitation can return 404.
 

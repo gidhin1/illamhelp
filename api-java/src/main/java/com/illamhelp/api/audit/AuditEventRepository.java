@@ -22,6 +22,17 @@ public interface AuditEventRepository extends JpaRepository<AuditEventEntity, UU
       """, nativeQuery = true)
   Map<String, Object> memberByUsername(@Param("memberId") String memberId);
 
+  // Resolve public names only, including names that look like UUIDs. Keep the
+  // subject and its eligibility stable through a first write or receipt replay.
+  @Query(value = """
+      SELECT u.id AS "userId", u.verified
+      FROM users u JOIN profiles p ON p.user_id=u.id
+      WHERE lower(u.username)=lower(:handle) AND u.role IN ('both','seeker','provider')
+        AND NOT EXISTS (SELECT FROM account_deletions WHERE subject_hash=encode(digest(u.id::text,'sha256'),'hex'))
+      FOR UPDATE OF u FOR SHARE OF p
+      """, nativeQuery = true)
+  Map<String, Object> lockBadgeTarget(@Param("handle") String handle);
+
   @Query(value = """
       SELECT r.id, requester.username AS "requesterUserId", owner.username AS "ownerUserId",
              r.requested_fields AS "requestedFields", r.purpose, r.status::text,
