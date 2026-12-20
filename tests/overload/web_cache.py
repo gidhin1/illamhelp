@@ -34,10 +34,12 @@ class MemberFixture(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def get(port, path, cookie=None):
+def get(port, path, cookie=None, marker=None):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
     try:
         headers = {} if cookie is None else {"Cookie": "illamhelp_member_session=" + cookie}
+        if marker:
+            headers["X-IllamHelp-Confirmed-Login"] = marker
         connection.request("GET", path, headers=headers)
         reply = connection.getresponse()
         return reply.status, reply.getheader("Cache-Control", ""), reply.read()
@@ -56,11 +58,13 @@ def main():
         cleanup.callback(upstream.server_close)
         threading.Thread(target=upstream.serve_forever, daemon=True).start()
         cleanup.callback(upstream.shutdown)
-        cookies = []
+        cookies, markers = [], []
         for token in ("fixture-a", "fixture-b"):
             cookie = secrets.token_urlsafe(32)
             expiry = int(time.time() * 1000) + 600_000
-            session = json.dumps(dict(accessToken=token, refreshToken="fixture", accessExpires=expiry, expires=expiry))
+            markers.append(secrets.token_urlsafe(32))
+            session = json.dumps(dict(marker=markers[-1], accessToken=token, refreshToken="fixture",
+                                      accessExpires=expiry, expires=expiry))
             docker("exec", redis, "redis-cli", "SET", "illamhelp:web:session:" + cookie, session, "EX", "600")
             cookies.append(cookie)
         ports = []
@@ -79,17 +83,18 @@ def main():
         for port in ports:
             for path in ("/api/member/people/workers", "/api/member/jobs/discover"):
                 for index in (1, 0, 1):
-                    status, cache, data = get(port, path, cookies[index])
+                    status, cache, data = get(port, path, cookies[index], markers[index])
                     assert status == 200 and "no-store" in cache, (status, cache)
                     assert json.loads(data)["member"] == ("First member", "Second member")[index]
-                status, cache, _ = get(port, path)
-                assert status == 401 and "no-store" in cache
+                for cookie, marker in ((None, None), (None, markers[0]), (cookies[1], None), (cookies[1], markers[0])):
+                    status, cache, data = get(port, path, cookie, marker)
+                    assert status == 401 and "no-store" in cache and not data
             status, cache, data = get(port, "/_next/static/" + asset, cookies[0])
             assert status == 200 and data and "immutable" in cache and "public" in cache, cache
         docker("exec", redis, "redis-cli", "DEL", "illamhelp:web:session:" + cookies[0])
         for port in ports:
-            assert get(port, "/api/member/jobs/discover", cookies[0])[0] == 401
-            assert get(port, "/api/member/jobs/discover", cookies[1])[0] == 200
+            assert get(port, "/api/member/jobs/discover", cookies[0], markers[0])[0] == 401
+            assert get(port, "/api/member/jobs/discover", cookies[1], markers[1])[0] == 200
         print("Two production web processes passed Discover and People account isolation, shared revocation, "
               "private no-store and immutable static asset checks.")
 

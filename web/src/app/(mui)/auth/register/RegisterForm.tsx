@@ -27,7 +27,7 @@ import { GoogleSignInLink } from "../../../auth/GoogleSignInLink";
 
 export default function RegisterForm({ google, facebook }: { google: boolean; facebook: boolean }): JSX.Element {
   const router = useRouter();
-  const { applyAuthSession } = useSession();
+  const { applyAuthSession, error: sessionError } = useSession();
 
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -60,7 +60,7 @@ export default function RegisterForm({ google, facebook }: { google: boolean; fa
       if (!legalAccepted) {
         throw new Error("Accept the current Terms and Privacy Policy to create an account.");
       }
-      const session = await register({
+      const signedIn = await applyAuthSession(() => register({
         username: normalizedUserId,
         email,
         password,
@@ -71,9 +71,8 @@ export default function RegisterForm({ google, facebook }: { google: boolean; fa
         acceptedPrivacyPolicyVersion: CURRENT_LEGAL_VERSIONS.privacyPolicy,
         acceptedLegalAt: new Date().toISOString(),
         acceptanceSource: "web"
-      });
-      await applyAuthSession(session);
-      router.push("/jobs/discover");
+      }));
+      if (signedIn) router.push("/jobs/discover");
     } catch (requestError) {
       setError(formatUiError(requestError, "Couldn’t create your account. Check your details and try again."));
     } finally {
@@ -93,7 +92,7 @@ export default function RegisterForm({ google, facebook }: { google: boolean; fa
           <Card variant="action" className="stack">
             {google ? <GoogleSignInLink /> : null}
             {facebook ? <FacebookSignInLink /> : null}
-            {error ? <Banner tone="error">{error}</Banner> : null}
+            {error || sessionError ? <Banner tone="error">{error ?? sessionError}</Banner> : null}
             <form className="grid two" onSubmit={onSubmit}>
               <Field label="First name">
                 <TextInput

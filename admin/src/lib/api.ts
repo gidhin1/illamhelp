@@ -192,7 +192,7 @@ export function logoutStaff(refreshToken: string): Promise<unknown> {
 }
 
 export function authMe(accessToken: string): Promise<AuthenticatedUser> {
-  return apiRequest<AuthenticatedUser>("/auth/me", {}, accessToken);
+  return apiRequest<AuthenticatedUser>("/auth/me", { cache: "no-store" }, accessToken);
 }
 
 export function listModerationQueue(

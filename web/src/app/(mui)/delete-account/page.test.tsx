@@ -3,13 +3,15 @@ import type { ReactNode } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { WEB_SESSION, WEB_SESSION_MARKER } from "@/lib/member-session";
+import { hostedSession, WEB_SESSION_MARKER } from "@/lib/member-session";
 import DeleteAccountPage from "./page";
+
+const hostedHandle = hostedSession("a".repeat(43));
 
 const session = vi.hoisted(() => ({ finish: vi.fn(), marker: "a".repeat(43) }));
 vi.mock("@/components/PageShell", () => ({ PageShell: ({ children }: { children: ReactNode }) => children }));
 vi.mock("@/components/session/SessionProvider", () => ({
-  useSession: () => ({ accessToken: WEB_SESSION, hostedLogin: session.marker, finishAccountDeletion: session.finish })
+  useSession: () => ({ accessToken: hostedHandle, hostedLogin: session.marker, finishAccountDeletion: session.finish })
 }));
 
 afterEach(() => {
@@ -37,7 +39,7 @@ it.each(["unchanged", "replaced", "signed out"])("TC-SES-005-B handles a delayed
   complete(Response.json({ accepted: true }));
   if (state === "unchanged") {
     await screen.findByText(/Account deletion requested/);
-    expect(session.finish).toHaveBeenCalledExactlyOnceWith(WEB_SESSION);
+    expect(session.finish).toHaveBeenCalledExactlyOnceWith(hostedHandle);
   } else {
     await screen.findByRole("button", { name: "Reload account" });
     expect(screen.queryByText(/Account deletion requested/)).toBeNull();

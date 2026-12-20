@@ -1,15 +1,16 @@
 import { createSessionExpiry } from "@illamhelp/shared-types";
 import { readAccessToken } from "../components/session/session-storage";
-import { hostedSessionMarker, WEB_SESSION } from "./member-session";
+import { CONFIRMED_LOGIN_HEADER, hostedSession, hostedSessionMarker } from "./member-session";
 
 const expiry = createSessionExpiry();
 
-function sessionKey(token: string): string {
-  return token === WEB_SESSION ? `hosted:${hostedSessionMarker() ?? ""}` : token;
+function currentLogin() {
+  const marker = hostedSessionMarker();
+  return readAccessToken() ?? (marker ? hostedSession(marker) : null);
 }
 
 export function captureMemberExpiry(token: string) {
-  return expiry.capture(sessionKey(token));
+  return expiry.capture(token);
 }
 
 let pending: { marker: string; expired: Promise<boolean> } | undefined;
@@ -18,7 +19,7 @@ let pending: { marker: string; expired: Promise<boolean> } | undefined;
 // an unauthorized response with the current credentials before signing out.
 function hostedSessionExpired(marker: string) {
   if (pending?.marker === marker) return pending.expired;
-  const expired = fetch("/api/member/auth/me", { cache: "no-store" })
+  const expired = fetch("/api/member/auth/me", { cache: "no-store", headers: { [CONFIRMED_LOGIN_HEADER]: marker } })
     .then(response => response.status === 401)
     .catch(() => false)
     .finally(() => { if (pending?.expired === expired) pending = undefined; });
@@ -28,7 +29,7 @@ function hostedSessionExpired(marker: string) {
 
 export function subscribeMemberExpiry(expire: () => void) {
   let subscribed = true;
-  const unsubscribe = expiry.subscribe(() => sessionKey(readAccessToken() ?? WEB_SESSION), () => {
+  const unsubscribe = expiry.subscribe(currentLogin, () => {
     const marker = hostedSessionMarker();
     if (readAccessToken() || !marker) return expire();
     void hostedSessionExpired(marker).then(expired => {

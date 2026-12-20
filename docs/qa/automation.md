@@ -30,9 +30,22 @@ Run [safety report](../../api-java/src/test/java/com/illamhelp/api/profiles/Safe
 
 ## Session expiry
 
-For TC-SES-005-B run [deletion confirmation](../../tests/playwright/web/deletion-session.spec.ts) with the member web Playwright configuration. Use an isolated realm and a member origin on `127.0.0.1`. Set `PW_DISPOSABLE_SIGNUP` to `true`. The browser registers disposable members through the UI, changes login in a second tab and verifies both a stale confirmation and an accepted deletion. The [form component tests](../../web/src/app/%28mui%29/delete-account/page.test.tsx) control the delayed receipt for unchanged, replaced and signed-out sessions. Verify the reload action at 320 through 1440 pixels. The [proxy tests](../../web/src/lib/server/member-auth.test.ts) exercise marker validation. Run the [Redis test](../../web/src/lib/server/session-renewal.test.ts) with an isolated `REDIS_URL` to check rotation and logout. Cache isolation and recovery on real clients still need separate qualification.
+For TC-SES-005-B start an isolated issuer, API and production member build on loopback using the existing disposable fixtures. Use direct registration with no real accounts. Run [account isolation](../../tests/playwright/web/account-isolation.spec.ts), [deletion confirmation](../../tests/playwright/web/deletion-session.spec.ts) and [private reporting](../../tests/playwright/web/member-safety.spec.ts) from the repository root.
 
-For TC-SES-007-A run the [member](../../web/src/lib/api.test.ts), [hosted sign-in](../../web/src/lib/server/member-auth.test.ts), [staff](../../admin/src/lib/api.test.ts), [media](../../packages/media-client/test/index.test.ts) and [native](../../mobile/src/session-refresh.test.ts) tests. Delay expiry until credentials change and verify that the current session survives. Check a hosted renewal, a second sign-in and an outage while checking the current login. Confirm a current denial still triggers recovery. Repeat the [system scenario](cases/membership.md) with separate devices, including offline logout and remote revocation.
+```sh
+PW_DISPOSABLE_SIGNUP=true PW_REUSE_EXISTING_SERVERS=true \
+PW_WEB_BASE_URL=http://127.0.0.1:3100 PW_API_BASE_ORIGIN=http://127.0.0.1:4011 \
+PW_E2E_ANALYTICS_CONSENT=denied PW_VIDEO=off PW_HEADLESS=true \
+corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts \
+  tests/playwright/web/account-isolation.spec.ts tests/playwright/web/deletion-session.spec.ts \
+  tests/playwright/web/member-safety.spec.ts --project=web-chromium --workers=1 --retries=0
+```
+
+The isolation spec runs desktop Chromium and launches compact WebKit in both themes. Switch between two users in two tabs while an edit and an unsubmitted photo are pending, navigate Back, then switch again with a private receipt open. Verify each user's own report, no retained file or draft, and a cleared deletion form on a login change. Check accepted deletion separately. Keep all run output private.
+
+The [form component tests](../../web/src/app/%28mui%29/delete-account/page.test.tsx) control the delayed receipt for unchanged, replaced and signed-out sessions. Verify the reload action at 320 through 1440 pixels. The [proxy tests](../../web/src/lib/server/member-auth.test.ts) exercise marker validation. Run the [Redis test](../../web/src/lib/server/session-renewal.test.ts) with an isolated `REDIS_URL` to check rotation and logout. Run [the two-server cache check](../../tests/overload/web_cache.py) against a production build. It seeds disposable Redis sessions. Live issuer, signed device and recovery tests remain separate.
+
+For TC-SES-007-A run the [member](../../web/src/lib/api.test.ts), [hosted sign-in](../../web/src/lib/server/member-auth.test.ts), [staff](../../admin/src/lib/api.test.ts), [media](../../packages/media-client/test/index.test.ts) and [native](../../mobile/src/session-refresh.test.ts) tests. Delay expiry until credentials change and verify that the current session survives. Check a hosted renewal, a second sign-in and an outage while checking the current login. Confirm a current denial still triggers recovery. Use the [staff session](../../admin/src/components/session/SessionProvider.test.tsx), [native app](../../mobile/tests/session-isolation.test.mjs) and [command journal](../../packages/shared-types/test/member-commands.test.ts) tests for stale dialogs, navigation and delayed commands. Repeat the [system scenario](cases/membership.md) with separate devices, including offline logout and remote revocation.
 
 ## Login size and list growth
 

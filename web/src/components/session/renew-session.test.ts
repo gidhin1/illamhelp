@@ -5,6 +5,7 @@ import { readRefreshToken, writeAccessToken, writeRefreshToken } from "./session
 
 vi.mock("../../lib/api", () => ({ logoutSession: vi.fn(), refreshSession: vi.fn() }));
 vi.mock("./session-storage", () => ({
+  SESSION_RENEWED: "renewal",
   readRefreshToken: vi.fn(), writeAccessToken: vi.fn(), writeRefreshToken: vi.fn(), announceSessionChange: vi.fn()
 }));
 

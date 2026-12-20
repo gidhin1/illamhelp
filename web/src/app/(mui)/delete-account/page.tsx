@@ -9,7 +9,7 @@ import { useSession } from "@/components/session/SessionProvider";
 import { readAccessToken } from "@/components/session/session-storage";
 import { Banner, Button, Card, SectionHeader } from "@/components/ui/primitives";
 import { requestAccountDeletion } from "@/lib/api";
-import { hostedSessionMarker, WEB_SESSION } from "@/lib/member-session";
+import { CONFIRMED_LOGIN_HEADER, hostedMarkerFor, hostedSession, hostedSessionMarker } from "@/lib/member-session";
 
 export default function DeleteAccountPage(): JSX.Element {
   const { accessToken, hostedLogin, loading, finishAccountDeletion } = useSession();
@@ -19,14 +19,15 @@ export default function DeleteAccountPage(): JSX.Element {
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState("");
   const [onboardingSession, setOnboardingSession] = useState<string | null>(null);
-  const token = accessToken ?? (onboardingSession ? WEB_SESSION : null);
+  const token = accessToken ?? (onboardingSession ? hostedSession(onboardingSession) : null);
   const marker = accessToken ? hostedLogin : onboardingSession;
 
   useEffect(() => {
     const marker = hostedSessionMarker();
     if (loading || accessToken || !marker) return;
     const controller = new AbortController();
-    void fetch("/api/member/auth/member-onboarding", { cache: "no-store", signal: controller.signal })
+    void fetch("/api/member/auth/member-onboarding", { cache: "no-store", signal: controller.signal,
+      headers: { [CONFIRMED_LOGIN_HEADER]: marker } })
       .then((response) => {
         if (!controller.signal.aborted && response.ok && hostedSessionMarker() === marker) setOnboardingSession(marker);
       })
@@ -36,7 +37,7 @@ export default function DeleteAccountPage(): JSX.Element {
 
   function sameLogin(): boolean {
     if (!confirmation || confirmation.token !== token || confirmation.marker !== marker) return false;
-    return token === WEB_SESSION
+    return hostedMarkerFor(token)
       ? !!marker && hostedSessionMarker() === marker && !readAccessToken()
       : !!token && readAccessToken() === token;
   }

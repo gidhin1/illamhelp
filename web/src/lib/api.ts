@@ -5,7 +5,7 @@ import {
 } from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { readApplicants, readJobInventory, type JobListSection, type JobFilters } from "@illamhelp/shared-types";
-import { CONFIRMED_LOGIN_HEADER, WEB_SESSION } from "./member-session";
+import { CONFIRMED_LOGIN_HEADER, hostedMarkerFor } from "./member-session";
 import { captureMemberExpiry } from "./session-expiry";
 import { trackEvent } from "./analytics";
 
@@ -227,8 +227,7 @@ const API_BASE_URL =
 
 
 export async function requestAccountDeletion(text: string, accessToken: string, confirmedLogin?: string | null): Promise<{ accepted: boolean }> {
-  if (accessToken === WEB_SESSION && !confirmedLogin) throw new Error("Missing login confirmation");
-  const headers = accessToken === WEB_SESSION && confirmedLogin ? { [CONFIRMED_LOGIN_HEADER]: confirmedLogin } : undefined;
+  const headers = confirmedHeaders(accessToken, confirmedLogin);
   const receipt = await apiRequest<{ accepted: boolean }>(
     "/auth/account-deletion", { method: "POST", headers, body: JSON.stringify({ text }) }, accessToken
   );
@@ -257,14 +256,17 @@ async function sendRequest<T>(path: string, options: RequestInit, accessToken?: 
   if (!headers.has("Content-Type") && options.body) {
     headers.set("Content-Type", "application/json");
   }
-  const managed = accessToken === WEB_SESSION;
-  if (accessToken && !managed) {
+  const managed = hostedMarkerFor(accessToken);
+  if (managed) {
+    headers.set(CONFIRMED_LOGIN_HEADER, managed);
+  } else if (accessToken) {
     headers.set("Authorization", `Bearer ${accessToken}`);
   }
 
   const expire = accessToken ? captureMemberExpiry(accessToken) : undefined;
   const response = await fetch(`${managed ? "/api/member" : API_BASE_URL}${path}`, {
     ...options,
+    cache: "no-store",
     signal: options.signal ?? AbortSignal.timeout(30_000),
     headers
   });
@@ -642,18 +644,16 @@ export function blockConnection(
   );
 }
 
-function safetyHeaders(accessToken: string, hostedLogin?: string | null) {
+function confirmedHeaders(accessToken: string, hostedLogin?: string | null) {
   const headers = new Headers();
-  if (accessToken === WEB_SESSION) {
-    if (!hostedLogin) throw new Error("Missing login confirmation");
-    headers.set(CONFIRMED_LOGIN_HEADER, hostedLogin);
-  }
+  const marker = hostedMarkerFor(accessToken);
+  if (marker && marker !== hostedLogin) throw new Error("Missing login confirmation");
   return headers;
 }
 
 export async function listSafetyReports(accessToken: string, hostedLogin: string | null, cursor: string | null,
   signal?: AbortSignal) {
-  const headers = safetyHeaders(accessToken, hostedLogin);
+  const headers = confirmedHeaders(accessToken, hostedLogin);
   if (cursor) headers.set("X-Report-Cursor", cursor);
   return checkedSafetyReportPage(await sendRequest("/safety/reports", {
     method: "GET", cache: "no-store", headers,
@@ -670,7 +670,7 @@ function safetyCommand<T>(
 ) {
   const body = JSON.stringify(payload);
   return memberCommands.send(path, body, () => crypto.randomUUID(), async key => {
-    const headers = safetyHeaders(accessToken, hostedLogin);
+    const headers = confirmedHeaders(accessToken, hostedLogin);
     headers.set("Idempotency-Key", key);
     // An incomplete receipt is an uncertain outcome. Keep the key for retry.
     return check(await sendRequest(path, { method: "POST", headers, body }, accessToken));

@@ -10,7 +10,7 @@ import { ApiRequestError, blockMember, listSafetyReports, reportSafety } from ".
 // Exercise the native component's state transitions. The host controls here are
 // lightweight stand-ins, so device layout and screen readers still need device QA.
 vi.mock("react-native", () => ({
-  View: ({ children }) => h("div", null, children),
+  View: ({ children, accessibilityLabel }) => h("div", { "aria-label": accessibilityLabel }, children),
   Text: ({ children }) => h("span", null, children),
   Modal: ({ visible, children }) => visible ? children : null,
   StyleSheet: { create: definition => definition },
@@ -120,6 +120,22 @@ it("TC-SUP-002-A keeps a report bound to the selected media ID across gallery re
     subjectType: "media", subjectId: video.id, reason: "privacy", details: ""
   }, "actor");
   expect(blockMember).not.toHaveBeenCalled();
+});
+
+it("TC-SES-005-B keeps an open preview on the selected asset and dismisses it when access changes", async () => {
+  const photo = { id: "photo-id", kind: "image", state: "approved", purpose: "profile", fileSizeBytes: 500 };
+  const video = { ...photo, id: "video-id", kind: "video" };
+  const show = items => act(async () => root.render(h(MediaPreviewList, { items, deferVideo: true })));
+  const viewer = () => globalThis.document.querySelector('[aria-label$=" viewer"]')?.getAttribute("aria-label");
+  await show([photo, video]);
+  await press("Open full size");
+  expect(viewer()).toBe("Photo viewer");
+  await show([video, photo]);
+  expect(viewer()).toBe("Photo viewer");
+  await show([video]);
+  expect(button("Close")).toBeUndefined();
+  await show([photo, video]);
+  expect(button("Close")).toBeUndefined();
 });
 
 it("TC-HLP-004-A keeps report actions out of signed-out Help and loads no receipts before a deliberate request", async () => {

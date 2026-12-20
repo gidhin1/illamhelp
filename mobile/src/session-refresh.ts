@@ -86,7 +86,10 @@ export function createSessionRefresh(
       const updated = await requestRefresh(session.refreshToken);
       if (!stopped) {
         stop();
-        onRefresh(updated);
+        // Only an explicit login may replace the member who owns the open
+        // screens, queued commands and private media.
+        if (updated.userId !== session.userId) onExpire();
+        else onRefresh(updated);
       }
     } catch (error) {
       if (stopped) return;

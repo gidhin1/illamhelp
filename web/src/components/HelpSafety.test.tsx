@@ -2,9 +2,11 @@
 import { memberCommands, SAFETY_COPY, SAFETY_SUBJECTS } from "@illamhelp/shared-types";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CONFIRMED_LOGIN_HEADER, WEB_SESSION, WEB_SESSION_MARKER } from "@/lib/member-session";
+import { CONFIRMED_LOGIN_HEADER, hostedSession, WEB_SESSION_MARKER } from "@/lib/member-session";
 import { clearAccessToken, SESSION_CHANGE, writeAccessToken } from "./session/session-storage";
 import { HelpSafety } from "./HelpSafety";
+
+const hostedHandle = hostedSession("a".repeat(43));
 
 const marker = "a".repeat(43);
 const id = "28e14c0e-f8a6-41e2-943e-ff199f5435ee";
@@ -12,14 +14,14 @@ const receipt = { id: "101dba08-438f-41c0-be84-f39686ed4917", status: "received"
 const send = vi.fn();
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 const edit = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-const session = { user: { userId: "owner", publicUserId: "IH-345" }, accessToken: WEB_SESSION,
+const session = { user: { userId: "owner", publicUserId: "IH-345" }, accessToken: hostedHandle,
   hostedLogin: marker as string | null, loading: false };
 vi.mock("@/components/session/SessionProvider", () => ({ useSession: () => session }));
 
 beforeEach(() => {
   vi.stubGlobal("fetch", send);
   document.cookie = WEB_SESSION_MARKER + "=" + marker;
-  Object.assign(session, { accessToken: WEB_SESSION, hostedLogin: marker, loading: false });
+  Object.assign(session, { accessToken: hostedHandle, hostedLogin: marker, loading: false });
 });
 
 afterEach(() => {

@@ -15,6 +15,7 @@ interface Attempt {
 // API with the caller's current credentials, even when another request is pending.
 export class MemberCommands {
   private attempts = new Map<string, Attempt>();
+  private login = 0;
   private actor?: string;
   private storage?: CommandStorage;
 
@@ -25,12 +26,19 @@ export class MemberCommands {
   }
 
   clear() {
+    ++this.login;
     this.attempts.clear();
     this.actor = undefined;
     this.storage = undefined;
   }
 
   async send<T>(path: string, body: string, uuid: () => string | Promise<string>, send: (key: string) => Promise<T>): Promise<T> {
+    // Binding the same actor after sign-out is still a different login. A
+    // credential refresh for the current actor keeps its outstanding work.
+    const login = this.login;
+    const requireLogin = () => {
+      if (this.login !== login) throw new Error("Your sign-in changed. Check your account before trying again.");
+    };
     const intent = JSON.stringify([path, body]);
     const actor = this.actor;
     const storage = this.storage;
@@ -40,11 +48,14 @@ export class MemberCommands {
         ? storage.fingerprint(JSON.stringify([actor, path, body])).then(hash => "illamhelp.command." + hash)
         : Promise.resolve(undefined);
       const key = storageName.then(async name => {
+        requireLogin();
         if (name && storage) {
           const saved = await storage.read(name);
+          requireLogin();
           if (saved) return saved;
         }
         const nextKey = Math.floor(Date.now() / 1000) + "." + await uuid();
+        requireLogin();
         if (name && storage) await storage.write(name, nextKey);
         return nextKey;
       });
@@ -56,6 +67,7 @@ export class MemberCommands {
       if (this.attempts.get(intent) !== current) return;
       current.clearing ??= (async () => {
         const name = await current.storageName;
+        requireLogin();
         if (name && storage) await storage.remove(name);
         if (this.attempts.get(intent) === current) this.attempts.delete(intent);
       })();
@@ -65,14 +77,18 @@ export class MemberCommands {
     try {
       key = await current.key;
     } catch {
+      requireLogin();
       if (this.attempts.get(intent) === current) this.attempts.delete(intent);
       throw new Error("Couldn’t save this action for retry. Check device storage and try again.");
     }
+    requireLogin();
     try {
       const result = await send(key);
       await forget();
+      requireLogin();
       return result;
     } catch (error) {
+      requireLogin();
       const response = error as { status?: number; statusCode?: number } | null;
       const status = response?.status ?? response?.statusCode ?? 0;
       if (status >= 400 && status < 500 && ![401, 408, 429].includes(status)) await forget();

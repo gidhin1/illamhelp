@@ -27,7 +27,7 @@ export default function LoginForm({ hosted, google, facebook, reset, retry, retu
 }): JSX.Element {
   const query = returnTo === "/delete-account" ? "?next=%2Fdelete-account" : "";
   const router = useRouter();
-  const { applyAuthSession } = useSession();
+  const { applyAuthSession, error: sessionError } = useSession();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -39,9 +39,7 @@ export default function LoginForm({ hosted, google, facebook, reset, retry, retu
     setError(null);
 
     try {
-      const session = await login({ username, password });
-      await applyAuthSession(session);
-      router.push(returnTo);
+      if (await applyAuthSession(() => login({ username, password }))) router.push(returnTo);
     } catch (requestError) {
       setError(formatUiError(requestError, "Couldn’t sign in. Try again."));
     } finally {
@@ -58,7 +56,7 @@ export default function LoginForm({ hosted, google, facebook, reset, retry, retu
             subtitle={google || facebook ? "Choose how to sign in to IllamHelp." : "Use your username or email and password."}
           />
           <div className="card stack login-card">
-            {error ? <div className="banner error" role="alert">{error}</div> : null}
+            {error || sessionError ? <div className="banner error" role="alert">{error ?? sessionError}</div> : null}
             {hosted ? (
               <div className="stack">
                 <a className={`button ${styles.provider}`} href={`/auth/oidc/password${query}`}>Sign in with password</a>

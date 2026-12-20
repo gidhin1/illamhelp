@@ -1,5 +1,18 @@
 # Local verification record
 
+## Private state across login changes
+
+**20 December 2026 · SES-005, SES-007, SES-013, ADM-002, SCR-039 and REL-004** · [Repeat the checks](automation.md#session-expiry) · [Recovery rules](mutation-recovery.md)
+
+- TC-SES-005-B passed on a production member build with a disposable API, Keycloak realm and database. Two members switched tabs with a city edit and an unsubmitted profile photo, returned through Back and switched again with private reports open. Desktop Chromium at 1440 × 900 and compact WebKit at 360 × 780 passed in light and dark themes. Chromium also checked deletion confirmations at six widths from 320 to 1440 and an accepted deletion followed by a new login.
+- Earlier WebKit runs intermittently stalled after Back. The client now signals the verified login after checking the account. Eight additional switch exercises passed on the intermediate build. Extending the deletion journey reproduced a receipt that survived the next login. The fix clears signed-out state on that transition. A later WebKit attempt timed out at the analytics prompt during a local clock jump. The unchanged final suite passed all ten journeys in 37.9 seconds with fresh accounts and retries disabled.
+- TC-SES-007-A covered late sign-in and logout replies, transient renewal failure, rejected refresh, mismatched identity and preserving drafts during ordinary renewal. The shared command tests paused journal reads, writes and dispatch across a fresh login by the same member. A dispatched action can still commit. Check its outcome before repeating it.
+- Proxy tests covered hosted REST and gRPC-Web markers and origin checks. Isolated Redis tests raced logout and renewal in both orders. Two production web processes checked account separation, revocation and cache headers for Discover and People. Browser registration used the direct password flow. Hosted sessions and issuer responses in the proxy fixtures were synthetic.
+- Three Chromium staff journeys passed in 19.4 seconds for protected navigation, sign-in and sign-out, and moderation. Component tests exercised a persisted page, role change, replacement login and delayed evidence. Native host tests exercised entry, pending links, sign-out, renewal and private previews. Offline Android and iPhone JavaScript exports completed with a Metro package export warning for `@noble/hashes/crypto.js`.
+- Lint and type checks passed. All 375 client and shared tests passed across member web (149), admin (33), mobile (119), shared types (62) and media client (12). The QA, media and capacity Python suites passed 146 tests. All four login budget evaluator tests passed. TC-UXQ-009-A measured 560,681 decoded bytes on each of five cold loads in Chromium 148.0.7778.96 at 1440 × 900, below the 632,005-byte limit.
+
+**Open for GAT-002 and GAT-005.** Direct password paths still collect credentials and the direct member web cookies remain script-readable. Verify hosted recovery with a live issuer, private-file caches, signed Android and iPhone builds, offline logout, remote revocation timing and the remaining mutation recovery scenarios. A successful hosted logout invalidates the Redis session. Its opaque browser cookie remains until replacement or expiry.
+
 ## Recovering a private report from Help
 
 **20 December 2026 · PPL-010, SUP-002 and HLP-004** · [Repeat the checks](automation.md#blocking-and-confidential-reports) · [API cases](cases/contracts.md)

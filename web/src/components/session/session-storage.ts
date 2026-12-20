@@ -78,10 +78,18 @@ export function remainingTokenSeconds(token: string, now = Date.now()): number |
 
 // Only an invalidation signal is shared with other tabs. Credentials stay in the session cookies.
 export const SESSION_CHANGE = "illamhelp:session-change";
-export function announceSessionChange(): void {
+export const SESSION_RENEWED = "illamhelp:session-renewed";
+export function announceSessionChange(signal = SESSION_CHANGE): void {
   try {
-    window.localStorage.setItem(SESSION_CHANGE, crypto.randomUUID());
+    window.localStorage.setItem(signal, crypto.randomUUID());
   } catch {
     // Browsers that restrict storage recheck the cookies when the tab returns to the foreground.
   }
+}
+
+// The change signal is independent of token rotation. It also distinguishes
+// two separate sign-ins by the same user in different tabs.
+export function loginSignal(): string | null {
+  try { return window.localStorage.getItem(SESSION_CHANGE); }
+  catch { return null; }
 }
