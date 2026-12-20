@@ -1,4 +1,5 @@
-"""Regression coverage for private CI, its path selection and security gates."""
+"""Regression coverage for CI selection, artifact privacy and security gates."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -83,7 +84,7 @@ class ScopeTest(unittest.TestCase):
                 self.assertTrue(result["api"])
                 self.assertEqual(len(result["images"]), 5)
 
-    def test_private_triggers_and_image_permissions(self):  # TC-QAQ-004-A
+    def test_triggers_and_private_image_permissions(self):  # TC-QAQ-004-A
         triggers = CI.split("permissions:", 1)[0]
         self.assertIn("push:\n    branches: [main]", triggers)
         self.assertIn("pull_request:\n", triggers)
@@ -92,15 +93,76 @@ class ScopeTest(unittest.TestCase):
         self.assertNotIn("schedule:", triggers)
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", triggers)
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", CI)
-        self.assertIn("github.event.repository.private == true", CI)
+        selection = CI.split("  scope:", 1)[1].split("runs-on:", 1)[0]
+        for flag, visibility in [("true", "private"), ("false", "public")]:
+            self.assertIn(f"github.event.repository.private == {flag} && "
+                          f"github.event.repository.visibility == '{visibility}'", selection)
+        self.assertIn("github.event.repository.fork == false", selection)
         self.assertNotIn("packages: write", CI.split("  release:")[0])
         self.assertEqual(CI.count("packages: write"), 1)
         for source in [CI.split("  release:")[1], IMAGES.split("Publish image to GHCR")[1]]:
             self.assertIn("github.event_name == 'workflow_dispatch' && inputs.publish", source)
             self.assertIn("github.ref == 'refs/heads/main'", source)
+            self.assertIn("github.event.repository.private == true", source.split("permissions:", 1)[0])
+            self.assertIn("github.event.repository.visibility == 'private'", source.split("permissions:", 1)[0])
         self.assertLess(IMAGES.index('.visibility == "private"'), IMAGES.index("docker login"))
         self.assertIn('test "${digest%% *}" = "$API_JAR_SHA256"', IMAGES)
         self.assertIn("timeout --kill-after=1s 15s", IMAGES)
+
+    def test_public_runs_do_not_export_qa_or_packages(self):
+        steps = CI.split("      - name: ")
+        uploads = [s for s in steps if "uses: actions/upload-artifact@" in s]
+        self.assertEqual(len(uploads), 2)
+        for step in uploads + [next(s for s in steps if "scripts/qa.py ci" in s)]:
+            self.assertIn("steps.private-export.outcome == 'success'", step)
+        check = next(s for s in steps if "id: private-export" in s)
+        self.assertIn("github.event.repository.private == true", check)
+        self.assertIn("github.event.repository.visibility == 'private'", check)
+        self.assertNotIn("upload-artifact@", IMAGES)
+        download = IMAGES.split("Download the tested API package")[1].split("uses:")[0]
+        self.assertIn("github.event.repository.visibility == 'private'", download)
+
+        # Even an old private event must not upload to a now-public repository.
+        shell = textwrap.dedent(check.split("run: |", 1)[1])
+        private = dict(full_name="gidhin1/illamhelp", private=True, visibility="private", fork=False)
+        with tempfile.TemporaryDirectory() as folder:
+            gh = Path(folder) / "gh"
+            gh.write_text('#!/bin/bash\n[[ "$*" == "api repos/gidhin1/illamhelp" ]] || exit 1\n'
+                          'echo "$METADATA"\n')
+            gh.chmod(0o700)
+            for patch in [dict(private=False, visibility="public"), dict(visibility="public"),
+                          dict(full_name="other/illamhelp"), dict(fork=True), None, {}]:
+                env = dict(PATH=f"{folder}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
+                           RUNNER_ENVIRONMENT="github-hosted", ACT="true",
+                           METADATA="" if patch is None else json.dumps({**private, **patch}))
+                result = subprocess.run(["bash", "-ec", shell], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, patch == {}, patch)
+
+    def test_image_jobs_check_the_tested_digest_before_and_after_docker(self):
+        rebuild = IMAGES.split("Rebuild the public API package")[1].split("      - name:", 1)[0]
+        self.assertIn("github.event.repository.visibility == 'public'", rebuild)
+        self.assertIn("api-java/pom.xml -DskipTests package", rebuild)
+        shell = textwrap.dedent(IMAGES.split("      - name: Build image", 1)[1]
+                                .split("run: |", 1)[1].split("      - name:", 1)[0])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "verified-api").mkdir()
+            (root / "verified-api/api.jar").write_bytes(b"tested")
+            digest = hashlib.sha256(b"tested").hexdigest()
+            docker = root / "docker"
+            docker.write_text('#!/bin/bash\necho "$1" >> "$RUNNER_TEMP/calls"\n'
+                              'if [[ "$1" == run ]]; then echo "$IMAGE_SHA  /app/api.jar"; fi\n')
+            docker.chmod(0o700)
+            calls = root / "calls"
+            for expected, actual, ok in [("", digest, False), ("0" * 64, digest, False),
+                                         (digest, "0" * 64, False), (digest, digest, True)]:
+                calls.write_text("")
+                env = dict(PATH=f"{folder}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin:/sbin",
+                           RUNNER_TEMP=folder, DOCKERFILE="infra/docker/api.Dockerfile", BUILD_TARGET="",
+                           APP_IMAGE="fixture", API_JAR_SHA256=expected, IMAGE_SHA=actual)
+                result = subprocess.run(["bash", "-ec", shell], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+                self.assertEqual(calls.read_text().splitlines(), ["build", "run"] if expected == digest else [])
 
     def test_required_check_never_accepts_failed_or_missing_work(self):
         shell = textwrap.dedent(CI.split("      - name: Require every planned job", 1)[1].split("run: |", 1)[1])

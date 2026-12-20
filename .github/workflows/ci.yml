@@ -29,7 +29,8 @@ jobs:
     name: Select checks
     if: >-
       github.repository == 'gidhin1/illamhelp' && github.event.repository.full_name == github.repository &&
-      github.event.repository.private == true && github.event.repository.visibility == 'private' &&
+      ((github.event.repository.private == true && github.event.repository.visibility == 'private') ||
+       (github.event.repository.private == false && github.event.repository.visibility == 'public')) &&
       github.event.repository.fork == false &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
@@ -121,19 +122,34 @@ jobs:
           mkdir -p reports/qa/private
           corepack pnpm exec vitest run packages/shared-types/test/qa-journeys.test.ts --retry=0 --reporter=json --outputFile=reports/qa/private/shared.json
 
-      - name: Summarize private Vitest and Surefire results
+      # A rerun may carry an older visibility in its event. Confirm live access
+      # before exporting anything. Local act uses its isolated artifact server.
+      - name: Confirm private artifact destination
+        id: private-export
         if: >-
+          github.event.repository.private == true && github.event.repository.visibility == 'private' &&
           needs.scope.result == 'success' && !cancelled() &&
           (steps.workspace-tests.outcome == 'success' || steps.workspace-tests.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${ACT:-}" == true && "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then exit 0; fi
+          gh api repos/gidhin1/illamhelp | jq -e '
+            .full_name == "gidhin1/illamhelp" and .private == true and
+            .visibility == "private" and .fork == false
+          ' >/dev/null
+
+      - name: Summarize private Vitest and Surefire results
+        id: qa-summary
+        if: "!cancelled() && steps.private-export.outcome == 'success'"
         run: |
           umask 077
           python3 -B scripts/qa.py ci
 
       - name: Retain only the sanitized QA summary
         if: >-
-          needs.scope.result == 'success' && !cancelled() &&
-          (steps.workspace-tests.outcome == 'success' || steps.workspace-tests.outcome == 'failure')
-          && hashFiles('reports/qa/private/ci-summary.json') != ''
+          !cancelled() && steps.private-export.outcome == 'success' &&
+          steps.qa-summary.outcome == 'success' && hashFiles('reports/qa/private/ci-summary.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qa-summary-${{ github.run_id }}-${{ github.run_attempt }}
@@ -150,7 +166,7 @@ jobs:
           python3 -B tests/overload/web_cache.py
 
       - name: Stage the tested API package
-        if: needs.scope.outputs.api == 'true'
+        if: steps.private-export.outcome == 'success' && needs.scope.outputs.api == 'true'
         env:
           API_JAR_SHA256: ${{ steps.api-package.outputs.sha256 }}
         run: |
@@ -158,7 +174,7 @@ jobs:
           cp api-java/target/*.jar "$RUNNER_TEMP/verified-api/api.jar"
           printf '%s  %s\n' "$API_JAR_SHA256" "$RUNNER_TEMP/verified-api/api.jar" | sha256sum --check --strict
       - name: Share the API package with this run's image jobs
-        if: needs.scope.outputs.api == 'true'
+        if: steps.private-export.outcome == 'success' && needs.scope.outputs.api == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-api-${{ github.sha }}
@@ -325,7 +341,9 @@ jobs:
 
   release:
     needs: [scope, quality, trivy, trivy-images, semgrep, gitleaks, build, helm]
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' &&
+      github.event.repository.private == true && github.event.repository.visibility == 'private'
     permissions:
       contents: read
       packages: write

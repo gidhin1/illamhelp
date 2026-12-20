@@ -151,7 +151,7 @@ python3 -B tests/qa/check_api_rebuild.py --tested-jar api-java/target/*.jar
 ```
 
 - [TC-QAQ-005-B](cases/service-quality.md) runs the real pinned pnpm offline using temporary registry metadata and a child process clock. Check 10,079 minutes, one millisecond before seven days, exactly seven days, the single minimatch exception, a different version and a publisher trust downgrade. The synthetic packages are never installed. Separate frozen checks copy the real manifests, lock and patches, then alter the copies. Verify patch hashes and check that the three installed packages contain the patched hunks. When the resolver changes, review the fixture format and repeat both positive and negative checks.
-- [TC-QAQ-005-P01](cases/engineering.md) checks the tested JAR before the build passes it to image jobs. Keep the source commit, build input and dependency manifest hashes and both artifact digests. Stop on any difference. CI exports the tested digest only after an exact match. Verify the staged copy against that digest again before upload. The image job checks the downloaded file and packaged JAR against the same digest. Without a JAR argument the script compares two fresh local builds. Both modes use a shared Maven cache. Independent builders, signing identities, licence review, provenance and target-platform checks remain separate release requirements.
+- [TC-QAQ-005-P01](cases/engineering.md) compares the tested JAR with a clean offline rebuild. Keep the source commit, build input and dependency manifest hashes and both artifact digests. Stop on any difference. CI exports the tested digest only after an exact match. Each API image job verifies that digest before building and again inside the image. See [CI scope and visibility](#ci-scope-and-visibility) for the source of the JAR. Without a JAR argument the script compares two fresh local builds. Both modes use a shared Maven cache. Independent builders, signing identities, licence review, provenance and target-platform checks remain separate release requirements.
 
 ## Local push validation
 
@@ -161,9 +161,16 @@ Start from a clean, complete checkout. Prepare dependencies using a frozen pnpm 
 
 The [validator](../../scripts/validate-push.sh) checks traceability, the privacy register and the QA, media and capacity suites. For code, it runs offline frozen installation, lint, type checks and workspace tests in a temporary archive of the commit. It uses the same [fresh database, Redis, storage and broker fixtures](../../scripts/with-workspace-fixtures.sh) as CI and compares the API package with a clean rebuild. If a dependency is missing, refresh the relevant local cache and rerun. Local hooks can be bypassed, so keep the hosted checks required for merging.
 
-## Private CI
+## CI scope and visibility
 
-Feature branch pushes have no standalone hosted run. A same-repository PR receives one run per update. Newer commits cancel superseded runs for that PR. Pushes to `main` validate the integrated result independently. **Actions → CI → Run workflow** runs the full suite without publishing by default. There is no scheduled compute. Use **CI required** as the stable branch rule when configuring required checks. Verify the repository remains private and set the GitHub Actions paid spending limit to zero in the owner's billing settings. A workflow cannot enforce an account budget.
+The same validation rules apply to public and private runs of `gidhin1/illamhelp`. Forks and pull requests from forks are excluded. Feature branch pushes have no standalone hosted run. A same-repository PR receives one run per update. Newer commits cancel superseded runs for that PR. Pushes to `main` validate the integrated result independently. **Actions → CI → Run workflow** runs the full suite without publishing by default. There is no scheduled compute. Use **CI required** as the stable branch rule when configuring required checks. Set the GitHub Actions paid spending limit to zero in the owner's billing settings. A workflow cannot enforce an account budget.
+
+| Repository visibility | Source of the API JAR for image checks | QA evidence and publication |
+| --- | --- | --- |
+| Public | Each selected API image job rebuilds from the checked-out commit with Temurin 21 and Maven. Its JAR must match the tested digest. | No QA summary or API package uploads. No registry publication. Keep detailed evidence in the private local workspace. |
+| Private | The quality job checks the staged copy against the tested digest and shares it within the run for one day. | The sanitized QA summary is retained for seven days when workspace tests run. Only an explicit release from private `main` may publish to verified private packages. |
+
+Before making the repository public, review existing Actions logs and unexpired artifacts for sensitive information. Upload guards affect future runs. Keep private material out of logs in either mode.
 
 The [scope selector](../../scripts/ci_scope.py) compares both sides of renames. Its allowlisted document changes retain the QA suites and security checks. The Java contract fixture `docs/qa/interface-shapes.md` requires full verification. All code changes retain cross-client testing and the API rebuild. A mobile-only change has no deployable container. Member and staff web changes select their own images. Java, database and protocol changes require all three API images. Mixed changes take the union. Unknown inputs, missing bases, shared packages, build tooling and manual runs select all five images.
 
@@ -171,7 +178,7 @@ The [ten infrastructure scans](../../scripts/scan-infra-images.sh) share a singl
 
 ## Integration and delivery
 
-The private same-repository quality job also collects Surefire XML and an explicit, no-retry shared journey run into a sanitized seven-day QA artifact. Follow the [workspace guide](workspace.md) for local history, interpretation and publication. Tests that lack a unique case ID contribute runner counts only. Native and browser reports require a separate run on the specified platform.
+Private CI builds its summary from Surefire XML and an explicit shared journey run with retries disabled. Follow the [workspace guide](workspace.md) for local history, interpretation and publication. Tests that lack a unique case ID contribute runner counts only. Native and browser reports require a separate run on the specified platform.
 
 Use the [CI workflow](../../.github/workflows/ci.yml) as the exact runnable source for ephemeral container images, invocation order and required environment. Use sized and isolated runners with disposable volumes. Do not aim CI fixture scripts at any persistent database. [Storage](../../scripts/with-media-storage-fixture.sh) and [outbox fixtures](../../scripts/with-outbox-fixtures.sh) provision separate resources around workspace verification. The latter uses the dedicated PostgreSQL test container and real broker and search processes.
 

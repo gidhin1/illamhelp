@@ -1,11 +1,13 @@
 name: Report a QA defect
-description: Record one observed failure and link it to the test run and requirement.
+description: Private repositories only. Use the local QA workspace while this repository is public.
 title: "[QA] "
 labels: ["qa-defect"]
 body:
   - type: markdown
     attributes:
       value: |
+        **Check the repository visibility first.** If it is public, close this form and record the defect in the private QA workspace. Anyone can read public issues.
+
         Use synthetic examples and a short, redacted title. Keep names, contact details, credentials, raw logs, screenshots, media, documents and signed URLs out of this issue and its attachments.
 
         For a suspected disclosure or safety incident, stop the affected test and use the incident response channel immediately. Record only the restricted reference here.

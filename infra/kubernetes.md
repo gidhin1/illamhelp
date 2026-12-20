@@ -81,7 +81,7 @@ GitHub Actions builds API, web, and admin images from:
 - `infra/docker/web.Dockerfile`
 - `infra/docker/admin.Dockerfile`
 
-The quality job shares the tested API JAR within the workflow run for one day when an API image is selected. The standard, speech and visual builds verify its SHA-256 before building and again inside each image. To rebuild after the artifact expires, rerun the full workflow. Local builds still compile the API from source.
+The quality job compares the tested JAR with a clean offline rebuild. In a private repository, it shares the verified JAR within the workflow run for one day when an API image is selected. Rerun the full workflow after the artifact expires. In a public repository, each selected API image job builds its own JAR from the same commit with Temurin 21 and Maven. In both modes the standard, speech and visual jobs check the tested SHA-256 before building and again inside each image. Local builds compile the API from source.
 
 [CI](../.github/workflows/ci.yml) runs [image checks](../.github/workflows/images.yml) for affected builds. Pushes and pull requests have read-only permissions. Manual verification builds all five and defaults to no publication. An explicit release from private `main` can tag these images after their scans pass.
 

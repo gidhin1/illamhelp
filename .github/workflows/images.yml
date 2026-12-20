@@ -31,11 +31,32 @@ jobs:
         with:
           persist-credentials: false
       - name: Download the tested API package
-        if: matrix.app.dockerfile == 'infra/docker/api.Dockerfile'
+        if: >-
+          matrix.app.dockerfile == 'infra/docker/api.Dockerfile' &&
+          github.event.repository.private == true && github.event.repository.visibility == 'private'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: verified-api-${{ github.sha }}
           path: ${{ runner.temp }}/verified-api
+      # Public runs pass only the tested digest between jobs. Reproduce the
+      # package here and require identical bytes before giving it to Docker.
+      - name: Set up JDK 21 for the public API build
+        if: matrix.app.dockerfile == 'infra/docker/api.Dockerfile' && github.event.repository.visibility == 'public'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+      - name: Ensure Maven is available
+        if: matrix.app.dockerfile == 'infra/docker/api.Dockerfile' && github.event.repository.visibility == 'public'
+        run: bash scripts/ci-setup-maven.sh
+      - name: Rebuild the public API package on this runner
+        if: matrix.app.dockerfile == 'infra/docker/api.Dockerfile' && github.event.repository.visibility == 'public'
+        run: |
+          mvn -B -ntp -f api-java/pom.xml -DskipTests package
+          mkdir -m 700 "$RUNNER_TEMP/verified-api"
+          # The parent directory is private. COPY preserves this file's mode for UID 10001.
+          install -m 0444 api-java/target/*.jar "$RUNNER_TEMP/verified-api/api.jar"
       - name: Reserve disk for the visual image and Trivy Java database
         if: matrix.app.target == 'visual' && runner.environment == 'github-hosted'
         run: |
@@ -54,7 +75,9 @@ jobs:
           args=()
           if [[ -n "$BUILD_TARGET" ]]; then args+=(--target "$BUILD_TARGET"); fi
           if [[ "$DOCKERFILE" == infra/docker/api.Dockerfile ]]; then
-            printf '%s  %s\n' "$API_JAR_SHA256" "$RUNNER_TEMP/verified-api/api.jar" | sha256sum --check --strict
+            [[ "$API_JAR_SHA256" =~ ^[0-9a-f]{64}$ ]]
+            digest=$(sha256sum "$RUNNER_TEMP/verified-api/api.jar")
+            test "${digest%% *}" = "$API_JAR_SHA256"
             args+=(--build-context "verified-api=$RUNNER_TEMP/verified-api" --build-arg API_JAR_SOURCE=verified-api)
           fi
           docker build "${args[@]}" -f "$DOCKERFILE" -t "$APP_IMAGE" .
