@@ -8,6 +8,8 @@ Use the database and identity fixtures below. Run `ApiBoundaryHttpTest`, `Docume
 
 The registration and session case requires a disposable local realm from the existing Keycloak bootstrap, the matching runtime service and client secrets, `P12_RUNTIME_IDENTITIES=true` and `P12_KC` equal to the loopback `KEYCLOAK_URL`. Use only a new test realm. The database tests require the disposable `people_contract` database. The RPC fixture also requires the [storage wrapper](../../scripts/with-media-storage-fixture.sh). Report a missing fixture as skipped. Scanner verdicts in the RPC failure test are synthetic.
 
+Run [RegistrationRecoveryHttpTest](../../api-java/src/test/java/com/illamhelp/api/RegistrationRecoveryHttpTest.java) with both fixtures. Require the real issuer case to run. Check that interrupted setup leaves no partial member, a password cannot claim an unfinished account and delayed registration cannot overwrite completed setup. Hosted recovery uses a simulated verified email claim. Exercise the email link separately before sign-off.
+
 For TC-REL-004-A, TC-MOD-010-A and TC-VER-008-B, run the focused API checks from the project root with the local Maven cache and fixture images available.
 
 ```sh
@@ -125,6 +127,8 @@ Use the [maintenance procedure](../privacy/profile-keys.md) for the operator che
 The traceability generator links explicit IDs in Playwright test names (including paired actors), JUnit display names and annotated QA tests. Links describe coverage. A multi-case journey still requires review of the individual outcomes. Automatic results intake accepts only an unambiguous case ID.
 
 ## Staff backlog and media safety
+
+For TC-MED-017-A, include FFmpeg and ffprobe in the storage-backed lifecycle run. Check that the tagged photo, tagged movie and visible address cases all ran. For TC-MOD-011-A, run the [admin browser suite](../../tests/playwright/admin/admin-e2e.spec.ts) with `-g TC-MOD-011-A --retries=0` on a fresh local stack with working media processing and staff MFA. Check both owner histories after reload, the empty approved galleries and one matching alert each. The normal fixture has no audio. A speech fixture requires a separate run. Run [the mobile component checks](../../mobile/tests/media-feedback.test.mjs) with `corepack pnpm --dir mobile exec vitest run tests/media-feedback.test.mjs`. Repeat the owner journey on signed Android and iPhone builds to verify real restart and layout behaviour.
 
 Follow the [isolated staff fixture](../../tests/playwright/README.md#staff-queue-and-preview-checks) for a dedicated fresh database, staff MFA and versioned storage. Use `PW_STAFF_REVIEW_FIXTURE=true` and the `staff backlog` filter only with this fixture. The [browser group](../../tests/playwright/admin/admin-e2e.spec.ts) reports four cases separately in both themes at two widths. TC-SCR-041-A checks totals, shortcuts and offline recovery. TC-SCR-042-A checks moderation filters, paging and previews. TC-SCR-044-A covers [verification search](../../tests/playwright/admin/staff-verification.ts). TC-SCR-047-A covers [audit history and changing members](../../tests/playwright/admin/staff-audit.ts). Also run the [staff queue unit tests](../../admin/src/lib/review.test.ts) for exact 250 ms timing and late responses.
 

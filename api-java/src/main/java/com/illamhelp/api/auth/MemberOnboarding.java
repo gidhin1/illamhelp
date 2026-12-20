@@ -75,6 +75,20 @@ public class MemberOnboarding {
     return new Status(isComplete(id), LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY);
   }
 
+  // The provider has already created and authenticated this subject. Commit all
+  // local state together and never overwrite a competing hosted setup or deletion.
+  @Transactional
+  public void completeRegistration(String subject, AuthController.RegisterRequest request) {
+    UUID id = UUID.fromString(subject);
+    users.lockIdentity(id);
+    if (users.isDeleted(id)) throw new ApiException(HttpStatus.FORBIDDEN, "This account was deleted.");
+    if (users.createMemberIfAbsent(id, request.username().toLowerCase(Locale.ROOT)) != 1) {
+      throw new ApiException(HttpStatus.CONFLICT, "Account setup changed. Sign in to check your account.");
+    }
+    profileService.upsertFromRegistration(subject, request.firstName(), request.lastName(), request.email(), request.phone());
+    policies.recordRegistrationAcceptance(subject, request);
+  }
+
   @Transactional
   public Status complete(Jwt token, Request request) {
     UUID id = requireMember(token);

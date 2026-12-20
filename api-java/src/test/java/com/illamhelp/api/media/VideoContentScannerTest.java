@@ -16,6 +16,8 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class VideoContentScannerTest {
   @TempDir Path directory;
@@ -30,6 +32,7 @@ class VideoContentScannerTest {
 
     assertThat(scanner.scan(directory, directory.resolve("upload")))
         .containsEntry("videoFrames", "contact_candidate")
+        .doesNotContainKey("videoContactSecond")
         .containsEntry("videoFrameCount", "2")
         .containsEntry("videoAudio", "audio_not_checked");
   }
@@ -67,8 +70,28 @@ class VideoContentScannerTest {
     assertThat(scanner.scan(directory, directory.resolve("upload")))
         .containsEntry("videoSceneCheck", "scene_sampled")
         .containsEntry("videoFrameCount", "4")
-        .containsEntry("videoFlaggedSeconds", "0.70");
+        .containsEntry("videoFlaggedSeconds", "0.70")
+        .containsEntry("videoContactSecond", "0");
     org.mockito.Mockito.verify(photos, org.mockito.Mockito.times(4)).scan(any(), eq("image/png"));
+  }
+
+  @ParameterizedTest(name = "TC-MOD-011-A {0} at {1} and another contact at {2}")
+  @CsvSource({"ambiguous_number,1.5,missing", "contact_candidate,1.5,1.5", "no_candidate,1.5,5.1"})
+  void doesNotAttributeAnUnreliableTimeToTheOwner(String first, String time, String otherTime) throws IOException {
+    var photos = mock(PhotoContentScanner.class);
+    when(photos.scan(any(), eq("image/png"))).thenReturn(
+        Map.of("contactCheck", first), Map.of("contactCheck", "contact_candidate"));
+    var scanner = scanner(photos, 5, false, """
+        for out do :; done
+        case "$out" in */scene-*) exit 0;; esac
+        printf fixture > "${out%-%d.png}-1.png"
+        printf fixture > "${out%-%d.png}-2.png"
+        echo '[Parsed_showinfo_2 @ fixture] n: 0 pts_time:FIRST' >&2
+        echo '[Parsed_showinfo_2 @ fixture] n: 1 pts_time:SECOND' >&2
+        """.replace("FIRST", time).replace("SECOND", otherTime));
+    var evidence = scanner.scan(directory, directory.resolve("upload"));
+    assertThat(evidence).containsEntry("videoFrames", "contact_candidate").doesNotContainKey("videoContactSecond");
+    if ("ambiguous_number".equals(first)) assertThat(evidence).containsEntry("videoFlaggedSeconds", "1.50");
   }
 
   @Test

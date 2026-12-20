@@ -3,7 +3,6 @@ package com.illamhelp.api.auth;
 import com.illamhelp.api.common.AuthenticatedUser;
 import com.illamhelp.api.common.CurrentUser;
 import com.illamhelp.api.config.AppProperties;
-import com.illamhelp.api.profiles.ProfilesService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -21,15 +20,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class AuthController {
   private final KeycloakAuthService authService;
-  private final ProfilesService profilesService;
+  private final MemberOnboarding onboarding;
   private final PolicyAcceptanceService policyAcceptanceService;
   private final AuthUserService authUserService;
   private final AppProperties properties;
 
-  public AuthController(KeycloakAuthService authService, ProfilesService profilesService,
+  public AuthController(KeycloakAuthService authService, MemberOnboarding onboarding,
       PolicyAcceptanceService policyAcceptanceService, AuthUserService authUserService, AppProperties properties) {
     this.authService = authService;
-    this.profilesService = profilesService;
+    this.onboarding = onboarding;
     this.policyAcceptanceService = policyAcceptanceService;
     this.authUserService = authUserService;
     this.properties = properties;
@@ -46,13 +45,12 @@ public class AuthController {
   public KeycloakAuthService.AuthSession register(@Valid @RequestBody RegisterRequest request) {
     policyAcceptanceService.validateRegistrationAcceptance(request);
     KeycloakAuthService.AuthSession session = authService.register(request);
-    profilesService.upsertFromRegistration(
-        session.userId(),
-        request.firstName(),
-        request.lastName(),
-        request.email(),
-        request.phone());
-    policyAcceptanceService.recordRegistrationAcceptance(session.userId(), request);
+    try {
+      onboarding.completeRegistration(session.userId(), request);
+    } catch (org.springframework.dao.DataAccessException | org.springframework.transaction.TransactionException interrupted) {
+      // A database acknowledgement can be lost after commit. Never delete the issuer account here.
+      throw KeycloakAuthService.registrationUnconfirmed();
+    }
     return session;
   }
 

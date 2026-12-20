@@ -334,17 +334,17 @@ class MediaModerationServiceTest {
   void batchDelegatesEachClaimToShortTransactionalWorker() {
     MediaAssetRepository repository = mock(MediaAssetRepository.class);
     MediaAutomatedModerationWorker worker = mock(MediaAutomatedModerationWorker.class);
-    when(worker.processNext()).thenReturn(
+    when(worker.processNextWithGuard(any())).thenReturn(
         new MediaAutomatedModerationWorker.Outcome(true, 1, 1, 0, 0, 0),
         new MediaAutomatedModerationWorker.Outcome(false, 0, 0, 0, 0, 0));
     MediaModerationService service = service(repository, mock(NotificationService.class),
         mock(AuditService.class), mock(StorageService.class), worker);
 
     MediaModerationService.ProcessModerationResult result =
-        service.processPendingJobs("admin", new MediaModerationService.ProcessModerationInput(10));
+        service.processPendingJobs(admin, new MediaModerationService.ProcessModerationInput(10));
     assertThat(result.selected()).isEqualTo(1);
     assertThat(result.processed()).isEqualTo(1);
-    verify(worker, org.mockito.Mockito.times(2)).processNext();
+    verify(worker, org.mockito.Mockito.times(2)).processNextWithGuard(any());
   }
 
   @Test

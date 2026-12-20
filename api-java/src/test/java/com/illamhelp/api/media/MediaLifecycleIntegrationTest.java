@@ -2,17 +2,26 @@ package com.illamhelp.api.media;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.doAnswer;
 
 import com.illamhelp.api.MemberHttpContract;
 import com.illamhelp.api.common.ApiException;
 import com.illamhelp.api.common.AuthenticatedUser;
 import com.illamhelp.api.storage.StorageService;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
@@ -20,10 +29,13 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +49,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 @EnabledIfEnvironmentVariable(named="PEOPLE_TEST_DB_PORT", matches="[0-9]+")
 @EnabledIfEnvironmentVariable(named="P12_S3", matches="http://127[.]0[.]0[.]1:[0-9]+")
 class MediaLifecycleIntegrationTest extends MemberHttpContract {
+  private static final String FFMPEG = System.getenv().getOrDefault("VIDEO_FFMPEG_EXECUTABLE", "/usr/bin/ffmpeg");
+  private static final String FFPROBE = System.getenv().getOrDefault("VIDEO_FFPROBE_EXECUTABLE", "/usr/bin/ffprobe");
+  private static final String CLAMD_PORT = System.getenv("ILLAMHELP_PHOTO_SMOKE_CLAMD_PORT");
+
   @Autowired MediaService media;
   @Autowired MediaAutomatedModerationWorker worker;
   @Autowired MediaModerationService reviews;
@@ -55,6 +71,12 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
   final String other = "illamhelp-member-android";
 
   @DynamicPropertySource static void settings(DynamicPropertyRegistry props) {
+    props.add("illamhelp.video-ffmpeg-executable", () -> FFMPEG);
+    props.add("illamhelp.video-ffprobe-executable", () -> FFPROBE);
+    if (CLAMD_PORT != null) {
+      props.add("illamhelp.clamav-host", () -> "127.0.0.1");
+      props.add("illamhelp.clamav-port", () -> CLAMD_PORT);
+    }
     props.add("illamhelp.minio-endpoint", () -> System.getenv("P12_S3"));
     props.add("illamhelp.minio-access-key", () -> System.getenv("MEDIA_ACCESS_KEY"));
     props.add("illamhelp.minio-secret-key", () -> System.getenv("MEDIA_SECRET_KEY"));
@@ -89,7 +111,11 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
   }
 
   private String upload(MediaService.UploadTicketResponse ticket) throws Exception {
-    var put = HttpRequest.newBuilder(URI.create(ticket.uploadUrl())).PUT(HttpRequest.BodyPublishers.ofByteArray(bytes));
+    return upload(ticket, bytes);
+  }
+
+  private String upload(MediaService.UploadTicketResponse ticket, byte[] content) throws Exception {
+    var put = HttpRequest.newBuilder(URI.create(ticket.uploadUrl())).PUT(HttpRequest.BodyPublishers.ofByteArray(content));
     ticket.requiredHeaders().forEach(put::header);
     var reply = http.send(put.build(),HttpResponse.BodyHandlers.discarding());
     assertThat(reply.statusCode()).isEqualTo(200);
@@ -115,6 +141,126 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
 
   private AuthenticatedUser viewer(UUID id) {
     return new AuthenticatedUser(id.toString(),"fixture",List.of("both"),"both",id.toString());
+  }
+
+  private record JobCopy(String mediaId, String jobId, String digest, byte[] preview, URI original) {}
+
+  private byte[] download(String signedUrl) throws Exception {
+    var request = HttpRequest.newBuilder(URI.create(signedUrl)).GET().build();
+    var response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+    assertThat(response.statusCode()).isEqualTo(200);
+    return response.body();
+  }
+
+  private void assertOriginalPrivate(URI original) throws Exception {
+    var request = HttpRequest.newBuilder(original).GET().build();
+    assertThat(http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
+  }
+
+  private JobCopy pendingJobCopy(byte[] source, String contentType) throws Exception {
+    UUID job = UUID.randomUUID();
+    database.update("""
+        INSERT INTO jobs(id,seeker_user_id,title,category,description,location_text,visibility)
+        VALUES (?,?,'Repair a tap','Plumbing','Repair','Pune','public')
+        """, job, owner);
+    String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(source));
+    var file = media.uploadTicket(owner.toString(), new MediaService.UploadTicketInput(
+        contentType.split("/")[0], contentType, (long) source.length, hash, "sample", job.toString(), "job"));
+    media.complete(owner.toString(), file.mediaId(), upload(file, source));
+    // The full scanner harness supplies a disposable clamd on loopback. The
+    // ordinary storage suite substitutes only its verdict, never the encoder.
+    if (CLAMD_PORT == null) {
+      org.mockito.Mockito.doReturn(new ClamAvMediaScanner.Screening(ClamAvMediaScanner.Result.CLEAN))
+          .when(scanner).scan(org.mockito.ArgumentMatchers.any());
+    }
+    assertThat(worker.processNext().technicalApproved()).isOne();
+    assertThat(worker.processNext().aiCompleted()).isOne();
+    var preview = reviews.getModerationDetails(staff.toString(), file.mediaId(), null).media();
+    byte[] displayed = download(preview.previewUrl());
+    String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(displayed));
+    assertThat(digest).isNotEqualTo(hash).isEqualTo(preview.checksumSha256());
+    assertThat(media.listJobMedia(viewer(stranger), job.toString(), 25, null).items()).isEmpty();
+    var original = URI.create(file.uploadUrl().split("[?]")[0]);
+    assertOriginalPrivate(original);
+    return new JobCopy(file.mediaId(), job.toString(), digest, displayed, original);
+  }
+
+  private byte[] publishJobCopy(JobCopy copy) throws Exception {
+    var approval = new MediaModerationService.ReviewMediaInput("approved", null, null, copy.digest());
+    reviews.reviewMedia(reviewer, copy.mediaId(), approval);
+    var listing = media.listJobMedia(viewer(stranger), copy.jobId(), 25, null).items();
+    assertThat(listing).extracting(MediaService.PublicMediaRecord::id).containsExactly(copy.mediaId());
+    var member = listing.getFirst();
+    var published = download(member.downloadUrl());
+    assertThat(published).isEqualTo(copy.preview());
+    assertThat(member.fileSizeBytes()).isEqualTo((long) published.length);
+    assertOriginalPrivate(copy.original());
+    // Even the same checksum cannot authorise a replacement object version.
+    database.update("UPDATE media_assets SET review_version='replacement' WHERE id=?::uuid", copy.mediaId());
+    assertThat(media.listJobMedia(viewer(stranger), copy.jobId(), 25, null).items()).isEmpty();
+    assertThatThrownBy(() -> reviews.reviewMedia(reviewer, copy.mediaId(), approval))
+        .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status().value()).isEqualTo(409));
+    return published;
+  }
+
+  @Test
+  @DisplayName("TC-MED-017-A Published JPEG retains upright pixels without GPS or device data")
+  void publishesUprightJobPhotoWithoutPrivateTags(@TempDir Path directory) throws Exception {
+    byte[] original = Files.readAllBytes(TaggedMediaFixtures.image(directory, "jpeg", 6, false));
+    assertThat(new String(original, StandardCharsets.ISO_8859_1)).contains(TaggedMediaFixtures.MARKER, "Exif");
+    byte[] published = publishJobCopy(pendingJobCopy(original, "image/jpeg"));
+    assertThat(new String(published, StandardCharsets.ISO_8859_1)).doesNotContain(TaggedMediaFixtures.MARKER, "Exif");
+    var pixels = ImageIO.read(new ByteArrayInputStream(published));
+    assertThat(pixels.getWidth()).isEqualTo(48);
+    assertThat(pixels.getHeight()).isEqualTo(96);
+    assertThat(new Color(pixels.getRGB(10, 10)).getRed()).isGreaterThan(230);
+    assertThat(new Color(pixels.getRGB(10, 85)).getBlue()).isGreaterThan(230);
+  }
+
+  @Test
+  @DisplayName("TC-MED-017-A Published MP4 retains upright picture and audio without tags, captions or chapters")
+  void publishesUprightJobVideoWithoutPrivateTracks(@TempDir Path directory) throws Exception {
+    assumeTrue(Files.isExecutable(Path.of(FFMPEG)) && Files.isExecutable(Path.of(FFPROBE)), "FFmpeg tools required");
+    var original = TaggedMediaFixtures.taggedVideo(directory, FFMPEG, FFPROBE);
+    byte[] published = publishJobCopy(pendingJobCopy(Files.readAllBytes(original), "video/mp4"));
+    assertThat(new String(published, StandardCharsets.ISO_8859_1)).doesNotContain(TaggedMediaFixtures.MARKER);
+    var output = TaggedMediaFixtures.inspect(FFPROBE, Files.write(directory.resolve("published.mp4"), published));
+    assertThat(output.toString()).doesNotContain("rotation", "location", "subtitle", TaggedMediaFixtures.MARKER);
+    assertThat(output.path("chapters").size()).isZero();
+    assertThat(output.path("streams").size()).isEqualTo(2);
+    assertThat(output.at("/streams/0/width").asInt()).isEqualTo(64);
+    assertThat(output.at("/streams/0/height").asInt()).isEqualTo(96);
+    assertThat(output.at("/streams/1/codec_type").asText()).isEqualTo("audio");
+  }
+
+  @Test
+  @DisplayName("TC-MED-017-A A visible address requires staff rejection even after metadata removal")
+  void withholdsAddressPlacardAfterReview() throws Exception {
+    var placard = new BufferedImage(320, 90, BufferedImage.TYPE_INT_RGB);
+    var graphics = placard.createGraphics();
+    try {
+      graphics.setColor(Color.WHITE);
+      graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 26));
+      graphics.drawString("42 SAMPLE LANE", 20, 54);
+    } finally {
+      graphics.dispose();
+    }
+    var bytes = new ByteArrayOutputStream();
+    assertThat(ImageIO.write(placard, "png", bytes)).isTrue();
+    var copy = pendingJobCopy(bytes.toByteArray(), "image/png");
+    var pixels = ImageIO.read(new ByteArrayInputStream(copy.preview()));
+    // The address is baked into the pixels. Metadata removal alone cannot hide it.
+    assertThat(java.util.Arrays.stream(pixels.getRGB(0, 0, 320, 90, null, 0, 320))
+        .filter(pixel -> (pixel & 0xff) > 220).count()).isGreaterThan(200);
+    var rejection = new MediaModerationService.ReviewMediaInput("rejected", "policy_private_information",
+        "reviewer note", copy.digest());
+    var decision = reviews.reviewMedia(reviewer, copy.mediaId(), rejection);
+    reviews.reviewMedia(reviewer, copy.mediaId(), rejection);
+    singleMediaAlert(copy.mediaId(), "policy_private_information", decision.rejectionMessage());
+    assertThat(decision.rejectionMessage()).contains("private information").doesNotContain("SAMPLE LANE", "reviewer note");
+    assertThat(media.listJobMedia(viewer(stranger), copy.jobId(), 25, null).items()).isEmpty();
+    assertThat(reviews.getModerationDetails(staff.toString(), copy.mediaId(), null).media().previewUrl()).isEmpty();
+    assertOriginalPrivate(copy.original());
   }
 
   @Test void quotaAndExpiryRecoverBytesWithoutStartingModeration() throws Exception {
@@ -213,16 +359,16 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
       return new ClamAvMediaScanner.Screening(ClamAvMediaScanner.Result.INFECTED);
     }).when(scanner).scan(org.mockito.ArgumentMatchers.any());
     var batch = new MediaModerationService.ProcessModerationInput(200);
-    assertThat(reviews.processPendingJobs(staff.toString(),batch))
+    assertThat(reviews.processPendingJobs(reviewer,batch))
         .isEqualTo(new MediaModerationService.ProcessModerationResult(20,19,0,19,0,1));
     assertThat(count("SELECT count(*) FROM notifications WHERE user_id=? AND type='media_rejected'",owner)).isEqualTo(19);
     assertThat(database.update("""
         UPDATE moderation_jobs SET screening_available_at=now() WHERE status='pending' AND screening_attempts=1
           AND media_asset_id IN (SELECT id FROM media_assets WHERE owner_user_id=?)
         """,owner)).isOne();
-    assertThat(reviews.processPendingJobs(staff.toString(),batch))
+    assertThat(reviews.processPendingJobs(reviewer,batch))
         .isEqualTo(new MediaModerationService.ProcessModerationResult(4,4,0,4,0,0));
-    assertThat(reviews.processPendingJobs(staff.toString(),batch).selected()).isZero();
+    assertThat(reviews.processPendingJobs(reviewer,batch).selected()).isZero();
     assertThat(count("SELECT count(*) FROM notifications WHERE user_id=? AND type='media_rejected'",owner)).isEqualTo(23);
     assertThat(count("""
         SELECT count(DISTINCT data->>'mediaId') FROM notifications WHERE user_id=?
@@ -344,7 +490,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     var override=new MediaModerationService.ReviewMediaInput("approved",null,null,"a".repeat(64));
     assertThatThrownBy(() -> reviews.reviewMedia(reviewer,file.mediaId(),override)).isInstanceOf(ApiException.class);
     org.mockito.Mockito.doReturn(new ClamAvMediaScanner.Screening(ClamAvMediaScanner.Result.CLEAN,
-        java.util.Map.of("videoFrames","contact_candidate","videoFlaggedSeconds","65.20")))
+        java.util.Map.of("videoFrames","contact_candidate","videoFlaggedSeconds","35.20","videoContactSecond","35")))
         .when(scanner).scan(org.mockito.ArgumentMatchers.any());
     // Use deterministic output bytes here. The encoder suite exercises real tagged video.
     doAnswer(call -> {
@@ -360,9 +506,9 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     assertThat(preview.previewUrl()).contains("versionId=").doesNotContain("quarantine");
     assertThatThrownBy(() -> reviews.reviewMedia(reviewer,file.mediaId(),override)).isInstanceOf(ApiException.class);
     var reject=new MediaModerationService.ReviewMediaInput("rejected","policy_contact_details","reviewer note",preview.checksumSha256());
-    reviews.reviewMedia(reviewer,file.mediaId(),reject);
-    reviews.reviewMedia(reviewer,file.mediaId(),reject);
-    singleMediaAlert(file.mediaId(), "policy_contact_details", "This video shows contact details near 1:05. Cover them and upload it again.");
+    var decision = reviews.reviewMedia(reviewer,file.mediaId(),reject);
+    assertThat(reviews.reviewMedia(reviewer,file.mediaId(),reject)).isEqualTo(decision);
+    singleMediaAlert(file.mediaId(), "policy_contact_details", "This video shows contact details near 0:35. Cover them and upload it again.");
     assertThatThrownBy(() -> reviews.reviewMedia(reviewer,file.mediaId(),override)).isInstanceOf(ApiException.class);
     assertThat(media.listJobMedia(viewer(owner),job.toString(),25,null).items()).isEmpty();
     assertThat(http.send(HttpRequest.newBuilder(unsigned).GET().build(), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
@@ -371,7 +517,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     var document=ticket("verification_document",null,bytes.length);
     media.complete(owner.toString(),document.mediaId(),upload(document));
     assertThat(media.listMine(owner.toString(),25,null).items()).filteredOn(asset -> file.mediaId().equals(asset.id()))
-        .singleElement().satisfies(record -> assertThat(record.rejectionMessage()).contains("video","1:05").doesNotContain("reviewer note"));
+        .singleElement().satisfies(record -> assertThat(record.rejectionMessage()).contains("video","0:35").doesNotContain("reviewer note"));
     for(int i=0;i<4;i++) assertThat(worker.processNext().processed()).isOne();
     var profile=reviews.getModerationDetails(staff.toString(),privateFile.mediaId(),null).media();
     reviews.reviewMedia(reviewer,privateFile.mediaId(),new MediaModerationService.ReviewMediaInput(

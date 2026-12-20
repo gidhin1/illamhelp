@@ -53,7 +53,7 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
       VALUES (:userId, 'both', :username)
       ON CONFLICT DO NOTHING
       """, nativeQuery = true)
-  void createMemberIfAbsent(@Param("userId") UUID userId, @Param("username") String username);
+  int createMemberIfAbsent(@Param("userId") UUID userId, @Param("username") String username);
 
   @Query(value = "SELECT * FROM users WHERE id = :userId FOR UPDATE", nativeQuery = true)
   Optional<UserEntity> lockMember(@Param("userId") UUID userId);

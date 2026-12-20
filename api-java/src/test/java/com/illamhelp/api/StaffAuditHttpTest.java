@@ -431,7 +431,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
         new com.illamhelp.api.storage.StorageService.PresignedGetTicket("signed","expires"));
     moderation.getModerationDetails(staff.toString(),media.toString(),null);
     moderation.reviewMedia(staffUser,media.toString(),new MediaModerationService.ReviewMediaInput("rejected","policy_unrelated_media",notes,"b".repeat(64)));
-    moderation.processPendingJobs(staff.toString(),new MediaModerationService.ProcessModerationInput(1));
+    moderation.processPendingJobs(staffUser,new MediaModerationService.ProcessModerationInput(1));
 
     var events = database.queryForList("SELECT event_type FROM audit_events WHERE actor_user_id=?",String.class,staff);
     assertThat(events).containsExactlyInAnyOrder("verification_queue_viewed","staff_profile_viewed","member_timeline_viewed",

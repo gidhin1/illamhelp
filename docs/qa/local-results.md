@@ -1,5 +1,19 @@
 # Local verification record
 
+## Registration recovery, upload limits and reviewed media
+
+**20 December 2026 · IDN-004, IDN-009, REL-004, MED-006, MED-017, MOD-011 and SCR-042** · [Reproduction](automation.md#api-validation-and-uncertain-actions) · [Recovery by operation](mutation-recovery.md) · [Media cases](cases/trust-operations.md)
+
+The full local API run passed **424 tests with zero skips**. JaCoCo reported 93.91% line and 78.92% branch coverage. An earlier overlapping browser run exhausted local container memory and interrupted PostgreSQL. Running the suites separately restored all seven affected RPC checks.
+
+- Registration faults after issuer creation, profile persistence and the first policy receipt left no partial member or directory entry. A real disposable issuer account could neither sign in as a member nor be claimed by another sign-up. Delayed registration preserved completed setup. The tests also checked a 64-character stored ID and simulated a lost creation reply and failed first grant.
+- Two upload requests competed for the last of 16 unconfirmed slots with the winning reply lost. A separate race at 63 unfinished items preserved the shared job and profile limit of 64 and the independent document limit. Overlapping workers could not take the same lease. Revoking a staff role during a scan stopped the next claim, recorded the interruption and left that work available to a second operator.
+- TC-MED-017-A used real ClamAV, FFmpeg and object storage. A rotated JPEG and MP4 lost private tags, captions and chapters as applicable. Orientation and video sound survived. A different member received the exact reviewed bytes for the approved public job. Original requests without a signature returned 403. Changing the review copy version blocked listing and approval replay. A staff decision kept the visible address fixture private.
+- Replaying a rejection preserved the owner’s reason and one alert. Ambiguous, multiple and out-of-range contact flags produced no owner timestamp. The shared package passed 63 tests. Two mobile panel tests covered remounting, private note exclusion and duplicate appeal prevention using host controls simulated in a browser DOM.
+- All four Chromium journeys passed on a fresh stack with retries disabled. After staff preview and approval, profile and job videos played. Rejected videos stayed out of approved galleries. After reload, both owners saw the same advice in history and one alert, without staff notes. Rejection panels fit at 320, 390, 768, 1024 and 1440 CSS pixels. These checks used a silent clip. The two-audio-track selection fixture stayed private because the encoder could not review both tracks.
+
+**Open.** Hosted recovery used a simulated verified email claim. Live email delivery, reconciliation of member ID limits, signed Android and iPhone journeys, cross-replica recovery and the remaining per-operation access checks still require evidence. These tests do not qualify automatic moderation decisions.
+
 ## API packaging with cached generated sources
 
 **20 December 2026 · QAQ-005 and STD-007** · [Package checks](automation.md#dependency-and-package-checks) · [TC-QAQ-005-P01](cases/engineering.md)

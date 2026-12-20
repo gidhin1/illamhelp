@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.ArgumentMatchers.any;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
@@ -18,7 +19,6 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.illamhelp.api.common.ApiException;
 import com.illamhelp.api.config.AppProperties;
-import com.illamhelp.api.profiles.ProfilesService;
 import java.nio.charset.StandardCharsets;
 import java.lang.reflect.Method;
 import java.util.Base64;
@@ -37,11 +37,11 @@ class AuthTests {
   @Test
   void controllerDelegatesAuthenticationAndRegistrationProfileCreation() {
     KeycloakAuthService auth = mock(KeycloakAuthService.class);
-    ProfilesService profiles = mock(ProfilesService.class);
+    MemberOnboarding onboarding = mock(MemberOnboarding.class);
     PolicyAcceptanceService policy = mock(PolicyAcceptanceService.class);
     AuthUserService users = mock(AuthUserService.class);
     when(users.getUsernameByUserId("u1")).thenReturn(Optional.of("member"));
-    AuthController controller = new AuthController(auth, profiles, policy, users, properties());
+    AuthController controller = new AuthController(auth, onboarding, policy, users, properties());
     var register = registerRequest("member", "password", "First", "Last", "m@test.io", "12345678");
     when(auth.login("u", "p", null)).thenReturn(authSession("u", "member", "both", List.of("both"), "token"));
     when(auth.register(register)).thenReturn(authSession("u1", "member", "both", List.of("both"), "token"));
@@ -52,8 +52,7 @@ class AuthTests {
     assertThat(controller.me(jwt("u1")).publicUserId()).isEqualTo("member");
     verify(auth).login("u", "p", null);
     verify(policy).validateRegistrationAcceptance(register);
-    verify(policy).recordRegistrationAcceptance("u1", register);
-    verify(profiles).upsertFromRegistration("u1", "First", "Last", "m@test.io", "12345678");
+    verify(onboarding).completeRegistration("u1", register);
     verify(auth).logout("refresh", false);
   }
 
@@ -85,11 +84,11 @@ class AuthTests {
     AuthUserService service = new AuthUserService(repository);
     String id = UUID.randomUUID().toString();
 
-    service.syncUserFromToken(id, List.of("admin"), " Member.One ");
-    service.syncUserFromToken(id, List.of(), "invalid name!");
+    service.signInUsername(id, List.of("admin"), " Member.One ");
+    service.signInUsername(id, List.of("support"), "invalid name!");
 
     verify(repository).upsertFromToken(id, "admin", "member.one");
-    verify(repository).upsertFromToken(id, "both", "member_" + id.replace("-", "").substring(0, 10));
+    verify(repository).upsertFromToken(id, "support", "member_" + id.replace("-", "").substring(0, 10));
   }
 
   @Test
@@ -122,7 +121,7 @@ class AuthTests {
     RestClient.Builder builder = RestClient.builder();
     MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
     AuthUserService users = mock(AuthUserService.class);
-    when(users.getUsernameByUserId("user-1")).thenReturn(Optional.of("provider.name"));
+    when(users.signInUsername("user-1", List.of("provider"), "provider@example.test")).thenReturn("provider.name");
     KeycloakAuthService service = new KeycloakAuthService(properties(), users, builder, new ObjectMapper());
     String payload = Base64.getUrlEncoder().withoutPadding().encodeToString("""
         {"sub":"user-1","resource_access":{"account":{"roles":["admin"]},"illamhelp-api":{"roles":["provider"]}}}
@@ -141,7 +140,7 @@ class AuthTests {
     assertThat(session.publicUserId()).isEqualTo("provider.name");
     assertThat(session.userType()).isEqualTo("provider");
     assertThat(session.roles()).isEqualTo(List.of("provider"));
-    verify(users).syncUserFromToken("user-1", List.of("provider"), "provider.name");
+    verify(users).signInUsername("user-1", List.of("provider"), "provider@example.test");
     server.verify();
   }
 
@@ -178,8 +177,58 @@ class AuthTests {
     assertThat(session.username()).isEqualTo("new.member");
     assertThat(session.userType()).isEqualTo("both");
     assertThat(session.roles()).isEqualTo(List.of("both"));
-    verify(users).syncUserFromToken("created-user", List.of("both"), "new.member");
+    verifyNoInteractions(users);
     server.verify();
+  }
+
+  @Test
+  void unconfirmedCreationOrFirstGrantNeverSuggestsAnotherSignUp() {
+    for (HttpStatus response : List.of(HttpStatus.GATEWAY_TIMEOUT, HttpStatus.BAD_REQUEST,
+        HttpStatus.UNAUTHORIZED, HttpStatus.SERVICE_UNAVAILABLE, HttpStatus.NO_CONTENT)) {
+      var builder = RestClient.builder();
+      var issuer = MockRestServiceServer.bindTo(builder).build();
+      var users = mock(AuthUserService.class);
+      var service = new KeycloakAuthService(properties(), users, builder, new ObjectMapper());
+      String tokens = "http://localhost:8080/realms/illamhelp/protocol/openid-connect/token";
+      String accounts = "http://localhost:8080/admin/realms/illamhelp/users";
+      issuer.expect(requestTo(tokens)).andRespond(withSuccess("{\"access_token\":\"fixture\"}", MediaType.APPLICATION_JSON));
+      if (response == HttpStatus.GATEWAY_TIMEOUT) {
+        issuer.expect(requestTo(accounts)).andRespond(withStatus(response));
+      } else {
+        issuer.expect(requestTo(accounts)).andRespond(withCreatedEntity(java.net.URI.create(accounts + "/created-user")));
+        issuer.expect(requestTo(tokens)).andRespond(withStatus(response));
+      }
+      assertThatThrownBy(() -> service.register(registerRequest("member", "password", "First", null, "m@test.io", null)))
+          .isInstanceOfSatisfying(ApiException.class, failure -> {
+            assertThat(failure.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(failure.code()).isEqualTo("REGISTRATION_UNCONFIRMED");
+          });
+      verifyNoInteractions(users);
+      issuer.verify();
+    }
+  }
+
+  @Test
+  void registrationRefusesMissingMismatchedAndPrivilegedSubjects() {
+    for (String claims : List.of("{}", "{\"sub\":\"different\"}",
+        "{\"sub\":\"created-user\",\"resource_access\":{\"illamhelp-api\":{\"roles\":[\"admin\"]}}}")) {
+      var builder = RestClient.builder();
+      var issuer = MockRestServiceServer.bindTo(builder).build();
+      var users = mock(AuthUserService.class);
+      var service = new KeycloakAuthService(properties(), users, builder, new ObjectMapper());
+      String payload = Base64.getUrlEncoder().withoutPadding().encodeToString(claims.getBytes(StandardCharsets.UTF_8));
+      String tokens = "http://localhost:8080/realms/illamhelp/protocol/openid-connect/token";
+      issuer.expect(requestTo(tokens)).andRespond(withSuccess("{\"access_token\":\"fixture\"}", MediaType.APPLICATION_JSON));
+      issuer.expect(requestTo("http://localhost:8080/admin/realms/illamhelp/users"))
+          .andRespond(withCreatedEntity(java.net.URI.create("http://localhost:8080/admin/realms/illamhelp/users/created-user")));
+      issuer.expect(requestTo(tokens)).andRespond(withSuccess("{\"access_token\":\"header." + payload + ".signature\"}",
+          MediaType.APPLICATION_JSON));
+      assertThatThrownBy(() -> service.register(registerRequest("member", "password", "First", null, "m@test.io", null)))
+          .isInstanceOf(ApiException.class).extracting("status")
+          .isEqualTo(claims.contains("admin") ? HttpStatus.FORBIDDEN : HttpStatus.BAD_GATEWAY);
+      verifyNoInteractions(users);
+      issuer.verify();
+    }
   }
 
   @Test

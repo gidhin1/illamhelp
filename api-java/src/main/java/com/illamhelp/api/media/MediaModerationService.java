@@ -118,8 +118,9 @@ public class MediaModerationService {
     return details;
   }
 
-  public ProcessModerationResult processPendingJobs(String actorUserId, ProcessModerationInput input) {
+  public ProcessModerationResult processPendingJobs(AuthenticatedUser actor, ProcessModerationInput input) {
     if (!manualScanningEnabled) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "The scanner is unavailable. Try again shortly.");
+    String actorUserId = actor.userId();
     int limit = processLimit(input);
     auditService.logEvent(actorUserId, null, "media_moderation_batch_requested", null, Map.of("limit", limit));
     int selected = 0;
@@ -129,7 +130,16 @@ public class MediaModerationService {
     int aiCompleted = 0;
     int errors = 0;
     for (int count = 0; count < limit; count++) {
-      MediaAutomatedModerationWorker.Outcome outcome = automatedWorker.processNext();
+      MediaAutomatedModerationWorker.Outcome outcome;
+      try {
+        outcome = automatedWorker.processNextWithGuard(() -> guard.requireCurrent(actor));
+      } catch (ApiException error) {
+        if (error.status() == HttpStatus.FORBIDDEN) {
+          auditService.logEvent(actorUserId, actorUserId, "media_moderation_batch_interrupted", null,
+              Map.of("selected", selected, "processed", processed, "errors", errors, "reason", "staff_access_changed"));
+        }
+        throw error;
+      }
       if (!outcome.selected()) {
         break;
       }

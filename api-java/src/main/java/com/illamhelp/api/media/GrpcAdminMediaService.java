@@ -69,7 +69,7 @@ public class GrpcAdminMediaService extends com.illamhelp.api.proto.media.AdminMe
     try {
       AuthenticatedUser user = GrpcAuth.currentUser(onboarding);
       GrpcAuth.requireStaff(user);
-      MediaModerationService.ProcessModerationResult result = moderationService.processPendingJobs(user.userId(),
+      MediaModerationService.ProcessModerationResult result = moderationService.processPendingJobs(user,
           new MediaModerationService.ProcessModerationInput(request.getLimit() == 0 ? null : request.getLimit()));
       responseObserver.onNext(ProcessModerationJobsResponse.newBuilder()
           .setSelected(result.selected())

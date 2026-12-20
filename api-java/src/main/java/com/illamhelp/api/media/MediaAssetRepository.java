@@ -254,6 +254,8 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
       """ + REVIEW_PROOF + """
              AS "reviewProof",
              state::text, moderation_reason_codes AS "moderationReasonCodes", ai_scores AS "aiScores",
+             contact_second AS "contactSecond",
+             CASE WHEN state='rejected' THEN moderation_reason_codes[array_upper(moderation_reason_codes, 1)] END AS "rejectionReasonCode",
              created_at AS "createdAt", updated_at AS "updatedAt"
       FROM media_assets ma WHERE id = cast(:mediaId as uuid)
       """, nativeQuery = true)
