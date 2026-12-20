@@ -153,6 +153,19 @@
       <resource>
         <directory>src/main/resources</directory>
       </resource>
+      <!-- Copy contracts even when protoc is up to date and target/classes was rebuilt. -->
+      <resource>
+        <directory>src/main/protobuf</directory>
+        <includes>
+          <include>**/*.proto</include>
+        </includes>
+      </resource>
+      <resource>
+        <directory>../proto/internal/events</directory>
+        <includes>
+          <include>**/*.proto</include>
+        </includes>
+      </resource>
       <resource>
         <directory>../infra/db/migrations</directory>
         <targetPath>db/migration</targetPath>
@@ -168,6 +181,7 @@
         <version>4.0.2</version>
         <configuration>
           <protoc>${protobuf-java.version}</protoc>
+          <embedSourcesInClassOutputs>false</embedSourcesInClassOutputs>
           <sourceDirectories>
             <sourceDirectory>${project.basedir}/src/main/protobuf</sourceDirectory>
             <sourceDirectory>${project.basedir}/../proto/internal/events</sourceDirectory>

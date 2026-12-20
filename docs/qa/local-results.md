@@ -1,5 +1,15 @@
 # Local verification record
 
+## API packaging with cached generated sources
+
+**20 December 2026 · QAQ-005 and STD-007** · [Package checks](automation.md#dependency-and-package-checks) · [TC-QAQ-005-P01](cases/engineering.md)
+
+The tested JAR initially differed from its clean rebuild. Reproducing the build in a temporary directory with generated sources retained but compiled classes set aside dropped `media/media.proto`, `consent_events.proto` and `media_events.proto`. The dependency hashes still matched. Maven now copies these contracts as resources on every build, independently of whether the generator runs.
+
+The corrected package passed all **406 Java tests with zero skips** and both coverage thresholds in one run on disposable services. The database timeouts seen when operating two stacks did not recur. All 147 Python QA, media and capacity tests passed, along with four login budget evaluator checks. The new checks reject missing or altered contracts even if both packages contain the same error.
+
+The tested package, fresh offline builds and the cached rebuild were byte-identical. The local JAR SHA-256 was `f81313796e28e4e0cecfe167450480242f158a84aee669b52c4b9817107d4b5f`. All builds used the same machine and Maven cache. Independent provenance, signed release artifacts, image checks and promotion evidence remain open.
+
 ## Staff retries and overlapping media decisions
 
 **20 December 2026 · REL-002, REL-004, INT-002, VER-008 and MOD-010** · [Focused checks](automation.md#api-validation-and-uncertain-actions) · [Recovery by operation](mutation-recovery.md)

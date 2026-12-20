@@ -12,7 +12,7 @@ The API package omits Swagger UI and the OpenAPI generator. Use the [reviewed si
 
 ## Checking the API package
 
-Start from a clean checkout without earlier compiler output. From the repository root, after Maven verification, run `python3 -B tests/qa/check_api_rebuild.py --tested-jar api-java/target/*.jar`. It compares the tested JAR with an offline build in a new temporary directory. Omit the flag to compare two clean builds using the same local toolchain and populated Maven cache. The fixed archive timestamp is packaging metadata. Use the Git commit and CI run to identify a build. See [release checks](../docs/qa/automation.md#dependency-and-package-checks) for the remaining evidence.
+Start from a clean checkout without earlier compiler output. From the repository root, after Maven verification, run `python3 -B tests/qa/check_api_rebuild.py --tested-jar api-java/target/*.jar`. It compares the tested JAR with an offline build in a new temporary directory. Both JARs must match byte for byte and contain the Protobuf contracts from the API and internal events directories without changes. Omit the flag to compare two clean builds and repeat packaging in the second temporary directory with the code generator cache retained and the previous class output set aside. This uses the same local toolchain and populated Maven cache. The fixed archive timestamp is packaging metadata. Use the Git commit and CI run to identify a build. See [release checks](../docs/qa/automation.md#dependency-and-package-checks) for the remaining evidence.
 
 ## HTTP authentication
 
