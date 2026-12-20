@@ -6,6 +6,7 @@ import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 
 import type { PublicMediaAssetRecord } from "./api";
 import { AppButton } from "./components";
+import { ReportForm, type SafetySession } from "./SafetyActions";
 import { formatBytes } from "./utils";
 import { useAppStyles } from "./theme-context";
 
@@ -57,18 +58,31 @@ export function MediaPreviewList({
   items,
   emptyText = "No approved media yet.",
   testID,
-  deferVideo = false
+  deferVideo = false,
+  reporting
 }: {
   items: PublicMediaAssetRecord[];
   emptyText?: string;
   testID?: string;
   deferVideo?: boolean;
+  reporting?: SafetySession;
 }): JSX.Element {
   const styles = useAppStyles();
   const purposeLabel = (purpose: string) => purpose.replace(/_/g, " ");
   const [currentIndex, setCurrentIndex] = useState(0);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const activeAsset = activeIndex === null ? null : items[activeIndex] ?? null;
+  const [reportId, setReportId] = useState<string | null>(null);
+  const reportIndex = reportId ? items.findIndex(asset => asset.id === reportId) : -1;
+  const canReport = (asset: PublicMediaAssetRecord) =>
+    !!reporting && asset.state === "approved" && (asset.purpose === "job" || asset.purpose === "profile");
+  const reportButton = (asset: PublicMediaAssetRecord, index: number, viewer = false) => {
+    if (!canReport(asset)) return null;
+    const label = asset.kind === "image" ? "Report photo" : "Report video";
+    return <AppButton variant="ghost" label={label} accessibilityLabel={`${label} ${index + 1} of ${items.length}`}
+      disabled={reportIndex >= 0} testID={`safety-report-${viewer ? "viewer" : "media"}-${asset.id}`}
+      onPress={() => { setActiveIndex(null); setReportId(asset.id); }} />;
+  };
 
   const onCarouselScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
     const slideWidth = 184;
@@ -174,6 +188,7 @@ export function MediaPreviewList({
                 }}
               />
             ) : null}
+            {reportButton(asset, index)}
           </View>
         ))}
       </ScrollView>
@@ -189,6 +204,11 @@ export function MediaPreviewList({
           ))}
         </View>
       ) : null}
+      {reporting && reportIndex >= 0 && canReport(items[reportIndex]) ? (
+        <ReportForm key={reportId} {...reporting} subjectType="media" subjectId={items[reportIndex].id}
+          label={`Report ${items[reportIndex].kind === "image" ? "photo" : "video"} ${reportIndex + 1} of ${items.length}`}
+          onClose={() => setReportId(null)} />
+      ) : null}
       <Modal
         visible={!!activeAsset}
         transparent
@@ -198,12 +218,11 @@ export function MediaPreviewList({
         <View style={styles.mediaViewerBackdrop}>
           <View
             style={styles.mediaViewerPanel}
-            accessible
             accessibilityViewIsModal
             accessibilityLabel={activeAsset ? `${activeAsset.kind === "image" ? "Photo" : "Video"} viewer` : "Media viewer"}
           >
-            {activeAsset ? (
-              <>
+            {activeAsset && activeIndex !== null ? (
+              <ScrollView contentContainerStyle={{ gap: 12 }} bounces={false}>
                 <View style={styles.notificationMetaRow}>
                   <View>
                     <Text style={styles.dataTitle}>{activeAsset.kind === "image" ? "Photo" : "Video"}</Text>
@@ -227,7 +246,8 @@ export function MediaPreviewList({
                     accessibilityLabel={`Approved ${purposeLabel(activeAsset.purpose)} video`}
                   />
                 )}
-              </>
+                {reportButton(activeAsset, activeIndex, true)}
+              </ScrollView>
             ) : null}
           </View>
         </View>

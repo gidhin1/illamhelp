@@ -7,6 +7,7 @@ import { subscribeMemberExpiry } from "./session-expiry";
 
 import {
   ApiRequestError,
+  blockMember,
   cancelBooking,
   canViewConsent,
   completeMediaUpload,
@@ -30,6 +31,7 @@ import {
   login,
   markAllNotificationsRead,
   register,
+  reportSafetyConcern,
   requestConsentAccess,
   resolveConsentRequest,
   revokeConsent,
@@ -49,6 +51,34 @@ function jsonResponse(payload: unknown, status = 200): Response {
 describe("web API client", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("TC-PPL-010-A reuses the block key after a dropped response and rejects an unconfirmed status", async () => {
+    const send = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(jsonResponse({}))
+      .mockResolvedValueOnce(jsonResponse({ status: "blocked" }));
+    vi.stubGlobal("fetch", send);
+    await expect(blockMember("IH-12345", "token")).rejects.toThrow();
+    await expect(blockMember("IH-12345", "token")).rejects.toThrow();
+    await expect(blockMember("IH-12345", "renewed")).resolves.toEqual({ status: "blocked" });
+    const headers = send.mock.calls.map(([, options]) => new Headers(options.headers));
+    const keys = headers.map(h => h.get("Idempotency-Key"));
+    expect(keys[0]).toMatch(/^\d{10}\.[a-f0-9-]{36}$/);
+    expect(new Set(keys).size).toBe(1);
+    expect(headers[2].get("Authorization")).toBe("Bearer renewed");
+  });
+
+  it("TC-SUP-002-A safely retries a report with no receipt or account leaks", async () => {
+    const receipt = { status: "received", id: "73f45ed9-7021-493e-8c49-7e6fb90e9a55", createdAt: "2026-12-17T09:00:00Z" };
+    const input = { subjectType: "job" as const, subjectId: "job-id", reason: "threat" as const };
+    const send = vi.fn().mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce(jsonResponse({ ...receipt, reporterId: "private" }, 201));
+    vi.stubGlobal("fetch", send);
+    await expect(reportSafetyConcern(input, WEB_SESSION)).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+    await expect(reportSafetyConcern(input, "token")).rejects.toThrow();
+    await expect(reportSafetyConcern(input, "token")).resolves.toEqual(receipt);
+    const [first, retry] = send.mock.calls.map(([, options]) => new Headers(options.headers));
+    expect(retry.get("Idempotency-Key")).toBe(first.get("Idempotency-Key"));
   });
 
   it("reuses the posting key after a lost reply with the current member token", async () => {

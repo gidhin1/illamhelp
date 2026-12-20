@@ -22,6 +22,9 @@ public class ConnectionEntity {
   @Column(name = "requested_by_user_id")
   private UUID requestedByUserId;
 
+  @Column(name = "blocked_by_user_id")
+  private UUID blockedByUserId;
+
   private String status;
 
   @Column(name = "requested_at")

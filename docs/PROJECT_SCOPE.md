@@ -10,7 +10,7 @@ IllamHelp is a pre-production household-services marketplace for India. A member
 | Hire | Post a job, choose its visibility, review applicants, assign one worker and track the booking through completion, payment acknowledgements and closing. The parties record payment status. A payment processor and payouts are outside the current flow. |
 | Find work | Browse eligible open jobs in Discover. Open a job, apply and follow it in personal lists. Newest is available. Recommended depends on deployment configuration and still needs independent relevance grading. |
 | Find a person | Look up a member by public identifier, discover workers by service and area, or respond to incoming invitations. A connection and a field-specific grant are required to see another member’s private contact details. |
-| Build trust | Manage a profile, submit private documents for verification, and upload service-related photos and videos. Approval preserves the audience of the job or profile. Profiles display rating summaries. [Member review submission](brd/marketplace.md#reviews-and-reputation) remains outside the implemented flow. |
+| Build trust | Manage a profile, submit private documents for verification, and upload service-related photos and videos. Approval preserves the audience of the job or profile. Profiles show “No rating yet”. No published review source exists. [Member review submission](brd/marketplace.md#reviews-and-reputation) remains outside the implemented flow. |
 | Manage an account | Read alerts, manage privacy and settings, stop sharing contact details, and request deletion after resolving active bookings. |
 
 ## Targets and boundaries

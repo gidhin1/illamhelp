@@ -70,7 +70,28 @@ class ConfigurationTest {
     when(registration.allowedHeaders(org.mockito.ArgumentMatchers.any(String[].class))).thenReturn(registration);
     config.addCorsMappings(registry);
     verify(registration).allowedOrigins("http://localhost:3000", "http://localhost:3001");
+    verify(registration).allowedHeaders("Content-Type", "Authorization", "Idempotency-Key", "Accept", "Origin", "X-Report-Cursor");
     verify(registration).allowCredentials(false);
+  }
+
+  @Test
+  void receiptHistoryAndIndividualReadsShareOneLimitIndependentOfFiling() throws Exception {
+    RequestGuardFilter filter = new RequestGuardFilter(properties());
+    String path = "/api/safety/reports";
+    FilterChain chain = mock(FilterChain.class);
+    var read = request("GET", path, null);
+    var single = request("GET", path + "/" + java.util.UUID.randomUUID(), null);
+    var submit = request("POST", path, null);
+    var accepted = responseWithWriter();
+    var limited = responseWithWriter();
+    filter.doFilterInternal(read, accepted, chain);
+    filter.doFilterInternal(single, accepted, chain);
+    filter.doFilterInternal(read, limited, chain);
+    filter.doFilterInternal(submit, accepted, chain);
+    verify(chain).doFilter(read, accepted);
+    verify(chain).doFilter(single, accepted);
+    verify(limited).setStatus(429);
+    verify(chain).doFilter(submit, accepted);
   }
 
   @Test

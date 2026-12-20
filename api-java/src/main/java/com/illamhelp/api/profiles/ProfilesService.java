@@ -250,8 +250,8 @@ public class ProfilesService {
         row.getCity(),
         row.getArea(),
         row.getServiceCategories(),
-        row.getRatingAverage(),
-        row.getRatingCount(),
+        null, // No published reviews tied to completed bookings exist.
+        0,
         row.getVerified(),
         contact,
         visibility, owner ? row.getEditToken() : null);

@@ -46,6 +46,12 @@ public abstract class MemberHttpContract {
     return send(token, path, null);
   }
 
+  protected HttpResponse<String> get(String token, String path, String header, String value) throws Exception {
+    var get = request(token, path, "GET", null, null);
+    var withHeader = HttpRequest.newBuilder(get, (name, existing) -> true).header(header, value).build();
+    return client.send(withHeader, HttpResponse.BodyHandlers.ofString());
+  }
+
   protected HttpResponse<String> post(String token, String path) throws Exception {
     return send(token, path, "{}");
   }

@@ -13,6 +13,7 @@ import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, us
 
 import { MediaPreviewGrid } from "@/components/media/MediaPreviewGrid";
 import { PageShell } from "@/components/PageShell";
+import { SafetyActions } from "@/components/SafetyActions";
 import { RequireSession } from "@/components/session/RequireSession";
 import { useSession } from "@/components/session/SessionProvider";
 import {
@@ -98,7 +99,7 @@ function ActionEmptyState({
   );
 }
 
-function ApprovedJobMedia({ jobId, accessToken }: { jobId: string; accessToken: string }): JSX.Element {
+function ApprovedJobMedia({ jobId, accessToken, reportable }: { jobId: string; accessToken: string; reportable: boolean }): JSX.Element {
   const [items, setItems] = useState<PublicMediaAssetRecord[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -117,7 +118,7 @@ function ApprovedJobMedia({ jobId, accessToken }: { jobId: string; accessToken: 
 
   if (error) return <Banner tone="error">{error}</Banner>;
   if (!items) return <p className="muted-text" role="status">Loading approved media…</p>;
-  return <MediaPreviewGrid items={items} emptyText="No approved job media yet." testId={`job-media-${jobId}`} />;
+  return <MediaPreviewGrid reportable={reportable} items={items} emptyText="No approved job media yet." testId={`job-media-${jobId}`} />;
 }
 
 export function JobsWorkspace({
@@ -395,6 +396,7 @@ function MemberJobs({ section }: { section: JobListSection }) {
             {section === "posted" && <p>{applicantCount == null ? "Applicant count unavailable. Refresh jobs to retry." : `Applicants: ${applicantCount}`}</p>}
             {application}
             <div className="job-story-actions">
+              {section !== "posted" && <SafetyActions subjectType="job" subjectId={job.id} label="job" />}
               {section === "posted"
                 ? <Button variant="ghost" onClick={() => { remember(id, job.id); router.push(`/jobs/${job.id}`); }}>Manage job</Button>
                 : <Link className="button ghost" onNavigate={() => remember(id, job.id)} href={`/jobs/${job.id}`}>View details</Link>}
@@ -405,7 +407,7 @@ function MemberJobs({ section }: { section: JobListSection }) {
                 <Button variant="ghost" type="button" aria-expanded={mediaOpen} onClick={() => setOpenMediaJobId(mediaOpen ? null : job.id)}>
                   {mediaOpen ? "Hide approved media" : "View approved media"}
                 </Button>
-                {mediaOpen ? <ApprovedJobMedia key={job.id} jobId={job.id} accessToken={accessToken} /> : null}
+                {mediaOpen ? <ApprovedJobMedia key={job.id} jobId={job.id} accessToken={accessToken} reportable={section !== "posted"} /> : null}
               </div>
             ) : null}
           </Card>

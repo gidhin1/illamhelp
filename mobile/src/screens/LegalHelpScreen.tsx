@@ -17,6 +17,8 @@ import {
 } from "@illamhelp/shared-types";
 
 import { AppButton, Banner, InputField, SectionCard } from "../components";
+import { HelpSafety } from "../HelpSafety";
+import type { SafetySession } from "../SafetyActions";
 import { useAppTheme, useAppStyles } from "../theme-context";
 
 export type LegalHelpTab = LegalPageKey;
@@ -88,10 +90,11 @@ function ContactDetails({ includeEntity = false, onLayout }: {
   );
 }
 
-export function LegalHelpContent({ initialTab = "help", compact = false, onOpen, onScrollTo }: {
+export function LegalHelpContent({ initialTab = "help", compact = false, onOpen, onScrollTo, safety }: {
   initialTab?: LegalHelpTab;
   compact?: boolean;
   onOpen?: OpenShortcut;
+  safety?: SafetySession;
   onScrollTo: (y: number) => void;
 }): JSX.Element {
   const styles = useAppStyles();
@@ -145,6 +148,9 @@ export function LegalHelpContent({ initialTab = "help", compact = false, onOpen,
 
       {activeTab === "help" ? (
         <>
+          {safety ? <View onLayout={event => remember("safety", event)}>
+            <HelpSafety {...safety} onReveal={() => jumpTo("safety")} />
+          </View> : null}
           {onOpen ? (
             <SectionCard title="Get help with a task" variant="action">
               {helpShortcuts.map(({ label, detail, route }) => (
@@ -231,13 +237,13 @@ export function LegalHelpContent({ initialTab = "help", compact = false, onOpen,
   );
 }
 
-export function LegalHelpScreen({ onOpen }: { onOpen: OpenShortcut }): JSX.Element {
+export function LegalHelpScreen({ onOpen, ...safety }: SafetySession & { onOpen: OpenShortcut }): JSX.Element {
   const styles = useAppStyles();
   const scroll = useRef<ScrollView>(null);
   return (
     <ScrollView ref={scroll} contentContainerStyle={styles.screenScroll} testID="legal-help-screen"
       keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets>
-      <LegalHelpContent onOpen={onOpen} onScrollTo={(y) => scroll.current?.scrollTo({ y, animated: false })} />
+      <LegalHelpContent safety={safety} onOpen={onOpen} onScrollTo={(y) => scroll.current?.scrollTo({ y, animated: false })} />
     </ScrollView>
   );
 }

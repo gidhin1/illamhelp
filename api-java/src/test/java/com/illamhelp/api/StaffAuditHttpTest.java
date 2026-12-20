@@ -60,6 +60,19 @@ class StaffAuditHttpTest extends MemberHttpContract {
     identity(owner, "illamhelp-member-web");
   }
 
+  @DisplayName("TC-INT-006-H68 Staff credentials grant no member safety authority")
+  @Test void memberSafetyIsSeparateFromStaffAccess() throws Exception {
+    String body = json.writeValueAsString(Map.of("subjectType", "member", "subjectId", handle, "reason", "other"));
+    var created = send("illamhelp-member-web", "/safety/reports", body);
+    assertThat(created.statusCode()).isEqualTo(201);
+    String id = json.readTree(created.body()).get("id").asText();
+    assertThat(get("staff", "/safety/reports").statusCode()).isEqualTo(403);
+    assertThat(get("staff", "/safety/reports/" + id).statusCode()).isEqualTo(403);
+    assertThat(send("staff", "/safety/reports", body).statusCode()).isEqualTo(403);
+    assertThat(send("staff", "/people/block", json.writeValueAsString(Map.of("targetUserId", handle))).statusCode())
+        .isEqualTo(403);
+  }
+
   @AfterEach void cleanup() {
     database.update("DELETE FROM verification_requests WHERE user_id=?", owner);
     database.update("DELETE FROM notifications WHERE user_id=?", owner);

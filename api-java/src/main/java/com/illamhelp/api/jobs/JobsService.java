@@ -62,7 +62,7 @@ public class JobsService {
     String category = likePattern(rawCategory);
     String locationText = likePattern(rawLocationText);
     Double minSeekerRating = decimal(query.minSeekerRating(), "minSeekerRating", 0, 5);
-    String statuses = statuses(query.statuses());
+    String effectiveStatuses = Objects.requireNonNullElse(statuses(query.statuses()), "posted");
     String visibility = optionalText(query.visibility());
     if (visibility != null && !SEARCH_VISIBILITIES.contains(visibility)) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Check the job visibility filter.", "INVALID_INPUT");
@@ -76,18 +76,18 @@ public class JobsService {
           "Latitude, longitude, and radiusKm must be provided together for geo search");
     }
     int limit = integer(query.limit(), 20, 1, 50, "limit");
-    String effectiveStatuses = statuses == null ? "posted" : statuses;
+    // No review source can rate a poster. Zero is only the filter value for an unrated owner.
+    if (minSeekerRating != null && minSeekerRating > 0) return List.of();
     boolean canIncludePublic = !"connections_only".equals(visibility)
         && Arrays.asList(effectiveStatuses.split(",")).contains("posted");
     var indexed = !jobsSearchService.usePostgresRanking() && canIncludePublic
         ? jobsSearchService.searchJobIds(new JobsSearchService.SearchCriteria(rawQuery, rawCategory, rawLocationText, limit))
         : new JobsSearchService.SearchResult(false, List.of());
 
-    // Public cards omit private fields, restricted jobs and history. For mixed
-    // queries use index matches as ranking hints while SQL evaluates the complete audience.
+    // In mixed queries the public index only supplies ranking hints. SQL resolves the full audience.
     boolean onlyIndexCandidates = indexed.available() && "public".equals(visibility)
         && "posted".equals(effectiveStatuses) && rawQuery == null && rawLocationText == null
-        && latitude == null && minSeekerRating == null;
+        && latitude == null;
     if (onlyIndexCandidates && indexed.ids().isEmpty()) return List.of();
     String[] preferredIds = indexed.available() ? indexed.ids().toArray(String[]::new) : null;
     return jobRepository.searchVisible(preferredIds, onlyIndexCandidates, userId, q, rawQuery, category, locationText, minSeekerRating,
@@ -495,7 +495,7 @@ public class JobsService {
         string(job, "locationText"),
         doubleValue(job, "locationLatitude"),
         doubleValue(job, "locationLongitude"),
-        doubleValue(job, "seekerRating"),
+        null, // A worker's work history cannot establish a rating as a job owner.
         string(job, "visibility"),
         string(job, "status"),
         string(job, "assignedProviderUserId"),

@@ -45,7 +45,8 @@ Both service sets start ClamAV for uploads. Wait for its health check before tes
 | --- | --- |
 | Unit and integration checks | `make unit-test` for Maven test and workspace suites. See [automation](docs/qa/automation.md) for isolated dependencies and coverage gates. |
 | Browser and API journeys | [Playwright](tests/playwright/README.md) · [Bruno](bruno/README.md). The Expo Web suite needs separate native device checks. |
-| Pull request workflow | `make ci-local` uses act. Select a job with `make ci-local ACT_JOB=quality`. See [CI](.github/workflows/ci.yml) for job conditions and GitHub-only publishing. |
+| Local push checks | Install once per clone with `make install-hooks`. See [local validation](docs/qa/automation.md#local-push-validation) for prerequisites and `make validate-push`. |
+| Pull request workflow | `make ci-local` uses act. Select a job with `make ci-local ACT_JOB=quality`. See [CI scope and visibility](docs/qa/automation.md#ci-scope-and-visibility) and [private image publication](infra/kubernetes.md). |
 | Deployment rehearsal | Follow the [kind and Helm guide](infra/kubernetes.md). Port forwarding serves member web on 3000. |
 
 ## Stop without deleting data

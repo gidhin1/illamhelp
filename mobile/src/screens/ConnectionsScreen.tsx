@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useListPosition } from "../navigation/useListPosition";
 import { ScrollView, Text, View } from "react-native";
-import { PeoplePager, relationshipSections, type PeopleMode, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
+import { PeoplePager, relationshipSections, SAFETY_COPY, type PeopleMode, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { acceptConnection, blockConnection, declineConnection, formatDate, listPublicApprovedMediaPage, relationshipPage,
   requestConnection, searchPeople, type AuthenticatedUser, type PeopleRelationship, type PublicMediaAssetRecord } from "../api";
 import { AppButton, Banner, CardSurface, InputField, SectionCard, StatusLabel } from "../components";
 import { MediaPreviewList } from "../MediaPreviewList";
+import { SafetyActions } from "../SafetyActions";
 import { useAppStyles } from "../theme-context";
 import { asError, shouldForceSignOut } from "../utils";
 
@@ -13,6 +14,7 @@ type Actions = {
   token: string; readToken: () => string; active: boolean; revision: number; mutation: number; busy: boolean;
   act: (action: "request" | "accept" | "decline" | "withdraw" | "block", id: string) => Promise<void>;
   profile: (handle: string) => void;
+  blocked: () => void;
   invalid: () => void;
 };
 
@@ -64,12 +66,15 @@ function Directory({ mode, ...actions }: Actions & { mode: PeopleMode }) {
         <AppButton label="Decline request" variant="secondary" disabled={actions.busy} onPress={() => void actions.act("decline", m.invitationId!)} />
       </> : null}
       {m.action === "requested" || m.action === "connected" ? <StatusLabel tone={m.action === "connected" ? "success" : "neutral"} label={m.action === "connected" ? "Connected" : "Request sent"} /> : null}
+      <SafetyActions accessToken={actions.token} onSessionInvalid={actions.invalid} disabled={actions.busy}
+        subjectType="member" subjectId={m.userId} label="Report member"
+        block={{ userId: m.userId, name: m.displayName, onBlocked: actions.blocked }} />
     </CardSurface>)}
     {pager && page.nextCursor ? <AppButton label="Show more matches" variant="secondary" disabled={page.loading} onPress={() => void pager.load(true)} /> : null}
   </SectionCard>;
 }
 
-function ProfileMedia({ handle, token }: { handle: string; token: string }) {
+function ProfileMedia({ handle, token, invalid }: { handle: string; token: string; invalid: () => void }) {
   const [items, setItems] = useState<PublicMediaAssetRecord[]>([]);
   useEffect(() => {
     let active = true;
@@ -78,7 +83,8 @@ function ProfileMedia({ handle, token }: { handle: string; token: string }) {
     }).catch(() => {});
     return () => { active = false; };
   }, [handle, token]);
-  return <MediaPreviewList items={items} emptyText="No approved profile media yet." testID={`connections-profile-media-${handle}`} deferVideo />;
+  return <MediaPreviewList items={items} emptyText="No approved profile media yet." testID={`connections-profile-media-${handle}`}
+    reporting={{ accessToken: token, onSessionInvalid: invalid }} deferVideo />;
 }
 
 function RelationshipCard({ row, section, me, ...actions }: Actions & { row: PeopleRelationship; section: RelationshipSection; me: string }) {
@@ -92,11 +98,12 @@ function RelationshipCard({ row, section, me, ...actions }: Actions & { row: Peo
     <Text style={styles.dataMeta}>Requested {formatDate(row.requestedAt)}</Text>
     {section === "accepted" ? <>
       <AppButton label={showMedia ? "Hide profile media" : "View profile media"} variant="secondary" onPress={() => setShowMedia(!showMedia)} />
-      {showMedia && <ProfileMedia handle={handle} token={actions.token} />}
+      {showMedia && <ProfileMedia handle={handle} token={actions.token} invalid={actions.invalid} />}
     </> : <Text style={styles.cardBodyMuted}>Approved profile media becomes available after you connect.</Text>}
     {confirm ? <>
       <Text style={styles.dataTitle}>Block {row.displayName}?</Text>
-      <Text style={styles.cardBodyMuted}>This ends the connection and any contact sharing between you.</Text>
+      <Text style={styles.cardBody}>{SAFETY_COPY.block}</Text>
+      <Text style={styles.cardBodyMuted}>{SAFETY_COPY.blockAdvice}</Text>
       <AppButton label="Block person" disabled={actions.busy} onPress={() => void actions.act("block", row.id)} testID={`connections-confirm-block-${row.id}`} />
       <AppButton label="Keep connection" variant="ghost" onPress={() => setConfirm(false)} testID="connections-keep" />
     </> : <>
@@ -104,6 +111,8 @@ function RelationshipCard({ row, section, me, ...actions }: Actions & { row: Peo
       {section !== "accepted" ? <AppButton label={section === "sent" ? "Withdraw request" : "Decline request"} variant="secondary" disabled={actions.busy}
         onPress={() => void actions.act(section === "sent" ? "withdraw" : "decline", row.invitationId)} testID={`connections-decline-${row.id}`} /> : null}
       <AppButton label="View profile" variant="secondary" onPress={() => actions.profile(handle)} testID={`connections-profile-${handle}`} />
+      <SafetyActions accessToken={actions.token} onSessionInvalid={actions.invalid} subjectType="interaction"
+        subjectId={row.id} label={section === "accepted" ? "Report connection" : "Report invitation"} />
       <AppButton label={`Block ${row.displayName}`} variant="ghost" disabled={actions.busy} onPress={() => setConfirm(true)} testID={`connections-block-${row.id}`} />
     </>}
   </CardSurface>;
@@ -168,7 +177,11 @@ function People({ accessToken: token, user, onSessionInvalid, onDiscoverProfile,
   const liveToken = useRef(token);
   useLayoutEffect(() => { liveToken.current = token; }, [token]);
   const readToken = useMemo(() => () => liveToken.current, []);
-  const actions = { token, readToken, revision, mutation, busy, act, active, profile: (id: string) => {
+  const blocked = () => {
+    setNotice({ error: false, text: "Member blocked." });
+    changed(n => n + 1);
+  };
+  const actions = { token, readToken, revision, mutation, busy, act, active, blocked, profile: (id: string) => {
     position.remember(); onDiscoverProfile(id);
   }, invalid: onSessionInvalid };
   return <ScrollView {...position.props} contentContainerStyle={styles.screenScroll} testID="connections-scroll" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>

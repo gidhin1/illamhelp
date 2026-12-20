@@ -26,17 +26,25 @@ async function proxy(request: NextRequest, context: RouteContext<"/api/member/[.
       && path[0] === "media.MediaService" && mediaMethods.has(path[1]);
     const auth = (route === "auth/me" && request.method === "GET") || route === "auth/member-onboarding"
       || (route === "auth/account-deletion" && request.method === "POST");
-    if (!media && !auth && !restRoots.has(path[0])) return new NextResponse(null, { status: 404, headers: noStore });
-    // A different tab can change the session cookie between typing DELETE and
-    // sending the POST. Match against the login in Redis before forwarding.
+    const reportList = route === "safety/reports" && request.method === "GET";
+    const safetyRead = reportList || /^safety\/reports\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(route);
+    const safety = safetyRead || route === "safety/reports" || route === "people/block";
+    const permitted = safety ? !request.nextUrl.search && request.method === (safetyRead ? "GET" : "POST")
+      : media || auth || restRoots.has(path[0]);
+    if (!permitted) {
+      return new NextResponse(null, { status: 404, headers: noStore });
+    }
+    // Another tab can switch accounts while a sensitive action is open.
     const token = await sessionAccessToken(config, request,
-      route === "auth/account-deletion" ? request.headers.get(CONFIRMED_LOGIN_HEADER) : undefined);
+      safety || route === "auth/account-deletion" ? request.headers.get(CONFIRMED_LOGIN_HEADER) : undefined);
     if (!token) return new NextResponse(null, { status: 401, headers: noStore });
     const headers = new Headers();
     for (const name of ["content-type", "accept", "x-grpc-web", "idempotency-key"]) {
       const value = request.headers.get(name);
       if (value) headers.set(name, value);
     }
+    const reportCursor = request.headers.get("X-Report-Cursor");
+    if (reportList && reportCursor !== null) headers.set("X-Report-Cursor", reportCursor);
     const init = { method: request.method, headers, body: request.body, duplex: "half" as const };
     let upstream: Response;
     if (media) {

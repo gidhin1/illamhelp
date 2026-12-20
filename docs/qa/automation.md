@@ -12,11 +12,59 @@ For TC-QAQ-003-B run [the packaged rehearsal](../../tests/overload/rehearse.py) 
 
 For each [operation](mutation-recovery.md), record the original intended action, observed state after recovery and count of durable effects without private request or response data. Distinguish disconnection before sending from a lost reply after commit. Test role removal or sign-out before reconciliation. Record missing variants as open.
 
+## Blocking and confidential reports
+
+Set both app and API URLs explicitly to `http://127.0.0.1` with their disposable ports. For member web use `PW_WEB_BASE_URL` and `PW_API_BASE_ORIGIN`. For [Expo Web reporting](../../tests/playwright/mobile/member-safety.spec.ts) use `PW_MOBILE_BASE_URL` and `PW_MOBILE_API_BASE_ORIGIN`. Confirm the clients were built against that same isolated API before enabling sign-up. Both suites skip unless `PW_DISPOSABLE_SIGNUP=true` and both configured hosts are loopback. Test recordings are disabled for these cases. Keep runner output private.
+
+```sh
+export PW_DISPOSABLE_SIGNUP=true PW_HEADLESS=true PW_VIDEO=off PW_REUSE_EXISTING_SERVERS=true
+corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts tests/playwright/web/member-safety.spec.ts --project=web-chromium --workers=1 --retries=0
+corepack pnpm exec playwright test -c tests/playwright/playwright.mobile.config.ts tests/playwright/mobile/member-safety.spec.ts --project=mobile-web-chromium --workers=1 --retries=0
+```
+
+For TC-INT-006-H69 run `SafetyReportHttpTest`, `StaffAuditHttpTest`, `ConfigurationTest` and `ApiBoundaryHttpTest`. Check that the reporter can continue across clients, references never appear in the history request URL, unrelated callers see no evidence and a stale page restarts without disclosing another account’s position. Use the five-item boundary, equal creation times, a new arrival between reads, a modified or expired cursor, a second account and an exhausted read allowance. History and single-receipt reads share a limit independent of filing.
+
+Use only disposable accounts on loopback. Run [member safety](../../tests/playwright/web/member-safety.spec.ts) with the web Playwright configuration, `PW_DISPOSABLE_SIGNUP=true`, one worker and retries disabled. The test creates two strangers through registration for each desktop Chromium and compact WebKit theme. Check receipt wrapping, confirmation and both directions of lookup after blocking. In Help, file by blocked member ID and reopen My reports after reload. Confirm the other account has an empty history. In light mode, add synthetic job, media and interaction references and navigate older and newest pages. Keep case references and cursors out of URLs and redact private screenshots. Also run the TC-CON-006-A connection lifecycle. Repeat on signed Android and iPhone builds before device acceptance.
+
+Run [safety report](../../api-java/src/test/java/com/illamhelp/api/profiles/SafetyReportHttpTest.java), [connection recovery](../../api-java/src/test/java/com/illamhelp/api/ConnectionRecoveryHttpTest.java), [race](../../api-java/src/test/java/com/illamhelp/api/MemberCommandHttpTest.java) and [staff](../../api-java/src/test/java/com/illamhelp/api/StaffAuditHttpTest.java) suites with the fresh PostgreSQL fixtures. Run `node tests/postgres/profile_rotation.mjs` against the freshly packaged API. Require rollback on swapped report fields after the first page and confirm reporter deletion before restoring reads. Exclude notes, targets, case references and tokens from shared reports.
+
 ## Session expiry
 
 For TC-SES-005-B run [deletion confirmation](../../tests/playwright/web/deletion-session.spec.ts) with the member web Playwright configuration. Use an isolated realm and a member origin on `127.0.0.1`. Set `PW_DISPOSABLE_SIGNUP` to `true`. The browser registers disposable members through the UI, changes login in a second tab and verifies both a stale confirmation and an accepted deletion. The [form component tests](../../web/src/app/%28mui%29/delete-account/page.test.tsx) control the delayed receipt for unchanged, replaced and signed-out sessions. Verify the reload action at 320 through 1440 pixels. The [proxy tests](../../web/src/lib/server/member-auth.test.ts) exercise marker validation. Run the [Redis test](../../web/src/lib/server/session-renewal.test.ts) with an isolated `REDIS_URL` to check rotation and logout. Cache isolation and recovery on real clients still need separate qualification.
 
 For TC-SES-007-A run the [member](../../web/src/lib/api.test.ts), [hosted sign-in](../../web/src/lib/server/member-auth.test.ts), [staff](../../admin/src/lib/api.test.ts), [media](../../packages/media-client/test/index.test.ts) and [native](../../mobile/src/session-refresh.test.ts) tests. Delay expiry until credentials change and verify that the current session survives. Check a hosted renewal, a second sign-in and an outage while checking the current login. Confirm a current denial still triggers recovery. Repeat the [system scenario](cases/membership.md) with separate devices, including offline logout and remote revocation.
+
+## Login size and list growth
+
+For TC-UXQ-009-A, build and start the member app in production mode on loopback from the same checkout. Keep the build in place. Run `node tests/capacity/login-budget.mjs http://127.0.0.1:3100` from the repository root. The [runner](../../tests/capacity/login-budget.mjs) matches the served build to the local build, opens five clean Chromium contexts and reports each initial script path and decoded size. A median above 632,005 bytes exits 1. An invalid measurement exits 2. Run `node --test tests/capacity/login-budget.test.mjs` for the evaluator checks.
+
+For TC-NFR-007-A use the existing local provisioning process with a new, disposable Keycloak realm and PostgreSQL database named `illamhelp_cards_local`. Point the API at that database and the production member build at that API. Use direct sign-in, an empty member directory and no existing jobs. Set `P13_DB` to the PostgreSQL container ID. The example uses API port 4011 and member port 3100. Keep private reports and the temporary account file out of source control.
+
+```sh
+set -eu
+umask 077
+mkdir -p reports/qa/private
+out=$(mktemp -d "$PWD/reports/qa/private/cards.XXXXXXXX")
+export PW_REUSE_EXISTING_SERVERS=true PW_HEADLESS=true PW_VIDEO=off
+export PW_API_BASE_ORIGIN=http://127.0.0.1:4011 PW_WEB_BASE_URL=http://127.0.0.1:3100
+for size in 100 1000; do
+  expand=""
+  if [ "$size" = 1000 ]; then expand=--expand; fi
+  python3 -B tests/fixtures/card_growth.py --postgres-container "$P13_DB" \
+    --api-port 4011 --account-file "$out/viewer.json" $expand
+  PW_LIST_QA_USER=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["username"])' "$out/viewer.json")
+  PW_LIST_QA_PASSWORD=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["password"])' "$out/viewer.json")
+  export PW_LIST_QA_USER PW_LIST_QA_PASSWORD
+  PW_CARD_INVENTORY="$size" PLAYWRIGHT_JSON_OUTPUT_NAME="$out/card-$size.json" \
+    corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts \
+      tests/playwright/web/card-growth.spec.ts --output "$out/run-$size" --retries=0 --reporter=list,json
+  unset PW_LIST_QA_USER PW_LIST_QA_PASSWORD
+  python3 -B tests/postgres/card_growth.py --postgres-container "$P13_DB" \
+    --inventory "$size" > "$out/card-sql-$size.json"
+done
+```
+
+The [fixture](../../tests/fixtures/card_growth.py) keeps 36 Pune pairs fixed and adds newer Mumbai pairs. The [browser test](../../tests/playwright/web/card-growth.spec.ts) checks exact card sets, paging and request counts. Compare its `card-growth` attachments with the [read-only plans](../../tests/postgres/card_growth.py). Plan steps replay repository SQL independently of the browser. They exclude session, permission-independent infrastructure and unrelated queries. Repeated searches do not prove cold-cache behaviour. Destroy the disposable environment after the run and keep only redacted measurements.
 
 ## Personal data and processors
 
@@ -103,11 +151,34 @@ python3 -B tests/qa/check_api_rebuild.py --tested-jar api-java/target/*.jar
 ```
 
 - [TC-QAQ-005-B](cases/service-quality.md) runs the real pinned pnpm offline using temporary registry metadata and a child process clock. Check 10,079 minutes, one millisecond before seven days, exactly seven days, the single minimatch exception, a different version and a publisher trust downgrade. The synthetic packages are never installed. Separate frozen checks copy the real manifests, lock and patches, then alter the copies. Verify patch hashes and check that the three installed packages contain the patched hunks. When the resolver changes, review the fixture format and repeat both positive and negative checks.
-- [TC-QAQ-005-P01](cases/engineering.md) checks the tested JAR before the build passes it to image jobs. Keep the source commit, build input and dependency manifest hashes and both artifact digests. Stop on any difference. CI exports the tested digest only after an exact match. Verify the staged copy against that digest again before upload. The image job checks the downloaded file and packaged JAR against the same digest. Without a JAR argument the script compares two fresh local builds. Both modes use a shared Maven cache. Independent builders, signing identities, licence review, provenance and target-platform checks remain separate release requirements.
+- [TC-QAQ-005-P01](cases/engineering.md) compares the tested JAR with a clean offline rebuild. Keep the source commit, build input and dependency manifest hashes and both artifact digests. Stop on any difference. CI exports the tested digest only after an exact match. Each API image job verifies that digest before building and again inside the image. See [CI scope and visibility](#ci-scope-and-visibility) for the source of the JAR. Without a JAR argument the script compares two fresh local builds. Both modes use a shared Maven cache. Independent builders, signing identities, licence review, provenance and target-platform checks remain separate release requirements.
+
+## Local push validation
+
+Use Python 3.10+, Git with hook support, Gitleaks, jq, Node 24 with Corepack, JDK 21, Maven and a local Unix-socket Docker engine. Run `make install-hooks` once per clone. The [installer](../../scripts/install-pre-push.sh) preserves other hooks and refuses a conflicting pre-push hook or custom hooks directory. It installs a small dispatcher. Keep the validation scripts on branches you push. To uninstall, remove only the installed dispatcher after comparing it to [the tracked file](../../scripts/git-hooks/pre-push).
+
+Start from a clean, complete checkout. Prepare dependencies using a frozen pnpm install and warm the local Maven cache for the API build. Docker can pull missing pinned public images. Run `make validate-push` to rehearse the full suite on the checked-out commit. During a push, the [hook](../../scripts/pre_push.py) also checks the outbound revisions, including intermediate commits, with redacted Gitleaks output. A mismatched tip, dirty checkout, missing tool or failed check stops the push. Push distinct commits separately. Deletions alone have no new code to validate.
+
+The [validator](../../scripts/validate-push.sh) checks traceability, the privacy register and the QA, media and capacity suites. For code, it runs offline frozen installation, lint, type checks and workspace tests in a temporary archive of the commit. It uses the same [fresh database, Redis, storage and broker fixtures](../../scripts/with-workspace-fixtures.sh) as CI and compares the API package with a clean rebuild. If a dependency is missing, refresh the relevant local cache and rerun. Local hooks can be bypassed, so keep the hosted checks required for merging.
+
+## CI scope and visibility
+
+The same validation rules apply to public and private runs of `gidhin1/illamhelp`. Forks and pull requests from forks are excluded. Feature branch pushes have no standalone hosted run. A same-repository PR receives one run per update. Newer commits cancel superseded runs for that PR. Pushes to `main` validate the integrated result independently. **Actions → CI → Run workflow** runs the full suite without publishing by default. There is no scheduled compute. Use **CI required** as the stable branch rule when configuring required checks. Set the GitHub Actions paid spending limit to zero in the owner's billing settings. A workflow cannot enforce an account budget.
+
+| Repository visibility | Source of the API JAR for image checks | QA evidence and publication |
+| --- | --- | --- |
+| Public | Each selected API image job rebuilds from the checked-out commit with Temurin 21 and Maven. Its JAR must match the tested digest. | No QA summary or API package uploads. No registry publication. Keep detailed evidence in the private local workspace. |
+| Private | The quality job checks the staged copy against the tested digest and shares it within the run for one day. | The sanitized QA summary is retained for seven days when workspace tests run. Only an explicit release from private `main` may publish to verified private packages. |
+
+Before making the repository public, review existing Actions logs and unexpired artifacts for sensitive information. Upload guards affect future runs. Keep private material out of logs in either mode.
+
+The [scope selector](../../scripts/ci_scope.py) compares both sides of renames. Its allowlisted document changes retain the QA suites and security checks. The Java contract fixture `docs/qa/interface-shapes.md` requires full verification. All code changes retain cross-client testing and the API rebuild. A mobile-only change has no deployable container. Member and staff web changes select their own images. Java, database and protocol changes require all three API images. Mixed changes take the union. Unknown inputs, missing bases, shared packages, build tooling and manual runs select all five images.
+
+The [ten infrastructure scans](../../scripts/scan-infra-images.sh) share a single runner and attempt every pinned image. A failing scan blocks dependent jobs. Verification runs cannot publish images. See [private releases](../../infra/kubernetes.md). Local `make ci-local` uses act with a simulated PR and no diff base, so it selects full checks. If a public action download requires authentication, supply only a dedicated read-only `ACT_GITHUB_TOKEN`. The local runner no longer reads your GitHub CLI token.
 
 ## Integration and delivery
 
-The private same-repository quality job also collects Surefire XML and an explicit, no-retry shared journey run into a sanitized seven-day QA artifact. Follow the [workspace guide](workspace.md) for local history, interpretation and publication. Tests that lack a unique case ID contribute runner counts only. Native and browser reports require a separate run on the specified platform.
+Private CI builds its summary from Surefire XML and an explicit shared journey run with retries disabled. Follow the [workspace guide](workspace.md) for local history, interpretation and publication. Tests that lack a unique case ID contribute runner counts only. Native and browser reports require a separate run on the specified platform.
 
 Use the [CI workflow](../../.github/workflows/ci.yml) as the exact runnable source for ephemeral container images, invocation order and required environment. Use sized and isolated runners with disposable volumes. Do not aim CI fixture scripts at any persistent database. [Storage](../../scripts/with-media-storage-fixture.sh) and [outbox fixtures](../../scripts/with-outbox-fixtures.sh) provision separate resources around workspace verification. The latter uses the dedicated PostgreSQL test container and real broker and search processes.
 
@@ -116,7 +187,7 @@ Use the [CI workflow](../../.github/workflows/ci.yml) as the exact runnable sour
 | quality | Frozen pnpm install, age and patch tests, offline API rebuild comparison, lint, typecheck, catalogue validation, three Python suites, PostgreSQL search and concurrency, Redis, workspace and Maven verify with storage and broker fixtures, API overload and member cache rehearsals | Inspect all conditional skips, including missing environment variables. [JaCoCo](../../api-java/pom.xml) thresholds apply to the configured bundle and exclusions. A pass at 80% lines and 50% branches leaves individual critical paths to verify. |
 | gitleaks, trivy, trivy-images, semgrep | History, filesystem, pinned images and static analysis | Reconcile severity, ignored unfixed findings, [image exceptions](../../infra/trivy-image-exceptions.txt) and project rules. Require disposition and independent review of launch blockers. |
 | build, helm | Java compile, chart lint and rendering, alternate dependencies, budgets and rejected over-allocation | Verify actual promoted origins, TLS, ingress, security, probes, rollback and resource counts in the identified environment. |
-| app-images | API, speech, visual, member and staff images, offline model checks, image scan and push-event publication | Check that the JAR in all three API images matches the SHA-256 from the quality job. Record each image digest. Confirm speech assets and the 15-second AMD64 smoke constraint independently from quality and full video duration. |
+| app-images, release | API, speech, visual, member and staff images, offline model checks, image scan and manual private release | Check that the JAR in all three API images matches the SHA-256 from the quality job. Record each image digest. Confirm speech assets and the 15-second AMD64 smoke constraint independently from quality and full video duration. |
 
 The quality job runs the catalogue checker and its integrity tests. The jobs have separate scope from full Playwright sweeps, signed phone validation and human qualification. Do not mark those passed from a green workflow. Preserve existing [deployment definitions](../../charts/) and promotion controls.
 

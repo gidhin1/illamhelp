@@ -6,7 +6,7 @@ This policy covers both directions of member sharing, including people who hire 
 
 | Data class | Rule |
 | --- | --- |
-| Public profile fields | Share only the permitted display identity, services, rating summary and city or area labels within the authorized audience. Resolve name and free-text location exposure under DEC-004. |
+| Public profile fields | Share only the permitted display identity, services, unrated status and city or area labels within the authorized audience. Resolve name and free-text location exposure under DEC-004. |
 | Masked contact details | A permitted profile may show masked primary phone or email. A mask grants no right to the full value. |
 | Owner-controlled fields | Phone, alternate phone, email and full address require individual authorization for another member. |
 | Never shared with other members | Government IDs, verification documents and internal moderation or risk notes stay outside contact sharing. |

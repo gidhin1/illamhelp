@@ -137,18 +137,22 @@ class MemberMutationContractHttpTest extends MemberHttpContract {
     return id;
   }
 
-  @DisplayName("TC-INT-005-H16 Search bounds and SQL visibility hold even with private index candidates")
+  @DisplayName("TC-INT-005-H16 TC-REP-001-A Search bounds and SQL visibility hold for unrated owners")
   @Test void searchBounds() throws Exception {
     String category = "plumbing-" + owner.toString().substring(0, 8);
     UUID open = job(category, "public"), restricted = job(category, "connections_only");
     job("another-category", "public");
     String search = "/jobs/search?category=" + category;
-    assertThat(result(get(VIEWER, search + "&minSeekerRating=0"), 200).findValuesAsText("id"))
-        .containsExactly(open.toString());
-    assertThat(result(get(VIEWER, search + "&minSeekerRating=5"), 200)).isEmpty();
-    database.update("UPDATE profiles SET rating_count=1,rating_average=5 WHERE user_id=?", owner);
-    assertThat(result(get(VIEWER, search + "&minSeekerRating=5&limit=50"), 200).findValuesAsText("id"))
-        .containsExactly(open.toString());
+    for (String suffix : List.of("", "&minSeekerRating=0&limit=50")) {
+      var matches = result(get(VIEWER, search + suffix), 200);
+      assertThat(matches.findValuesAsText("id")).containsExactly(open.toString());
+      assertThat(matches.at("/0/seekerRating").isNull()).isTrue();
+    }
+    assertThat(result(get(VIEWER, "/jobs/" + open), 200).path("seekerRating").isNull()).isTrue();
+    assertThat(jobs.findIndexableJob(open.toString())).doesNotContainKey("seekerRating");
+    for (String minimum : List.of("0.01", "1", "5")) {
+      assertThat(result(get(VIEWER, search + "&minSeekerRating=" + minimum), 200)).isEmpty();
+    }
     for (String invalid : List.of("latitude=18&longitude=73", "limit=51", "minSeekerRating=-1",
         "minSeekerRating=5.01", "minSeekerRating=NaN")) {
       result(get(VIEWER, search + "&" + invalid), 400);
@@ -159,8 +163,10 @@ class MemberMutationContractHttpTest extends MemberHttpContract {
       assertThat(response.body()).doesNotContain("privateExample");
     }
     assertThat(jobs.searchVisible(new String[]{restricted.toString(), open.toString()}, true, viewer.toString(),
-        null, null, null, null, 5.0, "posted", null, null, null, null, 1))
+        null, null, null, null, 0.0, "posted", null, null, null, null, 1))
         .extracting(row -> row.get("id").toString()).containsExactly(open.toString());
+    assertThat(jobs.searchVisible(new String[]{open.toString()}, true, viewer.toString(),
+        null, null, null, null, 1.0, "posted", null, null, null, null, 1)).isEmpty();
   }
 
   private void connect(boolean accepted) {

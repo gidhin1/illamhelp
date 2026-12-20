@@ -26,8 +26,28 @@ class ConnectionsTests {
     ConnectionsController controller = new ConnectionsController(service, com.illamhelp.api.TestFixtures.directCommands());
     controller.request(jwt("actor"), new ConnectionsController.ConnectionRequest("target", null), "key");
     controller.accept(jwt("actor"), "c1", "key");
+    assertThat(controller.blockMember(jwt("actor"), new ConnectionsController.MemberBlockRequest("peer"), "key").status())
+        .isEqualTo("blocked");
     verify(service).request("actor", new ConnectionsService.ConnectionRequestInput("target", null));
     verify(service).decide("c1", "actor", "accepted");
+    verify(service).blockMember("actor", "peer");
+  }
+
+  @Test
+  void directBlockReplayRequiresACurrentBlockedPairAndNeverRepeatsSideEffects() {
+    ConnectionRepository repository = mock(ConnectionRepository.class);
+    ConsentService consent = mock(ConsentService.class);
+    AuditService audit = mock(AuditService.class);
+    NotificationService notifications = mock(NotificationService.class);
+    ConnectionsService service = new ConnectionsService(repository, consent, audit, notifications);
+    when(repository.findConnection("c")).thenReturn(
+        connection("c", "a", "b", "a", "blocked", null, null, null, null, null),
+        connection("c", "a", "b", "a", "accepted", null, null, null, null, null));
+    assertThatThrownBy(() -> service.replayBlock("c", "outsider")).isInstanceOf(ApiException.class)
+        .hasMessage("Member unavailable");
+    assertThatThrownBy(() -> service.replayBlock("c", "a")).isInstanceOf(ApiException.class)
+        .hasMessage("Member unavailable");
+    verifyNoInteractions(consent, audit, notifications);
   }
 
   @Test

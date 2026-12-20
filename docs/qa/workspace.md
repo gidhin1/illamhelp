@@ -4,6 +4,8 @@
 
 Keep the BRD and [test catalogue](traceability.csv) as the design record. The local workspace stores run history and generates a dashboard. The private QA project holds short summaries and links to confirmed issues. Repository readers can see repository issues. A filtered board view does not restrict access. Keep sensitive incidents in the restricted response process.
 
+While the repository is public, record evidence and retests locally. Keep both Projects private. The QA tool requires a private repository for `setup`, `publish` and `sync-defect`. Do not copy defect reports into public issues. See [CI scope and visibility](automation.md#ci-scope-and-visibility).
+
 ## Start a cycle
 
 Run from the repository root on macOS or Linux with Python 3.10 or later. The examples use a clean checkout and assume the application under test matches the selected commit. For signed builds record the actual artifact identity. Use short, nonpersonal labels for the environment, variant and role. Give each build and platform its own run ID.
@@ -49,7 +51,7 @@ python3 -B scripts/qa.py dashboard
 
 A test title needs one unambiguous current case ID for direct credit. Suite names and file proximity are insufficient. Skipped tests provide no pass. Separate conflicting identities into different runs. Runner attempts are counted independently. Identical reports are idempotent. `signals` groups repeated failures and interruptions by fingerprint on the same platform. A failure may indicate a test or environment problem. Reproduce it before filing a defect.
 
-On private same-repository pushes and PRs, the [existing CI workflow](../../.github/workflows/ci.yml) processes Maven and shared Vitest reports. It retains the sanitized `qa-summary-RUN-ATTEMPT` artifact for seven days. Download only from the trusted private workflow for the correct commit. The JSON is unsigned. Verify provenance in GitHub before importing. Do not send the artifact to an external dashboard.
+When the repository is private and workspace tests run on a main push, same-repository PR or manual check, the [existing CI workflow](../../.github/workflows/ci.yml) processes Maven and shared Vitest reports. It retains the sanitized `qa-summary-RUN-ATTEMPT` artifact for seven days. Download only from the trusted private workflow for the correct commit. The JSON is unsigned. Verify provenance in GitHub before importing. Do not send the artifact to an external dashboard.
 
 ```sh
 gh run download "$RUN_ID" --repo gidhin1/illamhelp --name "qa-summary-$RUN_ID-$ATTEMPT" --dir "reports/qa/private/$RUN_ID-$ATTEMPT"

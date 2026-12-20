@@ -1,26 +1,64 @@
 name: CI
 
 on:
-  push:
-    branches: ["**"]
   pull_request:
-    branches: ["**"]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish scanned images to existing private GHCR packages from main
+        type: boolean
+        default: false
+
+# A newer PR commit supersedes its predecessor. Never cancel another main or manual run.
+concurrency:
+  group: illamhelp-ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 env:
   TRIVY_VERSION: v0.76.2
+  TRIVY_DISABLE_TELEMETRY: "true"
+  NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:
+  scope:
+    name: Select checks
+    if: >-
+      github.repository == 'gidhin1/illamhelp' && github.event.repository.full_name == github.repository &&
+      ((github.event.repository.private == true && github.event.repository.visibility == 'private') ||
+       (github.event.repository.private == false && github.event.repository.visibility == 'public')) &&
+      github.event.repository.fork == false &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    outputs:
+      trivy: ${{ env.TRIVY_VERSION }}
+      docs: ${{ steps.scope.outputs.docs }}
+      images: ${{ steps.scope.outputs.images }}
+      api: ${{ steps.scope.outputs.api }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        run: python3 -B scripts/ci_scope.py
+
   quality:
+    needs: scope
     name: Lint, Typecheck, Test
     runs-on: ubuntu-latest
     outputs:
       api-jar-sha256: ${{ steps.api-package.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Set up JDK 21
+        if: needs.scope.outputs.docs == 'false'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '21'
@@ -28,6 +66,7 @@ jobs:
           problem-matcher: true
           cache: maven
       - name: Ensure Maven is available
+        if: needs.scope.outputs.docs == 'false'
         run: bash scripts/ci-setup-maven.sh
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -37,45 +76,27 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Lint
+        if: needs.scope.outputs.docs == 'false'
         run: pnpm lint
       - name: Typecheck
+        if: needs.scope.outputs.docs == 'false'
         run: pnpm typecheck
       - name: Validate test plan and traceability
         run: |
           python3 -B scripts/qa_catalogue.py --check
+          python3 -B scripts/privacy_register.py
           python3 -B -m unittest discover -s tests/qa -p 'test_*.py'
       - name: Test moderation qualification and capacity measurements
         run: |
           python3 -m unittest discover -s tests/media -p 'test_*.py'
           python3 -m unittest discover -s tests/capacity -p 'test_*.py'
       - name: Test workspace and PostgreSQL contracts
+        if: needs.scope.outputs.docs == 'false'
         id: workspace-tests
-        env:
-          POSTGRES_IMAGE: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
-        run: |
-          export PEOPLE_TEST_DB_PASSWORD
-          PEOPLE_TEST_DB_PASSWORD=$(openssl rand -hex 24)
-          postgres=$(docker run --detach --rm --publish 127.0.0.1::5432 \
-            --env POSTGRES_PASSWORD="$PEOPLE_TEST_DB_PASSWORD" --env POSTGRES_DB=people_contract "$POSTGRES_IMAGE")
-          trap 'docker stop "$postgres" >/dev/null' EXIT
-          redis=$(docker run --detach --rm --publish 127.0.0.1::6379 redis@sha256:d146f83b1e0f02fc27c26a50cee39338c736674c5959db84363e6ae3cd9e02d2)
-          trap 'docker stop "$redis" "$postgres" >/dev/null' EXIT
-          redis_endpoint=$(docker port "$redis" 6379/tcp)
-          export REDIS_URL="redis://127.0.0.1:${redis_endpoint##*:}"
-          timeout 45s bash -ec '
-            until docker exec "$1" pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
-          ' _ "$postgres"
-          python3 tests/postgres/job_search_contract.py \
-            docker exec -i "$postgres" psql -U postgres -d postgres
-          python3 tests/postgres/people_search_contract.py \
-            docker exec -i "$postgres" psql -U postgres -d postgres
-          docker exec "$postgres" createdb -U postgres people_concurrency
-          python3 tests/postgres/people_concurrency.py \
-            docker exec -i "$postgres" psql -U postgres -d people_concurrency
-          endpoint=$(docker port "$postgres" 5432/tcp)
-          P13_DB="$postgres" PEOPLE_TEST_DB_PORT="${endpoint##*:}" bash scripts/with-media-storage-fixture.sh bash scripts/with-outbox-fixtures.sh pnpm test
+        run: bash scripts/with-workspace-fixtures.sh pnpm test
 
       - name: Compare the tested API with a clean offline rebuild
+        if: needs.scope.outputs.docs == 'false'
         id: api-package
         timeout-minutes: 5
         run: |
@@ -89,37 +110,46 @@ jobs:
           python3 -B tests/qa/check_api_rebuild.py --tested-jar api-java/target/*.jar --github-output "$GITHUB_OUTPUT"
 
       - name: Rehearse encrypted profile recovery and rotation with the packaged API
+        if: needs.scope.outputs.docs == 'false'
         run: node tests/postgres/profile_rotation.mjs
 
       - name: Record shared QA journeys without retries
         if: >-
-          always() && (steps.workspace-tests.outcome == 'success' || steps.workspace-tests.outcome == 'failure') &&
-          github.event.repository.private == true && github.event.repository.visibility == 'private' &&
-          github.event.repository.fork == false &&
-          (github.event_name == 'push' ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+          needs.scope.result == 'success' && !cancelled() &&
+          (steps.workspace-tests.outcome == 'success' || steps.workspace-tests.outcome == 'failure')
         run: |
           umask 077
           mkdir -p reports/qa/private
           corepack pnpm exec vitest run packages/shared-types/test/qa-journeys.test.ts --retry=0 --reporter=json --outputFile=reports/qa/private/shared.json
 
-      - name: Summarize private Vitest and Surefire results
+      # A rerun may carry an older visibility in its event. Confirm live access
+      # before exporting anything. Local act uses its isolated artifact server.
+      - name: Confirm private artifact destination
+        id: private-export
         if: >-
-          always() && github.event.repository.private == true && github.event.repository.visibility == 'private' &&
-          github.event.repository.fork == false &&
-          (github.event_name == 'push' ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+          github.event.repository.private == true && github.event.repository.visibility == 'private' &&
+          needs.scope.result == 'success' && !cancelled() &&
+          (steps.workspace-tests.outcome == 'success' || steps.workspace-tests.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${ACT:-}" == true && "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then exit 0; fi
+          gh api repos/gidhin1/illamhelp | jq -e '
+            .full_name == "gidhin1/illamhelp" and .private == true and
+            .visibility == "private" and .fork == false
+          ' >/dev/null
+
+      - name: Summarize private Vitest and Surefire results
+        id: qa-summary
+        if: "!cancelled() && steps.private-export.outcome == 'success'"
         run: |
           umask 077
           python3 -B scripts/qa.py ci
 
       - name: Retain only the sanitized QA summary
         if: >-
-          always() && github.event.repository.private == true && github.event.repository.visibility == 'private' &&
-          github.event.repository.fork == false &&
-          (github.event_name == 'push' ||
-           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
-          hashFiles('reports/qa/private/ci-summary.json') != ''
+          !cancelled() && steps.private-export.outcome == 'success' &&
+          steps.qa-summary.outcome == 'success' && hashFiles('reports/qa/private/ci-summary.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qa-summary-${{ github.run_id }}-${{ github.run_attempt }}
@@ -128,6 +158,7 @@ jobs:
           retention-days: 7
 
       - name: Test replica overload recovery and member cache isolation
+        if: needs.scope.outputs.docs == 'false'
         timeout-minutes: 10
         run: |
           python3 -B tests/overload/rehearse.py api-java/target/*.jar
@@ -135,6 +166,7 @@ jobs:
           python3 -B tests/overload/web_cache.py
 
       - name: Stage the tested API package
+        if: steps.private-export.outcome == 'success' && needs.scope.outputs.api == 'true'
         env:
           API_JAR_SHA256: ${{ steps.api-package.outputs.sha256 }}
         run: |
@@ -142,6 +174,7 @@ jobs:
           cp api-java/target/*.jar "$RUNNER_TEMP/verified-api/api.jar"
           printf '%s  %s\n' "$API_JAR_SHA256" "$RUNNER_TEMP/verified-api/api.jar" | sha256sum --check --strict
       - name: Share the API package with this run's image jobs
+        if: steps.private-export.outcome == 'success' && needs.scope.outputs.api == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-api-${{ github.sha }}
@@ -149,14 +182,16 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           overwrite: true
-          retention-days: 7
+          retention-days: 1
 
   gitleaks:
+    needs: scope
     name: Secret Scan (Gitleaks)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: Gitleaks scan
         env:
@@ -183,10 +218,13 @@ jobs:
           "$scan_dir/gitleaks" git --redact --no-banner .
 
   trivy:
+    needs: scope
     name: Vulnerability Scan (Trivy FS)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -209,52 +247,46 @@ jobs:
           exit-code: "1"
 
   trivy-images:
+    needs: scope
     name: Container Image Scan (Critical)
+    timeout-minutes: 45
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        image:
-          - postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
-          - redis@sha256:d146f83b1e0f02fc27c26a50cee39338c736674c5959db84363e6ae3cd9e02d2
-          - docker.io/pgsty/silo@sha256:08ce1505b5eacefbad1ca07159b242b9ce045a11c2817e3bc257b25f77bbc02d
-          - nats@sha256:e4bf19f15fd3218814a4e3c9e0064e1334bd8aa20d5984b9f1a0afd084f8cc00
-          - opensearchproject/opensearch:3.10.0@sha256:02d6d6e40c820ae08233b60540aa5d3d9364d64e2dc724e38d6c8c794879b2a0
-          - quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
-          - openpolicyagent/opa@sha256:564adcf7657817d3d8cab1ef6ae2612744209ddbe5e1b9773626fb2602c04db5
-          - clamav/clamav-debian:stable@sha256:cb2b6fa0bf480a3c243117204b751f062c5350569d088dc269ebeef6b4331823
-          - envoyproxy/envoy:v1.35-latest@sha256:a707c3821b4cecb5db43d8e86e983e0f57b81010fefbabc01feeb071fb8cc08e
-          - curlimages/curl@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Scan pinned image
-        uses: aquasecurity/trivy-action@df678dbccf677bc6937338d569ba0da18964a8cc
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567
         with:
           version: ${{ env.TRIVY_VERSION }}
-          image-ref: ${{ matrix.image }}
-          scan-type: image
-          scanners: vuln
-          ignore-unfixed: true
-          severity: CRITICAL
-          exit-code: "1"
-          timeout: 10m
-          trivyignores: infra/trivy-image-exceptions.txt
+      - name: Scan all pinned images
+        run: bash scripts/scan-infra-images.sh
 
   semgrep:
+    needs: scope
     name: SAST (Semgrep)
     runs-on: ubuntu-latest
     container:
       image: semgrep/semgrep:1.186.0@sha256:6e1b04340e60e910fbb4ddbf3c857ab0918f064417ad5ac530014ccb3cf8c8f1
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Run Semgrep
-        run: semgrep scan --config auto --error --exclude node_modules
+        # Use the same rules as "auto" without passing repository metadata to the registry.
+        run: |
+          rules=$(mktemp -d)
+          curl -fsSL --retry 3 https://semgrep.dev/c/auto -o "$rules/auto.yml"
+          semgrep scan --metrics=off --disable-version-check --config "$rules/auto.yml" --error --exclude node_modules
 
   build:
+    needs: scope
     name: Build (Maven)
+    if: needs.scope.outputs.docs == 'false'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -268,10 +300,13 @@ jobs:
         working-directory: api-java
 
   helm:
+    needs: scope
     name: Helm Lint And Template
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.19.0
@@ -296,114 +331,53 @@ jobs:
             --set-string config.clamavHost=illamhelp-clamav >/tmp/illamhelp-app-with-visual.yaml
 
   app-images:
-    name: Build And Scan App Images
-    runs-on: ubuntu-latest
-    needs: [quality, trivy, trivy-images, semgrep, gitleaks, build, helm]
+    needs: [scope, quality, trivy, trivy-images, semgrep, gitleaks, build, helm]
+    if: needs.scope.outputs.images != '[]' && !inputs.publish
+    uses: ./.github/workflows/images.yml
+    with:
+      images: ${{ needs.scope.outputs.images }}
+      api_sha256: ${{ needs.quality.outputs.api-jar-sha256 }}
+      trivy_version: ${{ needs.scope.outputs.trivy }}
+
+  release:
+    needs: [scope, quality, trivy, trivy-images, semgrep, gitleaks, build, helm]
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' &&
+      github.event.repository.private == true && github.event.repository.visibility == 'private'
     permissions:
       contents: read
       packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        app:
-          - name: api
-            dockerfile: infra/docker/api.Dockerfile
-          - name: api-speech
-            dockerfile: infra/docker/api.Dockerfile
-            target: speech
-          - name: api-visual
-            dockerfile: infra/docker/api.Dockerfile
-            target: visual
-          - name: web
-            dockerfile: infra/docker/web.Dockerfile
-          - name: admin
-            dockerfile: infra/docker/admin.Dockerfile
+    uses: ./.github/workflows/images.yml
+    with:
+      images: ${{ needs.scope.outputs.images }}
+      api_sha256: ${{ needs.quality.outputs.api-jar-sha256 }}
+      trivy_version: ${{ needs.scope.outputs.trivy }}
+      publish: true
+
+  required:
+    name: CI required
+    if: always()
+    needs: [scope, quality, trivy, trivy-images, semgrep, gitleaks, build, helm, app-images, release]
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Download the tested API package
-        if: matrix.app.dockerfile == 'infra/docker/api.Dockerfile'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: verified-api-${{ github.sha }}
-          path: ${{ runner.temp }}/verified-api
-      - name: Reserve disk for the visual image and Trivy Java database
-        if: matrix.app.target == 'visual' && runner.environment == 'github-hosted'
-        run: |
-          # Only this disposable Linux image job can discard the preinstalled Android SDK.
-          if [[ "${ACT:-}" != true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${ANDROID_HOME:-}" == /usr/local/lib/android/sdk ]]; then
-            sudo rm -rf -- /usr/local/lib/android/sdk
-          fi
-          df -h / "$RUNNER_TEMP"
-      - name: Build image
+      - name: Require every planned job
         env:
-          BUILD_TARGET: ${{ matrix.app.target }}
-          DOCKERFILE: ${{ matrix.app.dockerfile }}
-          APP_IMAGE: illamhelp/${{ matrix.app.name }}:${{ github.sha }}
-          API_JAR_SHA256: ${{ needs.quality.outputs.api-jar-sha256 }}
+          IMAGE_RESULT: ${{ needs.app-images.result }}
+          RELEASE_RESULT: ${{ needs.release.result }}
+          IMAGES: ${{ needs.scope.outputs.images }}
+          CHECKS: >-
+            ${{ needs.scope.result == 'success' && needs.quality.result == 'success' &&
+                needs.trivy.result == 'success' && needs.trivy-images.result == 'success' &&
+                needs.semgrep.result == 'success' && needs.gitleaks.result == 'success' &&
+                needs.helm.result == 'success' &&
+                (needs.build.result == 'success' || (needs.scope.outputs.docs == 'true' && needs.build.result == 'skipped')) }}
+          PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
         run: |
-          args=()
-          if [[ -n "$BUILD_TARGET" ]]; then args+=(--target "$BUILD_TARGET"); fi
-          if [[ "$DOCKERFILE" == infra/docker/api.Dockerfile ]]; then
-            printf '%s  %s\n' "$API_JAR_SHA256" "$RUNNER_TEMP/verified-api/api.jar" | sha256sum --check --strict
-            args+=(--build-context "verified-api=$RUNNER_TEMP/verified-api" --build-arg API_JAR_SOURCE=verified-api)
+          test "$CHECKS" = true
+          if [[ "$PUBLISH" == true ]]; then
+            test "$RELEASE_RESULT" = success
+          elif [[ "$IMAGES" == '[]' ]]; then
+            test "$IMAGE_RESULT" = skipped
+          else
+            test "$IMAGE_RESULT" = success
           fi
-          docker build "${args[@]}" -f "$DOCKERFILE" -t "$APP_IMAGE" .
-          if [[ "$DOCKERFILE" == infra/docker/api.Dockerfile ]]; then
-            digest=$(docker run --rm --network none --read-only --entrypoint sha256sum "$APP_IMAGE" /app/api.jar)
-            test "${digest%% *}" = "$API_JAR_SHA256"
-          fi
-      - name: Check speech tools offline
-        if: matrix.app.target == 'speech' || matrix.app.target == 'visual'
-        env:
-          APP_IMAGE: illamhelp/${{ matrix.app.name }}:${{ github.sha }}
-        run: |
-          docker run --rm --network none --read-only --entrypoint /bin/sh "$APP_IMAGE" -ec '
-            test "$(id -u)" = 10001
-            test -r "$VIDEO_WHISPER_MODEL"
-            "$VIDEO_WHISPER_EXECUTABLE" --version
-            "$VIDEO_FFMPEG_EXECUTABLE" -version >/dev/null
-            "$VIDEO_FFPROBE_EXECUTABLE" -version >/dev/null
-            "$PHOTO_OCR_EXECUTABLE" --list-langs | grep -qx mal
-          '
-      - name: Run visual inference offline
-        if: matrix.app.target == 'visual'
-        env:
-          APP_IMAGE: illamhelp/${{ matrix.app.name }}:${{ github.sha }}
-        run: |
-          if [[ "${ACT:-}" != true ]]; then
-            test "$(uname -m)" = x86_64
-          fi
-          docker run --rm --network none --read-only --cpus 2 --memory 2g \
-            --tmpfs /tmp:rw,nosuid,size=64m,mode=1777 \
-            --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 \
-            --entrypoint /bin/bash "$APP_IMAGE" -euo pipefail -c '
-              test -r "$MEDIA_VISUAL_MODEL_DIRECTORY/LICENSE"
-              test ! -w "$MEDIA_VISUAL_MODEL_DIRECTORY/model.safetensors"
-              python -c "from PIL import Image; Image.new(\"RGB\", (224,224), \"white\").save(\"/tmp/visual-smoke.png\")"
-              TIMEFORMAT="visual inference wall time %3R s"
-              time timeout --kill-after=1s 15s "$MEDIA_VISUAL_EXECUTABLE" < /tmp/visual-smoke.png > /tmp/visual-smoke-score
-              python -c "from pathlib import Path; score=float(Path(\"/tmp/visual-smoke-score\").read_text()); assert 0 <= score <= 1; print(score)"
-            '
-      - name: Scan image
-        uses: aquasecurity/trivy-action@df678dbccf677bc6937338d569ba0da18964a8cc
-        with:
-          version: ${{ env.TRIVY_VERSION }}
-          image-ref: illamhelp/${{ matrix.app.name }}:${{ github.sha }}
-          scan-type: image
-          scanners: vuln
-          ignore-unfixed: true
-          severity: CRITICAL,HIGH
-          exit-code: "1"
-          timeout: 10m
-      - name: Publish image to GHCR
-        # Honor an explicit opt-out on any push, including the merge commit on main.
-        if: >-
-          github.event_name == 'push' && github.event.head_commit.message &&
-          !contains(github.event.head_commit.message, '[no-publish]')
-        env:
-          GHCR_IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.app.name }}:${{ github.sha }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker tag "illamhelp/${{ matrix.app.name }}:${{ github.sha }}" "$GHCR_IMAGE"
-          docker push "$GHCR_IMAGE"

@@ -1,12 +1,13 @@
 "use client";
 
-import { formatUiError, PeoplePager, relationshipSections, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
+import { formatUiError, PeoplePager, relationshipSections, SAFETY_COPY, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { rememberList, returningList, restoreListPosition } from "@/lib/list-return";
 import { useRouter } from "next/navigation";
 import { MediaPreviewGrid } from "@/components/media/MediaPreviewGrid";
 import { PageShell } from "@/components/PageShell";
 import { PersonSummary } from "@/components/PersonSummary";
+import { SafetyActions } from "@/components/SafetyActions";
 import { RequireSession } from "@/components/session/RequireSession";
 import { useSession } from "@/components/session/SessionProvider";
 import { Banner, Button, Card, Field, SectionHeader, StatusLabel, TextInput } from "@/components/ui/primitives";
@@ -17,6 +18,7 @@ type Actions = {
   token: string; readToken: () => string;
   revision: number; mutation: number;
   busy: boolean;
+  blocked: () => void;
   act: (action: "request" | "accept" | "decline" | "withdraw" | "block", id: string) => Promise<void>;
   profile: (handle: string, anchor: string) => void;
   recordDepth: (key: string, pages: number) => void;
@@ -78,6 +80,8 @@ function Directory({ mode, ...actions }: Actions & { mode: PeopleMode }) {
             <Button variant="ghost" disabled={actions.busy} onClick={() => void actions.act("decline", m.invitationId!)}>Decline request</Button>
           </> : null}
           {m.action === "requested" || m.action === "connected" ? <StatusLabel tone={m.action === "connected" ? "success" : "neutral"}>{m.action === "connected" ? "Connected" : "Request sent"}</StatusLabel> : null}
+          <SafetyActions subjectType="member" subjectId={m.userId} label={m.displayName} disabled={actions.busy}
+            member={{ handle: m.userId, name: m.displayName, onBlocked: actions.blocked }} />
         </div>
       </article>)}
     </section> : null}
@@ -94,7 +98,7 @@ function ProfileMedia({ handle, token }: { handle: string; token: string }) {
     }).catch(() => {});
     return () => { active = false; };
   }, [handle, token]);
-  return <MediaPreviewGrid items={items} emptyText="No approved profile media yet." testId={`connection-profile-media-${handle}`} />;
+  return <MediaPreviewGrid reportable items={items} emptyText="No approved profile media yet." testId={`connection-profile-media-${handle}`} />;
 }
 
 function RelationshipCard({ row, section, me, ...actions }: Actions & { row: PeopleRelationship; section: RelationshipSection; me: string }) {
@@ -110,13 +114,16 @@ function RelationshipCard({ row, section, me, ...actions }: Actions & { row: Peo
       {showMedia && <ProfileMedia handle={handle} token={actions.token} />}
     </> : <p className="muted-text">Approved profile media becomes available after you connect.</p>}
     {confirm ? <div className="stack">
-      <strong>Block {row.displayName}?</strong><p>This ends the connection and any contact sharing between you.</p>
+      <strong>Block {row.displayName}?</strong><p>{SAFETY_COPY.block}</p>
+      <p className="muted-text">{SAFETY_COPY.blockAdvice}</p>
       <div className="people-card-actions"><Button disabled={actions.busy} onClick={() => void actions.act("block", row.id)}>Block person</Button>
         <Button variant="ghost" onClick={() => setConfirm(false)}>Keep connection</Button></div>
     </div> : <div className="people-card-actions">
       {section === "incoming" ? <Button disabled={actions.busy} onClick={() => void actions.act("accept", row.invitationId)}>Accept request</Button> : null}
       {section !== "accepted" ? <Button variant="secondary" disabled={actions.busy} onClick={() => void actions.act(section === "sent" ? "withdraw" : "decline", row.invitationId)}>{section === "sent" ? "Withdraw request" : "Decline request"}</Button> : null}
       <Button variant="secondary" onClick={() => actions.profile(handle, `relationship-${row.id}`)}>View profile</Button>
+      <SafetyActions subjectType="interaction" subjectId={row.id} disabled={actions.busy}
+        label={section === "accepted" ? "connection" : "invitation"} />
       <Button variant="ghost" disabled={actions.busy} onClick={() => setConfirm(true)}>Block {row.displayName}</Button>
     </div>}
   </article>;
@@ -190,7 +197,9 @@ function People({ token, me }: { token: string; me: string }) {
   const liveToken = useRef(token);
   useLayoutEffect(() => { liveToken.current = token; }, [token]);
   const readToken = useMemo(() => () => liveToken.current, []);
-  const actions = { token, readToken, revision, mutation, busy, act, view, recordDepth: (key: string, pages: number) => { current.current.depths[key] = pages; },
+  const actions = { token, readToken, revision, mutation, busy, act, view,
+    blocked: () => { setNotice({ error: false, text: "Person blocked." }); changed(n => n + 1); },
+    recordDepth: (key: string, pages: number) => { current.current.depths[key] = pages; },
     recordSearch: (query?: PeopleQuery) => { current.current.search = query; }, profile: (handle: string, anchor: string) => {
     const target = `/profile/${encodeURIComponent(handle)}`;
     rememberList(me, target, anchor, { kind: "people", mode, search: current.current.search, depths: { ...current.current.depths } });

@@ -1,6 +1,6 @@
 # Personal data and processor register
 
-**India · 17 December 2026 · Pre-production · Owner role: Data protection**
+**India · 20 December 2026 · Pre-production · Owner role: Data protection**
 
 [Business decisions](../../BUSINESS_REQUIREMENTS.md) · [Information lifecycle](../brd/governance.md#information-lifecycle) · [Test instructions](../qa/automation.md#personal-data-and-processors) · [Local results](../qa/local-results.md)
 
@@ -16,7 +16,7 @@
 | [Processing boundaries](processors.csv) | Filter the space-separated `classes` by exact ID. Resolve each candidate against its narrower role and [exit evidence](processor-exit.md). Record deployed storage, processing, onward transfers, support and recovery countries separately. A class match grants no access. |
 | [Obligations](obligations.csv) and [approvals](controls.csv) | Review by proposed processing date and actual legal role. Record evidence for every applicable duty, or a signed explanation for exclusions. Retain originals outside the repository. |
 
-The source check compares 227 table columns, 10 view outputs, 344 documented HTTP record fields, 129 media RPC fields and nine event fields. It covers the registered shapes, including unused declarations. Check new service-only DTOs, headers, query strings, JSON members, file contents, metadata, logging and external sinks separately. A new nested key can change disclosure even when its container name stays the same.
+The source check compares 236 table columns, 10 view outputs, 363 documented HTTP record fields, 129 media RPC fields and nine event fields. It covers the registered shapes, including unused declarations. Check new service-only DTOs, headers, query strings, JSON members, file contents, metadata, logging and external sinks separately. A new nested key can change disclosure even when its container name stays the same.
 
 For example, trace `sql.profiles` contact fields through `contact`, the requesting member, `access-request`, `grant`, the OPA decision and the authorized profile read. A staff timeline can contain purpose and field names. It conveys no entitlement to the actual phone number. Verify a denial after a block, remove stale client values and repeat after restore. See the [sharing policy](../PII_CONSENT_POLICY.md).
 

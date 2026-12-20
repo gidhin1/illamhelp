@@ -1,3 +1,4 @@
+import { UNRATED_MEMBER } from "@illamhelp/shared-types";
 import type { ConsentGrantRecord, PeopleRelationship, ProfileRecord } from "./api";
 
 // Numeric components mean device-local time on both Hermes and web. Reject
@@ -37,16 +38,12 @@ export function ownerStopReason(
   return grant.ownerUserId === viewerId && grant.status === "revoked" ? grant.revokeReason?.trim() || null : null;
 }
 
-export function visibleContacts({ contact, visibility }: Pick<ProfileRecord, "contact" | "visibility">) {
+export function memberDetails({ contact, visibility }: Pick<ProfileRecord, "contact" | "visibility">) {
   return {
     email: (visibility.email && contact.email) || contact.emailMasked || "Not shared",
     phone: (visibility.phone && contact.phone) || contact.phoneMasked || "Not shared",
     alternatePhone: (visibility.alternatePhone && contact.alternatePhone) || "Not shared",
+    rating: UNRATED_MEMBER,
     fullAddress: (visibility.fullAddress && contact.fullAddress) || "Not shared"
   };
-}
-
-export function profileRating({ ratingAverage, ratingCount }: Pick<ProfileRecord, "ratingAverage" | "ratingCount">) {
-  return ratingCount > 0 && ratingAverage != null && Number.isFinite(ratingAverage)
-    ? `${ratingAverage.toFixed(1)} (${ratingCount})` : "No rating yet";
 }

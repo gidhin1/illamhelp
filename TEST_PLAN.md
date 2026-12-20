@@ -4,7 +4,7 @@
 
 The baseline is the [business requirements](BUSINESS_REQUIREMENTS.md) and eight annexes in this checkout, including the [personal data register and collection checks](docs/privacy/README.md). The objective is to establish whether an eligible person can find work, hire, share private information, obtain help and leave safely on every supported client. A second objective is to prove that staff can operate, contain failures and recover the service at the agreed cost and load.
 
-**Release assessment remains on hold.** The catalogue maps 679 test designs to 449 BRD identifiers, including 381 detailed rows, nine outcomes, twelve decisions, eight future opportunities, sixteen gates and 23 integrated scenarios. One row can have several execution variants. A mapped requirement establishes design coverage. It does not prove that the software meets it. See the [dated run record](docs/qa/local-results.md) for the limited checks actually performed.
+**Release assessment remains on hold.** The catalogue maps 683 test designs to 449 BRD identifiers, including 381 detailed rows, nine outcomes, twelve decisions, eight future opportunities, sixteen gates and 23 integrated scenarios. One row can have several execution variants. A mapped requirement establishes design coverage. It does not prove that the software meets it. See the [dated run record](docs/qa/local-results.md) for the limited checks actually performed.
 
 ## Start here
 
@@ -29,7 +29,7 @@ Each case gives setup, data, procedure, observable outcome, stage, technique, ap
 | [Marketplace](docs/qa/cases/marketplace.md) | 90 | Jobs, search, ranking, service availability, bookings, relationships and consent |
 | [Trust and staff](docs/qa/cases/trust-operations.md) | 85 | Quarantine, signed transfer, moderation, identity evidence, appeals, admin and safety |
 | [Screens](docs/qa/cases/screens.md) | 94 | Every member and staff web page, both missing-page handlers, native destinations, dialogs and shared controls |
-| [Contracts](docs/qa/cases/contracts.md) | 96 | 65 active HTTP operations, 11 media RPCs, four web handlers and 16 additional boundary and integration designs |
+| [Contracts](docs/qa/cases/contracts.md) | 100 | 69 active HTTP operations, 11 media RPCs, four web handlers and 16 additional boundary and integration designs |
 | [Engineering](docs/qa/cases/engineering.md) | 21 | Executable client regressions, fresh schema, integrity, failure, generated data and lifecycle exercises |
 | [Quality](docs/qa/cases/service-quality.md) | 83 | UX, accessibility, load, resource use, availability, recovery, release and supply chain |
 | [Governance](docs/qa/cases/governance.md) | 58 | Indian applicability, privacy, standards, safety and accountability |
@@ -73,7 +73,7 @@ Run the earliest useful stage as soon as its prerequisites exist. Repeat the aff
 
 ### Execution cadence and test types
 
-- **On each change** review contracts, run changed units and negative tests, typecheck and lint. Include reproducibility, static checks, secret and dependency scanning. On pull requests run the [existing CI jobs](.github/workflows/ci.yml) and require the independent checks described in the automation inventory. Use a fresh schema for persistence changes.
+- **On each change** review contracts, run changed units and negative tests, typecheck and lint. Include reproducibility, static checks, secret and dependency scanning. On pull requests run the [existing CI jobs](.github/workflows/ci.yml) and require the independent checks described in the automation inventory. For workflow changes exercise both [repository visibility settings](docs/qa/automation.md#ci-scope-and-visibility) and verify artifact and publication restrictions. Use a fresh schema for persistence changes.
 - **After each candidate deployment** smoke startup, readiness, member entry, authorized Discover and People, failed unauthorized read, a synthetic posting and session exit. Exercise staff MFA and a harmless private upload with an authorized test account on isolated environments. Stop on wrong origins, missing privacy controls or inconsistent state. Sanity-check the precise fix and previous failing evidence.
 - **Scheduled regression proposal** run all enabled browser, service and integration partitions nightly in a test environment. Run contention, privacy-marker checks, representative real-device journeys and rotating exploratory sessions weekly. Apply release checks regardless of cadence. These are scheduling recommendations. No new schedule or deployment is activated.
 - **Before release or wider exposure** run all in-scope cases and required variants, compare supported browser and native device results, independently review the control register and repeat signed-off capacity, fault, recovery and staged-stop exercises. Run on production-like isolated resources. Use internal store tracks for distribution proof.

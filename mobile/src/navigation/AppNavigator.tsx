@@ -163,7 +163,7 @@ export function AppNavigator({
       case "settings":
         return <SettingsScreen onOpen={navigateTo} accessToken={accessToken} onSignOut={signOut} />;
       case "help":
-        return <LegalHelpScreen onOpen={navigateTo} />;
+        return <LegalHelpScreen onOpen={navigateTo} accessToken={accessToken} onSessionInvalid={onSessionInvalid} />;
       default:
         return <HomeScreen active={!focusedJobId} onOpenJob={setFocusedJobId} accessToken={accessToken} onSessionInvalid={onSessionInvalid} onNavigate={navigateTo} />;
     }

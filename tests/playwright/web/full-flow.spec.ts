@@ -976,8 +976,10 @@ test("web E2E connection lifecycle: decline -> re-request -> accept -> block", a
 
     const connected = recipient.getByRole("region", { name: "Connected people" }).getByRole("article").filter({ hasText: sender });
     await expect(connected.getByText("Connected", { exact: true })).toBeVisible();
+    await expect(connected.getByRole("button", { name: "Report connection" })).toBeVisible();
     await connected.getByRole("button", { name: /Block/ }).click();
-    await expect(connected.getByText("This ends the connection and any contact sharing between you.")).toBeVisible();
+    await expect(connected.getByText("This ends any connection and contact sharing. You won’t see each other’s public jobs. Assigned jobs stay available.")).toBeVisible();
+    await expect(connected.getByText("Blocking won’t send a report. Send your report first if you want to do both.")).toBeVisible();
     await connected.getByRole("button", { name: "Keep connection" }).click();
     await connected.getByRole("button", { name: /Block/ }).click();
     await connected.getByRole("button", { name: "Block person", exact: true }).click();

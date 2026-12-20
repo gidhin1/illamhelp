@@ -115,7 +115,7 @@ class JobRecoveryHttpTest extends MemberHttpContract {
   }
 
   @Test
-  @DisplayName("TC-REL-004-A Lost replies preserve one job, private shortlist, selection and booking history")
+  @DisplayName("TC-REL-004-A TC-REP-001-A Lost replies preserve one job, private shortlist, selection and booking history")
   void shortlistAssignmentAndAllBookingStepsHaveOneEffect() throws Exception {
     String job = createJob();
     String path = "/jobs/" + job;
@@ -137,6 +137,13 @@ class JobRecoveryHttpTest extends MemberHttpContract {
     booking(owner, job, "payment-done", "payment_done");
     booking(worker, job, "payment-received", "payment_received");
     booking(owner, job, "close", "closed");
+    // Completed work alone is not a review of either party.
+    assertThat(read(worker, path).path("seekerRating").isNull()).isTrue();
+    for (Actor actor : List.of(owner, worker)) {
+      var profile = read(actor, "/profiles/me");
+      assertThat(profile.path("ratingAverage").isNull()).isTrue();
+      assertThat(profile.path("ratingCount").asInt(-1)).isZero();
+    }
     assertThat(events(job)).containsExactlyInAnyOrder("job_created", "job_application_submitted",
         "job_application_accepted", "booking_started", "booking_completed", "booking_payment_marked_done",
         "booking_payment_received", "booking_closed");

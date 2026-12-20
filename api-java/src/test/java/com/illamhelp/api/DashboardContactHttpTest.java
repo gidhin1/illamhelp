@@ -198,7 +198,6 @@ class DashboardContactHttpTest extends MemberHttpContract {
     profiles.updateOwnProfile(owner.toString(), new ProfilesService.UpdateProfileRequest(null, null, "Pune", null,
         null, values.get("email"), values.get("phone"), values.get("alternatePhone"), values.get("fullAddress"),
         profiles.getOwnProfile(owner.toString()).editToken(), null, null));
-    database.update("UPDATE profiles SET rating_average=5, rating_count=0 WHERE user_id=?",owner);
     when(policy.canViewPii(any())).thenReturn(true);
     var request = result(send(PHONE, "/consent/request-access", """
         {"ownerUserId":"%s","connectionId":"%s","requestedFields":["%s"],"purpose":"Arrange the booking"}
@@ -213,6 +212,7 @@ class DashboardContactHttpTest extends MemberHttpContract {
     assertThat(dashboard.at("/metrics/activeConsentGrants").asInt()).isOne();
     var profile = read(IOS,"/profiles/" + ownerName);
     assertThat(profile.get("ratingAverage").isNull()).isTrue();
+    assertThat(profile.get("ratingCount").intValue()).isZero();
     assertThat(profile.toString()).doesNotContain("documentMediaIds", "documentType", "reviewerNotes");
     for (var entry : values.entrySet()) {
       var key = entry.getKey();

@@ -56,7 +56,7 @@ it("resets stale sharing decisions without discarding retries for a transient fa
   expect(contactAccessChanged(new Error("offline"))).toBe(false);
 });
 
-it("keeps alternate phone independent of every other permission and hides unearned ratings", () => {
+it("TC-REP-001-A keeps contact permissions separate and hides unearned ratings", () => {
   const profile = {
     contact: { email: "private", emailMasked: "masked", phone: "main", phoneMasked: null, alternatePhone: "other", fullAddress: "home" },
     visibility: { email: false, phone: false, alternatePhone: true, fullAddress: false },
@@ -64,8 +64,9 @@ it("keeps alternate phone independent of every other permission and hides unearn
   };
   expect(memberContact(profile)).toEqual({ email: "masked", phone: "Not shared", alternatePhone: "other", address: "Not shared", rating: "No rating yet" });
   profile.visibility = { email: true, phone: true, alternatePhone: false, fullAddress: true };
-  expect(memberContact({ ...profile, ratingCount: 2 })).toEqual({
-    email: "private", phone: "main", alternatePhone: false, address: "home", rating: "5.0 (2)"
+  const unsupportedScore = { ...profile, ratingCount: 2 };
+  expect(memberContact(unsupportedScore)).toEqual({
+    email: "private", phone: "main", alternatePhone: false, address: "home", rating: "No rating yet"
   });
 });
 

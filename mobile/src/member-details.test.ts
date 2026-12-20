@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatShareEnd } from "@illamhelp/shared-types";
-import { applicantPreview, localShareExpiry, ownerStopReason, profileRating, visibleContacts } from "./member-details";
+import { applicantPreview, localShareExpiry, ownerStopReason, memberDetails } from "./member-details";
 
 describe("contact visibility and history", () => {
   const contact = {
@@ -25,17 +25,19 @@ describe("contact visibility and history", () => {
   });
 
   it("keeps independent grants separate and hides ungranted values even if supplied", () => {
-    expect(visibleContacts({ contact, visibility: { ...visibility, alternatePhone: true } })).toEqual({
-      phone: "****123", alternatePhone: "alternate", email: "m***@example.test", fullAddress: "Not shared"
+    expect(memberDetails({ contact, visibility: { ...visibility, alternatePhone: true } })).toEqual({
+      phone: "****123", alternatePhone: "alternate", email: "m***@example.test", fullAddress: "Not shared", rating: "No rating yet"
     });
-    expect(visibleContacts({ contact, visibility }).alternatePhone).toBe("Not shared");
-    expect(visibleContacts({ contact, visibility: { ...visibility, phone: true } }).alternatePhone).toBe("Not shared");
+    expect(memberDetails({ contact, visibility }).alternatePhone).toBe("Not shared");
+    expect(memberDetails({ contact, visibility: { ...visibility, phone: true } }).alternatePhone).toBe("Not shared");
   });
 
-  it("does not substitute a rating for a member without reviews", () => {
-    expect(profileRating({ ratingAverage: 5, ratingCount: 0 })).toBe("No rating yet");
-    expect(profileRating({ ratingAverage: null, ratingCount: 1 })).toBe("No rating yet");
-    expect(profileRating({ ratingAverage: 4.5, ratingCount: 2 })).toBe("4.5 (2)");
+  it("TC-REP-001-A never treats aggregate fields as a verified review", () => {
+    for (const rating of [{ ratingAverage: null, ratingCount: 0 }, { ratingAverage: 5, ratingCount: 0 },
+      { ratingAverage: null, ratingCount: 1 }, { ratingAverage: 4.5, ratingCount: 2 }]) {
+      const profile = { contact, visibility, ...rating };
+      expect(memberDetails(profile).rating).toBe("No rating yet");
+    }
   });
 
   it("only shows a manually entered stop reason to the member who shared", () => {

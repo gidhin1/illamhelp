@@ -16,6 +16,7 @@ public interface ConnectionRepository extends JpaRepository<ConnectionEntity, UU
       FROM connections c JOIN users a ON a.id = c.user_a_id JOIN users b ON b.id = c.user_b_id
       JOIN users requester ON requester.id = c.requested_by_user_id
       WHERE (c.user_a_id = cast(:userId as uuid) OR c.user_b_id = cast(:userId as uuid))
+        AND (c.status <> 'blocked' OR c.blocked_by_user_id = cast(:userId as uuid))
         AND (cast(:cursorCreatedAt as text) IS NULL
           OR (c.requested_at, c.id) < (cast(:cursorCreatedAt as timestamptz), cast(:cursorId as uuid)))
       ORDER BY c.requested_at DESC, c.id DESC
@@ -39,6 +40,22 @@ public interface ConnectionRepository extends JpaRepository<ConnectionEntity, UU
              status::text, requested_at::text AS "requestedAt", decided_at::text AS "decidedAt" FROM changed
       """, nativeQuery = true)
   ConnectionRow requestConnection(@Param("requesterUserId") String requesterUserId, @Param("targetUserId") String targetUserId);
+
+  // Compete with invitations on the same unique pair. Only the first transition has side effects.
+  @Query(value = """
+      WITH changed AS (
+        INSERT INTO connections (user_a_id, user_b_id, requested_by_user_id, status, blocked_by_user_id, decided_at)
+        VALUES (least(cast(:actor as uuid), cast(:target as uuid)),
+                greatest(cast(:actor as uuid), cast(:target as uuid)),
+                cast(:actor as uuid), 'blocked', cast(:actor as uuid), now())
+        ON CONFLICT (user_a_id, user_b_id) DO UPDATE
+          SET status = 'blocked', blocked_by_user_id = EXCLUDED.blocked_by_user_id, decided_at = now()
+          WHERE connections.status <> 'blocked'
+        RETURNING id
+      )
+      SELECT id::text FROM changed
+      """, nativeQuery = true)
+  String blockMember(@Param("actor") String actor, @Param("target") String target);
 
   @Query(value = """
       SELECT id::text AS id, invitation_id::text AS "invitationId", user_a_id::text AS "userAId", user_b_id::text AS "userBId", requested_by_user_id::text AS "requestedByUserId",
@@ -79,7 +96,8 @@ public interface ConnectionRepository extends JpaRepository<ConnectionEntity, UU
 
   @Query(value = """
       WITH changed AS (
-        UPDATE connections SET status = cast(:status as connection_status), decided_at = now()
+        UPDATE connections SET status = cast(:status as connection_status), decided_at = now(),
+          blocked_by_user_id = CASE WHEN cast(:status as text) = 'blocked' THEN cast(:actorUserId as uuid) END
         WHERE id = cast(:id as uuid)
           AND (user_a_id = cast(:actorUserId as uuid) OR user_b_id = cast(:actorUserId as uuid))
           AND (cast(:status as text) = 'blocked' OR status = 'pending'::connection_status)

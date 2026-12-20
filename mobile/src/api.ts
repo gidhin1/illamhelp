@@ -1,5 +1,7 @@
 import {
-  checkedVerification, contactShareStatus, memberCommands, profileEditCount, safeResponseMessage,
+  checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification,
+  contactShareStatus, memberCommands, profileEditCount, safeResponseMessage,
+  type SafetyReportInput, type SafetyReportPage, type SafetyReportReceipt,
   type ProfileContactKey, type ProfilePatch, type ProfileSharingPage
 } from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
@@ -302,13 +304,21 @@ async function apiRequest<T>(
 ): Promise<T> {
   const contactWrite = path.startsWith("/consent/") && path !== "/consent/can-view";
   if (options.method === "POST" && (path === "/jobs" || path.startsWith("/jobs/") || path.startsWith("/connections/") || contactWrite)) {
-    return memberCommands.send(path, String(options.body ?? ""), async () => (await import("expo-crypto")).randomUUID(), key => {
-      const headers = new Headers(options.headers);
-      headers.set("Idempotency-Key", key);
-      return sendRequest<T>(path, { ...options, headers }, accessToken);
-    });
+    return sendMemberCommand<T>(path, options, accessToken);
   }
   return sendRequest<T>(path, options, accessToken);
+}
+
+function sendMemberCommand<T>(
+  path: string, options: RequestInit, accessToken?: string, checkReceipt?: (payload: unknown) => T
+): Promise<T> {
+  return memberCommands.send(path, String(options.body ?? ""), async () => (await import("expo-crypto")).randomUUID(), async key => {
+    const headers = new Headers(options.headers);
+    headers.set("Idempotency-Key", key);
+    const result = await sendRequest<T>(path, { ...options, headers }, accessToken);
+    // Keep the retry key until the server has confirmed the action.
+    return checkReceipt ? checkReceipt(result) : result;
+  });
 }
 
 async function sendRequest<T>(path: string, options: RequestInit, accessToken?: string): Promise<T> {
@@ -724,6 +734,33 @@ export function blockConnection(
     },
     accessToken
   );
+}
+
+export function blockMember(targetUserId: string, accessToken: string) {
+  return sendMemberCommand("/people/block", {
+    method: "POST", body: JSON.stringify({ targetUserId })
+  }, accessToken, checkedMemberBlock);
+}
+
+export function reportSafety(
+  { subjectType, subjectId, reason, details }: SafetyReportInput, accessToken: string
+): Promise<SafetyReportReceipt> {
+  const body = JSON.stringify({ subjectType, subjectId, reason, details: details?.trim() || undefined });
+  return sendMemberCommand("/safety/reports", { method: "POST", body }, accessToken, checkedSafetyReport);
+}
+
+export async function listSafetyReports(
+  accessToken: string, cursor?: string, signal?: AbortSignal
+): Promise<SafetyReportPage> {
+  // Expo Web supports fetch cache controls. Native also relies on the server's
+  // private, no-store response, since the native RequestInit omits cache.
+  const options = {
+    method: "GET",
+    cache: "no-store",
+    headers: cursor ? { "X-Report-Cursor": cursor } : undefined,
+    signal: signal as RequestInit["signal"]
+  } as const;
+  return checkedSafetyReportPage(await apiRequest<unknown>("/safety/reports", options, accessToken));
 }
 
 export function getMyProfile(accessToken: string): Promise<ProfileRecord> {

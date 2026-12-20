@@ -1,4 +1,6 @@
-FROM node:24-alpine AS build
+FROM node:24-trixie-slim AS base
+
+FROM base AS build
 WORKDIR /workspace
 
 ARG NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
@@ -18,12 +20,13 @@ RUN pnpm install --frozen-lockfile
 COPY admin admin
 RUN pnpm --filter @illamhelp/admin build
 
-FROM node:24-alpine
+FROM base
 WORKDIR /app/admin
 ENV NODE_ENV=production
 ENV HOSTNAME=0.0.0.0
 ENV PORT=3003
-RUN addgroup -S -g 10001 nodejs && adduser -S -u 10001 nextjs -G nodejs
+RUN groupadd --gid 10001 nodejs && \
+    useradd --uid 10001 --gid nodejs --no-create-home --shell /usr/sbin/nologin nextjs
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=build /workspace/admin/.next/standalone /app
 COPY --from=build /workspace/admin/.next/static /app/admin/.next/static

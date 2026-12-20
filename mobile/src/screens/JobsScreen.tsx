@@ -28,6 +28,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useAppStyles } from "../theme-context";
 import { AppButton, Banner, CardSurface, InputField, SectionCard, StatusLabel } from "../components";
 import { MediaPreviewList } from "../MediaPreviewList";
+import { SafetyActions } from "../SafetyActions";
 import {
   approvedMedia,
   MediaUploadPanel,
@@ -908,6 +909,30 @@ export function JobsScreen({
     }
   };
 
+  const safety = { accessToken, onSessionInvalid };
+  const memberBlock = (userId: string) => ({
+    userId,
+    name: personName(userId),
+    onBlocked: () => {
+      pending.current?.abort();
+      pending.current = null;
+      loadGeneration.current++;
+      setLoading(false);
+      setJobActionSuccess("Member blocked.");
+      setJobActionError(null);
+      setApplyingJobId(null);
+      setProfilesByUserId({});
+      setJobMediaByJobId({});
+      clearApplicants();
+      if (focusedJob?.seekerUserId === userId && focusedJob.assignedProviderUserId !== currentUserId) {
+        setJobs([]);
+      } else {
+        // Retain assigned bookings, but reload details under the new permissions.
+        void load(shortlistedOnly);
+      }
+    }
+  });
+
   const renderJobDetail = (job: JobRecord): JSX.Element => {
     const application = myApplicationsByJob[job.id] ?? null;
     const canApply =
@@ -935,6 +960,8 @@ export function JobsScreen({
         ) : null}
         <Text style={styles.dataMeta}>Posted by: {personName(job.seekerUserId)}</Text>
         <Text style={styles.dataMeta}>{personMeta(job.seekerUserId)}</Text>
+        <SafetyActions {...safety} subjectType="member" subjectId={job.seekerUserId} label="Report member"
+          disabled={loading || !!jobActionLoadingId} block={memberBlock(job.seekerUserId)} />
         <Text style={styles.dataMeta}>{job.description}</Text>
         <Text style={styles.dataMeta}>Posted: {formatDate(job.createdAt)}</Text>
         {canApply && applyingJobId === job.id ? (
@@ -990,10 +1017,12 @@ export function JobsScreen({
         {jobMediaLoadError ? <Banner tone="error" message={jobMediaLoadError} /> : null}
         <MediaPreviewList
           items={approvedMedia(jobMediaByJobId[job.id] ?? [])}
+          reporting={safety}
           emptyText={jobMediaLoadError ? "" : loading ? "Loading job media…" : "No approved job media yet."}
           deferVideo
           testID={`jobs-media-${job.id}`}
         />
+        <SafetyActions {...safety} subjectType="job" subjectId={job.id} label="Report job" />
       </CardSurface>
     );
   };
@@ -1059,9 +1088,14 @@ export function JobsScreen({
               {heading}
               <SectionCard title={`Manage job: ${selectedOwnJob.title}`} subtitle={`Status: ${selectedOwnJob.status}`}>
                 {selectedOwnJob.assignedProviderUserId ? (
-                  <Text style={styles.dataTitle} testID="jobs-assigned-provider">
-                    Assigned to {personName(selectedOwnJob.assignedProviderUserId)}
-                  </Text>
+                  <>
+                    <Text style={styles.dataTitle} testID="jobs-assigned-provider">
+                      Assigned to {personName(selectedOwnJob.assignedProviderUserId)}
+                    </Text>
+                    <SafetyActions key={selectedOwnJob.assignedProviderUserId} {...safety} subjectType="member"
+                      subjectId={selectedOwnJob.assignedProviderUserId} label="Report member"
+                      disabled={busy} block={memberBlock(selectedOwnJob.assignedProviderUserId)} />
+                  </>
                 ) : null}
                 {selectedOwnJob.status !== "posted" ? renderBooking(selectedOwnJob, "owner") : null}
                 <Text style={styles.cardTitle} accessibilityRole="header">Applicants</Text>
@@ -1124,6 +1158,9 @@ export function JobsScreen({
                   disabled={busy}
                   testID={`jobs-applicant-profile-${application.id}`}
                 />
+                <SafetyActions {...safety} subjectType="interaction" subjectId={application.id} label="Report application"
+                  disabled={busy} block={application.providerUserId === selectedOwnJob.assignedProviderUserId
+                    ? undefined : memberBlock(application.providerUserId)} />
                 {pendingDecision && assigningId !== application.id ? (
                   <>
                     {shortlistErrorId === application.id ? (
@@ -1246,7 +1283,8 @@ export function JobsScreen({
         {selectedApplicantProfile ? (
           <Modal visible onRequestClose={closeProfile}>
             <SafeAreaView style={styles.safeArea}>
-              <ScrollView style={styles.appContent} contentContainerStyle={styles.screenScroll}>
+              <ScrollView style={styles.appContent} contentContainerStyle={styles.screenScroll}
+                automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled">
                 <AppButton label="Back to applicants" variant="ghost" onPress={closeProfile} />
                 <SectionCard title="Applicant profile" subtitle={`Member ID: ${selectedApplicantProfile.userId}`}>
                   <Text style={styles.dataTitle}>{selectedApplicantProfile.displayName}</Text>
@@ -1257,6 +1295,9 @@ export function JobsScreen({
                     Services: {selectedApplicantProfile.serviceCategories.join(", ") || "Not provided"}
                   </Text>
                   <Text style={styles.cardBody}>Phone: {selectedApplicantProfile.phone}</Text>
+                  <SafetyActions key={selectedApplicantProfile.userId} {...safety} subjectType="member"
+                    subjectId={selectedApplicantProfile.userId} label="Report member"
+                    disabled={busy} block={memberBlock(selectedApplicantProfile.userId)} />
                 </SectionCard>
               </ScrollView>
             </SafeAreaView>
@@ -1429,6 +1470,7 @@ export function JobsScreen({
                 </>}
                 {job && <AppButton label={showPostedSection ? "Manage job" : "View job details"} variant="secondary"
                   testID={`jobs-${showPostedSection ? "manage" : "details"}-${job.id}`} onPress={() => { position.remember(); resumeDepth.current = pages.current; onOpenJob(job.id); }} />}
+                {job && !showPostedSection && <SafetyActions {...safety} subjectType="job" subjectId={job.id} label="Report job" />}
               </CardSurface>
             ))}
           </View>
