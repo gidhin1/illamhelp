@@ -90,7 +90,10 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
   @MockitoBean ClamAvMediaScanner scanner;
   private ManagedChannel channel;
 
+  private static final String API_CLIENT = "media-test-api";
+
   @DynamicPropertySource static void settings(DynamicPropertyRegistry props) {
+    props.add("illamhelp.keycloak-client-id", () -> API_CLIENT);
     props.add("spring.grpc.server.enabled", () -> true);
     props.add("spring.grpc.server.address", () -> "127.0.0.1:0");
     props.add("illamhelp.minio-endpoint", () -> System.getenv("P12_S3"));
@@ -132,8 +135,8 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
   private void staffIdentity(UUID id, String token) {
     database.update("UPDATE users SET role='support' WHERE id=?", id);
     when(decoder.decode(token)).thenReturn(Jwt.withTokenValue(token).header("alg", "test").subject(id.toString())
-        .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of("illamhelp-api"))
-        .claim("resource_access", Map.of("illamhelp-api", Map.of("roles", List.of("support")))).build());
+        .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of(API_CLIENT))
+        .claim("resource_access", Map.of(API_CLIENT, Map.of("roles", List.of("support")))).build());
   }
 
   @AfterEach void cleanup() throws InterruptedException {

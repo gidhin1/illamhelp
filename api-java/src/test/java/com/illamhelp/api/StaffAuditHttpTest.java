@@ -8,6 +8,7 @@ import static org.mockito.Mockito.doThrow;
 import com.illamhelp.api.auth.MemberOnboarding;
 import com.illamhelp.api.media.MediaService;
 import com.illamhelp.api.profiles.ProfilesService;
+import com.illamhelp.api.common.AuthenticatedUser;
 import com.illamhelp.api.common.CurrentUser;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -32,6 +33,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 @org.springframework.test.context.TestPropertySource(properties={"illamhelp.minio-access-key=audit-fixture","illamhelp.minio-secret-key=local-audit-fixture"})
 @EnabledIfEnvironmentVariable(named = "PEOPLE_TEST_DB_PORT", matches = "[0-9]+")
@@ -47,15 +50,21 @@ class StaffAuditHttpTest extends MemberHttpContract {
   com.illamhelp.api.audit.AuditService audit;
   @org.springframework.test.context.bean.override.mockito.MockitoBean
   com.illamhelp.api.storage.StorageService storage;
-  private Jwt jwt;
+  private AuthenticatedUser staffUser;
+  private static final String API_CLIENT = "audit-test-api";
+
+  @DynamicPropertySource static void customClient(DynamicPropertyRegistry props) {
+    props.add("illamhelp.keycloak-client-id", () -> API_CLIENT);
+  }
 
   @BeforeEach void setup() {
     member(staff, "staff_" + staff.toString().substring(0, 8), "Staff");
     member(owner, handle, "Member");
     database.update("UPDATE users SET role='support' WHERE id=?", staff);
-    jwt = Jwt.withTokenValue("staff").header("alg", "test").subject(staff.toString())
-        .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of("illamhelp-api"))
-        .claim("resource_access", Map.of("illamhelp-api", Map.of("roles", List.of("support")))).build();
+    Jwt jwt = Jwt.withTokenValue("staff").header("alg", "test").subject(staff.toString())
+        .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of(API_CLIENT))
+        .claim("resource_access", Map.of(API_CLIENT, Map.of("roles", List.of("support")))).build();
+    staffUser = CurrentUser.fromJwt(jwt, API_CLIENT);
     when(decoder.decode("staff")).thenReturn(jwt);
     identity(owner, "illamhelp-member-web");
   }
@@ -96,6 +105,18 @@ class StaffAuditHttpTest extends MemberHttpContract {
 
   private HttpResponse<String> changeBadge(String token, String username) throws Exception {
     return patch(token, "/admin/oversight/members/" + username + "/verify", "{\"verified\":true}", newCommandKey());
+  }
+
+  @Test
+  @DisplayName("TC-ADM-001-A Staff roles must belong to the configured API client")
+  void ignoresStaffRoleFromAnotherClient() throws Exception {
+    Jwt wrongClient = Jwt.withTokenValue("other").header("alg", "test").subject(staff.toString())
+        .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of(API_CLIENT))
+        .claim("resource_access", Map.of("illamhelp-api", Map.of("roles", List.of("support")))).build();
+    when(decoder.decode("other")).thenReturn(wrongClient);
+    assertThat(changeBadge("other", handle).statusCode()).isEqualTo(403);
+    assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isFalse();
+    assertThat(changeBadge("staff", handle).statusCode()).isEqualTo(200);
   }
 
   @Test
@@ -363,21 +384,21 @@ class StaffAuditHttpTest extends MemberHttpContract {
           return true;
         }).thenReturn(true);
     var input = new MediaModerationService.ReviewMediaInput("approved", null, null, "b".repeat(64));
-    assertThatThrownBy(() -> moderation.reviewMedia(CurrentUser.fromJwt(jwt), media.toString(), input))
+    assertThatThrownBy(() -> moderation.reviewMedia(staffUser, media.toString(), input))
         .isInstanceOfSatisfying(com.illamhelp.api.common.ApiException.class,
             e -> assertThat(e.status()).isEqualTo(org.springframework.http.HttpStatus.FORBIDDEN));
     assertThat(database.queryForObject("SELECT count(*) FROM audit_events WHERE actor_user_id=? AND event_type='media_human_review_decided'",
         Integer.class, staff)).isZero();
     database.update("UPDATE users SET role='support' WHERE id=?", staff);
-    assertThatThrownBy(() -> moderation.reviewMedia(CurrentUser.fromJwt(jwt), media.toString(), input))
+    assertThatThrownBy(() -> moderation.reviewMedia(staffUser, media.toString(), input))
         .hasMessageContaining("upload changed");
     assertThat(database.queryForObject("SELECT status::text FROM moderation_jobs WHERE media_asset_id=?", String.class, media))
         .isEqualTo("pending");
     assertThat(database.queryForObject("SELECT count(*) FROM notifications WHERE user_id=?", Integer.class, owner)).isZero();
-    assertThat(moderation.reviewMedia(CurrentUser.fromJwt(jwt), media.toString(), input).state()).isEqualTo("approved");
-    assertThat(moderation.reviewMedia(CurrentUser.fromJwt(jwt), media.toString(), input).state()).isEqualTo("approved");
+    assertThat(moderation.reviewMedia(staffUser, media.toString(), input).state()).isEqualTo("approved");
+    assertThat(moderation.reviewMedia(staffUser, media.toString(), input).state()).isEqualTo("approved");
     database.update("UPDATE media_assets SET review_version='third' WHERE id=?", media);
-    assertThatThrownBy(() -> moderation.reviewMedia(CurrentUser.fromJwt(jwt), media.toString(), input))
+    assertThatThrownBy(() -> moderation.reviewMedia(staffUser, media.toString(), input))
         .hasMessageContaining("No matching review");
     assertThat(database.queryForObject("SELECT count(*) FROM notifications WHERE user_id=?", Integer.class, owner)).isOne();
   }
@@ -400,8 +421,8 @@ class StaffAuditHttpTest extends MemberHttpContract {
           'human_review_pending','etag','etag',repeat('a',64),'approved','review/key','pin',repeat('b',64),'image/jpeg',3)
         """,media,owner,owner);
     database.update("INSERT INTO moderation_jobs(media_asset_id,stage,status) VALUES (?,'human_review','pending')",media);
-    memberMedia.listProfileMedia(CurrentUser.fromJwt(jwt), handle, 1, null);
-    memberMedia.listJobMedia(CurrentUser.fromJwt(jwt), UUID.randomUUID().toString(), 1, null);
+    memberMedia.listProfileMedia(staffUser, handle, 1, null);
+    memberMedia.listJobMedia(staffUser, UUID.randomUUID().toString(), 1, null);
     moderation.listModerationQueue(staff.toString(),"human_review","pending",1,notes,false,null,null);
     when(storage.headObject("illamhelp-quarantine","private-object-key")).thenReturn(
         new com.illamhelp.api.storage.StorageService.UploadedObject("image/png",3L,"a".repeat(64),"etag"));
@@ -409,7 +430,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
     when(storage.presignedGet("approved","review/key","pin")).thenReturn(
         new com.illamhelp.api.storage.StorageService.PresignedGetTicket("signed","expires"));
     moderation.getModerationDetails(staff.toString(),media.toString(),null);
-    moderation.reviewMedia(CurrentUser.fromJwt(jwt),media.toString(),new MediaModerationService.ReviewMediaInput("rejected","policy_unrelated_media",notes,"b".repeat(64)));
+    moderation.reviewMedia(staffUser,media.toString(),new MediaModerationService.ReviewMediaInput("rejected","policy_unrelated_media",notes,"b".repeat(64)));
     moderation.processPendingJobs(staff.toString(),new MediaModerationService.ProcessModerationInput(1));
 
     var events = database.queryForList("SELECT event_type FROM audit_events WHERE actor_user_id=?",String.class,staff);

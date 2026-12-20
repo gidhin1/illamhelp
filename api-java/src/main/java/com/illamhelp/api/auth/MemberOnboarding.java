@@ -1,6 +1,7 @@
 package com.illamhelp.api.auth;
 
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.AuthenticatedUser;
 import com.illamhelp.api.common.CurrentUser;
 import com.illamhelp.api.config.AppProperties;
 import com.illamhelp.api.profiles.ProfileRepository;
@@ -44,11 +45,15 @@ public class MemberOnboarding {
     return client != null && CLIENTS.containsKey(client);
   }
 
+  public AuthenticatedUser currentUser(Jwt token) {
+    return CurrentUser.fromJwt(token, properties.keycloakClientId());
+  }
+
   public boolean allowsApiAccess(Jwt token) {
     if (!acceptsClient(token, properties.keycloakClientId())) return false;
     try {
       UUID id = UUID.fromString(token.getSubject());
-      String staffRole = CurrentUser.staffRole(CurrentUser.fromJwt(token, properties.keycloakClientId()).roles());
+      String staffRole = CurrentUser.staffRole(currentUser(token).roles());
       if (STAFF_CLIENT.equals(token.getClaimAsString("azp"))) {
         return staffRole != null && users.activeStaff(id, staffRole);
       }
@@ -109,7 +114,7 @@ public class MemberOnboarding {
     } catch (IllegalArgumentException | NullPointerException exception) {
       throw new ApiException(HttpStatus.FORBIDDEN, "Invalid member identity. Sign in again.");
     }
-    CurrentUser.fromJwt(token, properties.keycloakClientId()).roles().forEach(this::rejectStaff);
+    currentUser(token).roles().forEach(this::rejectStaff);
     if (users.isDeleted(id)) throw new ApiException(HttpStatus.FORBIDDEN, "This account was deleted.");
     users.findById(id).ifPresent(member -> rejectStaff(member.getRole()));
     return id;

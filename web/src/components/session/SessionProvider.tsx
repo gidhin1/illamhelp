@@ -36,6 +36,7 @@ import {
   clearRefreshToken,
   readAccessToken,
   remainingTokenSeconds,
+  sameDirectLogin,
   readRefreshToken,
   writeAccessToken,
   writeRefreshToken
@@ -85,11 +86,17 @@ export function SessionProvider({
   const [boundary, setBoundary] = useState(0);
   const [suspended, setSuspended] = useState(false);
 
+  const invalidatePending = useCallback(() => {
+    ++generation.current;
+    ++loginAttempt.current;
+    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    refreshTimerRef.current = null;
+  }, []);
+
   // Discard private state before resolving another login, including page-local
   // forms, object URLs and overlays which outlive an ordinary context update.
   const discard = useCallback((preserveReceipt = false) => {
-    ++generation.current;
-    ++loginAttempt.current;
+    invalidatePending();
     active.current = null;
     observed.current = null;
     if (!preserveReceipt) setBoundary(value => value + 1);
@@ -100,9 +107,7 @@ export function SessionProvider({
     setUser(null);
     setError(null);
     setLoading(false);
-    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-    refreshTimerRef.current = null;
-  }, []);
+  }, [invalidatePending]);
 
   // Only a definitive refusal for the credentials still in this browser can
   // end a login. A service outage must leave recovery possible.
@@ -142,6 +147,7 @@ export function SessionProvider({
     const previous = active.current;
     const sameLogin = previous && (previous.token === token || (
       token && !marker && !hostedMarkerFor(previous.token) && signal && signal === previous.signal
+        && sameDirectLogin(previous.token, token)
     ));
     if (previous ? !sameLogin : observed.current !== undefined && observed.current !== token) {
       discard();
@@ -226,16 +232,14 @@ export function SessionProvider({
     window.addEventListener("pageshow", restore);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      ++generation.current;
-      ++loginAttempt.current;
+      invalidatePending();
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", restore);
       document.removeEventListener("visibilitychange", onVisible);
-      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
     };
-  }, [discard, refreshUser]);
+  }, [discard, invalidatePending, refreshUser]);
 
   const applyAuthSession = useCallback(async (request: () => Promise<AuthSessionResponse>): Promise<boolean> => {
     const attempt = ++loginAttempt.current;
@@ -295,7 +299,16 @@ export function SessionProvider({
     });
   }, [discard, refreshUser]);
 
-  const signOut = useCallback(() => endLogin(accessToken), [accessToken, endLogin]);
+  const signOut = useCallback(() => {
+    // A sibling tab can rotate the credentials while /auth/me is still pending.
+    // Only an explicit sign-out can follow that rotation. Delayed callbacks
+    // (including a deletion receipt) remain bound to their original token.
+    const current = readAccessToken();
+    const owner = active.current;
+    const rotated = accessToken && current && current !== accessToken && owner?.token === accessToken
+      && owner.signal === loginSignal() && sameDirectLogin(accessToken, current);
+    endLogin(rotated ? current : accessToken);
+  }, [accessToken, endLogin]);
   const finishAccountDeletion = useCallback((token: string) => endLogin(token, true), [endLogin]);
 
   useEffect(() => subscribeMemberExpiry(() => {

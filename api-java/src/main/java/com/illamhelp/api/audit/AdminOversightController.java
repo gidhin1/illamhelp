@@ -9,6 +9,7 @@ import com.illamhelp.api.common.CurrentUser;
 import com.illamhelp.api.common.JsonMaps;
 import com.illamhelp.api.common.ScopedListCursor;
 import com.illamhelp.api.common.StaffWindow;
+import com.illamhelp.api.config.AppProperties;
 import com.illamhelp.api.profiles.ProfilesService;
 import com.illamhelp.api.profiles.VerificationService;
 import jakarta.validation.Valid;
@@ -48,18 +49,20 @@ public class AdminOversightController {
   private final VerificationService verificationService;
   private final ObjectMapper objectMapper;
   private final AuditService audit;
+  private final String apiClientId;
   private final ScopedListCursor cursors;
   private final StaffDecisionGuard staff;
   private final CommandReceipts commands;
 
   public AdminOversightController(AuditEventRepository auditEventRepository, ProfilesService profilesService,
       VerificationService verificationService, ObjectMapper objectMapper, AuditService audit, ScopedListCursor cursors,
-      StaffDecisionGuard staff, CommandReceipts commands) {
+      StaffDecisionGuard staff, CommandReceipts commands, AppProperties properties) {
     this.auditEventRepository = auditEventRepository;
     this.profilesService = profilesService;
     this.verificationService = verificationService;
     this.objectMapper = objectMapper;
     this.audit = audit;
+    this.apiClientId = properties.keycloakClientId();
     this.cursors = cursors;
     this.staff = staff;
     this.commands = commands;
@@ -67,7 +70,7 @@ public class AdminOversightController {
 
   @GetMapping("/admin/oversight/timeline")
   public TimelineResponse timeline(@Valid @ModelAttribute TimelineRequest request, @AuthenticationPrincipal Jwt jwt) {
-    String actor = CurrentUser.fromJwt(jwt).userId();
+    String actor = CurrentUser.fromJwt(jwt, apiClientId).userId();
     int limit = request.limit() == null ? 50 : request.limit();
     String lookup = request.memberId().strip();
     Map<String, Object> member = auditEventRepository.memberByUsername(lookup);
@@ -116,7 +119,7 @@ public class AdminOversightController {
   @PatchMapping("/admin/oversight/members/{userId}/verify")
   public BadgeReceipt verifyMember(@PathVariable String userId, @Valid @RequestBody VerifyMemberRequest request,
       @RequestHeader("Idempotency-Key") String key, @AuthenticationPrincipal Jwt jwt) {
-    var actor = CurrentUser.fromJwt(jwt);
+    var actor = CurrentUser.fromJwt(jwt, apiClientId);
     staff.requireCurrent(actor);
     var member = auditEventRepository.lockBadgeTarget(userId);
     if (member == null || member.get("userId") == null) {
@@ -141,7 +144,7 @@ public class AdminOversightController {
 
   @GetMapping("/admin/oversight/verifications")
   public VerificationService.VerificationPage verifications(@Valid @ModelAttribute VerificationListRequest request, @AuthenticationPrincipal Jwt jwt) {
-    String actor = CurrentUser.fromJwt(jwt).userId();
+    String actor = CurrentUser.fromJwt(jwt, apiClientId).userId();
     var page = verificationService.listForAdmin(actor, request.status(), request.limit(), request.cursor(), request.query(),
         !Boolean.FALSE.equals(request.newestFirst()));
     audit.logEvent(actor, null, "verification_queue_viewed", null, Map.of("count", page.items().size()));
@@ -154,7 +157,7 @@ public class AdminOversightController {
       @PathVariable @Pattern(regexp = UUID_PATTERN) String id,
       @Valid @RequestBody VerificationReviewRequest request,
       @AuthenticationPrincipal Jwt jwt) {
-    return verificationService.review(id, CurrentUser.fromJwt(jwt),
+    return verificationService.review(id, CurrentUser.fromJwt(jwt, apiClientId),
         new VerificationService.ReviewVerificationInput(request.decision(), request.notes()));
   }
 

@@ -4,6 +4,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.illamhelp.api.auth.LegalPolicyVersions;
+import com.illamhelp.api.config.AppProperties;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -37,6 +38,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 })
 public abstract class MemberHttpContract {
   @LocalServerPort private int port;
+  @Autowired private AppProperties apiProperties;
   @Autowired protected JdbcTemplate database;
   @Autowired protected ObjectMapper json;
   @MockitoBean private JwtDecoder decoder;
@@ -114,7 +116,7 @@ public abstract class MemberHttpContract {
 
   protected void identity(UUID member, String clientId) {
     Jwt token = Jwt.withTokenValue(clientId).header("alg", "test").subject(member.toString())
-        .claim("typ", "Bearer").claim("azp", clientId).audience(List.of("illamhelp-api")).build();
+        .claim("typ", "Bearer").claim("azp", clientId).audience(List.of(apiProperties.keycloakClientId())).build();
     when(decoder.decode(clientId)).thenReturn(token);
   }
 }

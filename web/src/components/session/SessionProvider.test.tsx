@@ -157,19 +157,86 @@ it("TC-SES-007-A a late logout failure cannot sign out the new login or restore 
 
 it("TC-SES-007-A preserves drafts through renewal but clears them on a new login by the same member", async () => {
   localStorage.setItem(SESSION_CHANGE, "initial");
-  writeAccessToken("one");
+  writeAccessToken(directToken("first"));
   vi.stubGlobal("fetch", vi.fn(async () => member("First")));
   renderAccount();
   await screen.findByText("First");
   enterDraft();
-  writeAccessToken("renewed");
+  writeAccessToken(directToken("first", "First", "issuer", 2));
   await act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: SESSION_RENEWED })); });
   expect(screen.queryByDisplayValue("private")).not.toBeNull();
-  localStorage.setItem(SESSION_CHANGE, "replacement");
-  writeAccessToken("new");
-  changeSignal();
+  // Another tab can see a new cookie before it receives the sign-in signal.
+  writeAccessToken(directToken("replacement"));
+  changeSignal(SESSION_RENEWED);
   await screen.findByText("First");
   expect(screen.queryByDisplayValue("private")).toBeNull();
+});
+
+function directToken(sid: string, sub = "First", iss = "issuer", sequence = 1) {
+  return `header.${btoa(JSON.stringify({ iss, sub, sid, sequence })).replace(/=+$/, "")}.signature`;
+}
+
+it("TC-SES-007-A signs out the rotated login before the other tab's identity check finishes", async () => {
+  localStorage.setItem(SESSION_CHANGE, "original");
+  writeAccessToken(directToken("session"));
+  writeRefreshToken("original");
+  const pending = delayedResponse();
+  const fetcher = vi.fn().mockResolvedValueOnce(member("First")).mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(Response.json({ success: true }));
+  vi.stubGlobal("fetch", fetcher);
+  renderAccount();
+  await screen.findByText("First");
+  writeAccessToken(directToken("session", "First", "issuer", 2));
+  writeRefreshToken("rotated");
+  changeSignal(SESSION_RENEWED);
+  fireEvent.click(screen.getByText("Sign out"));
+  expect(readAccessToken()).toBeNull();
+  expect(readRefreshToken()).toBeNull();
+  expect(fetcher.mock.calls[2][0]).toMatch(/\/auth\/logout$/);
+  expect(JSON.parse(fetcher.mock.calls[2][1].body)).toEqual({ refreshToken: "rotated" });
+  await act(async () => pending.resolve(member("First")));
+  expect(screen.queryByText("Visitor")).not.toBeNull();
+});
+
+it.each([
+  ["new sign-in by the same member", directToken("different")],
+  ["different member", directToken("session", "Second")],
+  ["different issuer", directToken("session", "First", "other")],
+  ["missing session ID", directToken("")],
+  ["malformed token", "invalid"]
+])("TC-SES-007-A a stale sign-out cannot end a replacement login (%s)", async (_, replacement) => {
+  localStorage.setItem(SESSION_CHANGE, "original");
+  writeAccessToken(directToken("session"));
+  const fetcher = vi.fn().mockResolvedValueOnce(member("First")).mockResolvedValueOnce(member("First"));
+  vi.stubGlobal("fetch", fetcher);
+  renderAccount();
+  await screen.findByText("First");
+  // The replacement cookie can be visible before the storage signal arrives.
+  writeAccessToken(replacement);
+  writeRefreshToken("replacement");
+  await act(async () => { fireEvent.click(screen.getByText("Sign out")); });
+  expect(readAccessToken()).toBe(replacement);
+  expect(readRefreshToken()).toBe("replacement");
+  expect(fetcher.mock.calls[1][0]).toMatch(/\/auth\/me$/);
+});
+
+it("TC-SES-007-A a delayed deletion callback cannot end a new sign-in by the same member", async () => {
+  const original = directToken("session");
+  const replacement = directToken("replacement");
+  function Receipt() {
+    const { user, finishAccountDeletion } = useSession();
+    return user ? <button onClick={() => finishAccountDeletion(original)}>Confirm receipt</button> : null;
+  }
+  localStorage.setItem(SESSION_CHANGE, "original");
+  writeAccessToken(original);
+  vi.stubGlobal("fetch", vi.fn(async () => member("First")));
+  render(<SessionProvider><Receipt /></SessionProvider>);
+  const receipt = await screen.findByText("Confirm receipt");
+  writeAccessToken(replacement);
+  writeRefreshToken("replacement");
+  await act(async () => { fireEvent.click(receipt); });
+  expect(readAccessToken()).toBe(replacement);
+  expect(readRefreshToken()).toBe("replacement");
 });
 
 it.each([400, 401, 403, 503])("TC-SES-007-A handles renewal status %i without confusing refusal and outage", async status => {

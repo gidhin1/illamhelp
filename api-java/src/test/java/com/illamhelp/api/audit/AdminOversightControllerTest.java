@@ -2,6 +2,7 @@ package com.illamhelp.api.audit;
 
 import static com.illamhelp.api.TestFixtures.jwt;
 import static com.illamhelp.api.TestFixtures.directCommands;
+import static com.illamhelp.api.TestFixtures.properties;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -28,7 +29,7 @@ class AdminOversightControllerTest {
     AdminOversightController controller = new AdminOversightController(repository, mock(ProfilesService.class),
         mock(VerificationService.class), new ObjectMapper(), audit,
         new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()),
-        mock(StaffDecisionGuard.class), directCommands());
+        mock(StaffDecisionGuard.class), directCommands(), properties());
 
     AdminOversightController.TimelineResponse response =
         controller.timeline(new AdminOversightController.TimelineRequest("public", null, null, null), jwt("staff"));
@@ -47,7 +48,7 @@ class AdminOversightControllerTest {
     AuditService audit = mock(AuditService.class);
     var guard = mock(StaffDecisionGuard.class);
     AdminOversightController controller = new AdminOversightController(repository, profiles, verification, new ObjectMapper(), audit,
-        new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()), guard, directCommands());
+        new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()), guard, directCommands(), properties());
 
     controller.verifyMember("u", new AdminOversightController.VerifyMemberRequest(true), "key", jwt("staff"));
     verify(guard).requireCurrent(CurrentUser.fromJwt(jwt("staff")));

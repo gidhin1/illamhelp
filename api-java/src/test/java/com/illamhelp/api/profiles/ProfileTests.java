@@ -42,7 +42,7 @@ class ProfileTests {
   void controllerDelegatesProfileAndVerificationActions() {
     ProfilesService profiles = mock(ProfilesService.class);
     VerificationService verification = mock(VerificationService.class);
-    ProfilesController controller = new ProfilesController(profiles, verification, mock(com.illamhelp.api.audit.AuditService.class));
+    ProfilesController controller = new ProfilesController(profiles, verification, mock(AuditService.class), properties());
     var update = new ProfilesService.UpdateProfileRequest("First", null, null, null, null, null, null, null, null,
         UUID.randomUUID().toString(), List.of("area"), null);
     controller.me(jwt("u"));
@@ -309,7 +309,7 @@ class ProfileTests {
     VerificationService verification = mock(VerificationService.class);
     when(verification.getMyVerification("u")).thenReturn(null);
 
-    Object response = new ProfilesController(profiles, verification, mock(com.illamhelp.api.audit.AuditService.class)).myVerification(jwt("u"));
+    Object response = new ProfilesController(profiles, verification, mock(AuditService.class), properties()).myVerification(jwt("u"));
 
     assertThat(response).isEqualTo(NullNode.getInstance());
   }
