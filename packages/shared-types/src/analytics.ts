@@ -31,6 +31,23 @@ export interface AnalyticsConsentChoice {
   updatedAt: string;
 }
 
+// A partial or damaged preference must never activate measurement while the
+// member is still being asked to choose. Only restore a complete UTC receipt.
+export function parseAnalyticsConsent(stored: string | null | undefined): AnalyticsConsentChoice {
+  const denied = { analytics: "denied", ads: "denied", updatedAt: "" } as const;
+  if (!stored) return denied;
+  try {
+    const choice = JSON.parse(stored) as Partial<AnalyticsConsentChoice> | null;
+    if ((choice?.analytics !== "granted" && choice?.analytics !== "denied") ||
+        choice.ads !== "denied" || typeof choice.updatedAt !== "string") return denied;
+    const normalized = new Date(choice.updatedAt).toISOString();
+    if (choice.updatedAt !== normalized && choice.updatedAt !== normalized.replace(".000Z", "Z")) return denied;
+    return { analytics: choice.analytics, ads: "denied", updatedAt: choice.updatedAt };
+  } catch {
+    return denied;
+  }
+}
+
 export interface AnalyticsBaseParams {
   surface: AnalyticsSurface;
 }

@@ -4,7 +4,7 @@ import { useEffect } from "react";
 
 import type { AnalyticsEventName, AnalyticsParamsByEvent } from "@illamhelp/shared-types";
 
-import { trackEvent } from "@/lib/analytics";
+import { captureAnalytics } from "@/lib/analytics";
 
 export function AnalyticsViewTracker<TName extends AnalyticsEventName>({
   event,
@@ -16,6 +16,7 @@ export function AnalyticsViewTracker<TName extends AnalyticsEventName>({
   const paramsKey = JSON.stringify(params);
 
   useEffect(() => {
+    const trackEvent = captureAnalytics();
     const timeout = window.setTimeout(() => {
       const stableParams = JSON.parse(paramsKey) as AnalyticsParamsByEvent[TName];
       trackEvent(event, stableParams);

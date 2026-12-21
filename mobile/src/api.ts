@@ -10,7 +10,7 @@ import { Platform } from "react-native";
 import { createMediaClient } from "@illamhelp/media-client";
 import type { MetadataDto } from "@illamhelp/shared-types";
 
-import { trackEvent } from "./analytics";
+import { captureAnalytics } from "./analytics";
 
 export type UserType = "seeker" | "provider" | "both";
 export type AppRole = "both" | "seeker" | "provider" | "admin" | "support";
@@ -382,6 +382,7 @@ export function register(payload: {
   acceptedLegalAt: string;
   acceptanceSource: "web" | "mobile";
 }): Promise<AuthSessionResponse> {
+  const trackEvent = captureAnalytics();
   return apiRequest<AuthSessionResponse>("/auth/register", {
     method: "POST",
     body: JSON.stringify(payload)
@@ -399,6 +400,7 @@ export function login(payload: {
   username: string;
   password: string;
 }): Promise<AuthSessionResponse> {
+  const trackEvent = captureAnalytics();
   return apiRequest<AuthSessionResponse>("/auth/login", {
     method: "POST",
     body: JSON.stringify(payload)
@@ -471,6 +473,7 @@ export function createJob(
   },
   accessToken: string
 ): Promise<JobRecord> {
+  const trackEvent = captureAnalytics();
   return apiRequest<JobRecord>(
     "/jobs",
     {
@@ -492,6 +495,7 @@ export function applyToJob(
   payload: { message?: string },
   accessToken: string
 ): Promise<JobApplicationRecord> {
+  const trackEvent = captureAnalytics();
   return apiRequest<JobApplicationRecord>(
     `/jobs/${jobId}/apply`,
     {
@@ -666,6 +670,7 @@ export function requestConnection(
   payload: { targetUserId?: string; targetQuery?: string },
   accessToken: string
 ): Promise<ConnectionRecord> {
+  const trackEvent = captureAnalytics();
   return apiRequest<ConnectionRecord>(
     "/connections/request",
     {
@@ -696,6 +701,7 @@ export function acceptConnection(
   invitationId: string,
   accessToken: string
 ): Promise<ConnectionRecord> {
+  const trackEvent = captureAnalytics();
   return apiRequest<ConnectionRecord>(
     `/connections/${invitationId}/accept`,
     {
@@ -794,6 +800,7 @@ export function updateMyProfile(
   accessToken: string,
   signal?: AbortSignal
 ): Promise<ProfileRecord> {
+  const trackEvent = captureAnalytics();
   return apiRequest<ProfileRecord>(
     "/profiles/me",
     {
@@ -844,6 +851,7 @@ export function requestConsentAccess(
   },
   accessToken: string
 ): Promise<AccessRequestRecord> {
+  const trackEvent = captureAnalytics();
   return apiRequest<AccessRequestRecord>(
     "/consent/request-access",
     {
@@ -882,6 +890,7 @@ export function grantConsent(
   },
   accessToken: string
 ): Promise<ConsentGrantRecord> {
+  const trackEvent = captureAnalytics();
   return apiRequest<ConsentGrantRecord>(
     `/consent/${encodeURIComponent(requestId)}/grant`,
     {
@@ -904,6 +913,7 @@ export function revokeConsent(
   payload: { reason: string },
   accessToken: string
 ): Promise<ConsentGrantRecord> {
+  const trackEvent = captureAnalytics();
   return apiRequest<ConsentGrantRecord>(
     `/consent/${encodeURIComponent(grantId)}/revoke`,
     {
@@ -984,6 +994,7 @@ export function completeMediaUpload(
   payload: { etag?: string },
   accessToken: string
 ): Promise<MediaAssetRecord> {
+  const trackEvent = captureAnalytics();
   return mediaClient.completeMediaUpload(mediaId, payload, accessToken).then((asset) => {
     if (asset.purpose === "profile") {
       trackEvent("profile_media_uploaded", {
@@ -1026,6 +1037,7 @@ export function submitVerification(
   },
   accessToken: string
 ): Promise<VerificationRecord> {
+  const trackEvent = captureAnalytics();
   return apiRequest<VerificationRecord>(
     "/profiles/me/verification",
     {

@@ -6,7 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
-vi.mock("./analytics", () => ({ trackEvent: vi.fn() }));
+vi.mock("./analytics", () => {
+  const trackEvent = vi.fn();
+  return { trackEvent, captureAnalytics: () => trackEvent };
+});
 
 import { trackEvent } from "./analytics";
 import {

@@ -106,6 +106,42 @@ test("the first-visit consent prompt leaves the landing actions usable on a narr
   await expect(choice).toBeHidden();
 });
 
+test("TC-DAT-005-A damaged permission stays off and withdrawal reaches another tab", async ({ page, context, baseURL }) => {
+  test.skip(process.env.PW_ANALYTICS_SANDBOX !== "true" || !baseURL || new URL(baseURL).hostname !== "127.0.0.1",
+    "Use the disposable loopback G-PLAYWRIGHT sink.");
+  test.setTimeout(45_000);
+  let external = 0;
+  await context.route(/https?:\/\/[^/]*(?:google-analytics|googletagmanager|analytics\.google)\.com\//, route => {
+    external++;
+    return route.abort();
+  });
+  const key = "illamhelp.analyticsConsent";
+  await page.goto("/");
+  await page.evaluate(name => localStorage.setItem(name, JSON.stringify({ analytics: "granted" })), key);
+  await page.reload();
+  const collector = page.locator('iframe[title="Usage measurement"]');
+  await expect(page.getByRole("button", { name: "Allow analytics" })).toBeVisible();
+  await expect(collector).toHaveCount(0);
+  await page.getByRole("button", { name: "Allow analytics" }).click();
+  await currentCollector(page);
+  const other = await context.newPage();
+  try {
+    await other.goto("/auth/login");
+    await currentCollector(other);
+    // The authenticated settings journey is covered separately. Send the
+    // same storage update here to test the signed-out cross-tab boundary.
+    await other.evaluate(name => localStorage.setItem(name,
+      JSON.stringify({ analytics: "denied", ads: "denied", updatedAt: new Date().toISOString() })), key);
+    await expect(collector).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole("main")).toBeVisible();
+    await expect(collector).toHaveCount(0);
+    expect(external).toBe(0);
+  } finally {
+    await other.close();
+  }
+});
+
 test("TC-ANA-003-A private URL and form markers never enter the consented browser sink", async ({ page }) => {
   test.skip(process.env.PW_ANALYTICS_SANDBOX !== "true", "Use the local G-PLAYWRIGHT sink.");
   const collectors: string[] = [];

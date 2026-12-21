@@ -2,11 +2,13 @@ package com.illamhelp.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doThrow;
 
 import com.illamhelp.api.auth.MemberOnboarding;
 import com.illamhelp.api.media.MediaService;
+import com.illamhelp.api.notifications.NotificationService;
 import com.illamhelp.api.profiles.ProfilesService;
 import com.illamhelp.api.common.AuthenticatedUser;
 import com.illamhelp.api.common.CurrentUser;
@@ -31,11 +33,15 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.web.client.RestClient;
 
+@Import(VerificationHttpProbe.class)
 @org.springframework.test.context.TestPropertySource(properties={"illamhelp.minio-access-key=audit-fixture","illamhelp.minio-secret-key=local-audit-fixture"})
 @EnabledIfEnvironmentVariable(named = "PEOPLE_TEST_DB_PORT", matches = "[0-9]+")
 class StaffAuditHttpTest extends MemberHttpContract {
@@ -46,7 +52,8 @@ class StaffAuditHttpTest extends MemberHttpContract {
   @Autowired JwtDecoder decoder;
   @Autowired MediaService memberMedia;
   @LocalServerPort int port;
-  @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+  @MockitoSpyBean NotificationService notifications;
+  @MockitoSpyBean
   com.illamhelp.api.audit.AuditService audit;
   @org.springframework.test.context.bean.override.mockito.MockitoBean
   com.illamhelp.api.storage.StorageService storage;
@@ -339,9 +346,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
     });
   }
 
-  @Test
-  @DisplayName("TC-VER-008-A A staff role change during evidence reads prevents approval and all side effects")
-  void recheckStaffBeforeApprovingDocuments() throws Exception {
+  private UUID pendingDocumentRequest() {
     pendingReviewPhoto();
     database.update("DELETE FROM moderation_jobs WHERE media_asset_id=?", media);
     database.update("UPDATE media_assets SET purpose='verification_document', state='approved' WHERE id=?", media);
@@ -349,6 +354,70 @@ class StaffAuditHttpTest extends MemberHttpContract {
     database.update("""
         INSERT INTO verification_requests(id,user_id,document_media_ids,document_type) VALUES (?,?,ARRAY[?]::uuid[],'identity')
         """, request, owner, media);
+    return request;
+  }
+
+  @Test
+  @DisplayName("TC-ANA-004-A TC-DAT-005-B Verification commits once without optional outbound HTTP")
+  void approvalWhileCollectorStalls(@Autowired VerificationHttpProbe probe,
+      @Autowired RestClient.Builder builder) throws Exception {
+    UUID request = pendingDocumentRequest();
+    String path = "/admin/oversight/verifications/" + request + "/review";
+    String approval = "{\"decision\":\"approved\"}";
+    // Fail after the notice is inserted, so all four database effects must roll back.
+    doAnswer(call -> {
+      call.callRealMethod();
+      throw new IllegalStateException("Interrupted verification transaction");
+    }).doCallRealMethod().when(notifications).create(
+        org.mockito.ArgumentMatchers.eq(owner.toString()), org.mockito.ArgumentMatchers.eq("verification_approved"),
+        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyMap());
+
+    // First allow the rollback attempt. Then require both reviewers to have
+    // observed the pending document before allowing either to enter the write.
+    var proof = new CyclicBarrier(2);
+    when(storage.matchesReviewCopy(org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.any()))
+        .thenReturn(true).thenAnswer(call -> {
+          proof.await(5, TimeUnit.SECONDS);
+          return true;
+        });
+    probe.withStalledReceiver(builder, () -> {
+      assertThat(send("staff", path, approval, null).statusCode()).isEqualTo(500);
+      assertApprovalEffects(request, false);
+      long start = System.nanoTime();
+      Callable<Integer> approve = () -> send("staff", path, approval, null).statusCode();
+      try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+        var first = pool.submit(approve);
+        var second = pool.submit(approve);
+        assertThat(List.of(first.get(12, TimeUnit.SECONDS), second.get(12, TimeUnit.SECONDS)))
+            .containsExactlyInAnyOrder(201, 409);
+      }
+      long elapsed = System.nanoTime() - start;
+      assertThat(send("staff", path, approval, null).statusCode()).isEqualTo(409);
+      assertApprovalEffects(request, true);
+      System.out.printf("TC-DAT-005-B two overlapping approvals completed in %.3fs%n", elapsed / 1e9);
+    });
+  }
+
+  private void assertApprovalEffects(UUID request, boolean approved) {
+    assertThat(database.queryForObject("SELECT status::text FROM verification_requests WHERE id=?", String.class, request))
+        .isEqualTo(approved ? "approved" : "pending");
+    assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isEqualTo(approved);
+    assertThat(database.queryForList("SELECT type::text FROM notifications WHERE user_id=?", String.class, owner))
+        .isEqualTo(approved ? List.of("verification_approved") : List.of());
+    assertThat(database.queryForList("""
+        SELECT metadata->>'verificationRequestId' FROM audit_events WHERE actor_user_id=? AND target_user_id=?
+          AND event_type='verification_request_approved'
+        """, String.class, staff, owner)).isEqualTo(approved ? List.of(request.toString()) : List.of());
+    assertThat(database.queryForObject("""
+        SELECT count(*) FROM internal_event_outbox WHERE actor_user_id IN (?,?)
+          OR payload_json->>'verificationRequestId'=?
+        """, Integer.class, staff, owner, request.toString())).isZero();
+  }
+
+  @Test
+  @DisplayName("TC-VER-008-A A staff role change during evidence reads prevents approval and all side effects")
+  void recheckStaffBeforeApprovingDocuments() throws Exception {
+    UUID request = pendingDocumentRequest();
     when(storage.matchesReviewCopy(org.mockito.ArgumentMatchers.eq(true),org.mockito.ArgumentMatchers.any()))
         .thenAnswer(call -> {
           assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();

@@ -1,13 +1,18 @@
-import type { AnalyticsConsentChoice } from "@illamhelp/shared-types";
+import { parseAnalyticsConsent, type AnalyticsConsentChoice } from "@illamhelp/shared-types";
+import * as SecureStore from "expo-secure-store";
 import { useEffect, useSyncExternalStore } from "react";
+import { Platform } from "react-native";
 import { restoreAnalyticsConsent, setAnalyticsConsent } from "./analytics";
 import { readDevicePreference, writeDevicePreference } from "./device-preferences";
 
 const key = "illamhelp.analyticsConsent";
+const withdrawalKey = "illamhelp.analyticsWithdrawal";
+const retryMessage = "Retry saving to keep analytics off on this device.";
 const defaultSnapshot = {
   choice: { analytics: "denied", ads: "denied", updatedAt: "" } as AnalyticsConsentChoice,
   ready: false,
   saving: false,
+  retryWithdrawal: false,
   error: ""
 };
 let snapshot = defaultSnapshot;
@@ -24,41 +29,80 @@ function subscribe(listener: () => void): () => void {
   return () => { subscribers.delete(listener); };
 }
 
-function initialize(): Promise<void> {
-  load ??= readDevicePreference(key).then((stored) => {
-    const parsed = stored ? JSON.parse(stored) as Partial<AnalyticsConsentChoice> : defaultSnapshot.choice;
-    const choice: AnalyticsConsentChoice = {
-      analytics: parsed.analytics === "granted" ? "granted" : "denied",
-      ads: "denied",
-      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : ""
-    };
+async function loadPreference(): Promise<void> {
+  if (Platform.OS !== "web") {
+    // A failed withdrawal takes precedence over any older choice on disk.
+    // An unreadable marker is never evidence that a grant is still valid.
+    const canRestore = await SecureStore.getItemAsync(withdrawalKey).then(value => value === null, () => false);
+    if (!canRestore) {
+      restoreAnalyticsConsent(defaultSnapshot.choice);
+      publish({ ready: true, retryWithdrawal: true, error: retryMessage });
+      return;
+    }
+  }
+  try {
+    const choice = parseAnalyticsConsent(await readDevicePreference(key));
     restoreAnalyticsConsent(choice);
     publish({ ready: true, choice });
-  }).catch(() => {
+  } catch {
     restoreAnalyticsConsent(defaultSnapshot.choice);
     publish({ ready: true, error: "Couldn’t read your analytics choice. You can set it again below." });
-  });
+  }
+}
+
+function initialize(): Promise<void> {
+  load ??= loadPreference();
   return load;
 }
 
+async function saveWithdrawal(choice: AnalyticsConsentChoice): Promise<void> {
+  restoreAnalyticsConsent(choice);
+  publish({ choice });
+  try {
+    await writeDevicePreference(key, JSON.stringify(choice));
+  } catch {
+    try {
+      await writeDevicePreference(key, null);
+    } catch {
+      // No account, timestamp or analytics payload goes in this marker.
+      const marked = Platform.OS !== "web" && await SecureStore.setItemAsync(withdrawalKey, "denied")
+        .then(() => true, () => false);
+      publish({
+        retryWithdrawal: true,
+        error: marked ? retryMessage : "Your choice may reset when you close the app. Retry saving now."
+      });
+      return;
+    }
+  }
+  if (snapshot.retryWithdrawal && Platform.OS !== "web") {
+    try {
+      await SecureStore.deleteItemAsync(withdrawalKey);
+    } catch {
+      publish({ error: retryMessage });
+      return;
+    }
+  }
+  publish({ retryWithdrawal: false });
+}
+
 export async function saveAnalyticsPreference(enabled: boolean): Promise<void> {
-  if (!snapshot.ready || snapshot.saving) return;
+  if (!snapshot.ready || snapshot.saving || (enabled && snapshot.retryWithdrawal)) return;
   publish({ saving: true, error: "" });
   const choice: AnalyticsConsentChoice = {
     analytics: enabled ? "granted" : "denied",
     ads: "denied",
     updatedAt: new Date().toISOString()
   };
-  if (!enabled) {
-    restoreAnalyticsConsent(choice);
-    publish({ choice });
-  }
   try {
+    if (!enabled) {
+      await saveWithdrawal(choice);
+      return;
+    }
     await writeDevicePreference(key, JSON.stringify(choice));
     const saved = setAnalyticsConsent(choice);
     publish({ choice: saved });
   } catch {
-    publish({ error: "Couldn’t save your analytics choice. Try again." });
+    publish({ error: "Analytics are off. We couldn’t save your choice. Try again." });
   } finally {
     publish({ saving: false });
   }

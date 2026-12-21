@@ -3,6 +3,16 @@ import type { AnalyticsEventName } from "@illamhelp/shared-types";
 let frame: HTMLIFrameElement | undefined;
 let channel: MessageChannel | undefined;
 let connectionTimer: ReturnType<typeof setTimeout> | undefined;
+let authorized: (() => boolean) | undefined;
+
+// A page has one destination. Sending to a container and a direct measurement
+// property together could report one action twice.
+export function analyticsDestination(): string | undefined {
+  const measurement = process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID;
+  const container = process.env.NEXT_PUBLIC_GTM_ID;
+  if (measurement && !container && /^G-[A-Z0-9]+$/.test(measurement)) return measurement;
+  if (container && !measurement && /^GTM-[A-Z0-9]+$/.test(container)) return container;
+}
 
 // The tag runs without access to the member DOM, URL, storage, history or form fields.
 // The opaque frame initiates the connection to the exact site origin. The parent
@@ -53,6 +63,9 @@ function connect(event: MessageEvent): void {
   window.removeEventListener("message", connect);
   clearTimeout(connectionTimer);
   try {
+    // The queue may have been created before another tab withdrew permission
+    // or replaced the login. The storage event can arrive after this message.
+    if (!authorized?.()) return resetCollector();
     event.ports[0].postMessage({
       measurement: process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID,
       container: process.env.NEXT_PUBLIC_GTM_ID,
@@ -66,6 +79,7 @@ function connect(event: MessageEvent): void {
 }
 
 export function resetCollector(): void {
+  authorized = undefined;
   clearTimeout(connectionTimer);
   if (typeof window !== "undefined") window.removeEventListener("message", connect);
   channel?.port1.close();
@@ -75,12 +89,11 @@ export function resetCollector(): void {
   frame = undefined;
 }
 
-export function collect(name: AnalyticsEventName, params: Record<string, string | number>): void {
-  const measurement = process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID;
-  const container = process.env.NEXT_PUBLIC_GTM_ID;
-  if (!measurement && !container) return;
+export function collect(name: AnalyticsEventName, params: Record<string, string | number>, isCurrent: () => boolean): void {
   try {
+    if (!analyticsDestination() || !isCurrent()) return;
     if (!channel) {
+      authorized = isCurrent;
       const sandbox = document.createElement("iframe");
       sandbox.name = window.location.origin;
       sandbox.title = "Usage measurement";

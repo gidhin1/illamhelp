@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AnalyticsEventPayload } from "@illamhelp/shared-types";
+import { rpcAsset } from "../../packages/media-client/test/fixture";
+
+vi.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
+vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 
 const mobileFixtures: AnalyticsEventPayload[] = [
   { event: "landing_viewed", params: { surface: "mobile", route: "home" } },
@@ -70,6 +74,72 @@ describe("mobile analytics", () => {
     vi.stubGlobal("illamhelpNativeAnalytics", sdk);
     return sdk;
   }
+
+  it.each(["unchanged", "no initial permission", "withdraw and regrant", "new member", "same member signs back in", "anonymous to member"])(
+    "TC-DAT-005-A and TC-ANA-005-A scope every delayed mobile API event to its start (%s)", async transition => {
+      const sdk = installBridge();
+      const analytics = await loadAnalytics();
+      const api = await import("./api");
+      if (transition !== "no initial permission") analytics.restoreAnalyticsConsent(grant);
+      if (transition !== "anonymous to member") analytics.identifyAnalyticsUser("private_A");
+      const documents = { documentMediaIds: ["private_file"], documentType: "government_id" };
+      let finish!: () => void;
+      const hold = new Promise<void>(resolve => { finish = resolve; });
+      let media = 0;
+      let dispatched!: () => void;
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        dispatched();
+        await hold;
+        if (url.endsWith("/CompleteUpload")) return rpcAsset("approved", "image", media++ ? "profile" : "job");
+        return new Response(JSON.stringify({
+          id: "private_record", userType: "both", createdAt: grant.updatedAt, ...documents,
+          status: url.endsWith("/grant") ? "active" : "pending"
+        }));
+      }));
+
+      const actions = [
+        () => api.register({ acceptedLegalAt: grant.updatedAt, acceptedTermsVersion: "terms", acceptedPrivacyPolicyVersion: "privacy",
+          acceptanceSource: "mobile", email: "private@example.test", firstName: "private", password: "private" }),
+        () => api.login({ username: "private", password: "private" }),
+        () => api.createJob({ category: "repair", title: "private", description: "private", locationText: "private", visibility: "public" }, "token"),
+        () => api.applyToJob("job", {}, "token"),
+        () => api.requestConnection({ targetUserId: "private" }, "token"),
+        () => api.acceptConnection("invitation", "token"),
+        () => api.updateMyProfile({ editToken: "private", firstName: "private" }, "token"),
+        () => api.requestConsentAccess({ ownerUserId: "owner", connectionId: "pair", requestedFields: ["phone"], purpose: "private" }, "token"),
+        () => api.grantConsent("request", { grantedFields: ["phone"], purpose: "private" }, "token"),
+        () => api.revokeConsent("grant", { reason: "private" }, "token"),
+        () => api.completeMediaUpload("media-1", {}, "token"),
+        () => api.completeMediaUpload("media-2", {}, "token"),
+        () => api.submitVerification(documents, "token")
+      ];
+      // Ensure every request has left its command queue before changing permission.
+      const pending = [];
+      for (const start of actions) {
+        const sent = new Promise<void>(resolve => { dispatched = resolve; });
+        const result = start();
+        await Promise.race([sent, result]);
+        pending.push(result);
+      }
+      if (transition === "withdraw and regrant") analytics.setAnalyticsConsent({ ...grant, analytics: "denied" });
+      if (transition === "withdraw and regrant" || transition === "no initial permission") analytics.setAnalyticsConsent(grant);
+      if (transition === "new member" || transition === "anonymous to member") analytics.identifyAnalyticsUser("private_B");
+      if (transition === "same member signs back in") {
+        analytics.resetAnalytics();
+        analytics.identifyAnalyticsUser("private_A");
+      }
+      sdk.logEvent.mockClear();
+      finish();
+      expect(await Promise.all(pending)).toHaveLength(13);
+      const expected = [
+        "signup_completed", "login_completed", "job_created", "job_applied", "connection_requested", "connection_accepted",
+        "profile_updated", "consent_requested", "consent_granted", "consent_revoked", "job_media_uploaded",
+        "profile_media_uploaded", "verification_submitted"
+      ];
+      expect(sdk.logEvent.mock.calls.map(([name]) => name).sort()).toEqual(transition === "unchanged" ? expected.sort() : []);
+      expect(JSON.stringify(sdk.logEvent.mock.calls)).not.toContain("private");
+    }
+  );
 
   it("sends only permitted fields and screen names to a reset-capable bridge", async () => {
     const sdk = installBridge();

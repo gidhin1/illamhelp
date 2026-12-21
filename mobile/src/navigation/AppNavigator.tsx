@@ -18,6 +18,7 @@ import { ProfileScreen } from "../screens/ProfileScreen";
 import { PublicProfileScreen } from "../screens/PublicProfileScreen";
 import { LegalHelpScreen } from "../screens/LegalHelpScreen";
 import { SettingsScreen } from "../screens/SettingsScreen";
+import { AnalyticsConsentBanner } from "../AnalyticsConsentBanner";
 import { trackPageView } from "../analytics";
 
 export function AppNavigator({
@@ -170,12 +171,15 @@ export function AppNavigator({
   };
 
   return (
-    <MobileShell {...shellProps} currentRoute={currentRoute}>
-      <View style={focusedJobId ? { display: "none" } : { flex: 1 }}>
-        {(!focusedJobId || currentRoute === "home" || currentRoute.startsWith("jobs-")) && renderRoute()}
-      </View>
-      {focusedJobId ? <JobsScreen key={focusedJobId} accessToken={accessToken} user={user} onSessionInvalid={onSessionInvalid}
-        focusedJobId={focusedJobId} onOpenJob={setFocusedJobId} onBack={() => setFocusedJobId(null)} /> : null}
-    </MobileShell>
+    <>
+      <MobileShell {...shellProps} currentRoute={currentRoute}>
+        <View style={focusedJobId ? { display: "none" } : { flex: 1 }}>
+          {(!focusedJobId || currentRoute === "home" || currentRoute.startsWith("jobs-")) && renderRoute()}
+        </View>
+        {focusedJobId ? <JobsScreen key={focusedJobId} accessToken={accessToken} user={user} onSessionInvalid={onSessionInvalid}
+          focusedJobId={focusedJobId} onOpenJob={setFocusedJobId} onBack={() => setFocusedJobId(null)} /> : null}
+      </MobileShell>
+      {currentRoute !== "settings" ? <AnalyticsConsentBanner /> : null}
+    </>
   );
 }
