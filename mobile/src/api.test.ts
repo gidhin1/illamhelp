@@ -312,6 +312,16 @@ describe("mobile API client", () => {
     }));
   });
 
+  it.each(["SERVICE_BUSY", "REFRESH_UNCONFIRMED"])(
+    "TC-SES-007-A preserves the renewal error code %s without echoing transport details", async code => {
+      const response = jsonResponse({ code, message: "private fixture" }, 503);
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+      await expect(refreshSession("old-refresh")).rejects.toMatchObject({
+        status: 503, code, message: expect.not.stringContaining("private fixture")
+      });
+    }
+  );
+
   it("uses the iOS local API and encodes cursor requests", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ items: [], partial: true, limit: 50, nextCursor: null }))

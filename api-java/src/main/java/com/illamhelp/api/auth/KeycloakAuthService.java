@@ -18,7 +18,9 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 @Service
 public class KeycloakAuthService {
@@ -77,13 +79,37 @@ public class KeycloakAuthService {
 
   public AuthSession refresh(String refreshToken, boolean staff) {
     Map<String, Object> token = token(Map.of("grant_type", "refresh_token", "refresh_token", refreshToken), staff);
-    JsonNode payload = decodePayload(token.get("access_token"));
-    String userId = payload.path("sub").asText();
-    List<String> roles = normalizeAppRoles(extractAppRoles(payload));
-    requireSessionRole(staff, roles);
-    authUserService.requireActiveSession(userId, roles);
-    String username = authUserService.getUsernameByUserId(userId).orElse(userId);
-    return session(token, userId, username, roles);
+    if (token == null || !(token.get("refresh_token") instanceof String next) || next.isBlank()) {
+      throw refreshUnconfirmed();
+    }
+    // Rotation has already happened. A later database failure must never look
+    // like admission control refusing a request before its first exchange.
+    try {
+      JsonNode payload = decodePayload(token.get("access_token"));
+      String userId = payload.path("sub").asText();
+      Long lifetime = tokenLong(token, "expires_in");
+      if (userId.isBlank() || lifetime == null || lifetime <= 0) throw refreshUnconfirmed();
+      List<String> roles = normalizeAppRoles(extractAppRoles(payload));
+      requireSessionRole(staff, roles);
+      authUserService.requireActiveSession(userId, roles);
+      String username = authUserService.getUsernameByUserId(userId).orElseThrow(KeycloakAuthService::refreshUnconfirmed);
+      return session(token, userId, username, roles);
+    } catch (RuntimeException failure) {
+      // No client can use this replacement. Retire only its issuer session,
+      // without letting a cleanup outage turn an access denial into a retry.
+      try {
+        logout(next, staff);
+      } catch (ApiException unconfirmed) {
+        // The issuer may remain unavailable. Never log or persist the credential.
+      }
+      if (failure instanceof ApiException denied && denied.status().is4xxClientError()) throw denied;
+      throw refreshUnconfirmed();
+    }
+  }
+
+  private static ApiException refreshUnconfirmed() {
+    return new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
+        "We couldn’t renew your session. Sign in again.", "REFRESH_UNCONFIRMED");
   }
 
   private void requireSessionRole(boolean staffClient, List<String> roles) {
@@ -96,17 +122,25 @@ public class KeycloakAuthService {
   public void logout(String refreshToken, boolean staff) {
     LinkedMultiValueMap<String, String> form = clientCredentials(staff);
     form.add("refresh_token", refreshToken);
-    restClient.post()
-        .uri(tokenBase() + "/logout")
-        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-        .body(form)
-        .retrieve()
-        .toBodilessEntity();
+    try {
+      var response = restClient.post()
+          .uri(tokenBase() + "/logout")
+          .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+          .body(form)
+          .retrieve()
+          .toBodilessEntity();
+      if (response.getStatusCode() == HttpStatus.NO_CONTENT || response.getStatusCode() == HttpStatus.OK) return;
+    } catch (RestClientException unavailable) {
+      // Do not expose provider diagnostics or claim a remote revocation.
+    }
+    throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
+        "We couldn’t confirm sign-out with the sign-in service.", "LOGOUT_UNCONFIRMED");
   }
 
   private Map<String, Object> token(Map<String, String> values, boolean staff) {
     LinkedMultiValueMap<String, String> form = clientCredentials(staff);
     values.forEach(form::add);
+    boolean renewing = values.containsKey("refresh_token");
     try {
       return restClient.post()
           .uri(tokenBase() + "/token")
@@ -118,8 +152,21 @@ public class KeycloakAuthService {
       if (exception.getStatusCode().value() == 400 || exception.getStatusCode().value() == 401) {
         throw new ApiException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
       }
+      if (renewing && exception.getStatusCode().value() == 429) {
+        throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "Try again shortly.", "RATE_LIMITED");
+      }
+      if (renewing) throw refreshUnconfirmed();
       throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Sign-in service unavailable");
     } catch (RuntimeException exception) {
+      if (renewing) {
+        if (exception instanceof ResourceAccessException network &&
+            (network.getMostSpecificCause() instanceof java.net.ConnectException ||
+             network.getMostSpecificCause() instanceof java.net.UnknownHostException ||
+             network.getMostSpecificCause() instanceof java.net.NoRouteToHostException)) {
+          throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Sign-in service unavailable", "SERVICE_BUSY");
+        }
+        throw refreshUnconfirmed();
+      }
       throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Sign-in service unavailable");
     }
   }
@@ -151,11 +198,14 @@ public class KeycloakAuthService {
   public void deleteIdentity(UUID userId) {
     String serviceToken = identityServiceToken();
     try {
-      restClient.delete()
+      var response = restClient.delete()
           .uri(properties.keycloakUrl() + "/admin/realms/" + properties.keycloakRealm() + "/users/{id}", userId)
           .header("Authorization", "Bearer " + serviceToken)
           .retrieve()
           .toBodilessEntity();
+      if (response.getStatusCode() != HttpStatus.NO_CONTENT) {
+        throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Identity deletion is not confirmed.");
+      }
     } catch (org.springframework.web.client.HttpClientErrorException.NotFound alreadyDeleted) {
       // The queue can retry after Keycloak deletes the identity and revokes its sessions.
     }

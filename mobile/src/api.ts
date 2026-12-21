@@ -271,7 +271,7 @@ const mediaClient = createMediaClient({
     (Platform.OS === "android" ? "http://10.0.2.2:9091" : "http://localhost:9091")
 });
 
-const API_TIMEOUT_MS = Number(
+export const API_TIMEOUT_MS = Number(
   (
     globalThis as unknown as {
       process?: {

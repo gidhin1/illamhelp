@@ -25,10 +25,10 @@ function delayedResponse() {
 }
 
 function Screen() {
-  const { user, loading, signOut } = useSession();
+  const { user, loading, signOut, error } = useSession();
   const [draft, setDraft] = useState("");
   if (loading) return <p>Checking</p>;
-  if (!user) return <p>Visitor</p>;
+  if (!user) return <><p>Visitor</p><p>{error}</p></>;
   return <>
     <p>{user.publicUserId}</p>
     <input aria-label="Draft" value={draft} onChange={e => setDraft(e.target.value)} />
@@ -239,19 +239,20 @@ it("TC-SES-007-A a delayed deletion callback cannot end a new sign-in by the sam
   expect(readRefreshToken()).toBe("replacement");
 });
 
-it.each([400, 401, 403, 503])("TC-SES-007-A handles renewal status %i without confusing refusal and outage", async status => {
+it.each([400, 401, 403, 429, 503])("TC-SES-007-A handles renewal status %i without confusing refusal and outage", async status => {
   writeAccessToken("expired");
   writeRefreshToken("refresh");
   const fetcher = vi.fn()
     .mockResolvedValueOnce(new Response(null, { status: 401 }))
-    .mockResolvedValueOnce(new Response(null, { status }));
+    .mockResolvedValueOnce(Response.json({ code: status === 503 ? "SERVICE_BUSY" : status === 429 ? "RATE_LIMITED" : undefined }, { status }));
   vi.stubGlobal("fetch", fetcher);
   renderAccount();
   await screen.findByText("Visitor");
   expect(fetcher).toHaveBeenCalledTimes(2);
-  expect(readAccessToken()).toBe(status === 503 ? "expired" : null);
-  expect(readRefreshToken()).toBe(status === 503 ? "refresh" : null);
-  if (status === 503) {
+  const temporary = status === 503 || status === 429;
+  expect(readAccessToken()).toBe(temporary ? "expired" : null);
+  expect(readRefreshToken()).toBe(temporary ? "refresh" : null);
+  if (temporary) {
     fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }))
       .mockResolvedValueOnce(Response.json({ accessToken: "renewed", refreshToken: "rotated" }))
       .mockResolvedValueOnce(member("First"));
@@ -296,4 +297,108 @@ it("TC-SES-007-A refuses a renewal for a different member before writing the cre
   expect(readAccessToken()).toBeNull();
   expect(readRefreshToken()).toBeNull();
   expect(fetcher.mock.calls[3][0]).toMatch(/\/auth\/logout$/);
+});
+
+it("TC-SES-006-A rechecks the winner of a competing renewal even without a storage event", async () => {
+  writeAccessToken(directToken("first"));
+  writeRefreshToken("original");
+  const next = directToken("first", "First", "issuer", 2);
+  const wait = delayedResponse();
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockReturnValueOnce(wait.promise).mockResolvedValueOnce(member("First"));
+  vi.stubGlobal("fetch", fetcher);
+  renderAccount();
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  writeAccessToken(next);
+  writeRefreshToken("sibling");
+  await act(async () => wait.reject(new Error("lost reply")));
+  await screen.findByText("First");
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(fetcher.mock.calls[2][0]).toMatch(/\/auth\/me$/);
+  expect(fetcher.mock.calls[2][1].headers.get("Authorization")).toBe("Bearer " + next);
+  expect(readRefreshToken()).toBe("sibling");
+});
+
+it.each(["lost reply", "unconfirmed grant", "empty grant", "unknown outage"])(
+  "TC-SES-007-A requires a fresh sign-in before a queued tab can replay an uncertain renewal (%s)", async failure => {
+    writeAccessToken("expired");
+    writeRefreshToken("refresh");
+    const fetcher = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 }));
+    if (failure === "lost reply") fetcher.mockRejectedValueOnce(new Error("offline"));
+    else if (failure === "empty grant") fetcher.mockResolvedValueOnce(Response.json({}));
+    else if (failure === "unknown outage") fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    else fetcher.mockResolvedValueOnce(Response.json({ code: "REFRESH_UNCONFIRMED" }, { status: 503 }));
+    let tokenAtRelease: string | null = "not released";
+    vi.stubGlobal("navigator", { locks: { request: async (_name: string, renew: () => Promise<unknown>) => {
+      try { return await renew(); } finally { tokenAtRelease = readRefreshToken(); }
+    } } });
+    vi.stubGlobal("fetch", fetcher);
+    renderAccount();
+    await screen.findByText("Visitor");
+    expect(tokenAtRelease).toBeNull();
+    expect(readAccessToken()).toBeNull();
+    expect(readRefreshToken()).toBeNull();
+    expect(screen.queryByText(/Sign in again/)).not.toBeNull();
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    changeSignal(SESSION_RENEWED);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  }
+);
+
+it("TC-SES-007-A logout during renewal cannot restore the session or its draft", async () => {
+  writeAccessToken("first");
+  writeRefreshToken("original");
+  const pending = delayedResponse();
+  const fetcher = vi.fn().mockResolvedValueOnce(member("First"))
+    .mockResolvedValueOnce(new Response(null, { status: 401 })).mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(Response.json({ success: true })).mockResolvedValueOnce(Response.json({ success: true }));
+  vi.stubGlobal("fetch", fetcher);
+  renderAccount();
+  await screen.findByText("First");
+  enterDraft();
+  changeSignal();
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+  fireEvent.click(screen.getByText("Sign out"));
+  await act(async () => pending.resolve(Response.json({ userId: "First", accessToken: "new", refreshToken: "rotated" })));
+  expect(fetcher.mock.calls.slice(3).map(([url, init]) => [url.endsWith("/auth/logout"), JSON.parse(init.body).refreshToken]))
+    .toEqual([[true, "original"], [true, "rotated"]]);
+  expect(screen.queryByText("Visitor")).not.toBeNull();
+  expect(screen.queryByDisplayValue("private")).toBeNull();
+  expect(readAccessToken()).toBeNull();
+  expect(readRefreshToken()).toBeNull();
+});
+
+it("TC-SES-007-A a changed login signal protects the latest refresh cookie before a storage event", async () => {
+  localStorage.setItem(SESSION_CHANGE, "first");
+  writeAccessToken("same");
+  writeRefreshToken("old");
+  const fetcher = vi.fn(async () => member("First"));
+  vi.stubGlobal("fetch", fetcher);
+  renderAccount();
+  await screen.findByText("First");
+  enterDraft();
+  localStorage.setItem(SESSION_CHANGE, "second");
+  writeRefreshToken("replacement");
+  await act(async () => { fireEvent.click(screen.getByText("Sign out")); });
+  await screen.findByText("First");
+  expect(screen.queryByDisplayValue("private")).toBeNull();
+  expect(readRefreshToken()).toBe("replacement");
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenLastCalledWith(expect.stringMatching(/\/auth\/me$/), expect.anything());
+});
+
+it("TC-SES-007-A a lost hosted logout acknowledgement explains local-only sign-out without restoring access", async () => {
+  hosted(first);
+  const fetcher = vi.fn().mockResolvedValueOnce(member("First"))
+    .mockResolvedValueOnce(Response.json({ code: "LOGOUT_UNCONFIRMED" }, { status: 503 }));
+  vi.stubGlobal("fetch", fetcher);
+  renderAccount();
+  await screen.findByText("First");
+  enterDraft();
+  fireEvent.click(screen.getByText("Sign out"));
+  await screen.findByText(/signed out here/);
+  expect(screen.queryByDisplayValue("private")).toBeNull();
+  expect(document.cookie).not.toContain(first);
+  act(() => { window.dispatchEvent(new Event("focus")); });
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });

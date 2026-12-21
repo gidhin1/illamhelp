@@ -6,14 +6,16 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import { PageShell } from "@/components/PageShell";
 import { useSession } from "@/components/session/SessionProvider";
-import { readAccessToken } from "@/components/session/session-storage";
+import { loginSignal, readAccessToken, sameDirectLogin } from "@/components/session/session-storage";
 import { Banner, Button, Card, SectionHeader } from "@/components/ui/primitives";
 import { requestAccountDeletion } from "@/lib/api";
 import { CONFIRMED_LOGIN_HEADER, hostedMarkerFor, hostedSession, hostedSessionMarker } from "@/lib/member-session";
 
 export default function DeleteAccountPage(): JSX.Element {
   const { accessToken, hostedLogin, loading, finishAccountDeletion } = useSession();
-  const [confirmation, setConfirmation] = useState<{ text: string; token: string; marker: string | null }>();
+  const [confirmation, setConfirmation] = useState<{
+    text: string; token: string; marker: string | null; signal: string | null
+  }>();
   const [submitting, setSubmitting] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -36,7 +38,8 @@ export default function DeleteAccountPage(): JSX.Element {
   }, [accessToken, loading]);
 
   function sameLogin(): boolean {
-    if (!confirmation || confirmation.token !== token || confirmation.marker !== marker) return false;
+    if (!confirmation || confirmation.token !== token || confirmation.marker !== marker
+      || confirmation.signal !== loginSignal()) return false;
     return hostedMarkerFor(token)
       ? !!marker && hostedSessionMarker() === marker && !readAccessToken()
       : !!token && readAccessToken() === token;
@@ -56,8 +59,13 @@ export default function DeleteAccountPage(): JSX.Element {
     setError("");
     try {
       await requestAccountDeletion(confirmation.text, token, marker);
-      if (!sameLogin()) return requireReload();
-      finishAccountDeletion(token);
+      // Submission is bound to the exact confirmation. Only the accepted
+      // receipt may follow an in-place rotation of this same direct login.
+      const current = readAccessToken();
+      if (confirmation.signal !== loginSignal()) return requireReload();
+      const rotated = !marker && current && current !== token && sameDirectLogin(token, current);
+      if (!rotated && !sameLogin()) return requireReload();
+      finishAccountDeletion(rotated ? current : token);
       setAccepted(true);
     } catch (requestError) {
       if (!sameLogin()) return requireReload();
@@ -88,7 +96,8 @@ export default function DeleteAccountPage(): JSX.Element {
                       <span className="field-label">Type DELETE to confirm</span>
                       <input value={confirmation?.text ?? ""} disabled={submitting} onChange={(event) => {
                         const text = event.target.value;
-                        setConfirmation(current => text ? { ...(current ?? { token, marker }), text } : undefined);
+                        const signal = loginSignal();
+                        setConfirmation(current => text ? { ...(current ?? { token, marker, signal }), text } : undefined);
                       }}
                         required maxLength={6} autoComplete="off" spellCheck={false} />
                     </label>

@@ -142,6 +142,33 @@ describe("native session refresh", () => {
     expect(onExpire).toHaveBeenCalledTimes(1);
   });
 
+  it("TC-SES-007-A bounds busy retries by the current access deadline", async () => {
+    const { controller, request, onRefresh, onExpire } = setup({ ...initialSession, expiresIn: 12 });
+    request.mockRejectedValue(new Error("Busy"));
+    controller.setActive(true);
+    await vi.advanceTimersByTimeAsync(11_999);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(onExpire).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onExpire).toHaveBeenCalledOnce();
+    controller.setActive(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
+  it.each([{ accessToken: "" }, { expiresIn: 0 }, { expiresIn: NaN }])(
+    "TC-SES-007-A never schedules a loop from malformed renewal %o", async patch => {
+      const { controller, request, onRefresh, onExpire } = setup();
+      request.mockResolvedValueOnce({ ...rotated, ...patch });
+      controller.setActive(true);
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(request).toHaveBeenCalledOnce();
+      expect(onExpire).toHaveBeenCalledOnce();
+      expect(onRefresh).not.toHaveBeenCalled();
+    }
+  );
+
   it("expires at the access-token deadline when no refresh token was issued", async () => {
     const { controller, request, onExpire } = setup({ ...initialSession, refreshToken: undefined });
     controller.setActive(true);

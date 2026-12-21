@@ -58,6 +58,25 @@ The [form component tests](../../web/src/app/%28mui%29/delete-account/page.test.
 
 For TC-SES-007-A run the [member](../../web/src/lib/api.test.ts), [hosted sign-in](../../web/src/lib/server/member-auth.test.ts), [staff](../../admin/src/lib/api.test.ts), [media](../../packages/media-client/test/index.test.ts) and [native](../../mobile/src/session-refresh.test.ts) tests. Delay expiry until credentials change and verify that the current session survives. Check a hosted renewal, a second sign-in and an outage while checking the current login. Confirm a current denial still triggers recovery. Use the [staff session](../../admin/src/components/session/SessionProvider.test.tsx), [native app](../../mobile/tests/session-isolation.test.mjs) and [command journal](../../packages/shared-types/test/member-commands.test.ts) tests for stale dialogs, navigation and delayed commands. Repeat the [system scenario](cases/membership.md) with separate devices, including offline logout and remote revocation.
 
+### Renewal and sign-out races
+
+Run [AuthRecoveryHttpTest](../../api-java/src/test/java/com/illamhelp/api/AuthRecoveryHttpTest.java) with the real loopback issuer and PostgreSQL fixtures described [above](#api-validation-and-uncertain-actions). Include `AuthTests`, `AdmissionHttpTest`, `AccountDeletionServiceTest` and `DeletionCheckpointIntegrationTest`. Pause before exchange and after the issuer has rotated the grant. Lose the successful logout reply. Require both grants to fail while an independent login for the same member still renews. The deletion test uses real HTTP and PostgreSQL with a controlled issuer fault.
+
+Use the same disposable stack, direct member registration and the existing temporary staff MFA setup for the [member](../../tests/playwright/web/session-recovery.spec.ts) and [staff](../../tests/playwright/admin/admin-e2e.spec.ts) browser cases. Set the four loopback origins to match the running test servers. Confirm all targets belong to the disposable stack. Keep console output private. Never capture traces, video, credentials or response bodies.
+
+```sh
+export PW_DISPOSABLE_SIGNUP=true PW_REUSE_EXISTING_SERVERS=true PW_VIDEO=off PW_HEADLESS=true
+export PW_WEB_BASE_URL=http://127.0.0.1:3100 PW_ADMIN_BASE_URL=http://127.0.0.1:3103
+export PW_API_BASE_ORIGIN=http://127.0.0.1:4011 PW_ADMIN_API_BASE_ORIGIN=http://127.0.0.1:4011
+export PW_API_BASE_URL="$PW_API_BASE_ORIGIN/api" PW_ADMIN_API_BASE_URL="$PW_ADMIN_API_BASE_ORIGIN/api"
+PW_MEASURE_LOGOUT_WINDOW=true corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts \
+  tests/playwright/web/session-recovery.spec.ts --workers=1 --retries=0 --trace off
+corepack pnpm exec playwright test -c tests/playwright/playwright.admin.config.ts \
+  -g TC-SES-007-A --workers=1 --retries=0 --trace off
+```
+
+The two-tab checks wait for a pending Web Lock in desktop Chromium and compact WebKit before releasing the first renewal. The browser forces the initial expiry signal and delays or discards an actual renewal response. For the separate opt-in bearer measurement, start with an issuer whose lifetime including clock tolerance fits within seven minutes. Verify immediate refresh denial after confirmed logout and record the last 200 and first 401 for the previous bearer. Poll every five seconds and confirm a second 401. An outage or test timeout cannot prove revocation. Compare against the approved deployment policy separately.
+
 ## Login size and list growth
 
 For TC-UXQ-009-A, build and start the member app in production mode on loopback from the same checkout. Keep the build in place. Run `node tests/capacity/login-budget.mjs http://127.0.0.1:3100` from the repository root. The [runner](../../tests/capacity/login-budget.mjs) matches the served build to the local build, opens five clean Chromium contexts and reports each initial script path and decoded size. A median above 632,005 bytes exits 1. An invalid measurement exits 2. Run `node --test tests/capacity/login-budget.test.mjs` for the evaluator checks.

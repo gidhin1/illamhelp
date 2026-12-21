@@ -5,16 +5,19 @@ import static com.illamhelp.api.TestFixtures.properties;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.ArgumentMatchers.any;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withCreatedEntity;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.illamhelp.api.common.ApiException;
@@ -268,7 +271,7 @@ class AuthTests {
         """.getBytes(StandardCharsets.UTF_8));
     String token = "header." + payload + ".signature";
     server.expect(requestTo("http://localhost:8080/realms/illamhelp/protocol/openid-connect/token"))
-        .andRespond(withSuccess("{\"access_token\":\"" + token + "\",\"expires_in\":120}", MediaType.APPLICATION_JSON));
+        .andRespond(withSuccess("{\"access_token\":\"" + token + "\",\"expires_in\":120,\"refresh_token\":\"rotated\"}", MediaType.APPLICATION_JSON));
     server.expect(requestTo("http://localhost:8080/realms/illamhelp/protocol/openid-connect/logout"))
         .andExpect(method(HttpMethod.POST))
         .andRespond(withSuccess());
@@ -277,10 +280,110 @@ class AuthTests {
     assertThat(refreshed.username()).isEqualTo("public_name");
     assertNoTrackingIdentity(refreshed);
     assertThat(refreshed.userType()).isEqualTo("seeker");
-    service.logout("refresh-token", false);
+    service.logout(refreshed.refreshToken(), false);
 
     verify(users).requireActiveSession("refreshed-user", List.of("seeker"));
     server.verify();
+  }
+
+  @Test
+  void refreshDistinguishesPreExchangeRefusalFromUnknownOrInvalidGrant() {
+    var builder = RestClient.builder();
+    var issuer = MockRestServiceServer.bindTo(builder).build();
+    var users = mock(AuthUserService.class);
+    var service = new KeycloakAuthService(properties(), users, builder, new ObjectMapper());
+    String url = "http://localhost:8080/realms/illamhelp/protocol/openid-connect/token";
+    issuer.expect(requestTo(url)).andRespond(withException(new java.net.ConnectException("private endpoint")));
+    issuer.expect(requestTo(url)).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+    issuer.expect(requestTo(url)).andRespond(withStatus(HttpStatus.BAD_REQUEST).body("{\"error\":\"invalid_grant\"}"));
+    issuer.expect(requestTo(url)).andRespond(withException(new java.net.SocketTimeoutException("private network")));
+    issuer.expect(requestTo(url)).andRespond(withStatus(HttpStatus.BAD_GATEWAY).body("private details"));
+    issuer.expect(requestTo(url)).andRespond(withStatus(HttpStatus.NO_CONTENT));
+    issuer.expect(requestTo(url)).andRespond(withSuccess("{\"access_token\":\"partial\"}", MediaType.APPLICATION_JSON));
+
+    assertThatThrownBy(() -> service.refresh("old", false)).isInstanceOfSatisfying(ApiException.class, failure -> {
+      assertThat(failure.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+      assertThat(failure.code()).isEqualTo("SERVICE_BUSY");
+    });
+    assertThatThrownBy(() -> service.refresh("old", false)).isInstanceOfSatisfying(ApiException.class,
+        failure -> assertThat(failure.status()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
+    assertThatThrownBy(() -> service.refresh("old", false)).isInstanceOfSatisfying(ApiException.class,
+        failure -> assertThat(failure.status()).isEqualTo(HttpStatus.UNAUTHORIZED));
+    for (int i = 0; i < 4; i++) {
+      assertThatThrownBy(() -> service.refresh("old", false)).isInstanceOfSatisfying(ApiException.class, failure -> {
+        assertThat(failure.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(failure.code()).isEqualTo("REFRESH_UNCONFIRMED");
+        assertThat(failure.getMessage()).doesNotContain("private", "partial");
+      });
+    }
+    verifyNoInteractions(users);
+    issuer.verify();
+  }
+
+  @Test
+  void failedEligibilityAfterRotationRetiresOnlyTheNewGrantAndPreservesDenial() {
+    String url = "http://localhost:8080/realms/illamhelp/protocol/openid-connect/";
+    for (boolean revoked : new boolean[]{true, false}) {
+      var builder = RestClient.builder();
+      var issuer = MockRestServiceServer.bindTo(builder).build();
+      var users = mock(AuthUserService.class);
+      var service = new KeycloakAuthService(properties(), users, builder, new ObjectMapper());
+      String subject = UUID.randomUUID().toString();
+      String payload = Base64.getUrlEncoder().withoutPadding().encodeToString(
+          ("{\"sub\":\"" + subject + "\"}").getBytes(StandardCharsets.UTF_8));
+      issuer.expect(requestTo(url + "token")).andRespond(withSuccess("""
+          {"access_token":"header.%s.signature","refresh_token":"replacement","expires_in":120}
+          """.formatted(payload), MediaType.APPLICATION_JSON));
+      issuer.expect(requestTo(url + "logout")).andExpect(content().formDataContains(
+          Map.of("refresh_token", "replacement", "client_id", "illamhelp-api")))
+          .andRespond(withStatus(revoked ? HttpStatus.BAD_GATEWAY : HttpStatus.NO_CONTENT));
+      doThrow(revoked ? new ApiException(HttpStatus.FORBIDDEN, "Access revoked")
+          : new org.springframework.dao.DataAccessResourceFailureException("private detail"))
+          .when(users).requireActiveSession(subject, List.of("both"));
+      assertThatThrownBy(() -> service.refresh("previous", false)).isInstanceOfSatisfying(ApiException.class, failure -> {
+        assertThat(failure.status()).isEqualTo(revoked ? HttpStatus.FORBIDDEN : HttpStatus.SERVICE_UNAVAILABLE);
+        if (!revoked) assertThat(failure.code()).isEqualTo("REFRESH_UNCONFIRMED");
+        assertThat(failure.getMessage()).doesNotContain("private", "replacement");
+      });
+      issuer.verify();
+    }
+  }
+
+  @Test
+  void identityErasureWaitsForCompletionAndCanRecoverAfterALostAcknowledgement() {
+    var builder = RestClient.builder();
+    var issuer = MockRestServiceServer.bindTo(builder).build();
+    var service = new KeycloakAuthService(properties(), mock(AuthUserService.class), builder, new ObjectMapper());
+    var subject = UUID.randomUUID();
+    for (var status : List.of(HttpStatus.ACCEPTED, HttpStatus.FOUND, HttpStatus.NO_CONTENT, HttpStatus.NOT_FOUND)) {
+      issuer.expect(requestTo("http://localhost:8080/realms/illamhelp/protocol/openid-connect/token"))
+          .andRespond(withSuccess("{\"access_token\":\"service\"}", MediaType.APPLICATION_JSON));
+      issuer.expect(requestTo("http://localhost:8080/admin/realms/illamhelp/users/" + subject))
+          .andExpect(method(HttpMethod.DELETE)).andRespond(withStatus(status));
+    }
+    for (int i = 0; i < 2; i++) {
+      assertThatThrownBy(() -> service.deleteIdentity(subject)).isInstanceOfSatisfying(ApiException.class,
+          failure -> assertThat(failure.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+    }
+    service.deleteIdentity(subject);
+    service.deleteIdentity(subject);
+    issuer.verify();
+  }
+
+  @Test
+  void staffLogoutDoesNotReportSuccessWhenIssuerDidNotConfirmIt() {
+    var builder = RestClient.builder();
+    var issuer = MockRestServiceServer.bindTo(builder).build();
+    var service = new KeycloakAuthService(properties(), mock(AuthUserService.class), builder, new ObjectMapper());
+    issuer.expect(requestTo("http://localhost:8080/realms/illamhelp/protocol/openid-connect/logout"))
+        .andExpect(content().formDataContains(Map.of("client_id", MemberOnboarding.STAFF_CLIENT)))
+        .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).body("private data"));
+    assertThatThrownBy(() -> service.logout("previous", true)).isInstanceOfSatisfying(ApiException.class, failure -> {
+      assertThat(failure.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+      assertThat(failure.code()).isEqualTo("LOGOUT_UNCONFIRMED");
+      assertThat(failure.getMessage()).doesNotContain("private", "previous");
+    });
+    issuer.verify();
   }
 
   @Test

@@ -240,6 +240,55 @@ async function waitForAnyVisible(locators: Locator[], timeoutMs = 10_000): Promi
   }
 }
 
+// Disposable sign-in tests exchange real MFA codes. Keep credentials out of artifacts.
+if (process.env.PW_DISPOSABLE_SIGNUP === "true") {
+  test.use({ trace: "off", screenshot: "off", video: "off" });
+}
+
+test("TC-SES-007-A staff can retry or sign out locally when the issuer is unavailable", async ({ page }) => {
+  test.skip(process.env.PW_DISPOSABLE_SIGNUP !== "true" ||
+    ![adminBaseUrl, process.env.PW_ADMIN_API_BASE_URL].every(url => url && new URL(url).hostname === "127.0.0.1"),
+    "Use the disposable staff MFA fixture on loopback.");
+  test.setTimeout(75_000);
+  await loginAdminPortalByUi(page, readAdminPortalUser());
+  await page.goto(`${adminBaseUrl}/moderation`);
+  const queue = page.getByRole("heading", { name: "Media queue" });
+  await expect(queue).toBeVisible();
+  let unavailable = true;
+  await page.route("**/api/auth/me", route => {
+    if (!unavailable || route.request().method() !== "GET") return route.continue();
+    return route.fulfill({ status: 503, json: { code: "SERVICE_BUSY" },
+      headers: { "access-control-allow-origin": new URL(adminBaseUrl).origin } });
+  });
+  const retry = page.getByRole("button", { name: "Retry access check" });
+  const signOut = page.getByRole("button", { name: "Sign out", exact: true });
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Staff access unavailable" })).toBeVisible();
+  await expect(queue).toHaveCount(0);
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(retry).toBeVisible();
+    await expect(signOut).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  unavailable = false;
+  await retry.click();
+  await expect(queue).toBeVisible();
+
+  unavailable = true;
+  await page.reload();
+  await expect(retry).toBeVisible();
+  await page.route("**/api/auth/logout", route => route.abort());
+  await signOut.click();
+  const signedOut = page.getByRole("heading", { name: "Sign in required" });
+  await expect(signedOut).toBeVisible();
+  expect(await page.evaluate(() => !sessionStorage.getItem("illamhelp.staff.session"))).toBe(true);
+  unavailable = false;
+  await page.reload();
+  await expect(signedOut).toBeVisible();
+  await expect(queue).toHaveCount(0);
+});
+
 test("admin portal auth guard blocks protected pages when signed out", async ({ page }) => {
   await gotoAdminHome(page);
 
