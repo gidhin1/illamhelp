@@ -74,7 +74,7 @@ export default function RegisterForm({ google, facebook }: { google: boolean; fa
       }));
       if (signedIn) router.push("/jobs/discover");
     } catch (requestError) {
-      setError(formatUiError(requestError, "Couldn’t create your account. Check your details and try again."));
+      setError(formatUiError(requestError, "We couldn’t confirm account setup. Try signing in before you register again."));
     } finally {
       setLoading(false);
     }

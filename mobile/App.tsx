@@ -358,7 +358,7 @@ function AppContent(): JSX.Element {
       });
       await applySession(session);
     } catch (requestError) {
-      setAuthError(asError(requestError, "Couldn’t create your account. Check your details and try again."));
+      setAuthError(asError(requestError, "We couldn’t confirm account setup. Try signing in before you register again."));
     } finally {
       endAuth();
     }

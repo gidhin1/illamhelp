@@ -18,13 +18,22 @@ public class AuthUserService {
   }
 
   @Transactional
-  public void syncUserFromToken(String userId, List<String> roles, String publicUserId) {
+  public String signInUsername(String userId, List<String> roles, String publicUserId) {
     UUID subject = UUID.fromString(userId);
     userRepository.lockIdentity(subject);
     if (userRepository.isDeleted(subject)) throw new ApiException(HttpStatus.UNAUTHORIZED, "This account was deleted.");
-    String role = java.util.Objects.requireNonNullElse(CurrentUser.staffRole(roles), "both");
-    String username = normalizePublicUserId(publicUserId, userId);
+    String role = CurrentUser.staffRole(roles);
+    if (role == null) {
+      // A password alone must never provision a member after interrupted setup.
+      if (!userRepository.activeMember(subject, LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY)) {
+        throw new ApiException(HttpStatus.FORBIDDEN,
+            "Finish account setup through member sign-in or contact support.", "REGISTRATION_INCOMPLETE");
+      }
+      return getUsernameByUserId(userId).orElseThrow();
+    }
+    String username = normalizePublicUserId(getUsernameByUserId(userId).orElse(publicUserId), userId);
     userRepository.upsertFromToken(userId, role, username);
+    return username;
   }
 
   public void requireActiveSession(String userId, List<String> roles) {

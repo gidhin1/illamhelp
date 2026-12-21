@@ -107,6 +107,7 @@ class VideoContentScanner {
     int visualFrames = 0;
     int strongestVisualBand = -1;
     var flaggedTimes = new ArrayList<Double>();
+    int flaggedFrames = 0;
     var visualFlaggedTimes = new ArrayList<Double>();
     for (var sample : samples) {
       Path frame = sample.path();
@@ -126,8 +127,9 @@ class VideoContentScanner {
       }
       frames++;
       candidate |= "contact_candidate".equals(contact);
-      if (sample.seconds() != null && ("contact_candidate".equals(contact) || "ambiguous_number".equals(contact))) {
-        flaggedTimes.add(sample.seconds());
+      if ("contact_candidate".equals(contact) || "ambiguous_number".equals(contact)) {
+        flaggedFrames++;
+        if (sample.seconds() != null && sample.seconds() < duration) flaggedTimes.add(sample.seconds());
       }
       ambiguous |= "ambiguous_number".equals(contact);
       unchecked |= contact == null || "not_run".equals(contact);
@@ -150,6 +152,11 @@ class VideoContentScanner {
     result.putAll(audioScanner.scan(ffmpeg, directory, input, audioTracks, audioChannels, (int) Math.ceil(duration)));
     if (!flaggedTimes.isEmpty()) {
       result.put("videoFlaggedSeconds", formatSeconds(flaggedTimes));
+      // Reviewer hints can include ambiguous numbers. Give the owner a time
+      // only for a single, located contact candidate, before display rounding.
+      if (candidate && flaggedFrames == 1) {
+        result.put("videoContactSecond", Integer.toString(flaggedTimes.getFirst().intValue()));
+      }
     }
     return result;
   }

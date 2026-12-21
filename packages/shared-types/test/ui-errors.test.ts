@@ -3,6 +3,18 @@ import { formatUiError, mustRecheckMutation, safeResponseMessage } from "../src/
 
 describe("TC-INT-004-A safe error translation", () => {
   const fallback = "Check the queue.";
+  it("TC-IDN-009-A distinguishes uncertain registration, incomplete setup and an existing account", () => {
+    const failure = (statusCode: number, code: string) => Object.assign(new Error("PRIVATE"), { statusCode, code });
+    expect(formatUiError(failure(503, "REGISTRATION_UNCONFIRMED"), fallback))
+      .toBe("We couldn’t confirm account setup. Try signing in. If that fails, contact support.");
+    expect(formatUiError(failure(403, "REGISTRATION_INCOMPLETE"), fallback))
+      .toBe("Your account setup is incomplete. Contact support for help finishing it.");
+    expect(formatUiError(failure(503, "REGISTRATION_INCOMPLETE"), fallback)).toBe(fallback);
+    for (const message of ["User ID or email is already registered", "Account setup changed. Sign in to check your account."]) {
+      const conflict = Object.assign(new Error(safeResponseMessage({ message }, 409)), { statusCode: 409 });
+      expect(formatUiError(conflict, fallback)).toMatch(/sign(ing)? in/i);
+    }
+  });
   it("TC-INT-004-A uses only reviewed copy when the server or an exception includes private details", () => {
     for (const message of ["", "__proto__", "PRIVATE parameter", "TypeError: PRIVATE", "Bearer PRIVATE", "constructor"]) {
       expect(formatUiError(new Error(message), fallback)).toBe(fallback);

@@ -47,6 +47,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
@@ -56,6 +57,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.grpc.server.GlobalServerInterceptor;
@@ -77,6 +79,7 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
   private static final String STAFF = "fixture-staff";
   private static final Metadata.Key<String> DROP = Metadata.Key.of("fixture-drop-reply", Metadata.ASCII_STRING_MARSHALLER);
   private static final String LOST = "Fixture dropped successful unary reply";
+  private static final String LOCK_OWNER = "SELECT pg_backend_pid() FROM users WHERE id=?::uuid FOR UPDATE";
   private static final String LOCK_UPLOAD = "SELECT pg_backend_pid() FROM media_assets WHERE id=?::uuid FOR UPDATE";
   private static final String LOCK_REVIEW = """
       SELECT pg_backend_pid() FROM moderation_jobs WHERE media_asset_id=?::uuid AND stage='human_review' FOR UPDATE
@@ -87,6 +90,7 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
   @Autowired JwtDecoder decoder;
   @Autowired StorageService storage;
   @Autowired PlatformTransactionManager transactions;
+  @Autowired AutowireCapableBeanFactory beans;
   @MockitoBean ClamAvMediaScanner scanner;
   private ManagedChannel channel;
 
@@ -148,9 +152,10 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
       if (item.get("review_key") != null) storage.eraseVersionPage((String)item.get("review_bucket"), (String)item.get("review_key"));
     }
     database.update("DELETE FROM notifications WHERE user_id=?", owner);
-    database.update("DELETE FROM audit_events WHERE actor_user_id IN (?,?,?) OR target_user_id=?", owner, staff, reviewer, owner);
-    database.update("DELETE FROM internal_event_outbox WHERE actor_user_id=?", owner);
-    database.update("DELETE FROM media_assets WHERE owner_user_id=?", owner);
+    database.update("DELETE FROM audit_events WHERE actor_user_id IN (?,?,?,?) OR target_user_id=?", owner, staff, reviewer, other, owner);
+    database.update("DELETE FROM internal_event_outbox WHERE actor_user_id IN (?,?)", owner, other);
+    database.update("DELETE FROM media_assets WHERE owner_user_id IN (?,?)", owner, other);
+    database.update("DELETE FROM jobs WHERE seeker_user_id=?", owner);
     database.update("DELETE FROM users WHERE id IN (?,?,?,?)", owner, staff, other, reviewer);
   }
 
@@ -251,6 +256,63 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
     assertThat(count("SELECT count(*) FROM moderation_jobs WHERE media_asset_id=?::uuid", reserved.getId())).isZero();
   }
 
+  @DisplayName("TC-MED-006-A The last unconfirmed slot is shared across purposes even when the winning reply is lost")
+  @Test void concurrentReservationAtOwnerLimit() throws Exception {
+    var first = uploadAppealablePhoto();
+    var photo = ticket(new byte[]{1, 2, 3});
+    var document = photo.toBuilder().setPurpose(MediaPurpose.MEDIA_PURPOSE_VERIFICATION_DOCUMENT).build();
+    for (int i = 0; i < 14; i++) memberRpc(WEB, false).createUploadTicket(i % 2 == 0 ? photo : document);
+    var outcomes = overlap(LOCK_OWNER, owner.toString(), () -> memberRpc(WEB, true).createUploadTicket(photo),
+        () -> memberRpc(IOS, true).createUploadTicket(document));
+    assertThat(outcomes).containsExactlyInAnyOrder(Status.Code.UNAVAILABLE, Status.Code.RESOURCE_EXHAUSTED);
+    assertThat(count("SELECT count(*) FROM media_assets WHERE owner_user_id=? AND state='uploaded'", owner)).isEqualTo(16);
+    assertThat(count("SELECT count(*) FROM audit_events WHERE actor_user_id=? AND event_type='media_upload_ticket_created'", owner))
+        .isEqualTo(16);
+    assertThat(count("SELECT count(*) FROM internal_event_outbox WHERE actor_user_id=? AND event_name='internal.media.upload_ticket_issued'", owner))
+        .isEqualTo(16);
+    assertThat(memberRpc(OTHER, false).createUploadTicket(photo).getMediaId()).isNotBlank();
+    var refused = outcomes.getFirst() == Status.Code.RESOURCE_EXHAUSTED ? photo : document;
+    expect(Status.Code.RESOURCE_EXHAUSTED, () -> memberRpc(WEB, false).createUploadTicket(refused));
+    assertThat(memberRpc(IOS, false).completeUpload(first).getState()).isEqualTo(MediaState.MEDIA_STATE_SCANNING);
+    assertThat(memberRpc(WEB, false).createUploadTicket(refused).getMediaId()).isNotBlank();
+    assertThat(count("SELECT count(*) FROM media_assets WHERE owner_user_id=? AND state='uploaded'", owner)).isEqualTo(16);
+    assertThat(count("""
+        SELECT count(*) FROM moderation_jobs j JOIN media_assets a ON a.id=j.media_asset_id WHERE a.owner_user_id=?
+        """, owner)).isOne();
+  }
+
+  @DisplayName("TC-MED-006-B Job and profile reservations compete separately from verification documents")
+  @Test void concurrentReservationAtReviewLimit() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    database.update("""
+        INSERT INTO jobs(id,seeker_user_id,title,category,description,location_text,visibility)
+        VALUES (?,?,'Repair','Plumbing','Fixture','Pune','public')
+        """, jobId, owner);
+    // Seed only the pending counts. No corresponding objects are written.
+    database.update("""
+        INSERT INTO media_assets(owner_user_id,profile_user_id,purpose,kind,bucket_name,object_key,content_type,
+          file_size_bytes,checksum_sha256,state,completion_etag)
+        SELECT ?,?,purpose::media_purpose,'image','illamhelp-quarantine','quota/'||purpose||'/'||n,
+          'image/jpeg',3,repeat('a',64),'scanning','fixture'
+        FROM generate_series(1,63) n CROSS JOIN (VALUES ('profile'), ('verification_document')) p(purpose)
+        """, owner, owner);
+    var photo = ticket(new byte[]{1, 2, 3});
+    var job = photo.toBuilder().setPurpose(MediaPurpose.MEDIA_PURPOSE_JOB).setJobId(jobId.toString()).build();
+    var document = photo.toBuilder().setPurpose(MediaPurpose.MEDIA_PURPOSE_VERIFICATION_DOCUMENT).build();
+    assertThat(overlap(LOCK_OWNER, owner.toString(), () -> memberRpc(WEB, true).createUploadTicket(photo),
+        () -> memberRpc(IOS, true).createUploadTicket(job)))
+        .containsExactlyInAnyOrder(Status.Code.UNAVAILABLE, Status.Code.RESOURCE_EXHAUSTED);
+    assertThat(memberRpc(WEB, false).createUploadTicket(document).getMediaId()).isNotBlank();
+    for (var request : List.of(job, photo, document)) {
+      expect(Status.Code.RESOURCE_EXHAUSTED, () -> memberRpc(IOS, false).createUploadTicket(request));
+    }
+    assertThat(count("SELECT count(*) FROM media_assets WHERE owner_user_id=?", owner)).isEqualTo(128);
+    database.update("UPDATE media_assets SET state='rejected' WHERE owner_user_id=? AND object_key='quota/profile/1'", owner);
+    assertThat(memberRpc(WEB, false).createUploadTicket(job).getMediaId()).isNotBlank();
+    expect(Status.Code.RESOURCE_EXHAUSTED, () -> memberRpc(IOS, false).createUploadTicket(document));
+    database.update("DELETE FROM media_assets WHERE owner_user_id=? AND object_key LIKE 'quota/%'", owner);
+  }
+
   @DisplayName("TC-REL-004-A Recover an acknowledged storage write when the uploader receives no ETag")
   @Test void lostObjectPutUsesOriginalReservationAndCannotOverwriteBytes() throws Exception {
     var image = new ByteArrayOutputStream();
@@ -288,6 +350,57 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
       etag = response.headers().firstValue("ETag").orElseThrow();
     }
     return CompleteUploadRequest.newBuilder().setMediaId(id).setEtag(etag).build();
+  }
+
+  @DisplayName("TC-REL-004-A An overlapping manual batch cannot steal a lease or continue with revoked staff access")
+  @Test void overlappingBatchesRespectAdmissionLeasesAndStaffRevocation() throws Exception {
+    member(reviewer, "rpc_" + reviewer.toString().substring(0, 10), "Reviewer");
+    String secondStaff = reviewer.toString();
+    staffIdentity(reviewer, secondStaff);
+    var first = uploadAppealablePhoto();
+    var next = uploadAppealablePhoto();
+    memberRpc(WEB, false).completeUpload(first);
+    var batch = ProcessModerationJobsRequest.newBuilder().setLimit(4).build();
+    // A separate worker has its own semaphore, but contends for the same database leases.
+    var independent = beans.createBean(MediaAutomatedModerationWorker.class);
+    var started = new CountDownLatch(1);
+    var resume = new CountDownLatch(1);
+    when(scanner.scan(any())).thenAnswer(call -> {
+      started.countDown();
+      if (!resume.await(10, TimeUnit.SECONDS)) throw new AssertionError("Scanner was never released");
+      return new ClamAvMediaScanner.Screening(ClamAvMediaScanner.Result.CLEAN, Map.of("photoValidation", "format_mismatch"));
+    });
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      var running = pool.submit(() -> expect(Status.Code.PERMISSION_DENIED, () -> adminRpc(false).processModerationJobs(batch)));
+      try {
+        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+        expect(Status.Code.RESOURCE_EXHAUSTED, () -> adminRpc(secondStaff, false).processModerationJobs(batch));
+        assertThat(independent.processNext().selected()).isFalse();
+        assertThat(count("""
+            SELECT count(*) FROM moderation_jobs WHERE media_asset_id=?::uuid AND stage='ai_review'
+              AND status='running' AND screening_attempts=1
+            """, first.getMediaId())).isOne();
+        database.update("UPDATE users SET role='both' WHERE id=?", staff);
+        memberRpc(IOS, false).completeUpload(next);
+      } finally {
+        resume.countDown();
+      }
+      running.get(10, TimeUnit.SECONDS);
+    }
+    assertThat(count("""
+        SELECT count(*) FROM audit_events WHERE actor_user_id=? AND event_type='media_moderation_batch_interrupted'
+          AND metadata @> '{"selected":2,"processed":2,"errors":0,"reason":"staff_access_changed"}'
+        """, staff)).isOne();
+    assertThat(count("""
+        SELECT count(*) FROM moderation_jobs WHERE media_asset_id=?::uuid AND stage='technical_validation'
+          AND status='pending' AND screening_attempts=0
+        """, next.getMediaId())).isOne();
+    assertThat(count("SELECT count(*) FROM notifications WHERE user_id=? AND data->>'mediaId'=?", owner, first.getMediaId())).isOne();
+    assertThat(count("SELECT count(*) FROM audit_events WHERE actor_user_id=? AND event_type='media_moderation_batch_requested'",
+        reviewer)).isZero();
+    assertThat(adminRpc(secondStaff, false).processModerationJobs(batch).getProcessed()).isEqualTo(2);
+    assertThat(database.queryForList("SELECT data->>'mediaId' FROM notifications WHERE user_id=?", String.class, owner))
+        .containsExactlyInAnyOrder(first.getMediaId(), next.getMediaId());
   }
 
   @DisplayName("TC-REL-004-A Reconcile lost completion, moderation, appeal and review replies on the same photo")
@@ -388,7 +501,10 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
     assertThat(current.getState()).isEqualTo(expected);
     assertThat(current.getRejectionReasonCode()).isEqualTo(decision.getReasonCode());
     assertThat(current.getAppealEligible()).isFalse();
-    assertThat(adminRpc(winningToken, false).reviewMedia(decision).getState()).isEqualTo(expected);
+    var replay = adminRpc(winningToken, false).reviewMedia(decision);
+    assertThat(replay.getState()).isEqualTo(expected);
+    assertThat(replay.getRejectionReasonCode()).isEqualTo(current.getRejectionReasonCode());
+    assertThat(replay.getRejectionMessage()).isEqualTo(current.getRejectionMessage());
     expect(Status.Code.ALREADY_EXISTS, () -> adminRpc(losingToken, false).reviewMedia(decision));
     expect(Status.Code.ALREADY_EXISTS, () -> memberRpc(WEB, false).requestMediaReview(appeal));
     database.update("UPDATE users SET role='both' WHERE id=?", winner);

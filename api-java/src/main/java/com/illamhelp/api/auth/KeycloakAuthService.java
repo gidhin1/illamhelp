@@ -16,7 +16,6 @@ import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
@@ -35,7 +34,6 @@ public class KeycloakAuthService {
     this.objectMapper = objectMapper;
   }
 
-  @Transactional
   public AuthSession login(String username, String password, String otp) {
     boolean staff = otp != null;
     Map<String, String> fields = new java.util.HashMap<>(Map.of("grant_type", "password", "username", username, "password", password));
@@ -45,27 +43,36 @@ public class KeycloakAuthService {
     String subject = payload.path("sub").asText();
     List<String> roles = normalizeAppRoles(extractAppRoles(payload));
     requireSessionRole(staff, roles);
-    String publicUsername = authUserService.getUsernameByUserId(subject)
-        .orElseGet(() -> payload.path("preferred_username").asText(username));
-    authUserService.syncUserFromToken(subject, roles, publicUsername);
+    String publicUsername = authUserService.signInUsername(subject, roles, payload.path("preferred_username").asText(username));
     return session(token, subject, publicUsername, roles);
   }
 
-  @Transactional
   public AuthSession register(RegisterRequest request) {
-    String username = request.username().trim().toLowerCase();
+    String username = request.username().trim().toLowerCase(java.util.Locale.ROOT);
     String provisionalUserId = UUID.randomUUID().toString();
     String serviceToken = identityServiceToken();
     String keycloakUserId = createUser(serviceToken, provisionalUserId, username, request);
-    Map<String, Object> token = token(Map.of(
-        "grant_type", "password",
-        "username", username,
-        "password", request.password()), false);
+    Map<String, Object> token;
+    try {
+      token = token(Map.of("grant_type", "password", "username", username, "password", request.password()), false);
+    } catch (ApiException failedExchange) {
+      // The issuer already created the account. A failed grant must not prompt another sign-up.
+      throw registrationUnconfirmed();
+    }
+    if (token == null || token.get("access_token") == null) throw registrationUnconfirmed();
     JsonNode payload = decodePayload(token.get("access_token"));
-    String userId = payload.path("sub").asText(keycloakUserId);
+    String userId = payload.path("sub").asText();
+    if (userId.isBlank() || !userId.equals(keycloakUserId)) {
+      throw new ApiException(HttpStatus.BAD_GATEWAY, "We couldn’t confirm the new account. Contact support.");
+    }
     List<String> roles = normalizeAppRoles(extractAppRoles(payload));
-    authUserService.syncUserFromToken(userId, roles, username);
+    requireSessionRole(false, roles);
     return session(token, userId, username, roles);
+  }
+
+  static ApiException registrationUnconfirmed() {
+    return new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
+        "We couldn’t confirm setup. Sign in to check your account or contact support.", "REGISTRATION_UNCONFIRMED");
   }
 
   public AuthSession refresh(String refreshToken, boolean staff) {
@@ -216,7 +223,8 @@ public class KeycloakAuthService {
       }
       throw new ApiException(HttpStatus.BAD_GATEWAY, "Identity provider rejected the registration details");
     } catch (RuntimeException exception) {
-      throw new ApiException(HttpStatus.BAD_GATEWAY, "Unable to create account with the identity provider");
+      // A timeout or server error can follow a successful write at the issuer.
+      throw registrationUnconfirmed();
     }
   }
 

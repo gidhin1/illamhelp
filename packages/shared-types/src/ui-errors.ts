@@ -2,6 +2,8 @@
 // validation arrays may contain user input, transport metadata or secrets.
 const nextSteps = new Map<string, string>([
   ["Invalid credentials", "Check your username or email and password, then try again."],
+  ["User ID or email is already registered", "That member ID or email is already in use. Try signing in or use different details."],
+  ["Account setup changed. Sign in to check your account.", "Sign in to check your account before trying to register again."],
   ["Too many authentication attempts. Try again shortly.", "Too many sign-in attempts. Wait a moment and try again."],
   ["Accepted connection is required to view profile media", "Connect with this member to see their approved photos and videos."],
   ["Access request is no longer pending or an active consent grant already exists.", "This request may already be resolved or the details may already be shared. Refresh your sharing list."],
@@ -64,6 +66,12 @@ export function formatUiError(error: unknown, fallback: string): string {
   if (!(error instanceof Error)) return fallback;
   const status = statusOf(error);
   const code = "code" in error && typeof error.code === "string" ? error.code : "";
+  if (status === 503 && code === "REGISTRATION_UNCONFIRMED") {
+    return "We couldn’t confirm account setup. Try signing in. If that fails, contact support.";
+  }
+  if (status === 403 && code === "REGISTRATION_INCOMPLETE") {
+    return "Your account setup is incomplete. Contact support for help finishing it.";
+  }
   // A gateway failure cannot establish a policy rejection or a validation result.
   if (status && (status >= 500 || status === 408)) return fallback;
   const guidance = byCode.get(code);

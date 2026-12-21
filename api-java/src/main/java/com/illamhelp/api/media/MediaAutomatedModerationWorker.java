@@ -47,16 +47,25 @@ public class MediaAutomatedModerationWorker {
   private final java.util.concurrent.Semaphore slot = new java.util.concurrent.Semaphore(1);
 
   public Outcome processNext() {
+    return processNextWithGuard(() -> {});
+  }
+
+  // Authorise each manual claim inside its short transaction. A previously
+  // leased scan can finish without holding a staff lock during storage I/O.
+  Outcome processNextWithGuard(Runnable authorizeClaim) {
     if (!slot.tryAcquire()) return Outcome.none();
     try {
-      return processClaim();
+      Work work = transactions.execute(status -> {
+        authorizeClaim.run();
+        return claim();
+      });
+      return processClaim(work);
     } finally {
       slot.release();
     }
   }
 
-  private Outcome processClaim() {
-    Work work = transactions.execute(status -> claim());
+  private Outcome processClaim(Work work) {
     if (work.outcome() != null) {
       return work.outcome();
     }
@@ -133,10 +142,10 @@ public class MediaAutomatedModerationWorker {
   }
 
   private static Integer contactSecond(Map<String, String> checks) {
-    String time = checks.get("videoFlaggedSeconds");
+    String time = checks.get("videoContactSecond");
     if (time == null || !"contact_candidate".equals(checks.get("videoFrames"))
-        || !time.matches("[0-9]{1,5}[.][0-9]{2}")) return null;
-    return (int) Double.parseDouble(time);
+        || !time.matches("[0-5]?[0-9]")) return null;
+    return Integer.valueOf(time);
   }
 
   private Outcome finishScreening(Work work, ClamAvMediaScanner.Screening result, ReviewCopy copy) {

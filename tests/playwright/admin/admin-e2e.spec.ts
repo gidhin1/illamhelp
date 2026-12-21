@@ -567,13 +567,14 @@ async function openApprovedProfileMedia(page: Page, memberId: string): Promise<v
   await expect(ownerInput).toHaveValue(memberId);
 }
 
-for (const [media, decision] of [["profile", "approved"], ["job", "approved"], ["profile", "rejected"]] as const) {
+for (const [media, decision] of [["profile", "approved"], ["job", "approved"], ["profile", "rejected"], ["job", "rejected"]] as const) {
   const approved = decision === "approved";
-  const scenario = approved ? `admin approves a ${media} video and a member can play it` : "admin rejects a profile video and keeps it out of the approved gallery";
+  const scenario = approved ? `admin approves a ${media} video and a member can play it`
+    : `TC-MOD-011-A admin rejects a ${media} video and keeps it out of the approved gallery`;
   test(scenario, async ({ browser }) => {
-    const speechFixture = !approved ? process.env.PW_VIDEO_SPEECH_FIXTURE : undefined;
-    const verifyVisual = !approved && process.env.PW_MEDIA_VISUAL === "true";
-    test.setTimeout(speechFixture || verifyVisual ? 120_000 : 30_000);
+    const speechFixture = !approved && media === "profile" ? process.env.PW_VIDEO_SPEECH_FIXTURE : undefined;
+    const verifyVisual = !approved && media === "profile" && process.env.PW_MEDIA_VISUAL === "true";
+    test.setTimeout(speechFixture || verifyVisual ? 120_000 : 90_000);
     const member = makeUser(media === "profile" ? "provider" : "both");
     const adminUser = readAdminPortalUser();
     const memberPage = await browser.newPage();
@@ -599,15 +600,16 @@ for (const [media, decision] of [["profile", "approved"], ["job", "approved"], [
         await job.getByRole("button", { name: "Manage job" }).click();
       }
 
+      // The multi-audio profile fixture cannot produce a review copy with full audio coverage.
       await memberPage.getByLabel(media === "job" ? "Choose job photos or videos" : "Choose photos or videos").setInputFiles(
-        speechFixture ?? path.resolve("tests/playwright/fixtures", media === "profile" ? "service-proof-video.mp4" : "sample-video-640x360.mp4")
+        speechFixture ?? path.resolve("tests/playwright/fixtures", "sample-video-640x360.mp4")
       );
       await memberPage.getByRole("button", { name: "Upload for review", exact: true }).click();
       if (media === "profile") {
         await expect(memberPage.getByTestId("profile-media-upload-pending")).toContainText("Video");
         await expect(memberPage.getByText(/uploaded for review/i).first()).toBeVisible();
       } else {
-        await expect(memberPage.getByRole("status")).toContainText("1 job file uploaded for review.");
+        await expect(memberPage.getByRole("status").filter({ hasText: "1 job file uploaded for review." })).toBeVisible();
         const pending = memberPage.getByTestId("job-media-upload-pending");
         await expect(pending).toContainText("Video");
         await memberPage.reload();
@@ -687,18 +689,22 @@ for (const [media, decision] of [["profile", "approved"], ["job", "approved"], [
         await expect(memberPage.getByTestId("job-media-upload-pending")).toHaveCount(0);
       }
       if (!approved) {
-        await expect(memberPage.getByTestId("profile-public-media-grid-empty")).toBeVisible();
+        const emptyGallery = media === "profile" ? "profile-public-media-grid-empty" : "job-detail-media-grid-empty";
+        await expect(memberPage.getByTestId(emptyGallery)).toBeVisible();
         if (viewerPage) {
           await openApprovedProfileMedia(viewerPage, memberId);
           await expect(viewerPage.getByText("Connect with this member to see their approved photos and videos.")).toBeVisible();
         }
         await memberPage.reload();
-        const rejected = memberPage.getByTestId("profile-media-upload-rejected");
+        const rejected = memberPage.getByTestId(`${media}-media-upload-rejected`);
+        const advice = "This video is unrelated to the work. Choose a video that shows the work.";
+        const privateNote = "The video does not show the service.";
         const originalViewport = memberPage.viewportSize();
         for (const width of [1440, 1024, 768, 390, 320]) {
           await memberPage.setViewportSize({ width, height: 900 });
           await expect(rejected).toContainText("Video was not approved");
-          await expect(rejected).toContainText("This upload stays hidden");
+          await expect(rejected.getByText(advice, { exact: true })).toBeVisible();
+          await expect(rejected).not.toContainText(privateNote);
           await expect(rejected.getByRole("button", { name: "Request review" })).toHaveCount(0);
           expect(await rejected.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
             await rejected.evaluate((element) => element.clientWidth) + 1
@@ -708,7 +714,12 @@ for (const [media, decision] of [["profile", "approved"], ["job", "approved"], [
         const mobileNavigation = memberPage.getByRole("button", { name: "Open navigation" });
         if (await mobileNavigation.isVisible()) await mobileNavigation.click();
         await clickWebNav(memberPage, "Alerts");
-        await expect(memberPage.getByRole("heading", { name: "Media rejected", exact: true })).toBeVisible();
+        const notice = memberPage.getByRole("article").filter({
+          has: memberPage.getByRole("heading", { name: "Media rejected", exact: true })
+        });
+        await expect(notice).toHaveCount(1);
+        await expect(notice.getByText(advice, { exact: true })).toBeVisible();
+        await expect(notice).not.toContainText(privateNote);
         return;
       }
       const gallery = memberPage.getByTestId(media === "profile" ? "profile-public-media-grid" : "job-detail-media-grid");
