@@ -84,6 +84,17 @@ export function identifyAnalyticsUser(next: string | null | undefined): void {
   subject = next ?? undefined;
 }
 
+// Capture before a request starts. Checking only at completion could report an
+// earlier action under a new permission or a different member's session.
+export function captureAnalytics(): typeof trackEvent {
+  if (!activeBridge || consent.analytics !== "granted") return () => {};
+  const started = generation;
+  const member = subject;
+  return (name, params) => {
+    if (started === generation && member === subject) trackEvent(name, params);
+  };
+}
+
 export function trackEvent<T extends AnalyticsEventName>(name: T, params: AnalyticsParamsByEvent[T]): void {
   if (!activeBridge || consent.analytics !== "granted") return;
   const current = generation;

@@ -16,11 +16,15 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.grpc.server.lifecycle.GrpcServerLifecycle;
@@ -32,6 +36,7 @@ class AdmissionHttpTest extends MemberHttpContract {
   private static final String WEB = "illamhelp-member-web";
   private static final String IOS = "illamhelp-member-ios";
   private static final String ANDROID = "illamhelp-member-android";
+  private static final int JSON_LIMIT = 256 * 1024;
   @Autowired RequestCapacity capacity;
   @Autowired GrpcServerLifecycle grpc;
   @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
@@ -44,7 +49,9 @@ class AdmissionHttpTest extends MemberHttpContract {
     props.add("spring.grpc.server.enabled", () -> true);
     props.add("spring.grpc.server.address", () -> "127.0.0.1:0");
     props.add("illamhelp.search-rate-limit-max", () -> 2);
+    props.add("illamhelp.search-rate-limit-window-ms", () -> 60_000);
     props.add("illamhelp.consent-write-rate-limit-max", () -> 1);
+    props.add("illamhelp.consent-write-rate-limit-window-ms", () -> 60_250);
     props.add("illamhelp.redis-rate-limit-enabled", () -> System.getenv("REDIS_URL") != null);
   }
 
@@ -66,16 +73,13 @@ class AdmissionHttpTest extends MemberHttpContract {
       assertThat(capacity.acquire(RequestCapacity.Lane.GENERAL, "test")).isTrue();
       assertThat(capacity.acquire(RequestCapacity.Lane.APPLY, "test")).isTrue();
       try {
-        var busy = get(WEB, "/jobs/discover");
-        assertThat(busy.statusCode()).isEqualTo(503);
-        assertThat(json.readTree(busy.body()).path("code").asText()).isEqualTo("SERVICE_BUSY");
-        assertThat(busy.headers().firstValue("Retry-After")).contains("1");
+        assertRejection(get(WEB, "/jobs/discover"), 503, "SERVICE_BUSY", "1");
         assertThatThrownBy(() -> stub.withDeadlineAfter(4, TimeUnit.SECONDS)
             .createUploadTicket(CreateUploadTicketRequest.getDefaultInstance()))
             .isInstanceOfSatisfying(StatusRuntimeException.class, e ->
                 assertThat(e.getStatus().getCode()).isEqualTo(Status.Code.RESOURCE_EXHAUSTED));
         assertThat(post(WEB, "/jobs/" + job + "/booking/cancel").statusCode()).isEqualTo(201);
-        assertThat(post(WEB, "/jobs/" + job + "/apply").statusCode()).isEqualTo(503);
+        assertRejection(post(WEB, "/jobs/" + job + "/apply"), 503, "SERVICE_BUSY", "1");
         assertThat(get(WEB,"/health/live").statusCode()).isEqualTo(200);
         assertThat(post(WEB, "/auth/refresh").statusCode()).isEqualTo(400);
         assertThat(post(WEB, "/auth/logout").statusCode()).isEqualTo(400);
@@ -117,9 +121,8 @@ class AdmissionHttpTest extends MemberHttpContract {
       for (String action : new String[]{"decline", "withdraw", "grant", "revoke"}) {
         String path = request + action;
         assertThat(capacity.httpLane("POST", "/api" + path)).isEqualTo(RequestCapacity.Lane.CONTACT);
-        var limited = post(IOS, path);
-        assertThat(limited.statusCode()).as(action).isEqualTo(429);
-        assertThat(limited.headers().firstValue("Retry-After")).isPresent();
+        // A partial second of the configured window must round up.
+        assertRejection(post(IOS, path), 429, "RATE_LIMITED", "61");
       }
       assertThat(capacity.httpLane("POST", "/api/consent/can-view")).isEqualTo(RequestCapacity.Lane.GENERAL);
       assertThat(post(IOS, "/consent/can-view").statusCode()).isEqualTo(400);
@@ -136,10 +139,7 @@ class AdmissionHttpTest extends MemberHttpContract {
       var lane = capacity.httpLane("POST", "/api" + path);
       assertThat(capacity.acquire(lane, "test")).isTrue();
       try {
-        var busy = post(null, path);
-        assertThat(busy.statusCode()).isEqualTo(503);
-        assertThat(busy.headers().firstValue("Retry-After")).contains("1");
-        assertThat(json.readTree(busy.body()).path("code").asText()).isEqualTo("SERVICE_BUSY");
+        assertRejection(post(null, path), 503, "SERVICE_BUSY", "1");
         // A deliberately empty body reaches request validation without contacting an issuer.
         assertThat(post(null, other).statusCode()).isEqualTo(400);
         assertThat(get(null, "/health/live").statusCode()).isEqualTo(200);
@@ -152,37 +152,104 @@ class AdmissionHttpTest extends MemberHttpContract {
 
   @DisplayName("TC-INT-004-B Enforce the maximum body with and without declared length")
   @Test void declaredAndChunkedBodiesRejectOneByteOverAndAllowTheBoundary() throws Exception {
-    for (boolean chunked : new boolean[]{false,true}) {
-      for (int size : new int[]{HttpAdmissionFilter.MAX_BYTES, HttpAdmissionFilter.MAX_BYTES + 1}) {
-        byte[] data = new byte[size];
-        var body = chunked ? HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(data))
-            : HttpRequest.BodyPublishers.ofByteArray(data);
-        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/jobs"))
-            .version(HttpClient.Version.HTTP_1_1).header("Content-Type","application/json").POST(body).build();
-        var result = http.send(request, HttpResponse.BodyHandlers.ofString());
-        assertThat(result.statusCode()).isEqualTo(size == HttpAdmissionFilter.MAX_BYTES ? 401 : 413);
-        if (size > HttpAdmissionFilter.MAX_BYTES) {
-          assertThat(json.readTree(result.body()).path("code").asText()).isEqualTo("REQUEST_TOO_LARGE");
-          assertThat(result.headers().firstValue("Cache-Control")).contains("no-store");
-        }
-      }
+    for (boolean chunked : new boolean[]{false, true}) {
+      assertThat(postJob(new byte[JSON_LIMIT], chunked, null).statusCode()).isEqualTo(401);
+      assertRejection(postJob(new byte[JSON_LIMIT + 1], chunked, null), 413, "REQUEST_TOO_LARGE", null);
     }
+  }
+
+  @ParameterizedTest(name = "TC-INT-004-B A corrected job at 256 KiB succeeds once after rejection, chunked={0}")
+  @ValueSource(booleans = {false, true})
+  void rejectedJobDoesNotConsumeTheCommandOrLeakCapacity(boolean chunked) throws Exception {
+    UUID owner = UUID.randomUUID();
+    try {
+      member(owner, "size_" + owner.toString().substring(0, 8), "Owner");
+      identity(owner, WEB);
+      String key = newCommandKey();
+      String title = "Fix the tap in पुणे";
+      String job = """
+          {"category":"plumbing","description":"Repair the pipe","locationText":"Pune","visibility":"public","title":"%s"}""".formatted(title);
+      // The parser must reach the end of the body. Count UTF-8 bytes, not Java characters.
+      String padded = " ".repeat(JSON_LIMIT - job.getBytes(StandardCharsets.UTF_8).length) + job;
+      byte[] boundary = padded.getBytes(StandardCharsets.UTF_8);
+      assertThat(boundary).hasSize(JSON_LIMIT);
+      var oversized = postJob((" " + padded).getBytes(StandardCharsets.UTF_8), chunked, key);
+      assertRejection(oversized, 413, "REQUEST_TOO_LARGE", null);
+      assertThat(oversized.body()).doesNotContain(key, title);
+      assertThat(get(WEB, "/auth/me").statusCode()).isEqualTo(200);
+
+      assertThat(capacity.acquire(RequestCapacity.Lane.GENERAL, "test")).isTrue();
+      try {
+        assertRejection(send(WEB, "/jobs", job, key), 503, "SERVICE_BUSY", "1");
+        assertThat(get(null, "/health/live").statusCode()).isEqualTo(200);
+      } finally {
+        capacity.release(RequestCapacity.Lane.GENERAL);
+      }
+      assertThat(database.queryForObject("SELECT count(*) FROM jobs WHERE seeker_user_id=?", Integer.class, owner)).isZero();
+      assertThat(database.queryForObject("SELECT count(*) FROM command_receipts WHERE actor_id=?", Integer.class, owner)).isZero();
+
+      var accepted = postJob(boundary, chunked, key);
+      assertThat(accepted.statusCode()).isEqualTo(201);
+      String id = json.readTree(accepted.body()).get("id").asText();
+      var replay = send(WEB, "/jobs", job, key);
+      assertThat(replay.statusCode()).isEqualTo(201);
+      assertThat(json.readTree(replay.body()).get("id").asText()).isEqualTo(id);
+      assertThat(database.queryForList("SELECT title FROM jobs WHERE seeker_user_id=?", String.class, owner)).containsExactly(title);
+      assertThat(database.queryForList("SELECT resource_id::text FROM command_receipts WHERE actor_id=?", String.class, owner))
+          .containsExactly(id);
+      assertThat(database.queryForObject("SELECT count(*) FROM internal_event_outbox WHERE aggregate_key=?", Integer.class, id)).isOne();
+    } finally {
+      database.update("DELETE FROM internal_event_outbox WHERE aggregate_key IN (SELECT id::text FROM jobs WHERE seeker_user_id=?)", owner);
+      database.update("DELETE FROM audit_events WHERE actor_user_id=?", owner);
+      database.update("DELETE FROM jobs WHERE seeker_user_id=?", owner);
+      database.update("DELETE FROM users WHERE id=?", owner);
+    }
+  }
+
+  private HttpResponse<String> postJob(byte[] data, boolean chunked, String key) throws Exception {
+    var body = chunked ? HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(data))
+        : HttpRequest.BodyPublishers.ofByteArray(data);
+    assertThat(body.contentLength()).isEqualTo(chunked ? -1L : data.length);
+    var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/jobs"))
+        .timeout(Duration.ofSeconds(10)).version(HttpClient.Version.HTTP_1_1)
+        .header("Content-Type", "application/json").POST(body);
+    if (key != null) request.header("Authorization", "Bearer " + WEB).header("Idempotency-Key", key);
+    return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+  }
+
+  private void assertRejection(HttpResponse<String> reply, int status, String code, String retryAfter) throws Exception {
+    assertThat(reply.statusCode()).isEqualTo(status);
+    assertThat(reply.headers().firstValue("Content-Type").orElse("")).startsWith("application/json");
+    assertThat(reply.headers().firstValue("Cache-Control")).contains("no-store");
+    var retry = reply.headers().allValues("Retry-After");
+    if (retryAfter == null) assertThat(retry).isEmpty();
+    else assertThat(retry).containsExactly(retryAfter);
+    var error = json.readTree(reply.body());
+    assertThat(error.path("statusCode").asInt()).isEqualTo(status);
+    assertThat(error.path("code").asText()).isEqualTo(code);
+    assertThat(error.path("error").asText()).isNotBlank();
+    assertThat(error.path("message").asText()).isNotBlank();
   }
 
   @Test void databaseAcquisitionDuringAuthorizationReturnsARetryableResponse() throws Exception {
     UUID id = UUID.randomUUID();
     member(id, "pool_" + id.toString().substring(0,8), "First");
     identity(id, WEB);
-    var held = new java.util.ArrayList<java.sql.Connection>();
+    String path = "/jobs/discover?sort=newest";
     try {
-      for (int slot = 0; slot < 6; slot++) held.add(database.getDataSource().getConnection());
-      long start = System.nanoTime();
-      var reply = get(WEB, "/jobs/discover?sort=newest");
-      assertThat(reply.statusCode()).isEqualTo(503);
-      assertThat(reply.headers().firstValue("Retry-After")).contains("1");
-      assertThat(System.nanoTime() - start).isLessThan(TimeUnit.SECONDS.toNanos(3));
+      var held = new java.util.ArrayList<java.sql.Connection>();
+      try {
+        for (int slot = 0; slot < 6; slot++) held.add(database.getDataSource().getConnection());
+        long start = System.nanoTime();
+        var reply = get(WEB, path);
+        assertThat(System.nanoTime() - start).isLessThan(TimeUnit.SECONDS.toNanos(3));
+        assertRejection(reply, 503, "SERVICE_BUSY", "1");
+        assertThat(get(null, "/health/live").statusCode()).isEqualTo(200);
+      } finally {
+        for (var connection : held) connection.close();
+      }
+      assertThat(get(WEB, path).statusCode()).isEqualTo(200);
     } finally {
-      for (var connection : held) connection.close();
       database.update("DELETE FROM users WHERE id=?", id);
     }
   }
@@ -199,11 +266,10 @@ class AdmissionHttpTest extends MemberHttpContract {
       String path = "/jobs/discover?sort=newest";
       assertThat(get(WEB, path).statusCode()).isEqualTo(200);
       assertThat(get(ANDROID, path).statusCode()).isEqualTo(200);
-      var limited = get(WEB, path);
-      assertThat(limited.statusCode()).isEqualTo(429);
-      assertThat(limited.headers().firstValue("Retry-After")).contains("60");
-      assertThat(json.readTree(limited.body()).path("code").asText()).isEqualTo("RATE_LIMITED");
+      assertRejection(get(WEB, path), 429, "RATE_LIMITED", "60");
+      assertThat(get(ANDROID, "/auth/me").statusCode()).isEqualTo(200);
       assertThat(get(IOS, path).statusCode()).isEqualTo(200);
+      assertRejection(get(ANDROID, path), 429, "RATE_LIMITED", "60");
     } finally {
       database.update("DELETE FROM users WHERE id IN (?,?)", first, second);
     }

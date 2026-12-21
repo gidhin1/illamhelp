@@ -396,20 +396,17 @@ function AppContent(): JSX.Element {
 
   if (session) {
     return (
-      <>
-        <AppNavigator
-          key={session.user.userId}
-          focusedJobId={focusedJobId}
-          setFocusedJobId={focusJob}
-          accessToken={session.credentials.accessToken}
-          user={session.user}
-          signOut={signOut}
-          onSessionInvalid={onSessionInvalid}
-          themePreference={preference}
-          setThemePreference={setPreference}
-        />
-        <AnalyticsConsentBanner />
-      </>
+      <AppNavigator
+        key={session.user.userId}
+        focusedJobId={focusedJobId}
+        setFocusedJobId={focusJob}
+        accessToken={session.credentials.accessToken}
+        user={session.user}
+        signOut={signOut}
+        onSessionInvalid={onSessionInvalid}
+        themePreference={preference}
+        setThemePreference={setPreference}
+      />
     );
   }
 

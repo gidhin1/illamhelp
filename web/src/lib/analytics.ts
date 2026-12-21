@@ -1,16 +1,26 @@
 "use client";
 
 import {
-  analyticsFields, analyticsRoute, type AnalyticsConsentChoice, type AnalyticsEventName, type AnalyticsParamsByEvent
+  analyticsFields, analyticsRoute, parseAnalyticsConsent,
+  type AnalyticsConsentChoice, type AnalyticsEventName, type AnalyticsParamsByEvent
 } from "@illamhelp/shared-types";
-import { collect, resetCollector } from "./analytics-collector";
+import { captureDirectLogin, loginSignal, SESSION_CHANGE } from "../components/session/session-storage";
+import { analyticsDestination, collect, resetCollector } from "./analytics-collector";
+import { hostedSessionMarker } from "./member-session";
 
 export const ANALYTICS_CONSENT_STORAGE_KEY = "illamhelp.analyticsConsent";
 const consentEvent = "illamhelp:analytics-consent";
 const denied: AnalyticsConsentChoice = { analytics: "denied", ads: "denied", updatedAt: "" };
-let failedWrite = false;
+let failedWrite: AnalyticsConsentChoice["analytics"] | undefined;
 let campaign: Record<string, string> | undefined;
 let subject: string | undefined;
+let permission: {
+  updatedAt: string;
+  login: string | null;
+  hosted: string | null;
+  directUnchanged: () => boolean;
+  destination: string;
+} | undefined;
 // Consume the landing opportunity once. Retiring a session must not read the old URL again.
 const consumedLandings = new WeakSet<Window>();
 
@@ -28,7 +38,7 @@ export function subscribeAnalyticsConsent(listener: () => void): () => void {
 
 export function watchAnalyticsBoundaries(): () => void {
   const onStorage = (event: StorageEvent) => {
-    if (event.key === ANALYTICS_CONSENT_STORAGE_KEY || event.key === null) resetAnalytics();
+    if (event.key === ANALYTICS_CONSENT_STORAGE_KEY || event.key === SESSION_CHANGE || event.key === null) resetAnalytics();
   };
   window.addEventListener("storage", onStorage);
   window.addEventListener("pagehide", resetAnalytics);
@@ -38,33 +48,35 @@ export function watchAnalyticsBoundaries(): () => void {
   };
 }
 
-export function e2eAnalyticsConsentGranted(): boolean {
+function e2eAnalyticsConsentGranted(): boolean {
   return process.env.NODE_ENV !== "production" && process.env.NEXT_PUBLIC_E2E_ANALYTICS_CONSENT === "granted"
-    && process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID === "G-PLAYWRIGHT";
+    && analyticsDestination() === "G-PLAYWRIGHT";
 }
 
 export function readAnalyticsConsent(): AnalyticsConsentChoice {
   if (typeof window === "undefined" || failedWrite) return denied;
   try {
     const stored = window.localStorage.getItem(ANALYTICS_CONSENT_STORAGE_KEY);
-    if (!stored) return e2eAnalyticsConsentGranted() ? { ...denied, analytics: "granted" } : denied;
-    const parsed = JSON.parse(stored) as Partial<AnalyticsConsentChoice>;
-    return {
-      analytics: parsed.analytics === "granted" ? "granted" : "denied", ads: "denied",
-      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : ""
-    };
+    if (stored === null && e2eAnalyticsConsentGranted()) return { ...denied, analytics: "granted" };
+    return parseAnalyticsConsent(stored);
   } catch {
     resetAnalytics();
     return denied;
   }
 }
 
-export function hasStoredAnalyticsConsent(): boolean {
-  return readAnalyticsConsent().updatedAt !== "";
+export function analyticsPreferenceStatus() {
+  if (failedWrite === "denied") return "retry-withdrawal";
+  if (failedWrite === "granted") return "retry-grant";
+  const choice = readAnalyticsConsent();
+  return choice.updatedAt || choice.analytics === "granted" ? choice.analytics : "unset";
 }
+
+export const analyticsSaveWarning = "Analytics are off in this tab. Your choice may reset when you reload. Retry saving now.";
 
 export function setAnalyticsConsent(choice: Omit<AnalyticsConsentChoice, "updatedAt">): AnalyticsConsentChoice {
   if (typeof window === "undefined") return denied;
+  if (failedWrite === "denied" && choice.analytics === "granted") return denied;
   const saved: AnalyticsConsentChoice = { analytics: choice.analytics, ads: "denied", updatedAt: new Date().toISOString() };
   if (choice.analytics !== "granted") {
     consumedLandings.add(window);
@@ -72,9 +84,9 @@ export function setAnalyticsConsent(choice: Omit<AnalyticsConsentChoice, "update
   }
   try {
     window.localStorage.setItem(ANALYTICS_CONSENT_STORAGE_KEY, JSON.stringify(saved));
-    failedWrite = false;
+    failedWrite = undefined;
   } catch {
-    failedWrite = true;
+    failedWrite = choice.analytics;
     resetAnalytics();
     if (choice.analytics === "denied") {
       // A full store can reject writes but still allow deletion. This also
@@ -102,6 +114,7 @@ export function resetAnalytics(): void {
   // also calls resetAnalytics and has no prior subject to retire.
   if (subject && typeof window !== "undefined") consumedLandings.add(window);
   subject = undefined;
+  permission = undefined;
   campaign = undefined;
   resetCollector();
 }
@@ -113,9 +126,8 @@ export function identifyAnalyticsUser(next: string | null | undefined): void {
 }
 
 export function captureUtmFromLocation(): void {
-  if (typeof window === "undefined" || consumedLandings.has(window) || readAnalyticsConsent().analytics !== "granted") return;
+  if (typeof window === "undefined" || consumedLandings.has(window) || !currentPermission()) return;
   consumedLandings.add(window);
-  if (!process.env.NEXT_PUBLIC_GTM_ID && !process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID) return;
   // Only an exact deployment-approved tuple can be retained, in memory for this page session.
   const allowed = (process.env.NEXT_PUBLIC_ANALYTICS_CAMPAIGNS ?? "").split(",");
   const params = new URLSearchParams(window.location.search);
@@ -127,10 +139,48 @@ export function captureUtmFromLocation(): void {
   }
 }
 
+// Compare only local, non-authenticating signals. Never pass them to the frame.
+function currentPermission(): typeof permission {
+  const choice = readAnalyticsConsent();
+  const destination = analyticsDestination();
+  if (choice.analytics !== "granted" || !destination) {
+    if (permission) resetAnalytics();
+    return;
+  }
+  try {
+    const login = loginSignal();
+    const hosted = hostedSessionMarker();
+    if (permission && (permission.updatedAt !== choice.updatedAt || permission.login !== login ||
+        permission.hosted !== hosted || permission.destination !== destination || !permission.directUnchanged())) {
+      resetAnalytics();
+    }
+    if (!permission) {
+      const directUnchanged = captureDirectLogin();
+      if (!directUnchanged) return;
+      permission = { updatedAt: choice.updatedAt, login, hosted, directUnchanged, destination };
+    }
+    return permission;
+  } catch {
+    resetAnalytics();
+    return;
+  }
+}
+
+// Start the measurement with the action. A later grant cannot authorize an
+// earlier action, even after withdrawing and re-granting in the same tick.
+export function captureAnalytics(): typeof trackEvent {
+  const started = currentPermission();
+  if (!started) return () => {};
+  const isCurrent = () => started === permission && started === currentPermission();
+  return (event, params) => {
+    if (!isCurrent()) return;
+    const fields = analyticsFields("web", event, params);
+    if (fields) collect(event, { ...fields, ...campaign }, isCurrent);
+  };
+}
+
 export function trackEvent<T extends AnalyticsEventName>(event: T, params: AnalyticsParamsByEvent[T]): void {
-  if (typeof window === "undefined" || readAnalyticsConsent().analytics !== "granted") return;
-  const fields = analyticsFields("web", event, params);
-  if (fields) collect(event, { ...fields, ...campaign });
+  captureAnalytics()(event, params);
 }
 
 export function trackPageView(pathname: string): void {

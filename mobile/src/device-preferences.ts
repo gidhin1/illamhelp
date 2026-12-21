@@ -15,14 +15,18 @@ export async function readDevicePreference(key: string): Promise<string | null> 
   return file.exists ? FileSystem.readAsStringAsync(path) : null;
 }
 
-export function writeDevicePreference(key: string, value: string): Promise<void> {
+// A removal belongs in the same per-preference queue as a write. An older
+// write must never finish after an opt-out has removed a saved grant.
+export function writeDevicePreference(key: string, value: string | null): Promise<void> {
   const previous = pendingWrites.get(key);
   const next = (previous?.catch(() => undefined) ?? Promise.resolve()).then(async () => {
     if (Platform.OS === "web") {
-      globalThis.localStorage.setItem(key, value);
+      if (value === null) globalThis.localStorage.removeItem(key);
+      else globalThis.localStorage.setItem(key, value);
       return;
     }
-    await FileSystem.writeAsStringAsync(preferenceFile(key), value);
+    if (value === null) await FileSystem.deleteAsync(preferenceFile(key), { idempotent: true });
+    else await FileSystem.writeAsStringAsync(preferenceFile(key), value);
   });
   pendingWrites.set(key, next);
   return next.finally(() => {

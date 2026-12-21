@@ -21,7 +21,7 @@ export function SettingsScreen({ onOpen, accessToken, onSignOut }: {
 }): JSX.Element {
   const styles = useAppStyles();
   const { preference, preferenceError, setPreference } = useThemePreference();
-  const { choice, ready, saving, error } = useAnalyticsPreference();
+  const { choice, ready, saving, error, retryWithdrawal } = useAnalyticsPreference();
   const enabled = choice.analytics === "granted";
 
   return (
@@ -45,8 +45,13 @@ export function SettingsScreen({ onOpen, accessToken, onSignOut }: {
           {!ready ? "Loading preference…" : enabled ? "Analytics on" : "Analytics off"}
         </Text>
         {error ? <Banner tone="error" message={error} /> : null}
-        <AppButton label={enabled ? "Turn off analytics" : "Turn on analytics"} variant="secondary" disabled={!ready || saving}
-          onPress={() => void saveAnalyticsPreference(!enabled)} testID="settings-analytics-toggle" />
+        <AppButton label={retryWithdrawal ? "Retry saving" : enabled ? "Turn off analytics" : "Turn on analytics"}
+          variant="secondary" disabled={!ready || saving}
+          onPress={() => void saveAnalyticsPreference(!retryWithdrawal && !enabled)} testID="settings-analytics-toggle" />
+        {ready && !choice.updatedAt && !retryWithdrawal ? (
+          <AppButton label="Decline analytics" variant="secondary" disabled={saving}
+            onPress={() => void saveAnalyticsPreference(false)} />
+        ) : null}
       </SectionCard>
       {shortcuts.map(({ title, detail, label, route }) => (
         <View style={styles.alertRow} key={route}>

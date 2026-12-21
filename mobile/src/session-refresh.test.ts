@@ -5,7 +5,7 @@ import { createSessionRefresh, createSessionTracker } from "./session-refresh";
 import { shouldForceSignOut } from "./utils";
 
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
-vi.mock("./analytics", () => ({ trackEvent: vi.fn() }));
+vi.mock("./analytics", () => ({ captureAnalytics: () => vi.fn() }));
 
 const initialSession: AuthSessionResponse = {
   userId: "member",

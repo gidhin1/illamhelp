@@ -296,7 +296,26 @@ corepack pnpm exec playwright test -c tests/playwright/playwright.mobile.config.
 
 Each [web](../../tests/playwright/web/applicant-review.spec.ts) or [Expo](../../tests/playwright/mobile/applicant-review.spec.ts) run assigns its job on the last visit. Prepare another empty fixture for a repeat. Never point both at the same owner. The [API regression](../../api-java/src/test/java/com/illamhelp/api/jobs/ApplicantRosterHttpTest.java) separately covers concurrent Apply, authorization, later arrivals and cursor invalidation.
 
-For [consent tests](../../tests/playwright/web/analytics.spec.ts), pass the web credentials and use the second poster for `PW_SECOND_USER` and `PW_SECOND_PASSWORD`. Set `PW_ANALYTICS_SANDBOX=true` only with the local sink. On the isolated loopback sign-up service, `PW_DISPOSABLE_SIGNUP=true` also creates and deletes one new synthetic account. Run the web command above with `tests/playwright/web/analytics.spec.ts`. Disable screenshots, video and traces for credential journeys and restrict any failure output. Import the redacted results in separate runs per platform.
+### Consent recovery and verification
+
+Use a fresh issuer and database with the isolated loopback services above. Set the web, Expo and API hosts to `127.0.0.1` and configure the web build with only the local `G-PLAYWRIGHT` sink. Leave `NEXT_PUBLIC_GTM_ID` and the automatic consent override unset. The [web checks](../../tests/playwright/web/analytics.spec.ts) use two disposable members for replacement and a third for deletion. Without disposable sign-up, provide both pairs of test credentials (`PW_APPLICANT_*` and `PW_SECOND_*`) for replacement. The deletion test requires disposable sign-up. Keep captures off and failure logs private.
+
+```sh
+export PW_HEADLESS=true PW_VIDEO=off PW_ANALYTICS_SANDBOX=true PW_DISPOSABLE_SIGNUP=true
+export NEXT_PUBLIC_GA4_MEASUREMENT_ID=G-PLAYWRIGHT
+unset NEXT_PUBLIC_GTM_ID PW_E2E_ANALYTICS_CONSENT NEXT_PUBLIC_E2E_ANALYTICS_CONSENT
+corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts \
+  tests/playwright/web/analytics.spec.ts --retries=0 --trace off \
+  -g 'TC-ANA-005|TC-DAT-005-A|TC-ANA-003-A|rejecting analytics|first-visit consent'
+corepack pnpm exec playwright test -c tests/playwright/playwright.mobile.config.ts \
+  tests/playwright/mobile/analytics-recovery.spec.ts --retries=0 --trace off
+bash scripts/with-workspace-fixtures.sh mvn -o -f api-java/pom.xml \
+  -Dtest=StaffAuditHttpTest,AdmissionHttpTest test
+```
+
+Repeat the five signed-out web cases on compact WebKit. For [Expo Web](../../tests/playwright/mobile/analytics-recovery.spec.ts), verify cross-tab removal with a synthetic bridge and retry a blocked refusal at 320 CSS pixels in both themes. Repeat file write, deletion and secure marker failures on signed devices. A restart with all writes blocked can restore an old grant. Record the warning and whether retrying persists the refusal.
+
+The [verification probe](../../api-java/src/test/java/com/illamhelp/api/VerificationHttpProbe.java) observes instrumented Spring HTTP clients. Require exactly one stalled positive control and no additional attempts. Compare the transaction effects on rollback, two overlapping approvals and replay. Record the overlap time separately from the approved load and latency gates. Before enabling a collector, repeat with independent outbound capture, recipient approval and real retention and withdrawal checks.
 
 The optional web build setting `NEXT_PUBLIC_ANALYTICS_CAMPAIGNS` defaults to empty. Only exact comma-separated `source/medium/campaign` triples are accepted, with 1–40 lowercase ASCII letters, digits, underscores or hyphens per part. Synthetic tests use `qa/e2e/launch`. Keep real collection disabled pending approval. The separate live check requires an approved test property and `qa/e2e/analytics_accept`. No account analytics key or server conversion secret is required.
 

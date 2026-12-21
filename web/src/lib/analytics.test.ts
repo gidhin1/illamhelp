@@ -3,12 +3,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AnalyticsEventPayload } from "@illamhelp/shared-types";
 
 import { collect, resetCollector } from "./analytics-collector";
+import { login } from "./api";
+import { SESSION_CHANGE, SESSION_RENEWED } from "../components/session/session-storage";
 import {
-  ANALYTICS_CONSENT_STORAGE_KEY, captureUtmFromLocation, identifyAnalyticsUser,
+  ANALYTICS_CONSENT_STORAGE_KEY, analyticsPreferenceStatus, captureAnalytics, captureUtmFromLocation, identifyAnalyticsUser,
   readAnalyticsConsent, resetAnalytics, setAnalyticsConsent, watchAnalyticsBoundaries, trackEvent, trackPageView
 } from "./analytics";
 
-vi.mock("./analytics-collector", () => ({ collect: vi.fn(), resetCollector: vi.fn() }));
+vi.mock("./analytics-collector", async importOriginal => ({
+  ...await importOriginal<typeof import("./analytics-collector")>(),
+  collect: vi.fn(), resetCollector: vi.fn()
+}));
 
 function installWindow(search = "") {
   const values = new Map<string, string>();
@@ -88,16 +93,64 @@ describe("web analytics boundaries", () => {
     setAnalyticsConsent(grant);
     expect(collect).toHaveBeenCalledWith("legal_consent_updated", {
       surface: "web", analytics_consent: "granted", ad_consent: "denied"
-    });
+    }, expect.any(Function));
   });
 
   it("supports the local consent override only in a nonproduction test sink", () => {
     installWindow();
     vi.stubEnv("NEXT_PUBLIC_E2E_ANALYTICS_CONSENT", "granted");
     trackPageView("/");
-    expect(collect).toHaveBeenCalledExactlyOnceWith("landing_viewed", { surface: "web", route: "/" });
+    expect(collect).toHaveBeenCalledExactlyOnceWith("landing_viewed", { surface: "web", route: "/" }, expect.any(Function));
     vi.stubEnv("NODE_ENV", "production");
     expect(readAnalyticsConsent().analytics).toBe("denied");
+  });
+
+  it("TC-DAT-005-A never activates a damaged receipt or an ambiguous test destination", () => {
+    const storage = installWindow();
+    storage.setItem(ANALYTICS_CONSENT_STORAGE_KEY, '{"analytics":"granted"}');
+    expect(readAnalyticsConsent()).toMatchObject({ analytics: "denied", updatedAt: "" });
+    trackPageView("/");
+    storage.removeItem(ANALYTICS_CONSENT_STORAGE_KEY);
+    vi.stubEnv("NEXT_PUBLIC_E2E_ANALYTICS_CONSENT", "granted");
+    vi.stubEnv("NEXT_PUBLIC_GTM_ID", "GTM-ABC123");
+    trackPageView("/");
+    expect(collect).not.toHaveBeenCalled();
+  });
+
+  it.each(["initially off", "withdraw", "regrant", "replacement", "other tab", "renewal"])(
+    "TC-DAT-005-A binds an in-flight request to the original permission and login (%s)", async transition => {
+      const storage = installWindow();
+      if (transition !== "initially off") setAnalyticsConsent(grant);
+      identifyAnalyticsUser("first");
+      let finish!: (value: Response) => void;
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { finish = resolve; })));
+      const submitted = login({ username: "fixture", password: "fixture" });
+      if (transition === "withdraw" || transition === "regrant") setAnalyticsConsent(deny);
+      if (transition === "initially off" || transition === "regrant") setAnalyticsConsent(grant);
+      if (transition === "replacement") identifyAnalyticsUser("second");
+      // A storage change can be visible before the browser delivers its event.
+      if (transition === "other tab") storage.setItem(SESSION_CHANGE, "next");
+      if (transition === "renewal") storage.setItem(SESSION_RENEWED, "rotated");
+      vi.mocked(collect).mockClear();
+      finish(Response.json({ userId: "fixture" }, { status: 201 }));
+      await expect(submitted).resolves.toMatchObject({ userId: "fixture" });
+      if (transition === "renewal") {
+        expect(collect).toHaveBeenCalledExactlyOnceWith("login_completed",
+          { surface: "web", method: "password" }, expect.any(Function));
+      } else expect(collect).not.toHaveBeenCalled();
+    }
+  );
+
+  it("TC-ANA-005-A retires queued attribution before a new login even without a storage event", () => {
+    const storage = installWindow(approved);
+    setAnalyticsConsent(grant);
+    const late = captureAnalytics();
+    storage.setItem(SESSION_CHANGE, "replacement");
+    late("faq_viewed", { surface: "web" });
+    expect(collect).toHaveBeenCalledTimes(1);
+    trackPageView("/profile");
+    expect(collect).toHaveBeenLastCalledWith("page_viewed", { surface: "web", route: "/profile" },
+      expect.any(Function));
   });
 
   it("projects the event vocabulary onto safe fields and a campaign allowlist", () => {
@@ -123,9 +176,9 @@ describe("web analytics boundaries", () => {
     trackEvent("verification_submitted", submit);
     trackEvent("job_created", { surface: "web", visibility: "private_text" });
     trackEvent("private_event" as "verification_submitted", submit);
-    expect(collect).toHaveBeenCalledWith("page_viewed", { surface: "web", route: "/jobs/[id]" });
-    expect(collect).toHaveBeenCalledWith("page_viewed", { surface: "web", route: "/profile/[userId]" });
-    expect(collect).toHaveBeenCalledWith("verification_submitted", { surface: "web" });
+    expect(collect).toHaveBeenCalledWith("page_viewed", { surface: "web", route: "/jobs/[id]" }, expect.any(Function));
+    expect(collect).toHaveBeenCalledWith("page_viewed", { surface: "web", route: "/profile/[userId]" }, expect.any(Function));
+    expect(collect).toHaveBeenCalledWith("verification_submitted", { surface: "web" }, expect.any(Function));
     expect(JSON.stringify(vi.mocked(collect).mock.calls)).not.toMatch(/private_|utm_/);
   });
 
@@ -134,7 +187,7 @@ describe("web analytics boundaries", () => {
     const stop = watchAnalyticsBoundaries();
     setAnalyticsConsent(grant);
     identifyAnalyticsUser("private_A");
-    expect(collect).toHaveBeenCalledWith("legal_consent_updated", expect.objectContaining({ utm_campaign: "launch" }));
+    expect(collect).toHaveBeenCalledWith("legal_consent_updated", expect.objectContaining({ utm_campaign: "launch" }), expect.any(Function));
     if (boundary === "logout") identifyAnalyticsUser(null);
     if (boundary === "replacement") identifyAnalyticsUser("private_B");
     if (boundary === "other tab") window.dispatchEvent(Object.assign(new Event("storage"), { key: ANALYTICS_CONSENT_STORAGE_KEY }));
@@ -148,7 +201,7 @@ describe("web analytics boundaries", () => {
     identifyAnalyticsUser("private_B");
     captureUtmFromLocation();
     trackPageView("/faq");
-    expect(collect).toHaveBeenLastCalledWith("page_viewed", { surface: "web", route: "/faq" });
+    expect(collect).toHaveBeenLastCalledWith("page_viewed", { surface: "web", route: "/faq" }, expect.any(Function));
     stop();
   });
 
@@ -170,7 +223,7 @@ describe("web analytics boundaries", () => {
     resetAnalytics();
     captureUtmFromLocation();
     setAnalyticsConsent(grant);
-    expect(collect).toHaveBeenCalledWith("legal_consent_updated", expect.objectContaining({ utm_campaign: "launch" }));
+    expect(collect).toHaveBeenCalledWith("legal_consent_updated", expect.objectContaining({ utm_campaign: "launch" }), expect.any(Function));
   });
 
   it("removes a previous grant for reloads and other tabs when saving withdrawal fails", () => {
@@ -192,8 +245,21 @@ describe("web analytics boundaries", () => {
     storage.setItem.mockImplementationOnce(() => { throw new Error("unavailable"); });
     storage.removeItem.mockImplementationOnce(() => { throw new Error("unavailable"); });
     expect(setAnalyticsConsent(deny).analytics).toBe("denied");
+    expect(analyticsPreferenceStatus()).toBe("retry-withdrawal");
+    expect(setAnalyticsConsent(grant).analytics).toBe("denied");
     trackPageView("/profile");
     expect(collect).toHaveBeenCalledTimes(1);
     setAnalyticsConsent(deny);
+    expect(analyticsPreferenceStatus()).toBe("denied");
+  });
+
+  it("keeps both choices available when a grant cannot be stored", () => {
+    const storage = installWindow();
+    storage.setItem.mockImplementationOnce(() => { throw new Error("full"); });
+    setAnalyticsConsent(grant);
+    expect(analyticsPreferenceStatus()).toBe("retry-grant");
+    expect(collect).not.toHaveBeenCalled();
+    setAnalyticsConsent(deny);
+    expect(analyticsPreferenceStatus()).toBe("denied");
   });
 });

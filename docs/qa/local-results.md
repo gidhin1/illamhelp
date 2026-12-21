@@ -1,5 +1,20 @@
 # Local verification record
 
+## Analytics withdrawal and API admission
+
+**21 December 2026 · DAT-005, ANA-001–005, SCR-033, SCR-067, SCR-070, REL-004 and INT-004** · [Reproduction](automation.md#consent-recovery-and-verification) · [Storage inventory](../privacy/copies.csv) · [Recovery rules](mutation-recovery.md)
+
+**An action started without permission stayed unreported after opt-in. Revoking and granting again also discarded pending work.** Tests used the local measurement frame and a simulated mobile bridge. No external analytics destination was enabled.
+
+- Desktop Chromium passed seven cases with disposable services. They covered decline, narrow-screen navigation, a failed decline and retry, damaged storage, private URL and form markers, account replacement with a failed withdrawal in a second tab, and deletion across tabs. The initial 800-pixel headless viewport placed the development indicator over the sign-out icon. The repeat used the 1440-pixel sidebar with an ordinary click. The five signed-out checks also passed on compact WebKit.
+- Expo Web passed three Chromium checks. Clearing a saved grant in another tab disabled the test bridge. In light and dark themes, failed writes and removals exposed a retry that persisted refusal through reload at 320 CSS pixels. Simulated iOS and Android stores verified denial on unreadable state, marker recovery and retry. If every store refuses writes and removal, the device can restore an older grant on restart. The current session stays off and warns the member.
+- Browser unit tests dropped stale collector handshakes across a login-cookie replacement before the tab signal, preserved same-login renewal and rejected conflicting destinations. A missing timestamp or invalid receipt could not enable collection.
+- With the server publisher absent, one positive control reached a stalled receiver. The monitored Spring clients made no other attempts. Failure after notice insertion rolled back the approval. Two concurrent reviews returned 201 and 409 in 16 ms in the full run. Replay returned 409. One decision, verified badge, audit and owner notice remained, with no matching outbox entry. This timing is a local observation. Evidence storage and staff claims were simulated.
+- Both fixed-length and chunked job requests accepted 256 KiB of UTF-8 JSON and refused one byte more with 413. A saturated slot returned 503 without creating a job or receipt. Recovery and replay with one key produced a single job, receipt and outbox entry. Requests sharing a member budget received 429 while an unrelated operation and another member still succeeded. Tests checked the retry headers and recovery from pool exhaustion.
+- The API passed 438 tests with zero skips. JaCoCo measured 94.04% line and 78.98% branch coverage. Web passed 231 tests, mobile 177, admin 52, shared types 68 and the media client 12. Workspace lint, type checks, the member production build, 147 Python tests and the privacy register passed. The catalogue maps 449 requirements, 683 cases and 26 controls.
+
+Open checks include signed devices, deployed clients, independent outbound observation, vendor erasure, the approved latency and load targets and timed rate-limit recovery. DEC-005 and ANA-006 still require owner approval. These local results do not authorize analytics activation or release.
+
 ## Concurrent renewal and logout
 
 **21 December 2026 · SES-006, SES-007, SES-010, ACC-002, ACC-005, INT-004, REL-004, REL-010 and SCR-039** · [Reproduction](automation.md#renewal-and-sign-out-races) · [Session cases](cases/membership.md) · [Recovery rules](mutation-recovery.md)

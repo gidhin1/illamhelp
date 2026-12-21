@@ -9,9 +9,9 @@ import { useAppTheme } from "./theme-context";
 export function AnalyticsConsentBanner({ inline = false }: { inline?: boolean } = {}): JSX.Element | null {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const { choice, ready, saving, error } = useAnalyticsPreference();
+  const { choice, ready, saving, error, retryWithdrawal } = useAnalyticsPreference();
 
-  if (!ready || choice.updatedAt) return null;
+  if (!ready || (choice.updatedAt && !retryWithdrawal)) return null;
 
   const styles = StyleSheet.create({
     banner: {
@@ -45,6 +45,16 @@ export function AnalyticsConsentBanner({ inline = false }: { inline?: boolean } 
     },
 
   });
+
+  if (retryWithdrawal) {
+    return (
+      <View style={styles.banner} accessibilityLabel="Analytics privacy choice">
+        <Text style={styles.title}>Analytics are off</Text>
+        {error ? <Text style={styles.body} accessibilityRole="alert">{error}</Text> : null}
+        <AppButton label="Retry saving" disabled={saving} onPress={() => void saveAnalyticsPreference(false)} />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.banner} accessibilityLabel="Analytics privacy choice">
