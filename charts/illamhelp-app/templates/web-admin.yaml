@@ -45,9 +45,22 @@ spec:
             - name: HOSTNAME
               value: "0.0.0.0"
           {{- if and (eq $component "web") $cfg.memberAuthSecretName }}
-          envFrom:
-            - secretRef:
-                name: {{ $cfg.memberAuthSecretName | quote }}
+          {{- if eq $cfg.memberAuthSecretName (include "illamhelp-app.secretName" $) }}
+            {{- fail "Member sign-in and the API require distinct Secrets" }}
+          {{- end }}
+          {{- $required := list "WEB_AUTH_ORIGIN" "WEB_AUTH_ISSUER" "WEB_AUTH_CLIENT_SECRET" "WEB_AUTH_REDIS_URL" }}
+          {{- $routes := list "WEB_AUTH_INTERNAL_ISSUER" "WEB_AUTH_API_URL" "WEB_AUTH_MEDIA_URL" }}
+          {{- $optional := list "WEB_AUTH_GOOGLE" "WEB_AUTH_FACEBOOK" "WEB_AUTH_PASSWORD_RESET" "ANDROID_APP_LINK_SHA256_CERT_FINGERPRINTS" }}
+          {{- range $key := concat $required $routes $optional }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $cfg.memberAuthSecretName | quote }}
+                  key: {{ $key }}
+                  {{- if or (has $key $optional) (and (has $key $routes) (not $.Values.networkPolicy.enabled)) }}
+                  optional: true
+                  {{- end }}
+          {{- end }}
           {{- end }}
           readinessProbe:
             httpGet:

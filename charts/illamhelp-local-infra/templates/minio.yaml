@@ -27,9 +27,14 @@ spec:
             allowPrivilegeEscalation: false
           image: {{ .Values.images.minio | quote }}
           args: ["server", "/data", "--console-address", ":9001"]
-          envFrom:
-            - secretRef:
-                name: {{ include "illamhelp-local-infra.secretName" . }}
+          env:
+            {{- range $key := list "MINIO_ROOT_USER" "MINIO_ROOT_PASSWORD" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "illamhelp-local-infra.secretName" $ | quote }}
+                  key: {{ $key }}
+            {{- end }}
           ports:
             - name: api
               containerPort: 9000
@@ -104,19 +109,20 @@ spec:
               value: {{ .Values.minio.buckets.approved | quote }}
             - name: MINIO_BUCKET_PRIVATE
               value: {{ .Values.minio.buckets.private | quote }}
-            - name: MEDIA_ACCESS_KEY
+            {{- range $key := list "MEDIA_ACCESS_KEY" "MEDIA_SECRET_KEY" }}
+            - name: {{ $key }}
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.runtimeSecretName }}
-                  key: MEDIA_ACCESS_KEY
-            - name: MEDIA_SECRET_KEY
+                  name: {{ $.Values.runtimeSecretName | quote }}
+                  key: {{ $key }}
+            {{- end }}
+            {{- range $key := list "MINIO_ROOT_USER" "MINIO_ROOT_PASSWORD" }}
+            - name: {{ $key }}
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.runtimeSecretName }}
-                  key: MEDIA_SECRET_KEY
-          envFrom:
-            - secretRef:
-                name: {{ include "illamhelp-local-infra.secretName" . }}
+                  name: {{ include "illamhelp-local-infra.secretName" $ | quote }}
+                  key: {{ $key }}
+            {{- end }}
           command: ["/bin/sh", "-c"]
           args:
             - |

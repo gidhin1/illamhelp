@@ -34,9 +34,11 @@ spec:
               value: "false"
             - name: OPENSEARCH_JAVA_OPTS
               value: {{ .Values.opensearch.javaOpts | quote }}
-          envFrom:
-            - secretRef:
-                name: {{ include "illamhelp-local-infra.secretName" . }}
+            - name: OPENSEARCH_INITIAL_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "illamhelp-local-infra.secretName" . | quote }}
+                  key: OPENSEARCH_INITIAL_ADMIN_PASSWORD
           ports:
             - name: http
               containerPort: 9200
@@ -46,9 +48,14 @@ spec:
             - name: data
               mountPath: /usr/share/opensearch/data
           readinessProbe:
-            httpGet:
-              path: /_cluster/health
-              port: http
+            exec:
+              command:
+                - sh
+                - -ec
+                - >-
+                  printf 'Authorization: Basic %s\n' "$(printf 'admin:%s' "$OPENSEARCH_INITIAL_ADMIN_PASSWORD" | base64 | tr -d '\r\n')" |
+                  curl -q -fsS --noproxy '*' --max-time 4 -H @- -o /dev/null http://127.0.0.1:9200/_cluster/health
+            timeoutSeconds: 5
             initialDelaySeconds: 45
             periodSeconds: 15
           resources:

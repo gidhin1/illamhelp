@@ -30,17 +30,19 @@ spec:
             - name: postgres
               containerPort: 5432
           env:
-            - name: POSTGRES_DB
-              value: illamhelp
-          envFrom:
-            - secretRef:
-                name: {{ include "illamhelp-local-infra.secretName" . }}
+            {{- range $key := list "POSTGRES_DB" "POSTGRES_USER" "POSTGRES_PASSWORD" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "illamhelp-local-infra.secretName" $ | quote }}
+                  key: {{ $key }}
+            {{- end }}
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql
           readinessProbe:
             exec:
-              command: ["pg_isready", "-U", "postgres", "-d", "illamhelp"]
+              command: ["/bin/sh", "-ec", 'PGUSER="$POSTGRES_USER" PGDATABASE="$POSTGRES_DB" exec pg_isready']
             initialDelaySeconds: 10
             periodSeconds: 10
           resources:

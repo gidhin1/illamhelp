@@ -1,24 +1,32 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
-  "required": ["global", "images", "hosts", "config", "secrets", "api", "web", "admin", "envoy", "ingress"],
+  "required": ["global", "images", "hosts", "config", "secrets", "api", "web", "admin", "envoy", "ingress", "networkPolicy"],
   "properties": {
     "global": { "type": "object" },
     "images": { "type": "object" },
     "hosts": { "type": "object" },
-    "config": { "type": "object" },
+    "config": {
+      "type": "object",
+      "required": ["openSearchEnabled", "clamavHost", "clamavPort"],
+      "properties": {
+        "openSearchEnabled": { "enum": [true, false, "true", "false"] },
+        "clamavHost": { "type": "string" },
+        "clamavPort": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
     "secrets": {
       "type": "object",
       "required": ["create", "name", "values"],
       "properties": {
         "create": { "type": "boolean" },
-        "name": { "type": "string", "minLength": 1 },
+        "name": { "allOf": [{"$ref": "#/$defs/secretName"}], "minLength": 1 },
         "values": { "type": "object", "additionalProperties": { "type": "string" } }
       }
     },
     "api": {
       "allOf": [{"$ref": "#/$defs/httpWorkload"}],
-      "required": ["databaseBudget"],
+      "required": ["databaseBudget", "httpPort", "grpcPort"],
       "properties": {
         "databaseBudget": {
           "type": "object", "additionalProperties": false,
@@ -32,13 +40,56 @@
         }
       }
     },
-    "web": { "$ref": "#/$defs/httpWorkload" },
-    "admin": { "$ref": "#/$defs/httpWorkload" },
-    "envoy": { "$ref": "#/$defs/httpWorkload" },
-    "ingress": { "type": "object" },
-    "networkPolicy": { "type": "object" }
+    "web": {
+      "allOf": [{"$ref": "#/$defs/httpWorkload"}],
+      "required": ["port", "memberAuthSecretName"],
+      "properties": { "memberAuthSecretName": { "$ref": "#/$defs/secretName" } }
+    },
+    "admin": {
+      "allOf": [{"$ref": "#/$defs/httpWorkload"}],
+      "required": ["port"]
+    },
+    "envoy": {
+      "allOf": [{"$ref": "#/$defs/httpWorkload"}],
+      "required": ["port", "memberHttps"],
+      "properties": {
+        "memberHttps": {
+          "type": "object",
+          "required": ["tlsSecretName", "port"],
+          "properties": {
+            "tlsSecretName": { "$ref": "#/$defs/secretName" },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+          }
+        }
+      }
+    },
+    "ingress": {
+      "type": "object", "required": ["enabled"],
+      "properties": { "enabled": { "type": "boolean" } }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "infraRelease", "ingressNamespaceLabels", "ingressPodLabels", "dnsNamespaceLabels", "dnsPodLabels"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "infraRelease": { "type": "string", "maxLength": 53, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" },
+        "ingressNamespaceLabels": { "$ref": "#/$defs/peerLabels" },
+        "ingressPodLabels": { "$ref": "#/$defs/peerLabels" },
+        "dnsNamespaceLabels": { "$ref": "#/$defs/peerLabels" },
+        "dnsPodLabels": { "$ref": "#/$defs/peerLabels" }
+      }
+    }
   },
   "$defs": {
+    "secretName": {
+      "type": "string", "maxLength": 253,
+      "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
+    },
+    "peerLabels": {
+      "type": "object", "minProperties": 1,
+      "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 63 }
+    },
     "httpWorkload": {
       "type": "object",
       "required": ["replicas", "resources"],

@@ -23,6 +23,36 @@ For TC-QAQ-003-B run [the packaged rehearsal](../../tests/overload/rehearse.py) 
 
 For each [operation](mutation-recovery.md), record the original intended action, observed state after recovery and count of durable effects without private request or response data. Distinguish disconnection before sending from a lost reply after commit. Test role removal or sign-out before reconciliation. Record missing variants as open.
 
+## Workload isolation
+
+Use the [application chart](../../infra/kubernetes.md#workload-boundaries) for TC-OPS-006-A and the deployment portion of TC-OPS-007-B. `make k8s-template` and the existing CI Helm job run the [rendered workload checks](../../tests/helm/check_workloads.py) with Python and Helm. The script uses Helm’s parser, excludes Secret data from its result and needs no running cluster. It compares app and infrastructure selectors, ports, both directions, optional sign-in, search and scanning, TLS mounts, restricted pod settings and required and optional keys.
+
+Run `python3 -B -m unittest discover -s tests/qa -p test_k8s_local_secret.py` for [synthetic provisioning](../../tests/qa/test_k8s_local_secret.py). Check missing, duplicate and malformed entries, UTF-8 and reserved characters, administrator reuse, projected key sets and the exact arguments sent to the test double. Never use a real environment file as a fixture.
+
+Run `python3 -B tests/helm/check_service_startup.py -v` with Docker Compose, Helm and the pinned Redis, NATS and OpenSearch images already cached. The [offline service tests](../../tests/helm/check_service_startup.py) compare Compose and Helm, then run isolated containers without published ports or image pulls. They verify readiness, credential handling, anonymous denial, authenticated access, NATS reload and OpenSearch health without an application login. Run this separately from the chart rendering job.
+
+### Disposable connection exercise
+
+Use a new kind cluster with the existing local toolchain, a policy-capable network plugin, sufficient memory for the test pods and the cached Node base image from the web Dockerfile. Use a private temporary directory. The [probe](../../tests/helm/probe_routes.py) requires a single configuration file and a loopback `kind-illamhelp-ops-*` context. It creates two randomly named namespaces and no public endpoints. Remove the entire disposable cluster even after a failed run. Never reuse a staging namespace.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  fixture=$(mktemp -d)
+  cluster="illamhelp-ops-$(openssl rand -hex 5)"
+  export KUBECONFIG="$fixture/config"
+  kind create cluster --name "$cluster" --wait 120s
+  trap 'kind delete cluster --name "$cluster"; rm -f "$fixture/config" "$fixture/node.tar"; rmdir "$fixture"' EXIT
+  docker image save --platform "linux/$(docker version --format '{{.Server.Arch}}')" \
+    -o "$fixture/node.tar" node:24-trixie-slim
+  kind load image-archive "$fixture/node.tar" --name "$cluster"
+  python3 -B tests/helm/probe_routes.py
+)
+```
+
+Require all 66 positive controls to respond before changing access. Apply the actual chart policies. Expect 33 permitted and 33 refused connections and a successful DNS lookup. Check non-root execution, read-only root, dropped capabilities, seccomp, privilege escalation, token absence and selected synthetic credentials inside all seven role pods. These peers exercise pod IP paths. Recheck the actual application images, service routing, TLS, controller identity, other policies, network plugin, external dependencies and signed route matrix separately. TC-OPS-007-A also requires a real credential change with overlapping instances and proof that retired values stop working.
+
 ## Request quotas and operator access
 
 For TC-REL-011-A/B and the service portion of TC-OPS-008-A, use the disposable PostgreSQL and Redis fixture. Validate the test totals. Without loopback `REDIS_URL` or `PEOPLE_TEST_DB_PORT` the corresponding integration classes skip.
@@ -263,7 +293,7 @@ Use the [CI workflow](../../.github/workflows/ci.yml) as the exact runnable sour
 |---|---|---|
 | quality | Frozen pnpm install, age and patch tests, offline API rebuild comparison, lint, typecheck, catalogue validation, three Python suites, PostgreSQL search and concurrency, Redis, workspace and Maven verify with storage and broker fixtures, API overload and member cache rehearsals | Inspect all conditional skips, including missing environment variables. [JaCoCo](../../api-java/pom.xml) thresholds apply to the configured bundle and exclusions. A pass at 80% lines and 50% branches leaves individual critical paths to verify. |
 | gitleaks, trivy, trivy-images, semgrep | History, filesystem, pinned images and static analysis | Reconcile severity, ignored unfixed findings, [image exceptions](../../infra/trivy-image-exceptions.txt) and project rules. Require disposition and independent review of launch blockers. |
-| build, helm | Java compile, chart lint and rendering, alternate dependencies, budgets and rejected over-allocation | Verify actual promoted origins, TLS, ingress, security, probes, rollback and resource counts in the identified environment. |
+| build, helm | Java compile, chart lint and rendering, workload routes and credential projection, alternate dependencies, budgets and rejected over-allocation | Verify actual promoted origins, TLS, ingress, security, probes, rollback and resource counts in the identified environment. |
 | app-images, release | API, speech, visual, member and staff images, offline model checks, image scan and manual private release | Check that the JAR in all three API images matches the SHA-256 from the quality job. Record each image digest. Confirm speech assets and the 15-second AMD64 smoke constraint independently from quality and full video duration. |
 
 The quality job runs the catalogue checker and its integrity tests. The jobs have separate scope from full Playwright sweeps, signed phone validation and human qualification. Do not mark those passed from a green workflow. Preserve existing [deployment definitions](../../charts/) and promotion controls.

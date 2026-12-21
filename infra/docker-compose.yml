@@ -25,11 +25,12 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
     ports:
       - "127.0.0.1:6379:6379"
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+    command: ["sh", "/bootstrap/start-broker.sh", "redis"]
     volumes:
+      - ../charts/illamhelp-local-infra/files/start-broker.sh:/bootstrap/start-broker.sh:ro
       - redis_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -qx PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -76,11 +77,15 @@ services:
     image: nats@sha256:e4bf19f15fd3218814a4e3c9e0064e1334bd8aa20d5984b9f1a0afd084f8cc00
     container_name: illamhelp-nats
     restart: unless-stopped
-    command: ["-js", "-sd", "/data", "-m", "8222", "--user", "${NATS_USER:?Set NATS_USER in .env}", "--pass", "${NATS_PASSWORD:?Set NATS_PASSWORD in .env}"]
+    environment:
+      NATS_USER: ${NATS_USER:?Set NATS_USER in .env}
+      NATS_PASSWORD: ${NATS_PASSWORD:?Set NATS_PASSWORD in .env}
+    command: ["sh", "/bootstrap/start-broker.sh", "nats"]
     ports:
       - "127.0.0.1:4222:4222"
       - "127.0.0.1:8222:8222"
     volumes:
+      - ../charts/illamhelp-local-infra/files/start-broker.sh:/bootstrap/start-broker.sh:ro
       - nats_data:/data
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://localhost:8222/healthz || exit 1"]
@@ -108,7 +113,11 @@ services:
     volumes:
       - opensearch_data:/usr/share/opensearch/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -sfu '${OPENSEARCH_USERNAME:-admin}:${OPENSEARCH_PASSWORD:?Set OPENSEARCH_PASSWORD in .env}' http://localhost:9200/_cluster/health || exit 1"]
+      test:
+        - CMD-SHELL
+        - >-
+          printf 'Authorization: Basic %s\n' "$$(printf 'admin:%s' "$$OPENSEARCH_INITIAL_ADMIN_PASSWORD" | base64 | tr -d '\r\n')" |
+          curl -q -fsS --noproxy '*' --max-time 4 -H @- -o /dev/null http://127.0.0.1:9200/_cluster/health
       interval: 15s
       timeout: 10s
       retries: 10

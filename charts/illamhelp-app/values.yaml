@@ -134,11 +134,23 @@ ingress:
   keycloakHost: ""
   keycloakServiceName: illamhelp-keycloak
 
-# NetworkPolicy is opt-in because local kind installations may use different ingress controllers.
+# The local kind network plugin may not enforce NetworkPolicy. Use the
+# restricted profile with a policy-capable plugin and verify the actual routes.
 networkPolicy:
   enabled: false
+  # Dependency pods must be in this namespace and carry this release label.
+  infraRelease: illamhelp
+  # Both namespace and pod labels must match. Change these for your controller.
   ingressNamespaceLabels:
     kubernetes.io/metadata.name: ingress-nginx
+  ingressPodLabels:
+    app.kubernetes.io/name: ingress-nginx
+    app.kubernetes.io/component: controller
+  # Allow DNS only to the configured resolver pods, over TCP and UDP.
+  dnsNamespaceLabels:
+    kubernetes.io/metadata.name: kube-system
+  dnsPodLabels:
+    k8s-app: kube-dns
 
 # Helm test image, pinned for repeatable in-cluster smoke checks.
 test:

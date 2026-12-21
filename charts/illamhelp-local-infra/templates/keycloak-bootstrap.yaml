@@ -29,19 +29,46 @@ spec:
             - name: KEYCLOAK_SERVICE_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.runtimeSecretName }}
+                  name: {{ .Values.runtimeSecretName | quote }}
                   key: KEYCLOAK_SERVICE_SECRET
-          envFrom:
-            - secretRef:
-                name: {{ include "illamhelp-local-infra.secretName" . }}
-            {{- with .Values.keycloak.memberWebSecretName }}
-            - secretRef:
-                name: {{ . | quote }}
+            {{- range $key := list "KEYCLOAK_ADMIN" "KEYCLOAK_ADMIN_PASSWORD" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "illamhelp-local-infra.secretName" $ | quote }}
+                  key: {{ $key }}
+            {{- end }}
+            {{- with $identity := .Values.keycloak.memberWebSecretName }}
+            {{- range $key := list "WEB_AUTH_ORIGIN" "WEB_AUTH_CLIENT_SECRET" "KEYCLOAK_SMTP_CONFIG" "ANDROID_AUTH_REDIRECT_URI" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $identity | quote }}
+                  key: {{ $key }}
+                  optional: true
+            {{- end }}
             {{- end }}
           command: ["/bin/bash", "-c"]
           args:
             - |
               set -euo pipefail
+              {{- if .Values.keycloak.memberWebSecretName }}
+              # Optional references allow Android alone. A named Secret must
+              # still provide one complete client before realm setup begins.
+              if [[ -n "${WEB_AUTH_ORIGIN:-}" || -n "${WEB_AUTH_CLIENT_SECRET:-}" || -n "${KEYCLOAK_SMTP_CONFIG:-}" ]]; then
+                if [[ ! "${WEB_AUTH_ORIGIN:-}" =~ [^[:space:]] || ! "${WEB_AUTH_CLIENT_SECRET:-}" =~ [^[:space:]] ]]; then
+                  echo "Member web and SMTP setup require both WEB_AUTH_ORIGIN and WEB_AUTH_CLIENT_SECRET." >&2
+                  exit 1
+                fi
+              elif [[ -z "${ANDROID_AUTH_REDIRECT_URI:-}" ]]; then
+                echo "The configured member Secret must supply web settings or ANDROID_AUTH_REDIRECT_URI." >&2
+                exit 1
+              fi
+              {{- end }}
+              if [[ -n "${ANDROID_AUTH_REDIRECT_URI:-}" && ! "$ANDROID_AUTH_REDIRECT_URI" =~ ^https://[a-zA-Z0-9.-]+/auth/android/callback$ ]]; then
+                echo "Expected an HTTPS Android App Link ending in /auth/android/callback" >&2
+                exit 1
+              fi
               KC_URL="http://{{ include "illamhelp-local-infra.fullname" . }}-keycloak:8080"
               until /opt/keycloak/bin/kcadm.sh config credentials --server "$KC_URL" --realm master --user "$KEYCLOAK_ADMIN" --password "$KEYCLOAK_ADMIN_PASSWORD"; do sleep 5; done
               /opt/keycloak/bin/kcadm.sh get realms/illamhelp >/dev/null 2>&1 || /opt/keycloak/bin/kcadm.sh create realms -s realm=illamhelp -s enabled=true -s sslRequired=NONE
@@ -92,10 +119,6 @@ spec:
                 fi
               fi
               if [[ -n "${ANDROID_AUTH_REDIRECT_URI:-}" ]]; then
-                if [[ ! "$ANDROID_AUTH_REDIRECT_URI" =~ ^https://[a-zA-Z0-9.-]+/auth/android/callback$ ]]; then
-                  echo "Expected an HTTPS Android App Link ending in /auth/android/callback" >&2
-                  exit 1
-                fi
                 configure_member_client illamhelp-member-android "$ANDROID_AUTH_REDIRECT_URI" true
               fi
 
