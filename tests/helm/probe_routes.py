@@ -8,7 +8,7 @@ import subprocess
 import time
 from urllib.parse import urlparse
 
-from check_workloads import API_KEYS, BASE_KEYS, LOGIN_KEYS, LOGIN_ROUTES, SEARCH_KEYS, pods
+from check_workloads import ANDROID_LINKS, API_KEYS, BASE_KEYS, LOGIN_KEYS, LOGIN_ROUTES, SEARCH_KEYS, pods
 from render import render
 
 INSTANCE = "app.kubernetes.io/instance"
@@ -98,7 +98,7 @@ def run():
     expected_keys = {
         "api": API_KEYS | SEARCH_KEYS | {"KEYCLOAK_CLIENT_SECRET"},
         "scanner": BASE_KEYS, "cleanup": BASE_KEYS | SEARCH_KEYS | {"KEYCLOAK_SERVICE_SECRET"},
-        "web": LOGIN_KEYS | LOGIN_ROUTES,
+        "web": LOGIN_KEYS | LOGIN_ROUTES | {ANDROID_LINKS},
         "test": set(), "admin": set(), "envoy": set()
     }
     targets = {key: key.split("-")[0] for key in PORTS}

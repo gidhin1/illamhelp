@@ -18,6 +18,7 @@ BASE_KEYS = {"DATABASE_URL", "POSTGRES_USER", "POSTGRES_PASSWORD", "PROFILE_PII_
 API_KEYS = BASE_KEYS | {"KEYCLOAK_SERVICE_SECRET", "REDIS_URL", "NATS_URL", "NATS_USER", "NATS_PASSWORD"}
 SEARCH_KEYS = {"OPENSEARCH_USERNAME", "OPENSEARCH_PASSWORD"}
 LOGIN_KEYS = {"WEB_AUTH_CLIENT_SECRET", "WEB_AUTH_ORIGIN", "WEB_AUTH_ISSUER", "WEB_AUTH_REDIS_URL"}
+ANDROID_LINKS = "ANDROID_APP_LINK_SHA256_CERT_FINGERPRINTS"
 LOGIN_ROUTES = {"WEB_AUTH_INTERNAL_ISSUER", "WEB_AUTH_API_URL", "WEB_AUTH_MEDIA_URL"}
 
 
@@ -95,8 +96,9 @@ class WorkloadTest(unittest.TestCase):
                 optional = {key for key, required in keys.items() if not required}
                 if role == "web" and hosted:
                     self.assertEqual(optional, (LOGIN_ROUTES - expected["web"]) |
-                                     {"WEB_AUTH_GOOGLE", "WEB_AUTH_FACEBOOK", "WEB_AUTH_PASSWORD_RESET"})
+                                     {"WEB_AUTH_GOOGLE", "WEB_AUTH_FACEBOOK", "WEB_AUTH_PASSWORD_RESET", ANDROID_LINKS})
                 else:
+                    self.assertNotIn(ANDROID_LINKS, keys)
                     self.assertEqual("KEYCLOAK_CLIENT_SECRET" in optional, role == "api")
                     for key in optional - {"KEYCLOAK_CLIENT_SECRET"}:
                         self.assertNotRegex(key, "SECRET|PASSWORD|TOKEN|ACCESS_KEY|ENCRYPTION_KEY|URL|ADMIN")
