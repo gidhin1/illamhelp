@@ -141,6 +141,8 @@ class IncidentTest(unittest.TestCase):
             {"stakeholders": "unknown"}, {"updates": "5 15 25 32"},
             {"contained": "28"}, {"verified": "31"}, {"privacy_clearance": ""},
             {"privacy_clearance": "denied"}, {"privacy_decision": "pending"},
+            {"privacy_clearance": exposure["evidence"]},
+            {"privacy_clearance": exposure["recovery_receipt"]},
             {"business_owner": exposure["commander"].upper()}, {"deputy": exposure["commander"].upper()},
             {"custodian": ""}, {"recovery_receipt": exposure["evidence"]},
             {"decision": "pending"}, {"business_owner": exposure["commander"]},

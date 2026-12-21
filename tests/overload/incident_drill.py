@@ -94,6 +94,8 @@ def check(rows):
         if case == "exposure":
             require(row["privacy_decision"] == "approved" and row["privacy_clearance"].startswith("mock-")
                     and len(row["privacy_clearance"]) > 5, "Missing simulated privacy clearance")
+            require(row["privacy_clearance"] not in {row["evidence"], row["recovery_receipt"]},
+                    "Separate privacy clearance required")
         else:
             require(row["privacy_decision"] == "not-required" and not row["privacy_clearance"],
                     "Unexpected reporting status for this inject")
