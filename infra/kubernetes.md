@@ -117,7 +117,7 @@ GitHub Actions builds API, web, and admin images from:
 
 The quality job compares the tested JAR with a clean offline rebuild. In a private repository, it shares the verified JAR within the workflow run for one day when an API image is selected. Rerun the full workflow after the artifact expires. In a public repository, each selected API image job builds its own JAR from the same commit with Temurin 21 and Maven. In both modes the standard, speech and visual jobs check the tested SHA-256 before building and again inside each image. Local builds compile the API from source.
 
-[CI](../.github/workflows/ci.yml) runs [image checks](../.github/workflows/images.yml) for affected builds. Pushes and pull requests have read-only permissions. Manual verification builds all five and defaults to no publication. An explicit release from private `main` can tag these images after their scans pass.
+[CI](../.github/workflows/ci.yml) runs [image checks](../.github/workflows/images.yml) for affected builds. Pushes and pull requests have read-only permissions. Manual verification builds all five and defaults to no publication. An explicit release from private `main` can tag these images after the [publication checks](../docs/qa/automation.md#image-inventory-and-release-checks) pass. A remaining infrastructure exception or high or critical finding in the shared checks blocks the entire release, including findings without a fix. Each image must also pass its own scan. A failed image stops that upload and fails the run. Other jobs can finish independently.
 
 - `ghcr.io/gidhin1/illamhelp/api:<sha>`
 - `ghcr.io/gidhin1/illamhelp/api-speech:<sha>`
@@ -125,7 +125,7 @@ The quality job compares the tested JAR with a clean offline rebuild. In a priva
 - `ghcr.io/gidhin1/illamhelp/web:<sha>`
 - `ghcr.io/gidhin1/illamhelp/admin:<sha>`
 
-For an authorized release only, select **Actions → CI → Run workflow**, choose `main` and enable **Publish scanned images**. Only that job receives package write permission. It checks the existing package's private visibility and repository association before registry login. A missing, inaccessible, public or unrelated package blocks its upload. Confirm all five digest records before promotion. Individual image jobs can finish independently. Keep publication disabled for testing. No commit message marker is needed. Registry storage is separate from runner usage.
+For an authorized release only, select **Actions → CI → Run workflow**, choose `main` and enable **Publish scanned images**. Only that job receives package write permission. It checks the existing package's private visibility and repository association before registry login. A missing, inaccessible, public or unrelated package blocks its upload. Each job tags the local image ID verified against its CycloneDX inventory. Keep the registry manifest digest separate. Confirm all five registry digests, signatures, provenance and rollback evidence before promotion. Keep publication disabled for testing. No commit message marker is needed. Registry storage is separate from runner usage.
 
 ## Video speech screening
 

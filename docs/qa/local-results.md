@@ -1,12 +1,26 @@
 # Local verification record
 
+## Image inventory and release controls
+
+**21 December 2026 · STD-007 and QAQ-003–005** · [Reproduction](automation.md#image-inventory-and-release-checks) · [Private publication rules](../../infra/kubernetes.md#ci-images)
+
+**The routine infrastructure scan passed. The stricter publication rehearsal correctly refused all eleven images.** Trivy 0.76.2 evaluated the pinned Linux AMD64 images without exceptions for the release check. The inventory contained 430 high and two critical package findings across the images, counting repeated findings separately. These counts describe this scan only.
+
+- Added the optional Mailpit service to scanning. The replacement image had three high findings and zero critical findings, down from 90 high and two critical. Its readiness endpoint and SMTP greeting worked under the chart’s user and capability restrictions in an isolated container.
+- Two prior exceptions were unnecessary. The remaining routine exception applies only to the pinned PostgreSQL image. The checked replacement candidate still contained the affected helper. The other critical finding had no listed fix at scan time.
+- Five fresh ARM64 builds passed the routine app scan and inventory verification using the local workflow steps. All three API images contained the tested JAR. The speech inventory passed after retrying separately when two local scans contended for the Trivy cache. Missing licence data, bundled components, models and native executables still need review.
+- Trivy identified 506 library entries in the API, 521 in speech, 584 in visual and 102 each in member web and admin. Of these, 61, 62, 64, 4 and 4 respectively lacked licence metadata. Counts overlap across images. No signed registry provenance was evaluated.
+- Workflow fixture checks covered a failed scanner, changed policy, image substitution, source mismatch, altered build input, modified inventory and replaced record. No registry login, publication or deployment was attempted.
+
+Release acceptance still requires clean scans, independent review, licence reconciliation, verified signatures and provenance, registry digest checks and rollback evidence.
+
 ## Workload isolation and runtime credentials
 
 **21 December 2026 · OPS-006 and OPS-007** · [Reproduction](automation.md#workload-isolation) · [Workload rules](../../infra/kubernetes.md#workload-boundaries)
 
 **The isolated cluster admitted all 33 allowed connections and refused all 33 prohibited connections.** Each of the 66 synthetic paths had worked before the policies were applied. The DNS check passed. The local kind cluster used a separate kubeconfig and restricted namespaces. The Kubernetes server accepted 23 application and 22 infrastructure resources in separate dry runs.
 
-- Seven synthetic role pods used the application chart’s security contexts and environment projections. Checks inside the running containers verified non-root users, read-only roots, no effective capabilities, active seccomp, no privilege escalation, absent service-account tokens and the intended credential subsets. Unrelated values in the same source Secrets stayed out of the environments.
+- Seven synthetic role pods used the application chart’s security contexts and environment projections. Checks inside the running containers verified non-root users, read-only roots, no effective capabilities, active seccomp, no privilege escalation, absent service-account tokens and the intended credential subsets. Unrelated values in the same source Secrets stayed out of the environments. Only member web received the optional Android App Links fingerprints. A separate built web container returned 404 with no caching when the setting was absent and 200 with one association for a synthetic fingerprint.
 - All seven rendered checks passed with Helm 3.19.0 and 4.3.2. They verified both charts, the default configuration, controller and resolver selectors, custom ports, separate app and infrastructure releases, hosted login, private HTTPS, optional search and ClamAV. Invalid settings and administrator fallback were rejected.
 - Four local provisioning tests passed on macOS and Linux with synthetic inputs and a command double. A separate client-only dry run used the installed kubectl, with apply intercepted. Eleven infrastructure and twelve runtime keys were generated for the PostgreSQL configuration. No credential value appeared in the create arguments.
 - Three offline container checks passed with the pinned Redis, NATS and OpenSearch images. Compose and Helm agreed on the launch commands. Both brokers accepted the configured credentials and refused anonymous clients, including after a NATS configuration reload. The tests checked broker process arguments, Redis persistence and privilege drop, and private in-memory NATS configuration. The OpenSearch probe succeeded without application credentials and the same request without authentication returned 401.

@@ -12,13 +12,46 @@ images=(
   clamav/clamav-debian:stable@sha256:cb2b6fa0bf480a3c243117204b751f062c5350569d088dc269ebeef6b4331823
   envoyproxy/envoy:v1.35-latest@sha256:a707c3821b4cecb5db43d8e86e983e0f57b81010fefbabc01feeb071fb8cc08e
   curlimages/curl@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+  axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
 )
+policy=infra/trivy-image-exceptions.txt
+waived_image=
+case "${SCAN_PUBLISH-false}" in
+  true)
+    filters=(--ignore-unfixed=false --severity HIGH,CRITICAL)
+    ;;
+  false)
+    filters=(--ignore-unfixed --severity CRITICAL)
+    # Keep the one local waiver bound to the reviewed image digest. Updating
+    # the scanner's PostgreSQL pin must not carry the waiver to a new build.
+    waived_image=$(awk '
+      /^# Image: postgres:18-alpine@sha256:/ { image=$3; count++ }
+      /^[[:blank:]]*(#|$)/ { next }
+      $0 == "CVE-2025-68121" { active++; next }
+      { invalid=1 }
+      END {
+        if (invalid || active > 1 || (active && count != 1)) exit 1
+        if (active) print image
+      }
+    ' "$policy") || { echo "Invalid infrastructure exception policy" >&2; exit 1; }
+    ;;
+  *) echo "Invalid infrastructure scan mode" >&2; exit 1 ;;
+esac
 failed=0
 for image in "${images[@]}"; do
   echo "Scanning $image"
-  if ! trivy image --disable-telemetry --platform linux/amd64 --scanners vuln --ignore-unfixed --severity CRITICAL --exit-code 1 \
-      --timeout 10m --ignorefile infra/trivy-image-exceptions.txt "$image"; then
-    echo "Failed infrastructure scan for $image" >&2
+  ignorefile=/dev/null
+  if [[ "$image" == "$waived_image" ]]; then ignorefile=$policy; fi
+  if trivy image --disable-telemetry --platform linux/amd64 --scanners vuln "${filters[@]}" --exit-code 42 \
+      --timeout 10m --ignorefile "$ignorefile" "$image" >/dev/null 2>&1; then
+    continue
+  else
+    status=$?
+    if [[ $status == 42 ]]; then
+      echo "Blocked by vulnerability findings for $image" >&2
+    else
+      echo "Infrastructure scan failed for $image (status $status)" >&2
+    fi
     failed=1
   fi
 done
