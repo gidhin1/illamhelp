@@ -152,8 +152,10 @@ class ClamAvMediaScanner {
               if ("stream: OK".equals(response)) {
                 return Result.CLEAN;
               }
-              if (response.startsWith("stream: ") && response.endsWith(" FOUND")) {
-                return Result.INFECTED;
+              if (response.matches("stream: [A-Za-z0-9][A-Za-z0-9._-]* FOUND")) {
+                // AlertExceedsMax uses the same wire status for incomplete scans and malware.
+                return response.startsWith("stream: Heuristics.Limits.Exceeded")
+                    ? Result.UNVERIFIED : Result.INFECTED;
               }
               throw new IOException("ClamAV did not return a complete scan result");
             }
@@ -167,6 +169,8 @@ class ClamAvMediaScanner {
     for (int i = 0; i < 1024; i++) {
       int value = input.read();
       if (value == 0) {
+        // The non-session INSTREAM command has one verdict and then closes the connection.
+        if (input.read() != -1) throw new IOException("Unexpected additional ClamAV response");
         return response.toString();
       }
       if (value < 0) {

@@ -1,4 +1,5 @@
 """TC-OPS-006-A / TC-OPS-007-A. Exercise cached infrastructure images in disposable networkless containers."""
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
@@ -78,6 +79,8 @@ class ServiceStartup(unittest.TestCase):
         image = daemon["image"]
         self.assertEqual(init["image"], image)
         self.assertEqual(compose["image"], image)
+        settings = {env["name"]: env["value"] for env in daemon["env"]}
+        self.assertEqual(compose["environment"], settings)
         self.assertRegex(image, r"^clamav/clamav-debian:stable@sha256:[a-f0-9]{64}$")
 
         # Use a disposable volume with copy-up disabled to reproduce a fresh PVC.
@@ -94,9 +97,15 @@ class ServiceStartup(unittest.TestCase):
         for _ in range(2):
             docker(*restricted, "--entrypoint", init["command"][0], image, *init["command"][1:], *init["args"])
 
+        # This harmless test signature exists only on the disposable volume.
+        # An OK reply by itself cannot prove that the scanner examined the final bytes.
+        tail = b"IllamHelpSyntheticUploadTail"
+        docker(*restricted, "--entrypoint", "sh", image, "-ec", 'echo "$1" > /seed/probe.ndb',
+               "probe", f"IllamHelpTail:0:*:{tail.hex()}")
         self.assertEqual(daemon["resources"]["limits"]["memory"], "3Gi")
         cid = docker(*run, "--detach", "--memory=3g", "--memory-swap=3g", "--cpus=1", "--mount",
-                     mount + daemon["volumeMounts"][0]["mountPath"], image).decode().strip()
+                     mount + daemon["volumeMounts"][0]["mountPath"],
+                     *(arg for key in settings for arg in ("--env", key)), image, env=settings).decode().strip()
         self.addCleanup(docker, "rm", "-f", "-v", cid)
         for _ in range(90):
             if docker("exec", cid, "sh", "-c", "clamdscan --ping 1 >/dev/null 2>&1 && echo ready || true").strip():
@@ -108,6 +117,12 @@ class ServiceStartup(unittest.TestCase):
         docker("exec", cid, "sh", "-ec", compose["healthcheck"]["test"][1])
         self.assertEqual(docker("exec", "-i", cid, "nc", "-w", "3", "127.0.0.1", "3310",
                                 stdin=b"nPING\n").strip(), b"PONG")
+        active = docker("exec", cid, "clamconf").decode()
+        for entry in ('StreamMaxLength = "104857600"', 'MaxFileSize = "104857600"',
+                      'MaxScanSize = "419430400"', 'AlertExceedsMax = "yes"'):
+            self.assertIn(entry, active.splitlines())
+        self.check_signature_age(cid)
+        self.check_upload_ceiling(cid, tail)
         # A concurrent reload allocates a second engine. Confirm completion,
         # then scan again to catch daemons that died under memory pressure.
         marker = b"Database correctly reloaded"
@@ -122,6 +137,39 @@ class ServiceStartup(unittest.TestCase):
         self.assertEqual(docker("inspect", "--format", "{{.State.OOMKilled}}", cid).strip(), b"false")
         self.assertIn(b"OK", docker("exec", "-i", cid, "clamdscan", "--no-summary", "-",
                                     stdin=b"IllamHelp synthetic clean upload\n"))
+
+    def check_signature_age(self, cid):
+        # Query the loaded engine rather than relying on file modification times.
+        reply = docker("exec", "-i", cid, "nc", "-w", "3", "127.0.0.1", "3310", stdin=b"nVERSION\n")
+        product, revision, stamp = reply.decode("ascii").strip().split("/")
+        self.assertTrue(product.startswith("ClamAV ") and revision.isdigit())
+        built = datetime.strptime(stamp, "%a %b %d %H:%M:%S %Y").replace(tzinfo=timezone.utc)
+        age = datetime.now(timezone.utc) - built
+        self.assertGreaterEqual(age, timedelta())
+        print(f"ClamAV database {revision} is {age.total_seconds() / 3600:.2f} hours old")
+        if "CLAMAV_MAX_SIGNATURE_AGE_HOURS" in os.environ:
+            limit = int(os.environ["CLAMAV_MAX_SIGNATURE_AGE_HOURS"])
+            self.assertGreater(limit, 0)
+            self.assertLessEqual(age, timedelta(hours=limit), "Stale ClamAV database")
+
+    def check_upload_ceiling(self, cid, tail):
+        # Build one 100 MiB INSTREAM chunk inside the networkless container.
+        # Optionally send a one-byte second chunk before the zero terminator.
+        size = 100 * 1024 * 1024
+        request = r"""
+            {
+              cat
+              head -c "$1" /dev/zero
+              printf '%s' "$2"
+              if [ "$3" = over ]; then printf '\000\000\000\001x'; fi
+              printf '\000\000\000\000'
+            } | nc -w 15 127.0.0.1 3310
+        """
+        for mode, reply in (("exact", b"stream: IllamHelpTail.UNOFFICIAL FOUND\0"),
+                            ("over", b"INSTREAM size limit exceeded. ERROR\0")):
+            result = docker("exec", "-i", cid, "sh", "-ec", request, "probe", str(size - len(tail)),
+                            tail.decode("ascii"), mode, stdin=b"zINSTREAM\0" + size.to_bytes(4, "big"))
+            self.assertEqual(result, reply, mode)
 
     def test_opensearch_health_without_application_credentials(self):
         key = "OPENSEARCH_INITIAL_ADMIN_PASSWORD"

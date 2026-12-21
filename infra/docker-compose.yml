@@ -154,6 +154,11 @@ services:
     image: clamav/clamav-debian:stable@sha256:cae7b04f62d66416f2355847b4b300df1d6c18244a15cc6ec1733665eafac9a4
     container_name: illamhelp-clamav
     restart: unless-stopped
+    environment:
+      CLAMD_CONF_StreamMaxLength: "100M"
+      CLAMD_CONF_MaxFileSize: "100M"
+      CLAMD_CONF_MaxScanSize: "400M"
+      CLAMD_CONF_AlertExceedsMax: "yes"
     ports:
       - "127.0.0.1:3310:3310"
     volumes:

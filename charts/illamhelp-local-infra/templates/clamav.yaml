@@ -61,6 +61,15 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
           image: {{ .Values.images.clamav | quote }}
+          env:
+            - name: CLAMD_CONF_StreamMaxLength
+              value: "100M"
+            - name: CLAMD_CONF_MaxFileSize
+              value: "100M"
+            - name: CLAMD_CONF_MaxScanSize
+              value: "400M"
+            - name: CLAMD_CONF_AlertExceedsMax
+              value: "yes"
           ports:
             - name: clamd
               containerPort: 3310

@@ -8,6 +8,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.illamhelp.api.MemberHttpContract;
+import com.illamhelp.api.auth.MemberOnboarding;
 import com.illamhelp.api.media.MediaService;
 import com.illamhelp.api.proto.media.CompleteUploadRequest;
 import com.illamhelp.api.proto.media.CreateUploadTicketRequest;
@@ -22,6 +23,7 @@ import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.stub.MetadataUtils;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.io.ByteArrayInputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -29,6 +31,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -40,6 +44,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.grpc.server.lifecycle.GrpcServerLifecycle;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -50,7 +56,11 @@ class AdmissionHttpTest extends MemberHttpContract {
   private static final String IOS = "illamhelp-member-ios";
   private static final String ANDROID = "illamhelp-member-android";
   private static final int JSON_LIMIT = 256 * 1024;
+  private static final String REJECTED = "illamhelp.admission.rejected";
   @Autowired RequestCapacity capacity;
+  @Autowired MeterRegistry metrics;
+  @Autowired JwtDecoder decoder;
+  @Autowired AppProperties properties;
   @Autowired GrpcServerLifecycle grpc;
   @MockitoSpyBean com.illamhelp.api.media.GrpcMediaService media;
   @MockitoSpyBean MediaService mediaActions;
@@ -70,7 +80,8 @@ class AdmissionHttpTest extends MemberHttpContract {
     props.add("illamhelp.redis-rate-limit-enabled", () -> System.getenv("REDIS_URL") != null);
   }
 
-  @DisplayName("TC-INT-004-B Preserve independent capacity while saturated")
+  // Record the TC-OPS-008-A staff metrics variant separately in the private run.
+  @DisplayName("TC-INT-004-B Preserve independent capacity and measure refusals by lane and transport")
   @Test void admissionAcrossTransportsPreservesDecisionsRecoveryAndProbes() throws Exception {
     var channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.getPort()).usePlaintext().build();
     UUID id = UUID.randomUUID();
@@ -85,6 +96,10 @@ class AdmissionHttpTest extends MemberHttpContract {
       var metadata = new Metadata();
       metadata.put(Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER), "Bearer " + WEB);
       var stub = MediaServiceGrpc.newBlockingStub(channel).withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata));
+      // Counters are cumulative within a process and first appear on rejection.
+      double general = refusals("GENERAL", "http");
+      double rpc = refusals("GENERAL", "grpc");
+      double apply = refusals("APPLY", "http");
       assertThat(capacity.acquire(RequestCapacity.Lane.GENERAL, "test")).isTrue();
       assertThat(capacity.acquire(RequestCapacity.Lane.APPLY, "test")).isTrue();
       try {
@@ -109,11 +124,61 @@ class AdmissionHttpTest extends MemberHttpContract {
       org.mockito.Mockito.verify(media, org.mockito.Mockito.never()).createUploadTicket(
           org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
       assertThat(get(WEB, "/jobs/discover").statusCode()).isEqualTo(200);
+      checkRefusalMetrics(id, job, general + 1, rpc + 1, apply + 1);
     } finally {
       channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
       database.update("DELETE FROM jobs WHERE seeker_user_id=?", id);
       database.update("DELETE FROM users WHERE id=?", id);
     }
+  }
+
+  private double refusals(String lane, String transport) {
+    var counter = metrics.find(REJECTED).tags("lane", lane, "transport", transport).counter();
+    return counter == null ? 0 : counter.count();
+  }
+
+  private void checkRefusalMetrics(UUID owner, String job, double general, double rpc, double apply) throws Exception {
+    UUID staff = UUID.randomUUID();
+    String client = properties.keycloakClientId();
+    String token = "admission-operator";
+    var jwt = Jwt.withTokenValue(token).header("alg", "test").subject(staff.toString())
+        .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of(client))
+        .claim("resource_access", Map.of(client, Map.of("roles", List.of("support")))).build();
+    org.mockito.Mockito.when(decoder.decode(token)).thenReturn(jwt);
+    try {
+      member(staff, "ops_" + staff.toString().substring(0, 8), "Operator");
+      database.update("UPDATE users SET role='support' WHERE id=?", staff);
+      var details = json.readTree(refusalMetric(token, "", 200));
+      var dimensions = new java.util.ArrayList<String>();
+      details.path("availableTags").forEach(tag -> dimensions.add(tag.path("tag").asText()));
+      assertThat(dimensions).containsExactlyInAnyOrder("lane", "transport");
+      assertThat(details.toString()).doesNotContain(staff.toString(), owner.toString(), job, token, WEB, "/jobs");
+      String filter = "?tag=lane:GENERAL&tag=transport:http";
+      for (var expected : Map.of(filter, general, "?tag=lane:GENERAL&tag=transport:grpc", rpc,
+          "?tag=lane:APPLY&tag=transport:http", apply).entrySet()) {
+        var counts = json.readTree(refusalMetric(token, expected.getKey(), 200));
+        assertThat(counts.path("name").asText()).isEqualTo(REJECTED);
+        assertThat(counts.at("/measurements/0/statistic").asText()).isEqualTo("COUNT");
+        assertThat(counts.at("/measurements/0/value").asDouble()).as(expected.getKey()).isEqualTo(expected.getValue());
+      }
+      refusalMetric(null, filter, 401);
+      refusalMetric(WEB, filter, 403);
+      database.update("UPDATE users SET role='both' WHERE id=?", staff);
+      refusalMetric(token, filter, 403);
+    } finally {
+      database.update("DELETE FROM users WHERE id=?", staff);
+    }
+  }
+
+  private String refusalMetric(String token, String filter, int status) throws Exception {
+    var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/metrics/" + REJECTED + filter))
+        .timeout(Duration.ofSeconds(10));
+    if (token != null) request.header("Authorization", "Bearer " + token);
+    var reply = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    assertThat(reply.statusCode()).isEqualTo(status);
+    assertThat(reply.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+    if (status != 200) assertThat(reply.body()).doesNotContain(REJECTED, "measurements", "availableTags");
+    return reply.body();
   }
 
   @DisplayName("TC-REL-011-B Each media mutation has a separate member quota across gRPC clients")

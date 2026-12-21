@@ -35,6 +35,18 @@ class ClamAvMediaScannerTest {
   }
 
   @Test
+  void holdsIncompleteScansWithoutRejectingOrAnalyzingTheUpload() throws Exception {
+    var photos = mock(PhotoContentScanner.class);
+    for (String limit : new String[]{"MaxFileSize", "MaxScanSize", "MaxRecursion", "MaxScanTime", "MaxFiles"}) {
+      String reply = "stream: Heuristics.Limits.Exceeded." + limit + " FOUND\0";
+      var result = scan(reply, checksum(), CONTENT.length, photos, "image");
+      assertThat(result.malware()).as(limit).isEqualTo(ClamAvMediaScanner.Result.UNVERIFIED);
+      assertThat(result.contentChecks()).isEmpty();
+    }
+    org.mockito.Mockito.verifyNoInteractions(photos);
+  }
+
+  @Test
   void rejectsChecksumMismatchAsUnverified() throws Exception {
     assertThat(scan("stream: OK\0", "0".repeat(64), CONTENT.length))
         .isEqualTo(ClamAvMediaScanner.Result.UNVERIFIED);
@@ -42,9 +54,10 @@ class ClamAvMediaScannerTest {
 
   @Test
   void treatsScannerErrorsAndIncompleteResponsesAsFailures() {
-    assertThatThrownBy(() -> scan("stream: size limit exceeded ERROR\0", checksum(), CONTENT.length))
-        .isInstanceOf(IOException.class);
-    assertThatThrownBy(() -> scan("stream: OK", checksum(), CONTENT.length)).isInstanceOf(IOException.class);
+    for (String reply : new String[]{"INSTREAM size limit exceeded. ERROR\0", "stream: OK", "stream:  FOUND\0",
+        "stream: bad\nrecord FOUND\0", "stream: OK\0stream: other FOUND\0", "stream: test FOUND\0unexpected"}) {
+      assertThatThrownBy(() -> scan(reply, checksum(), CONTENT.length)).isInstanceOf(IOException.class);
+    }
   }
 
   @Test

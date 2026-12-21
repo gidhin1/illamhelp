@@ -38,6 +38,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -426,7 +427,9 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     assertThat(count("SELECT count(*) FROM notifications WHERE user_id=?", owner)).isZero();
   }
 
-  @Test void scannerOutageAndReplayPreservePrivateJobAndVerificationAudiences() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void incompleteScreeningAndReplayPreservePrivateJobAndVerificationAudiences(boolean limitExceeded) throws Exception {
     UUID job=UUID.randomUUID();
     database.update("""
         INSERT INTO jobs(id,seeker_user_id,title,category,description,location_text,visibility)
@@ -449,7 +452,12 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     assertThat(worker.processNext().technicalApproved()).isOne();
     var started=new CountDownLatch(1);
     var resume=new CountDownLatch(1);
-    doAnswer(inv -> { started.countDown(); resume.await(20,TimeUnit.SECONDS); throw new IOException("scanner unavailable"); })
+    doAnswer(inv -> {
+      started.countDown();
+      resume.await(20, TimeUnit.SECONDS);
+      if (limitExceeded) return new ClamAvMediaScanner.Screening(ClamAvMediaScanner.Result.UNVERIFIED);
+      throw new IOException("scanner unavailable");
+    })
         .when(scanner).scan(org.mockito.ArgumentMatchers.any());
     try (var threads=Executors.newVirtualThreadPerTaskExecutor()) {
       var scanning=threads.submit(worker::processNext);
