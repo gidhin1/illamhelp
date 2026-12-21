@@ -29,7 +29,7 @@ Use the [application chart](../../infra/kubernetes.md#workload-boundaries) for T
 
 Run `python3 -B -m unittest discover -s tests/qa -p test_k8s_local_secret.py` for [synthetic provisioning](../../tests/qa/test_k8s_local_secret.py). Check missing, duplicate and malformed entries, UTF-8 and reserved characters, administrator reuse, projected key sets and the exact arguments sent to the test double. Never use a real environment file as a fixture.
 
-Run `python3 -B tests/helm/check_service_startup.py -v` with Docker Compose, Helm and the pinned Redis, NATS and OpenSearch images already cached. The [offline service tests](../../tests/helm/check_service_startup.py) compare Compose and Helm, then run isolated containers without published ports or image pulls. They verify readiness, credential handling, anonymous denial, authenticated access, NATS reload and OpenSearch health without an application login. Run this separately from the chart rendering job.
+Run `python3 -B tests/helm/check_service_startup.py -v` with Docker Compose, Helm and the pinned Redis, NATS, OpenSearch, ClamAV and curl images already cached. The [offline service tests](../../tests/helm/check_service_startup.py) compare Compose and Helm, then run isolated containers without published ports or image pulls. They verify readiness, credential handling, anonymous denial, authenticated access, NATS reload and OpenSearch health without an application login. They also run the HTTP smoke hook against three loopback listeners and start ClamAV with an empty volume, two initialization passes, a protocol ping, a concurrent database reload and a clean synthetic scan at the chart’s 3 GiB limit with swap disabled. The rendered checks exercise preservation of updated databases. Run this separately from the chart rendering job.
 
 ### Disposable connection exercise
 
@@ -294,6 +294,8 @@ bash scripts/scan-infra-images.sh
 ```
 
 The routine infrastructure scan checks all eleven AMD64 pins, including the optional Mailpit service. A single [temporary exception](../../infra/trivy-image-exceptions.txt) applies only to its recorded PostgreSQL digest. Routine source dependency and app image checks block fixable high and critical findings. Routine infrastructure checks block fixable critical findings outside that exception.
+
+For a pin change, scan the old and proposed digests using the same local Trivy database. Run `trivy image --platform linux/amd64 --scanners vuln --severity HIGH,CRITICAL --ignorefile /dev/null --ignore-unfixed=false --format json --output "$private_report" "$image"` and repeat for `linux/arm64` with a separate private output file. Confirm the reported platform. Compare package name, advisory and severity with multiplicity. Record new findings separately from resolved findings. Run the affected service tests before accepting a reduced count.
 
 To rehearse publication controls without writing to a registry, run both checks below separately in a clean checkout. Each must succeed for eligibility. A nonzero exit is expected while blocking findings or exceptions remain.
 

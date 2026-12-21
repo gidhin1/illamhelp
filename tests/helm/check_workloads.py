@@ -1,6 +1,8 @@
 """TC-OPS-006-A / TC-OPS-007-B. Check rendered boundaries, independently of a cluster."""
 import json
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 
 from render import render
@@ -104,6 +106,43 @@ class WorkloadTest(unittest.TestCase):
                         self.assertNotRegex(key, "SECRET|PASSWORD|TOKEN|ACCESS_KEY|ENCRYPTION_KEY|URL|ADMIN")
                     self.assertFalse(optional & (API_KEYS | SEARCH_KEYS | LOGIN_KEYS))
             self.assertFalse(remaining)
+
+    def test_clamav_seeds_only_missing_databases(self):
+        docs = render("illamhelp-local-infra", INFRA)
+        spec, = [pod["spec"] for pod in pods(docs) if pod["metadata"]["labels"][ROLE] == "clamav"]
+        seed, = spec["initContainers"]
+        daemon, = spec["containers"]
+        self.assertEqual(seed["image"], daemon["image"])
+        self.assertEqual(seed["volumeMounts"], [{"name": "data", "mountPath": "/seed"}])
+        self.assertEqual(daemon["volumeMounts"], [{"name": "data", "mountPath": "/var/lib/clamav"}])
+        self.assertEqual(daemon["readinessProbe"]["exec"]["command"], ["clamdscan", "--ping", "3"])
+        self.assertEqual(spec["securityContext"]["fsGroup"], 1000)
+        self.assertEqual(daemon["resources"]["limits"]["memory"], "3Gi")
+        self.assertEqual(daemon["resources"]["requests"]["memory"], "1536Mi")
+        self.assertEqual(seed["securityContext"], {
+            "runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000, "readOnlyRootFilesystem": True,
+            "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]},
+        })
+        self.assertEqual(seed["command"], ["sh", "-ec"])
+        script, = seed["args"]
+        # Substitute local paths for the two container directories, without a cluster.
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder, "bundle")
+            target = Path(folder, "seed")
+            bundle.mkdir()
+            target.mkdir()
+            script = script.replace("/var/lib/clamav", "./bundle").replace("/seed/", "../seed/")
+            for name in ("bytecode", "daily", "main"):
+                (bundle / f"{name}.cvd").write_text("bundled")
+                (bundle / f"{name}-1.cvd.sign").write_text("signature")
+            (target / "daily.cld").write_text("updated")
+            (target / "main.cvd").write_text("newer")
+            for _ in range(2):
+                subprocess.run(["sh", "-ec", script], cwd=folder, check=True)
+            self.assertEqual({p.name: p.read_text() for p in target.iterdir()}, {
+                "daily.cld": "updated", "main.cvd": "newer",
+                "bytecode.cvd": "bundled", "bytecode-1.cvd.sign": "signature",
+            })
 
     def test_dependency_and_bootstrap_credentials(self):
         # Compare the complete set, including optional inputs. Only the two

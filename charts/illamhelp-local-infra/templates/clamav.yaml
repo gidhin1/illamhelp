@@ -21,6 +21,41 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         {{- include "illamhelp-local-infra.podSecurityContext" . | nindent 8 }}
+        fsGroup: 1000
+      # A fresh Kubernetes volume hides the image's bundled signatures.
+      initContainers:
+        - name: seed-signatures
+          image: {{ .Values.images.clamav | quote }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          command: ["sh", "-ec"]
+          args:
+            - |
+              cd /var/lib/clamav
+              for db in bytecode daily main; do
+                if [ -e "/seed/$db.cvd" ] || [ -e "/seed/$db.cld" ]; then
+                  continue
+                fi
+                for file in "$db"-*.cvd.sign "$db.cvd"; do
+                  test -s "$file"
+                  tmp=$(mktemp /seed/.signature.XXXXXX)
+                  cp "$file" "$tmp"
+                  mv -n "$tmp" "/seed/$file"
+                  rm -f "$tmp"
+                done
+              done
+          volumeMounts:
+            - name: data
+              mountPath: /seed
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 250m, memory: 256Mi }
       containers:
         - name: clamav
           securityContext:
@@ -33,9 +68,10 @@ spec:
             - name: data
               mountPath: /var/lib/clamav
           readinessProbe:
-            tcpSocket:
-              port: clamd
-            initialDelaySeconds: 60
+            exec:
+              command: ["clamdscan", "--ping", "3"]
+            timeoutSeconds: 10
+            initialDelaySeconds: 10
             periodSeconds: 30
           resources:
             {{- toYaml .Values.clamav.resources | nindent 12 }}

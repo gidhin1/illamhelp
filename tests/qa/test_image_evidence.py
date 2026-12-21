@@ -52,15 +52,19 @@ else echo "$DOCKER_ID $LABEL https://github.com/gidhin1/illamhelp"; fi
 """,
             "trivy": """#!/bin/bash
 echo "$*" >> commands
+echo private-fixture-report
+echo private-fixture-diagnostic >&2
 if [[ "$*" == *"--scanners vuln"* ]]; then exit "$SCAN_EXIT"; fi
 [[ "$*" == *"--format cyclonedx"* ]] || exit 4
-cp fixture.json "$RUNNER_TEMP/image-evidence/image.cdx.json"
+cp fixture.json "$RUNNER_TEMP/image-evidence/image.cdx.json" || exit 4
+exit "$INVENTORY_EXIT"
 """,
         }.items():
             path = self.root / name
             path.write_text(source)
             path.chmod(0o700)
-        self.env.update(DOCKER_ID=self.env["IMAGE_ID"], LABEL=self.env["GITHUB_SHA"], SCAN_EXIT="0")
+        self.env.update(DOCKER_ID=self.env["IMAGE_ID"], LABEL=self.env["GITHUB_SHA"],
+                        SCAN_EXIT="0", INVENTORY_EXIT="0")
         self.folder = self.root / "image-evidence"
 
     def step(self, name, ok=True, **overrides):
@@ -70,6 +74,7 @@ cp fixture.json "$RUNNER_TEMP/image-evidence/image.cdx.json"
                                 env=dict(self.env, **overrides), capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, ok, (name, result.stderr))
         self.assertNotIn("private-fixture", result.stdout + result.stderr)
+        return result.stderr
 
     def record(self, ok=True):
         image = f"illamhelp/{self.env['APP_NAME']}:{self.env['GITHUB_SHA']}"
@@ -80,11 +85,15 @@ cp fixture.json "$RUNNER_TEMP/image-evidence/image.cdx.json"
                "components": [{"type": "library", "name": "private-fixture", "version": "1"}]}
         (self.root / "fixture.json").write_text(json.dumps(bom))
         self.step(CAPTURE, APP_IMAGE=image)
-        self.step(SCAN, ok)
+        errors = self.step(SCAN, ok)
         outputs = dict(line.split("=", 1) for line in (self.root / "outputs").read_text().splitlines())
         if ok:
             self.assertEqual(outputs["image_id"], self.env["IMAGE_ID"])
             self.env["EXPECTED"] = outputs["digest"]
+        else:
+            self.assertNotIn("digest", outputs)
+            self.assertFalse((self.folder / "record.json").exists())
+        return errors
 
     def test_exact_api_artifact_and_label_binding(self):
         self.record()
@@ -127,15 +136,25 @@ cp fixture.json "$RUNNER_TEMP/image-evidence/image.cdx.json"
                        check=True, cwd=self.root, env=self.env)
         (self.root / "api-java/pom.xml").write_text("uncommitted")
         self.record(False)
-        self.assertFalse((self.folder / "record.json").exists())
 
     def test_failed_scan_cannot_produce_a_record(self):
         self.env["SCAN_EXIT"] = "1"
-        self.record(False)
-        self.assertFalse((self.folder / "record.json").exists())
+        self.assertEqual(self.record(False).strip(), "Image vulnerability scan failed (status 1).")
         cmd, = (self.root / "commands").read_text().splitlines()
-        self.assertIn("--severity CRITICAL,HIGH --exit-code 1", cmd)
+        self.assertIn("--severity CRITICAL,HIGH --exit-code 42", cmd)
         self.assertIn("--image-src docker", cmd)
+
+    def test_findings_block_publication_before_inventory(self):
+        self.env.update(SCAN_EXIT="42", PUBLISH="true")
+        self.assertEqual(self.record(False).strip(), "Image blocked by high or critical vulnerability findings.")
+        cmd, = (self.root / "commands").read_text().splitlines()
+        self.assertIn("--ignore-unfixed=false", cmd)
+        self.assertIn("--exit-code 42", cmd)
+
+    def test_failed_inventory_blocks_even_if_scanner_wrote_a_valid_report(self):
+        self.env["INVENTORY_EXIT"] = "2"
+        self.assertEqual(self.record(False).strip(), "Image inventory generation failed (status 2).")
+        self.assertTrue((self.folder / "image.cdx.json").is_file())
 
     def test_publication_order_and_privacy(self):
         steps = ["scripts/check_release_exceptions.py", "Build image", CAPTURE, SCAN, VERIFY,
