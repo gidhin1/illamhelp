@@ -1,6 +1,6 @@
 "use client";
 
-import { formatUiError, checkVerificationUpload, mustRecheckMutation, readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes, verificationPrivacy, verificationStatus } from "@illamhelp/shared-types";
+import { formatUiError, mustRecheckMutation, readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes, verificationPrivacy, verificationStatus } from "@illamhelp/shared-types";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -19,8 +19,6 @@ import {
     TextInput
 } from "@/components/ui/primitives";
 import {
-    completeMediaUpload,
-    createMediaUploadTicket,
     formatDate,
     getMyVerification,
     listVerificationDocumentsPage,
@@ -28,6 +26,7 @@ import {
     submitVerification,
     VerificationRecord
 } from "@/lib/api";
+import { useMediaUpload } from "@/lib/use-media-upload";
 import { trackEvent } from "@/lib/analytics";
 
 export default function VerificationPage(): JSX.Element {
@@ -48,6 +47,7 @@ function VerificationContent(): JSX.Element {
     const [uploading, setUploading] = useState(false);
 
     const [documentType, setDocumentType] = useState("government_id");
+    const { upload } = useMediaUpload();
     const [documentFile, setDocumentFile] = useState<File | null>(null);
     const [documentMedia, setDocumentMedia] = useState<MediaAssetRecord[]>([]);
     const [notes, setNotes] = useState("");
@@ -156,27 +156,8 @@ function VerificationContent(): JSX.Element {
         setError(null);
         setSuccess(null);
         try {
-            const checksumSha256 = await sha256Hex(documentFile);
-            const ticket = await createMediaUploadTicket({
-                kind,
-                purpose: "verification_document",
-                contentType,
-                fileSizeBytes: documentFile.size,
-                checksumSha256,
-                originalFileName: documentFile.name
-            }, accessToken);
-            const uploadResponse = await fetch(ticket.uploadUrl, {
-                method: "PUT",
-                headers: ticket.requiredHeaders,
-                body: documentFile
-            });
-            if (!uploadResponse.ok) {
-                throw new Error(`Upload failed with status ${uploadResponse.status}`);
-            }
-            const etag = uploadResponse.headers.get("etag")?.replaceAll('"', "");
-            completing = true;
-            const completed = await completeMediaUpload(ticket.mediaId, { etag: etag || undefined }, accessToken);
-            checkVerificationUpload(ticket.mediaId, completed);
+            const completed = await upload(documentFile, { kind, purpose: "verification_document", contentType },
+                accessToken, () => { completing = true; });
             setDocumentMedia((previous) => [completed, ...previous.filter((item) => item.id !== completed.id)]);
             clearFile();
             setSuccess("Document uploaded. Submit your request when you’re ready.");
@@ -292,12 +273,4 @@ function VerificationContent(): JSX.Element {
             </section>
         </PageShell>
     );
-}
-
-async function sha256Hex(file: File): Promise<string> {
-    const buffer = await file.arrayBuffer();
-    const digest = await crypto.subtle.digest("SHA-256", buffer);
-    return Array.from(new Uint8Array(digest))
-        .map((byte) => byte.toString(16).padStart(2, "0"))
-        .join("");
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useMediaUpload } from "@/lib/use-media-upload";
 import { useRevokeWindow } from "@/lib/use-revoke-window";
 import { refreshAlertCount } from "@/lib/use-alerts";
 import { backToList } from "@/lib/list-return";
@@ -30,8 +31,7 @@ import {
   cancelBooking,
   closeBooking,
   completeBooking,
-  completeMediaUpload, requestMediaReview,
-  createMediaUploadTicket,
+  requestMediaReview,
   formatDate,
   getProfileByUserId,
   JobApplicationRecord,
@@ -101,15 +101,6 @@ function inferMediaKind(contentType: string): MediaKind | null {
   return null;
 }
 
-async function sha256Hex(file: File): Promise<string> {
-  if (!globalThis.crypto?.subtle) {
-    throw new Error("Try uploading this file in a different browser.");
-  }
-  const buffer = await file.arrayBuffer();
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", buffer);
-  return Array.from(new Uint8Array(digest)).map((v) => v.toString(16).padStart(2, "0")).join("");
-}
-
 export default function JobDetailPage(): JSX.Element {
   const { user } = useSession();
   const params = useParams<{ id: string }>();
@@ -153,6 +144,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
   const [bookingReason, setBookingReason] = useState("");
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [bookingSuccess, setBookingSuccess] = useState<string | null>(null);
+  const { upload, busy } = useMediaUpload();
   const [uploadFiles, setUploadFiles] = useState<File[]>([]);
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [mediaMessage, setMediaMessage] = useState<string | null>(null);
@@ -537,7 +529,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
   };
 
   const onUploadJobMedia = async (): Promise<void> => {
-    if (uploadingMedia) return;
+    if (uploadingMedia || busy()) return;
     if (!accessToken || !job || uploadFiles.length === 0) {
       setMediaError("Choose one or more job photos or videos first.");
       return;
@@ -557,27 +549,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
         const contentType = file.type.trim().toLowerCase();
         const kind = inferMediaKind(contentType);
         if (!kind) continue;
-        const checksumSha256 = await sha256Hex(file);
-        const ticket = await createMediaUploadTicket(
-          {
-            kind,
-            purpose: "job",
-            jobId: job.id,
-            contentType,
-            fileSizeBytes: file.size,
-            checksumSha256,
-            originalFileName: file.name
-          },
-          accessToken
-        );
-        const uploadResponse = await fetch(ticket.uploadUrl, {
-          method: "PUT",
-          headers: ticket.requiredHeaders,
-          body: file
-        });
-        if (!uploadResponse.ok) throw new Error(`Upload failed with status ${uploadResponse.status}`);
-        const etag = uploadResponse.headers.get("etag")?.replaceAll('"', "");
-        const uploaded = await completeMediaUpload(ticket.mediaId, { etag: etag || undefined }, accessToken);
+        const uploaded = await upload(file, { kind, purpose: "job", jobId: job.id, contentType }, accessToken);
         setOwnJobMedia((previous) => [uploaded, ...previous.filter((item) => item.id !== uploaded.id)]);
         uploadedCount += 1;
         setUploadFiles((previous) => previous.slice(1));

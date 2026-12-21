@@ -23,6 +23,38 @@ For TC-QAQ-003-B run [the packaged rehearsal](../../tests/overload/rehearse.py) 
 
 For each [operation](mutation-recovery.md), record the original intended action, observed state after recovery and count of durable effects without private request or response data. Distinguish disconnection before sending from a lost reply after commit. Test role removal or sign-out before reconciliation. Record missing variants as open.
 
+## Request quotas and operator access
+
+For TC-REL-011-A/B and the service portion of TC-OPS-008-A, use the disposable PostgreSQL and Redis fixture. Validate the test totals. Without loopback `REDIS_URL` or `PEOPLE_TEST_DB_PORT` the corresponding integration classes skip.
+
+```sh
+bash scripts/with-workspace-fixtures.sh mvn -o -B -ntp -f api-java/pom.xml \
+  -Dtest=ConfigurationTest,TrustedClientAddressTest,LocalRateLimitStoreTest,RedisRateLimitStoreTest,RedisQuotaIntegrationTest,AdmissionHttpTest,StaffAuditHttpTest test
+```
+
+- [Redis quotas](../../api-java/src/test/java/com/illamhelp/api/config/RedisQuotaIntegrationTest.java) use two independent clients and test-only keys. The injected connection loss leaves the real counter intact. The test shortens only its own key to check expiry. [Local windows](../../api-java/src/test/java/com/illamhelp/api/config/LocalRateLimitStoreTest.java) use an injected clock for mixed deadlines and 10,000 live keys.
+- [Proxy cases](../../api-java/src/test/java/com/illamhelp/api/config/TrustedClientAddressTest.java) cover direct connections, repeated headers, malformed chains and network prefixes. Repeat through the intended ingress with the deployed trust ranges.
+- [Staff checks](../../api-java/src/test/java/com/illamhelp/api/StaffAuditHttpTest.java) request the index, detail and quota totals. Require the next read to fail with the same bearer after a role change or queued deletion. Repeat through the published ingress. Compare the full dashboard and responder inventory with OPS-008.
+
+Run the [HTTP and gRPC-Web scenario](../../tests/overload/request-quotas.mjs) only on a fresh isolated stack. Use two processes of the same packaged API with shared PostgreSQL, Redis, Keycloak and storage. Run two instances of the existing Envoy configuration, each with a different API process as its media upstream. Keep default quota settings and no other clients. Set `PW_API_BASE_ORIGIN`, `QUOTA_SECOND_API`, `P12_KC`, `P12_S3`, `NEXT_PUBLIC_MEDIA_GRPC_WEB_URL` and `QUOTA_SECOND_GRPC_WEB` to the respective loopback origins in the form `http://127.0.0.1:port`. Run from the repository root with Node 24.
+
+```sh
+PW_DISPOSABLE_SIGNUP=true node tests/overload/request-quotas.mjs
+```
+
+Two synthetic registrations, empty validation requests and a single profile fixture exercise quota enforcement. Keep the fixture active through the 61-second reset check. The fixture owns both accounts and the object. Dispose of the test stack afterward. No live credentials are required. Check hosted identity, staff RPCs, ingress policy and real proxy forwarding separately.
+
+## Interrupted media batches
+
+For TC-REL-004-A and TC-MED-002-A, use the [profile recovery scenario](../../tests/playwright/web/profile-batch-recovery.spec.ts) with fresh loopback sign-up, storage and Envoy. Set `PW_WEB_BASE_URL`, `PW_API_BASE_URL` (including `/api`) and `NEXT_PUBLIC_MEDIA_GRPC_WEB_URL` to their `127.0.0.1` endpoints. Allow the test origin at storage and Envoy. Keep automatic scanning off to observe pending files. Use the Chromium and WebKit browser installations from Playwright.
+
+```sh
+PW_DISPOSABLE_SIGNUP=true PW_HEADLESS=true PW_VIDEO=off corepack pnpm exec playwright test \
+  -c tests/playwright/playwright.web.config.ts tests/playwright/web/profile-batch-recovery.spec.ts --retries=0 --trace off
+```
+
+Require four passes, including compact WebKit and desktop Chromium in both themes. Inject a quota refusal on the second ticket and on the second confirmation. Two files must yield two storage PUTs and two pending IDs after reload. The [web component tests](../../web/src/components/media/MediaUploadRetry.test.tsx) and [mounted mobile tests](../../mobile/tests/upload-recovery.test.mjs) also cover Profile, Jobs and Verify. Repeat the device case on signed Android and iPhone builds with real pickers and interrupted connectivity.
+
 ## Blocking and confidential reports
 
 Set both app and API URLs explicitly to `http://127.0.0.1` with their disposable ports. For member web use `PW_WEB_BASE_URL` and `PW_API_BASE_ORIGIN`. For [Expo Web reporting](../../tests/playwright/mobile/member-safety.spec.ts) use `PW_MOBILE_BASE_URL` and `PW_MOBILE_API_BASE_ORIGIN`. Confirm the clients were built against that same isolated API before enabling sign-up. Both suites skip unless `PW_DISPOSABLE_SIGNUP=true` and both configured hosts are loopback. Test recordings are disabled for these cases. Keep runner output private.

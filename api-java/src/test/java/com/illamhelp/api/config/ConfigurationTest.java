@@ -119,12 +119,13 @@ class ConfigurationTest {
   void guardIgnoresForwardedAddressUnlessDirectPeerIsTrustedProxy() {
     HttpServletRequest untrusted = request("POST", "/api/auth/login", "http://localhost:3000");
     when(untrusted.getRemoteAddr()).thenReturn("198.51.100.10");
-    when(untrusted.getHeader("X-Forwarded-For")).thenReturn("203.0.113.22");
     assertThat(new RequestGuardFilter(properties()).clientIp(untrusted)).isEqualTo("198.51.100.10");
+    verify(untrusted, never()).getHeaders("X-Forwarded-For");
 
     HttpServletRequest trusted = request("POST", "/api/auth/login", "http://localhost:3000");
     when(trusted.getRemoteAddr()).thenReturn("10.5.4.3");
-    when(trusted.getHeader("X-Forwarded-For")).thenReturn("203.0.113.22, 10.5.4.3");
+    when(trusted.getHeaders("X-Forwarded-For"))
+        .thenReturn(java.util.Collections.enumeration(java.util.List.of("203.0.113.22, 10.5.4.3")));
     assertThat(new RequestGuardFilter(properties("10.0.0.0/8")).clientIp(trusted)).isEqualTo("203.0.113.22");
   }
 

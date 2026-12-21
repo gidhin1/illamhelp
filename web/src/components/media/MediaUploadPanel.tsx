@@ -58,6 +58,7 @@ export function MediaUploadPanel({
   error,
   success,
   uploading,
+  uploadDisabled = false,
   testId,
   onFileChange,
   onClearFile,
@@ -76,6 +77,7 @@ export function MediaUploadPanel({
   error: string | null;
   success: string | null;
   uploading: boolean;
+  uploadDisabled?: boolean;
   testId: string;
   onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
   onClearFile: () => void;
@@ -150,7 +152,7 @@ export function MediaUploadPanel({
               <Button type="button" variant="ghost" disabled={uploading} onClick={onClearFile}>
                 Clear selection
               </Button>
-              <Button type="button" disabled={uploading} onClick={onUpload}>
+              <Button type="button" disabled={uploading || uploadDisabled} onClick={onUpload}>
                 {uploadCopy}
               </Button>
             </div>

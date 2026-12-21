@@ -1,5 +1,21 @@
 # Local verification record
 
+## Shared quotas, staff metrics and upload recovery
+
+**21 December 2026 · REL-011, OPS-008, REL-004 and MED-002** · [Two API processes](automation.md#request-quotas-and-operator-access) · [Browser and device cases](automation.md#interrupted-media-batches) · [Operational checks](../../infra/kubernetes.md)
+
+**Both API processes enforced the same allowance while Redis was available.** The loopback fixture used two real accounts, the packaged API, PostgreSQL, Redis, Keycloak, private storage and a separate Envoy route for each API process.
+
+- Login and registration admitted 10 attempts each per address in 60 seconds. The member limits were 30 each for jobs, relationships and consent writes and 120 for Discover. Invalid write bodies stopped at validation. Both replicas refused the next attempts with HTTP 429 and retry guidance. A second member retained an independent allowance. Integration tests also checked the People routes and trusted proxy boundaries.
+- Each media write group admitted 20 attempts across both routes. Requests 21 and 22 returned gRPC status 8. Exhausting tickets left confirmation and review available. A real PNG uploaded through the first ticket was confirmed through the second API. Only its owner saw it in the owner list. All groups accepted requests again after 61 seconds.
+- Injected Redis errors allowed ten further login attempts **per process**. Reconnection restored the exhausted shared window. A separate clock-controlled test filled 10,000 local keys, refused a new key and reclaimed expired entries. During another run, a 60-second PostgreSQL pause exercised 882 requests. Both replicas became unready within 2.059 seconds and recovered within 0.414 seconds of resumption. Two production web processes passed account isolation, revocation and cache checks.
+- Service tests rejected metric reads with the same token after a staff role change or queued deletion. The index, detail and quota filters required active staff access. Quota counters contained only group, store and outcome labels.
+- A profile batch used to lose its first confirmation on screen when the next ticket failed. The fixed flow passed desktop Chromium and 390-pixel WebKit in light and dark themes with injected refusals on the second ticket and second confirmation. Two files required exactly two storage PUTs. The same two pending items appeared after reload. Web and mounted mobile tests exercised confirmation replay on Profile, Jobs and Verify. Retry details stay in memory for the current selection.
+
+Local suites passed 471 API tests with no skips, 241 member web, 187 mobile, 52 admin, 68 shared types and 12 media client tests. The offline rebuild matched the tested JAR byte for byte. The quota fixture measures counts and recovery at default settings. It does not measure launch capacity.
+
+Outstanding checks include hosted sign-in, deployed ingress and workload policy, rotation across overlapping deployments, full dashboard and responder exercises, and interrupted uploads on signed Android and iPhone builds.
+
 ## Analytics withdrawal and API admission
 
 **21 December 2026 · DAT-005, ANA-001–005, SCR-033, SCR-067, SCR-070, REL-004 and INT-004** · [Reproduction](automation.md#consent-recovery-and-verification) · [Storage inventory](../privacy/copies.csv) · [Recovery rules](mutation-recovery.md)

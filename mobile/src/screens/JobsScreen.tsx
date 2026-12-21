@@ -1,4 +1,4 @@
-import { mediaChecksum } from "../media-checksum";
+import { useMediaUploader } from "../media-upload";
 import { applicantPreview } from "../member-details";
 import type { JSX } from "react";
 import { useListPosition } from "../navigation/useListPosition";
@@ -7,8 +7,8 @@ import { appendApplicants, type ApplicantPage, readListPages, needsPageRestart, 
 import {
   acceptJobApplication, applyToJob, ApiRequestError, getJob,
   AuthenticatedUser, cancelBooking, closeBooking, completeBooking,
-  completeMediaUpload, requestMediaReview,
-  createJob, createMediaUploadTicket, formatDate, getProfileByUserId, JobApplicationRecord, JobRecord, listJobApplications, listJobMediaPage, listJobInventory,
+  requestMediaReview,
+  createJob, formatDate, getProfileByUserId, JobApplicationRecord, JobRecord, listJobApplications, listJobMediaPage, listJobInventory,
   markPaymentDone,
   listOwnJobMedia, markPaymentReceived, MediaAssetRecord, MediaKind, ProfileRecord, PublicMediaAssetRecord, rejectJobApplication,
   revokeJobAssignment, setApplicantShortlisted,
@@ -117,6 +117,8 @@ export function JobsScreen({
   const [jobMediaError, setJobMediaError] = useState<string | null>(null);
   const [jobMediaSuccess, setJobMediaSuccess] = useState<string | null>(null);
   const [jobMediaUploading, setJobMediaUploading] = useState(false);
+  const uploadMedia = useMediaUploader();
+  const uploadInFlight = useRef(false);
   const [pickedJobMediaFiles, setPickedJobMediaFiles] = useState<PickedMediaFile[]>([]);
 
   const applicantList = useRef<FlatList<JobApplicationRecord>>(null);
@@ -849,7 +851,7 @@ export function JobsScreen({
   };
 
   const onUploadPickedJobMedia = async (jobId: string): Promise<void> => {
-    if (jobMediaUploading) return;
+    if (uploadInFlight.current || jobMediaUploading) return;
     if (pickedJobMediaFiles.length === 0) {
       setJobMediaError("Choose one or more job photos or videos first.");
       return;
@@ -859,6 +861,7 @@ export function JobsScreen({
       setJobMediaError(`Only job photos and videos are supported. Remove ${invalidFile.name}.`);
       return;
     }
+    uploadInFlight.current = true;
     setJobMediaUploading(true);
     setJobMediaError(null);
     setJobMediaSuccess(null);
@@ -867,35 +870,10 @@ export function JobsScreen({
       for (const file of pickedJobMediaFiles) {
         const kind = inferMediaKind(file.mimeType);
         if (!kind) continue;
-        const ticket = await createMediaUploadTicket(
-          {
-            kind,
-            purpose: "job",
-            jobId,
-            contentType: file.mimeType,
-            fileSizeBytes: file.size,
-            checksumSha256: await mediaChecksum(file.uri),
-            originalFileName: file.name
-          },
-          accessToken
-        );
-        const uploadResponse = await fetch(ticket.uploadUrl, {
-          method: "PUT",
-          headers: ticket.requiredHeaders,
-          body: {
-            uri: file.uri,
-            name: file.name,
-            type: file.mimeType
-          } as unknown as RequestInit["body"]
-        });
-        if (!uploadResponse.ok) {
-          throw new Error(`Upload failed with status ${uploadResponse.status}`);
-        }
-        const etag = uploadResponse.headers.get("etag")?.replace(/"/g, "");
-        const uploaded = await completeMediaUpload(ticket.mediaId, { etag: etag || undefined }, accessToken);
+        const uploaded = await uploadMedia(file, { kind, purpose: "job", jobId, contentType: file.mimeType }, accessToken);
         setOwnMedia((previous) => [uploaded, ...previous.filter((item) => item.id !== uploaded.id)]);
         uploadedCount += 1;
-        setPickedJobMediaFiles((previous) => previous.slice(1));
+        setPickedJobMediaFiles(previous => previous.filter(item => item !== file));
       }
     } catch (requestError) {
       const message = asError(requestError, "Couldn’t upload the remaining files. Try uploading them again.");
@@ -905,6 +883,7 @@ export function JobsScreen({
       }
     } finally {
       if (uploadedCount) setJobMediaSuccess(`${uploadedCount} job ${uploadedCount === 1 ? "file" : "files"} uploaded for review.`);
+      uploadInFlight.current = false;
       setJobMediaUploading(false);
     }
   };

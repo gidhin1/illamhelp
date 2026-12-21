@@ -2,6 +2,8 @@ package com.illamhelp.api.media;
 
 import com.illamhelp.api.auth.MemberOnboarding;
 import com.illamhelp.api.common.AuthenticatedUser;
+import com.illamhelp.api.config.RequestQuotas;
+import com.illamhelp.api.config.RequestQuotas.MediaWrite;
 import com.illamhelp.api.proto.media.CompleteUploadRequest;
 import com.illamhelp.api.proto.media.CreateUploadTicketRequest;
 import com.illamhelp.api.proto.media.DownloadableMediaPage;
@@ -18,10 +20,11 @@ import org.springframework.stereotype.Service;
 @Service
 public class GrpcMediaService extends com.illamhelp.api.proto.media.MediaServiceGrpc.MediaServiceImplBase {
   private final MediaService mediaService;
-
+  private final RequestQuotas quotas;
   private final MemberOnboarding onboarding;
 
-  public GrpcMediaService(MediaService mediaService, MemberOnboarding onboarding) {
+  public GrpcMediaService(MediaService mediaService, MemberOnboarding onboarding, RequestQuotas quotas) {
+    this.quotas = quotas;
     this.onboarding = onboarding;
     this.mediaService = mediaService;
   }
@@ -30,6 +33,7 @@ public class GrpcMediaService extends com.illamhelp.api.proto.media.MediaService
   public void createUploadTicket(CreateUploadTicketRequest request, StreamObserver<UploadTicket> responseObserver) {
     try {
       AuthenticatedUser user = GrpcAuth.currentUser(onboarding);
+      quotas.requireMediaWrite(MediaWrite.TICKET, user.userId());
       MediaService.UploadTicketResponse ticket = mediaService.uploadTicket(user.userId(),
           new MediaService.UploadTicketInput(
               GrpcMediaMappers.kind(request.getKind()),
@@ -57,6 +61,7 @@ public class GrpcMediaService extends com.illamhelp.api.proto.media.MediaService
   public void completeUpload(CompleteUploadRequest request, StreamObserver<com.illamhelp.api.proto.media.MediaAsset> responseObserver) {
     try {
       AuthenticatedUser user = GrpcAuth.currentUser(onboarding);
+      quotas.requireMediaWrite(MediaWrite.COMPLETE, user.userId());
       responseObserver.onNext(GrpcMediaMappers.mediaAsset(
           mediaService.complete(user.userId(), request.getMediaId(), request.getEtag())));
       responseObserver.onCompleted();
@@ -70,6 +75,7 @@ public class GrpcMediaService extends com.illamhelp.api.proto.media.MediaService
       StreamObserver<com.illamhelp.api.proto.media.MediaAsset> responseObserver) {
     try {
       AuthenticatedUser user = GrpcAuth.currentUser(onboarding);
+      quotas.requireMediaWrite(MediaWrite.REVIEW, user.userId());
       responseObserver.onNext(GrpcMediaMappers.mediaAsset(mediaService.requestReview(user.userId(), request.getMediaId())));
       responseObserver.onCompleted();
     } catch (Throwable throwable) {
