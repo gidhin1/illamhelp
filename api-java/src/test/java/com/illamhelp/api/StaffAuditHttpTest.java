@@ -16,6 +16,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import com.illamhelp.api.media.MediaModerationService;
 import java.util.List;
@@ -68,12 +69,16 @@ class StaffAuditHttpTest extends MemberHttpContract {
     member(staff, "staff_" + staff.toString().substring(0, 8), "Staff");
     member(owner, handle, "Member");
     database.update("UPDATE users SET role='support' WHERE id=?", staff);
-    Jwt jwt = Jwt.withTokenValue("staff").header("alg", "test").subject(staff.toString())
-        .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of(API_CLIENT))
-        .claim("resource_access", Map.of(API_CLIENT, Map.of("roles", List.of("support")))).build();
-    staffUser = CurrentUser.fromJwt(jwt, API_CLIENT);
-    when(decoder.decode("staff")).thenReturn(jwt);
+    staffUser = CurrentUser.fromJwt(staffToken("staff", MemberOnboarding.STAFF_CLIENT, API_CLIENT, "support"), API_CLIENT);
     identity(owner, "illamhelp-member-web");
+  }
+
+  private Jwt staffToken(String token, String client, String resource, String role) {
+    Jwt jwt = Jwt.withTokenValue(token).header("alg", "test").subject(staff.toString())
+        .claim("typ", "Bearer").claim("azp", client).audience(List.of(API_CLIENT))
+        .claim("resource_access", Map.of(resource, Map.of("roles", List.of(role)))).build();
+    when(decoder.decode(token)).thenReturn(jwt);
+    return jwt;
   }
 
   @DisplayName("TC-INT-006-H68 Staff credentials grant no member safety authority")
@@ -96,18 +101,82 @@ class StaffAuditHttpTest extends MemberHttpContract {
     database.update("DELETE FROM users WHERE id IN (?,?)", staff, owner);
   }
 
-  @Test void metricsRequireAnActiveStaffSession() throws Exception {
-    URI metrics = URI.create("http://127.0.0.1:" + port + "/actuator/metrics/illamhelp.admission.available");
-    var client = HttpClient.newHttpClient();
-    for (var token : List.of("", "illamhelp-member-web", "staff")) {
-      var request = HttpRequest.newBuilder(metrics);
-      if (!token.isEmpty()) request.header("Authorization", "Bearer " + token);
-      var reply = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
-      assertThat(reply.statusCode()).isEqualTo(token.isEmpty() ? 401 : token.equals("staff") ? 200 : 403);
+  @Test
+  @DisplayName("TC-OPS-008-A Metrics require a staff client and the current role on every read")
+  void metricsRequireAnActiveStaffSession() throws Exception {
+    staffToken("wrong-client", "illamhelp-member-web", API_CLIENT, "support");
+    staffToken("wrong-resource", MemberOnboarding.STAFF_CLIENT, "illamhelp-api", "support");
+    staffToken("moderator", MemberOnboarding.STAFF_CLIENT, API_CLIENT, "moderator");
+    staffToken("operator", MemberOnboarding.STAFF_CLIENT, API_CLIENT, "admin");
+    try (var client = HttpClient.newHttpClient()) {
+      assertMetricAccess(client, null, 401);
+      for (String token : List.of("illamhelp-member-web", "wrong-client", "wrong-resource", "moderator", "operator")) {
+        assertMetricAccess(client, token, 403);
+      }
+      assertMetricAccess(client, "staff", 200);
+      database.update("UPDATE users SET role='admin' WHERE id=?", staff);
+      assertMetricAccess(client, "staff", 403);
+      assertMetricAccess(client, "operator", 200);
+      database.update("UPDATE users SET role='both' WHERE id=?", staff);
+      assertMetricAccess(client, "operator", 403);
+      database.update("UPDATE users SET role='support' WHERE id=?", staff);
+      assertMetricAccess(client, "staff", 200);
+      database.update("INSERT INTO account_deletions(subject_hash,user_id) VALUES(encode(digest(?::text,'sha256'),'hex'),?)",
+          staff, staff);
+      try {
+        assertMetricAccess(client, "staff", 403);
+      } finally {
+        database.update("DELETE FROM account_deletions WHERE user_id=?", staff);
+      }
     }
-    database.update("UPDATE users SET role='both' WHERE id=?", staff);
-    assertThat(client.send(HttpRequest.newBuilder(metrics).header("Authorization","Bearer staff").build(),
-        HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
+  }
+
+  private void assertMetricAccess(HttpClient client, String token, int expected) throws Exception {
+    String name = "illamhelp.admission.available";
+    for (String suffix : List.of("", "/" + name)) {
+      var reply = metric(client, token, suffix, expected);
+      if (expected == 200) {
+        var payload = json.readTree(reply);
+        if (suffix.isEmpty()) assertThat(json.treeToValue(payload.path("names"), String[].class)).contains(name);
+        else {
+          assertThat(payload.path("name").asText()).isEqualTo(name);
+          assertThat(payload.at("/measurements/0/value").isNumber()).isTrue();
+        }
+      }
+    }
+  }
+
+  private String metric(HttpClient client, String token, String suffix, int expected) throws Exception {
+    var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/metrics" + suffix))
+        .timeout(Duration.ofSeconds(10));
+    if (token != null) request.header("Authorization", "Bearer " + token);
+    var reply = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    assertThat(reply.statusCode()).as("metrics%s", suffix).isEqualTo(expected);
+    assertThat(reply.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+    assertThat(reply.body()).doesNotContain(staff.toString(), owner.toString(), handle, notes);
+    if (expected != 200) {
+      assertThat(reply.body()).doesNotContain("illamhelp.", "\"names\"", "\"measurements\"", "\"availableTags\"");
+    }
+    return reply.body();
+  }
+
+  @Test
+  @DisplayName("TC-OPS-008-A Quota measurements expose bounded dimensions without a member identifier")
+  void quotaMeasurementsAreRestrictedAndAggregate() throws Exception {
+    assertThat(get("illamhelp-member-web", "/jobs/discover").statusCode()).isEqualTo(200);
+    String path = "/illamhelp.quota.decisions?tag=group:search-read&tag=store:local&tag=outcome:allowed";
+    try (var client = HttpClient.newHttpClient()) {
+      var details = json.readTree(metric(client, "staff", "/illamhelp.quota.decisions", 200));
+      var dimensions = new java.util.ArrayList<String>();
+      details.path("availableTags").forEach(tag -> dimensions.add(tag.path("tag").asText()));
+      assertThat(dimensions).containsExactlyInAnyOrder("group", "store", "outcome");
+      var counts = json.readTree(metric(client, "staff", path, 200));
+      assertThat(counts.at("/measurements/0/value").asDouble()).isGreaterThanOrEqualTo(1);
+      metric(client, null, path, 401);
+      metric(client, "illamhelp-member-web", path, 403);
+      database.update("UPDATE users SET role='both' WHERE id=?", staff);
+      metric(client, "staff", path, 403);
+    }
   }
 
   private HttpResponse<String> changeBadge(String token, String username) throws Exception {
@@ -117,10 +186,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
   @Test
   @DisplayName("TC-ADM-001-A Staff roles must belong to the configured API client")
   void ignoresStaffRoleFromAnotherClient() throws Exception {
-    Jwt wrongClient = Jwt.withTokenValue("other").header("alg", "test").subject(staff.toString())
-        .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of(API_CLIENT))
-        .claim("resource_access", Map.of("illamhelp-api", Map.of("roles", List.of("support")))).build();
-    when(decoder.decode("other")).thenReturn(wrongClient);
+    staffToken("other", MemberOnboarding.STAFF_CLIENT, "illamhelp-api", "support");
     assertThat(changeBadge("other", handle).statusCode()).isEqualTo(403);
     assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isFalse();
     assertThat(changeBadge("staff", handle).statusCode()).isEqualTo(200);

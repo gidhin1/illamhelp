@@ -134,6 +134,30 @@ Count additional releases or overlapping rollouts in the same database budget. T
 
 Inspect `/actuator/metrics/illamhelp.admission.rejected`, `/actuator/metrics/illamhelp.admission.available` and Hikari metrics with an authorized staff session. Alert on sustained rejection increases over five minutes or loss of all ready replicas. Break admission counts down by traffic class and transport. If general traffic saturates, preserve booking and recovery capacity, inspect the slow dependency and compare actual database connections with the rollout budget before increasing replicas. Reuse the original command key for a retry after an uncertain write. The API logs the first rejection in each one-minute interval. Delivery to an external receiver requires a configured monitoring destination.
 
+### Request quotas
+
+When `TRUSTED_PROXY_CIDRS` is empty, use the direct peer. Set it only to the addresses of controlled proxies that append or overwrite the observed client address. Check the actual ingress configuration before enabling trust. The API combines repeated forwarding headers and reads from the trusted end to the first untrusted numeric address. It falls back to the peer on a malformed trusted suffix, an all-trusted chain or more than 16 entries or 1,024 characters. It never resolves forwarded names.
+
+Use the staff metrics endpoint `/actuator/metrics/illamhelp.quota.decisions`. Compare per-process increases by group, store (`redis`, `local`, `fallback`) and outcome (`allowed`, `limited`, `capacity`). The latter means all 10,000 local keys are in use. Existing windows remain enforced. No user, address or raw path belongs in a metric label.
+
+- **Fallback traffic** indicates an unavailable Redis operation. Check connectivity, timeouts, memory pressure and credentials. Each process can independently admit a full additional window. Never multiply a shared quota by adding replicas as a response to throttling.
+- **Recovery** requires counters returning to the shared store and a repeated request using the unexpired quota. Avoid clearing keys. Local attempts are neither merged nor replayed. Check each API process before declaring recovery.
+- **Coverage** includes the guard’s matching HTTP operations and three authenticated member media writes. Identity broker entry points, direct object storage and the edge have separate controls. Inspect these at the deployed boundary. Follow the [local checks](../docs/qa/automation.md#request-quotas-and-operator-access) before an environment exercise.
+
+### Operator evidence
+
+Treat dashboard coverage as open until the deployed series, access policy and response test are attached. The table assigns the collection work to a role. Name the primary and backup responders before the alert exercise.
+
+| Owner | Signal and source | Verification still required |
+|---|---|---|
+| API and Platform | HTTP outcome and latency, `/api/health/live`, readiness, available and refused admission slots by lane and protocol, quota groups by store | Compare service counters to ingress requests and gRPC-Web outcomes. Measure errors rejected before handler dispatch. Demonstrate the five-minute alert and the distinct zero-ready-replicas alarm. |
+| Platform and Data | Hikari pool state, PostgreSQL locks and statement timeouts, Redis errors and fallback, issuer latency | Reconcile pool and server observations during combined dependency delays. Quota fallback alone cannot describe Redis or issuer health. |
+| Marketplace and Messaging | `illamhelp.discover.*`, unavailable job counts, `illamhelp.outbox.delivery` and oldest pending seconds when enabled | Compare each transport with committed rows, pending age and consumer lag after interruption. |
+| Trust and Privacy | Pending scan, retry and deletion ages, worker failures, confined object storage and download expiry | Establish bounded queue and storage series. Check workers and access against authoritative state without exposing names, subjects or object keys. |
+| Operations and Finance | Certificate expiry, backup age and last tested restore, actual storage and transfer cost | Obtain private provider evidence, thresholds and accountable approval. The API cannot attest to a provider invoice or successful restore. |
+
+Verify staff revocation on the service and again through the configured ingress. Test routing, acknowledgement, missed acknowledgement, escalation and recovery on an isolated receiver before sending any real alerts.
+
 At the web origin, allow immutable caching of content-hashed assets under `/_next/static/`. Bypass shared caches for member API responses and sign-in callbacks. Verify with two distinct accounts through the configured edge after changing its rules.
 
 ## Media workers and quarantine

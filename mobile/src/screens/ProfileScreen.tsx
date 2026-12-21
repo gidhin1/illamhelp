@@ -1,8 +1,8 @@
-import { mediaChecksum } from "../media-checksum";
+import { useMediaUploader } from "../media-upload";
 import type { JSX } from "react";
 
 import {
-  AuthenticatedUser, completeMediaUpload, requestMediaReview, createMediaUploadTicket,
+  AuthenticatedUser, requestMediaReview,
   getMyProfile, listMyMediaPage, listPublicApprovedMediaPage, MediaAssetRecord, MediaKind, PublicMediaAssetRecord, ProfileRecord
 } from "../api";
 
@@ -153,14 +153,18 @@ export function ProfileScreen({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mediaAssets, setMediaAssets] = useState<MediaAssetRecord[]>([]);
+  const uploadsDuringRead = useRef<Map<string, MediaAssetRecord> | null>(null);
   const [mediaCursor, setMediaCursor] = useState<string | null>(null);
   const [mediaUploading, setMediaUploading] = useState(false);
+  const uploadMedia = useMediaUploader();
+  const batchInFlight = useRef(false);
   const [galleryLoadError, setGalleryLoadError] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [mediaSuccess, setMediaSuccess] = useState<string | null>(null);
   const [pickedProfileMediaFiles, setPickedProfileMediaFiles] = useState<PickedMediaFile[]>([]);
   const [pickedProfilePictureFile, setPickedProfilePictureFile] = useState<PickedMediaFile | null>(null);
   const [profilePictureUploading, setProfilePictureUploading] = useState(false);
+  const pictureInFlight = useRef(false);
   const [profilePictureError, setProfilePictureError] = useState<string | null>(null);
   const [profilePictureSuccess, setProfilePictureSuccess] = useState<string | null>(null);
   const [pendingProfilePicture, setPendingProfilePicture] = useState<MediaAssetRecord | null>(null);
@@ -213,6 +217,8 @@ export function ProfileScreen({
 
   const loadProfile = useCallback(async (): Promise<void> => {
     const read = ++profileRead.current;
+    const confirmed = new Map<string, MediaAssetRecord>();
+    uploadsDuringRead.current = confirmed;
     const write = profileWrite.current;
     const gallery = ++galleryRead.current;
     setPublicGalleryLoading(false);
@@ -236,7 +242,9 @@ export function ProfileScreen({
         onSessionInvalid();
         return;
       }
-      setMediaAssets(uploads.status === "fulfilled" ? uploads.value.items : []);
+      // The owner page can have been read before the current batch completed.
+      const loaded = uploads.status === "fulfilled" ? uploads.value.items : [];
+      setMediaAssets([...confirmed.values(), ...loaded.filter(item => !confirmed.has(item.id))]);
       setMediaCursor(uploads.status === "fulfilled" ? uploads.value.nextCursor : null);
       const own = approved.status === "fulfilled" ? approved.value.items : [];
       setOwnApprovedMedia(own);
@@ -258,7 +266,10 @@ export function ProfileScreen({
         onSessionInvalid();
       }
     } finally {
-      if (read === profileRead.current) setLoading(false);
+      if (read === profileRead.current) {
+        uploadsDuringRead.current = null;
+        setLoading(false);
+      }
     }
   }, [accessToken, onSessionInvalid, user.publicUserId]);
 
@@ -381,78 +392,46 @@ export function ProfileScreen({
     }]);
   }, []);
 
-  const uploadProfileFiles = useCallback(async (files: PickedMediaFile[]): Promise<MediaAssetRecord[]> => {
-    const invalidFile = files.find((file) => !resolveUploadMedia(file));
-    if (invalidFile) {
-      throw new Error(`Only profile photos and videos are supported. Remove ${invalidFile.name}.`);
-    }
-    const completedUploads: MediaAssetRecord[] = [];
-    for (const file of files) {
-      const resolvedMedia = resolveUploadMedia(file);
-      if (!resolvedMedia) continue;
-      const ticket = await createMediaUploadTicket(
-        {
-          kind: resolvedMedia.kind,
-          purpose: "profile",
-          contentType: resolvedMedia.contentType,
-          fileSizeBytes: file.size,
-          checksumSha256: await mediaChecksum(file.uri),
-          originalFileName: file.name
-        },
-        accessToken
-      );
-
-      const uploadResponse = await fetch(ticket.uploadUrl, {
-        method: "PUT",
-        headers: ticket.requiredHeaders,
-        body: {
-          uri: file.uri,
-          name: file.name,
-          type: resolvedMedia.contentType
-        } as unknown as RequestInit["body"]
-      });
-
-      if (!uploadResponse.ok) {
-        throw new Error(`Upload failed with status ${uploadResponse.status}`);
-      }
-
-      const etag = uploadResponse.headers.get("etag")?.replace(/"/g, "");
-      const completed = await completeMediaUpload(
-        ticket.mediaId,
-        { etag: etag || undefined },
-        accessToken
-      );
-      completedUploads.push(completed);
-    }
-    return completedUploads;
-  }, [accessToken]);
+  const uploadProfileFile = useCallback(async (file: PickedMediaFile): Promise<MediaAssetRecord> => {
+    const resolvedMedia = resolveUploadMedia(file);
+    if (!resolvedMedia) throw new Error("Only profile photos and videos are supported.");
+    const completed = await uploadMedia(file, { ...resolvedMedia, purpose: "profile" }, accessToken);
+    uploadsDuringRead.current?.set(completed.id, completed);
+    setMediaAssets(previous => [completed, ...previous.filter(item => item.id !== completed.id)]);
+    return completed;
+  }, [accessToken, uploadMedia]);
 
   const onUploadProfileMedia = useCallback(async (): Promise<void> => {
-    if (pickedProfileMediaFiles.length === 0) {
+    if (batchInFlight.current) return;
+    if (!pickedProfileMediaFiles.length) {
       setMediaError("Choose one or more profile photos or videos first.");
       return;
     }
+    if (pickedProfileMediaFiles.some(file => !resolveUploadMedia(file))) {
+      setMediaError("Only profile photos and videos are supported.");
+      return;
+    }
+    batchInFlight.current = true;
     setMediaUploading(true);
     setMediaError(null);
     setMediaSuccess(null);
+    let uploadedCount = 0;
     try {
-      const completedUploads = await uploadProfileFiles(pickedProfileMediaFiles);
-      setMediaAssets((previous) => [
-        ...completedUploads,
-        ...previous.filter((item) => !completedUploads.some((completed) => completed.id === item.id))
-      ]);
-      setPickedProfileMediaFiles([]);
-      setMediaSuccess(`${completedUploads.length} profile ${completedUploads.length === 1 ? "file" : "files"} uploaded for review.`);
-    } catch (requestError) {
-      const message = asError(requestError, "Unable to upload media");
-      setMediaError(message);
-      if (shouldForceSignOut(requestError)) {
-        onSessionInvalid();
+      for (const file of pickedProfileMediaFiles) {
+        await uploadProfileFile(file);
+        uploadedCount++;
+        // A later ticket can fail. Only remove the exact selection we confirmed.
+        setPickedProfileMediaFiles(previous => previous.filter(item => item !== file));
       }
+    } catch (requestError) {
+      setMediaError(asError(requestError, "Couldn’t upload the remaining files. Try uploading them again."));
+      if (shouldForceSignOut(requestError)) onSessionInvalid();
     } finally {
+      if (uploadedCount) setMediaSuccess(`${uploadedCount} profile ${uploadedCount === 1 ? "file" : "files"} uploaded for review.`);
+      batchInFlight.current = false;
       setMediaUploading(false);
     }
-  }, [onSessionInvalid, pickedProfileMediaFiles, uploadProfileFiles]);
+  }, [onSessionInvalid, pickedProfileMediaFiles, uploadProfileFile]);
 
   const setProfilePictureFromAsset = useCallback((asset: ImagePicker.ImagePickerAsset): void => {
     const mimeType = asset.mimeType ?? "image/jpeg";
@@ -505,21 +484,18 @@ export function ProfileScreen({
   }, [setProfilePictureFromAsset]);
 
   const onUploadProfilePicture = useCallback(async (): Promise<void> => {
+    if (pictureInFlight.current) return;
     if (!pickedProfilePictureFile) {
       setProfilePictureError("Choose a profile picture first.");
       return;
     }
+    pictureInFlight.current = true;
     setProfilePictureUploading(true);
     setProfilePictureError(null);
     setProfilePictureSuccess(null);
     try {
-      const completedUploads = await uploadProfileFiles([pickedProfilePictureFile]);
-      const completedPicture = completedUploads.find((asset) => asset.kind === "image") ?? null;
-      setMediaAssets((previous) => [
-        ...completedUploads,
-        ...previous.filter((item) => !completedUploads.some((completed) => completed.id === item.id))
-      ]);
-      setPendingProfilePicture(completedPicture);
+      const completed = await uploadProfileFile(pickedProfilePictureFile);
+      setPendingProfilePicture(completed.kind === "image" ? completed : null);
       setPickedProfilePictureFile(null);
       setProfilePictureSuccess("Profile picture uploaded for review.");
     } catch (requestError) {
@@ -529,9 +505,10 @@ export function ProfileScreen({
         onSessionInvalid();
       }
     } finally {
+      pictureInFlight.current = false;
       setProfilePictureUploading(false);
     }
-  }, [onSessionInvalid, pickedProfilePictureFile, uploadProfileFiles]);
+  }, [onSessionInvalid, pickedProfilePictureFile, uploadProfileFile]);
 
   return (
     <ScrollView
@@ -673,7 +650,7 @@ export function ProfileScreen({
           cameraLabel="Take a photo or video"
           uploadLabel="Upload for review"
           pickedFiles={pickedProfileMediaFiles}
-          pendingItems={pendingReviewMedia(mediaAssets.filter((asset) => asset.purpose === "profile"))}
+          pendingItems={pendingReviewMedia(mediaAssets.filter((asset) => asset.purpose === "profile" && asset.state !== "uploaded"))}
           rejectedItems={mediaAssets.filter((asset) => asset.purpose === "profile" && asset.state === "rejected")}
           onRequestReview={async (mediaId) => {
             if (!accessToken) throw new Error("Sign in to request a review.");

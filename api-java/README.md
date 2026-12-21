@@ -35,7 +35,7 @@ Lifecycle and consent mutations use conditional writes. PostgreSQL enforces one 
 
 ## Overload controls
 
-HTTP requests and unary media RPCs share per-process admission limits. HTTP 413 means the request body exceeded 256 KiB. HTTP 429 carries the rate-limit retry interval. HTTP 503 with `Retry-After` signals temporary saturation. File uploads use the signed object-storage URL. The database pool requires at least six connections per process, one for each admission class at the minimum setting. [Probe behavior, pool sizing and operational metrics](../infra/kubernetes.md#interactive-overload)
+HTTP requests and unary media RPCs share per-process admission limits. HTTP 413 means the request body exceeded 256 KiB. HTTP 429 carries the rate-limit retry interval. HTTP 503 with `Retry-After` signals temporary saturation. The signed URL carries file bytes directly to storage. Each member has separate fixed windows for upload tickets, completion and appeals. The default per action is 20 requests in 60 seconds, configured by `MEDIA_WRITE_RATE_LIMIT_MAX` and `MEDIA_WRITE_RATE_LIMIT_WINDOW_MS`. gRPC returns `RESOURCE_EXHAUSTED` when a window is full. The shared gRPC-Web client presents 429. Read the current state after a lost reply before retrying a write. The database pool requires at least six connections per process, one for each admission class at the minimum setting. [Probe behavior, pool sizing and operational metrics](../infra/kubernetes.md#interactive-overload)
 
 ## Retrying member and staff commands
 

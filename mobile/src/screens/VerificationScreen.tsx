@@ -1,10 +1,8 @@
-import { mediaChecksum } from "../media-checksum";
+import { useMediaUploader } from "../media-upload";
 import type { JSX } from "react";
-import { checkVerificationUpload, mustRecheckMutation, readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes, verificationPrivacy, verificationStatus } from "@illamhelp/shared-types";
+import { mustRecheckMutation, readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes, verificationPrivacy, verificationStatus } from "@illamhelp/shared-types";
 
 import {
-  completeMediaUpload,
-  createMediaUploadTicket,
   formatDate,
   getMyVerification,
   listVerificationDocumentsPage,
@@ -55,6 +53,7 @@ export function VerificationScreen({
   const [documentMediaAssets, setDocumentMediaAssets] = useState<MediaAssetRecord[]>([]);
   const [pickedDocumentFile, setPickedDocumentFile] = useState<PickedMediaFile | null>(null);
   const [documentUploading, setDocumentUploading] = useState(false);
+  const uploadMedia = useMediaUploader();
   const [documentError, setDocumentError] = useState<string | null>(null);
   const [documentSuccess, setDocumentSuccess] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
@@ -204,44 +203,13 @@ export function VerificationScreen({
     setDocumentError(null);
     setDocumentSuccess(null);
     try {
-      const ticket = await createMediaUploadTicket(
-        {
-          kind,
-          purpose: "verification_document",
-          contentType: pickedDocumentFile.mimeType,
-          fileSizeBytes: pickedDocumentFile.size,
-          checksumSha256: await mediaChecksum(pickedDocumentFile.uri),
-          originalFileName: pickedDocumentFile.name
-        },
-        accessToken
-      );
-
-      if (read !== revision.current) return;
-      const uploadResponse = await fetch(ticket.uploadUrl, {
-        method: "PUT",
-        headers: ticket.requiredHeaders,
-        body: {
-          uri: pickedDocumentFile.uri,
-          name: pickedDocumentFile.name,
-          type: pickedDocumentFile.mimeType
-        } as unknown as RequestInit["body"]
+      const completed = await uploadMedia(pickedDocumentFile, {
+        kind, purpose: "verification_document", contentType: pickedDocumentFile.mimeType
+      }, accessToken, {
+        current: () => read === revision.current,
+        completing: () => { completing = true; }
       });
-
-      if (!uploadResponse.ok) {
-        throw new Error(`Upload failed with status ${uploadResponse.status}`);
-      }
-
-      const etag = uploadResponse.headers.get("etag")?.replace(/"/g, "");
       if (read !== revision.current) return;
-      completing = true;
-      const completed = await completeMediaUpload(
-        ticket.mediaId,
-        { etag: etag || undefined },
-        accessToken
-      );
-
-      if (read !== revision.current) return;
-      checkVerificationUpload(ticket.mediaId, completed);
       setDocumentMediaAssets((previous) => [
         completed,
         ...previous.filter((item) => item.id !== completed.id)
@@ -264,7 +232,7 @@ export function VerificationScreen({
         setDocumentUploading(false);
       }
     }
-  }, [accessToken, documentUploading, loadError, loading, onSessionInvalid, pickedDocumentFile, submitting]);
+  }, [accessToken, documentUploading, loadError, loading, onSessionInvalid, pickedDocumentFile, submitting, uploadMedia]);
 
   const status = verification ? verificationStatus(verification.status) : null;
 

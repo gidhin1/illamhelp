@@ -2,10 +2,21 @@ package com.illamhelp.api.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.illamhelp.api.MemberHttpContract;
+import com.illamhelp.api.media.MediaService;
+import com.illamhelp.api.proto.media.CompleteUploadRequest;
 import com.illamhelp.api.proto.media.CreateUploadTicketRequest;
+import com.illamhelp.api.proto.media.ListMyMediaRequest;
+import com.illamhelp.api.proto.media.MediaKind;
+import com.illamhelp.api.proto.media.MediaPurpose;
 import com.illamhelp.api.proto.media.MediaServiceGrpc;
+import com.illamhelp.api.proto.media.RequestMediaReviewRequest;
+import io.grpc.Channel;
 import io.grpc.ManagedChannelBuilder;
 import io.grpc.Metadata;
 import io.grpc.Status;
@@ -20,6 +31,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -30,6 +42,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.grpc.server.lifecycle.GrpcServerLifecycle;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 @EnabledIfEnvironmentVariable(named = "PEOPLE_TEST_DB_PORT", matches = "[0-9]+")
 class AdmissionHttpTest extends MemberHttpContract {
@@ -39,8 +52,8 @@ class AdmissionHttpTest extends MemberHttpContract {
   private static final int JSON_LIMIT = 256 * 1024;
   @Autowired RequestCapacity capacity;
   @Autowired GrpcServerLifecycle grpc;
-  @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
-  com.illamhelp.api.media.GrpcMediaService media;
+  @MockitoSpyBean com.illamhelp.api.media.GrpcMediaService media;
+  @MockitoSpyBean MediaService mediaActions;
   @LocalServerPort int port;
   private final HttpClient http = HttpClient.newHttpClient();
 
@@ -48,6 +61,8 @@ class AdmissionHttpTest extends MemberHttpContract {
     props.add("spring.datasource.hikari.maximum-pool-size", () -> 6);
     props.add("spring.grpc.server.enabled", () -> true);
     props.add("spring.grpc.server.address", () -> "127.0.0.1:0");
+    props.add("illamhelp.media-write-rate-limit-max", () -> 2);
+    props.add("illamhelp.media-write-rate-limit-window-ms", () -> 60_000);
     props.add("illamhelp.search-rate-limit-max", () -> 2);
     props.add("illamhelp.search-rate-limit-window-ms", () -> 60_000);
     props.add("illamhelp.consent-write-rate-limit-max", () -> 1);
@@ -99,6 +114,65 @@ class AdmissionHttpTest extends MemberHttpContract {
       database.update("DELETE FROM jobs WHERE seeker_user_id=?", id);
       database.update("DELETE FROM users WHERE id=?", id);
     }
+  }
+
+  @DisplayName("TC-REL-011-B Each media mutation has a separate member quota across gRPC clients")
+  @Test void mediaWriteLimitsStopAtTheBusinessBoundary() throws Exception {
+    var channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.getPort()).usePlaintext().build();
+    UUID owner = UUID.randomUUID(), other = UUID.randomUUID();
+    try {
+      member(owner, "media_" + owner.toString().substring(0, 8), "Owner");
+      member(other, "media_" + other.toString().substring(0, 8), "Other");
+      identity(owner, WEB);
+      identity(owner, ANDROID);
+      identity(other, IOS);
+
+      // Invalid size and nonexistent media exercise the real business checks without an object store.
+      var ticket = CreateUploadTicketRequest.newBuilder().setKind(MediaKind.MEDIA_KIND_IMAGE)
+          .setPurpose(MediaPurpose.MEDIA_PURPOSE_PROFILE).setContentType("image/png").build();
+      String missing = UUID.randomUUID().toString();
+      var completion = CompleteUploadRequest.newBuilder().setMediaId(missing).setEtag("missing").build();
+      var review = RequestMediaReviewRequest.newBuilder().setMediaId(missing).build();
+      checkMediaBudget(channel, Status.Code.INVALID_ARGUMENT, stub -> stub.createUploadTicket(ticket));
+      checkMediaBudget(channel, Status.Code.NOT_FOUND, stub -> stub.completeUpload(completion));
+      checkMediaBudget(channel, Status.Code.NOT_FOUND, stub -> stub.requestMediaReview(review));
+
+      // Only the two admitted attempts per route reached the owner's service methods.
+      verify(mediaActions, times(2)).uploadTicket(eq(owner.toString()), any());
+      verify(mediaActions, times(2)).complete(owner.toString(), missing, "missing");
+      verify(mediaActions, times(2)).requestReview(owner.toString(), missing);
+      verify(mediaActions).uploadTicket(eq(other.toString()), any());
+      verify(mediaActions).complete(other.toString(), missing, "missing");
+      verify(mediaActions).requestReview(other.toString(), missing);
+      assertThat(memberStub(channel, WEB).listMyMedia(ListMyMediaRequest.getDefaultInstance()).getItemsCount()).isZero();
+    } finally {
+      channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+      database.update("DELETE FROM users WHERE id IN (?,?)", owner, other);
+    }
+  }
+
+  private static void checkMediaBudget(Channel channel, Status.Code businessError,
+      Consumer<MediaServiceGrpc.MediaServiceBlockingStub> operation) {
+    for (String client : new String[]{WEB, ANDROID}) {
+      assertThatThrownBy(() -> operation.accept(memberStub(channel, client)))
+          .isInstanceOfSatisfying(StatusRuntimeException.class, e -> assertThat(e.getStatus().getCode()).isEqualTo(businessError));
+    }
+    for (String client : new String[]{WEB, ANDROID}) {
+      assertThatThrownBy(() -> operation.accept(memberStub(channel, client)))
+          .isInstanceOfSatisfying(StatusRuntimeException.class, e -> {
+            assertThat(e.getStatus().getCode()).isEqualTo(Status.Code.RESOURCE_EXHAUSTED);
+            assertThat(e.getStatus().getDescription()).isEqualTo("Too many media requests. Try again shortly.");
+          });
+    }
+    assertThatThrownBy(() -> operation.accept(memberStub(channel, IOS)))
+        .isInstanceOfSatisfying(StatusRuntimeException.class, e -> assertThat(e.getStatus().getCode()).isEqualTo(businessError));
+  }
+
+  private static MediaServiceGrpc.MediaServiceBlockingStub memberStub(Channel channel, String client) {
+    var metadata = new Metadata();
+    metadata.put(Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER), "Bearer " + client);
+    return MediaServiceGrpc.newBlockingStub(channel).withDeadlineAfter(5, TimeUnit.SECONDS)
+        .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata));
   }
 
   @Test void shortlistUsesTheSameProtectedLaneAsOtherApplicationDecisions() {

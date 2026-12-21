@@ -93,6 +93,8 @@ Budget seven-day published-row and stream retention, ten-minute broker deduplica
 
 [Admission checks](../api-java/src/test/java/com/illamhelp/api/config/AdmissionHttpTest.java) protect booking, contact decisions and session recovery from general and Apply pressure. Refresh and logout each have one slot per process. Only refresh uses the database. Track the REFRESH and LOGOUT admission metrics separately during provider stalls. HTTP and unary gRPC cap inbound messages at 256 KiB. Saturation returns 503 with retry guidance or `RESOURCE_EXHAUSTED`. During a local 60-second PostgreSQL pause both API processes stayed live, withdrew readiness within 1.639 s and recovered within 0.413 s. An admitted logout drained successfully. Two web processes isolated synthetic Redis sessions and immutable assets.
 
+[Fixed-window quotas](../infra/kubernetes.md#request-quotas) and admission slots protect different resources. A full window can refuse even when slots are free. Count admitted, limited and capacity-refused attempts separately for the shared store and each local fallback. Compare the number of active replicas and any restarts with the aggregate allowance. The admission metric alone cannot establish those totals.
+
 **P14.3 hosted checks**
 
 - Require TLS, correct compiled origins, durable Keycloak database, restricted service access and egress, encryption, private diagnostics, immutable images, resource limits and safe disruption settings through the existing charts. Render both configurations in CI. Reject unsafe routes and missing secrets. Prove policy enforcement at ingress.

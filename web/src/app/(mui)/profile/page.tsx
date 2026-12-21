@@ -36,8 +36,7 @@ import {
   TextInput
 } from "@/components/ui/primitives";
 import {
-  completeMediaUpload, requestMediaReview,
-  createMediaUploadTicket,
+  requestMediaReview,
   DashboardResponse,
   formatDate,
   getMyDashboard,
@@ -49,6 +48,7 @@ import {
   PublicMediaAssetRecord,
   ProfileRecord
 } from "@/lib/api";
+import { useMediaUpload } from "@/lib/use-media-upload";
 import { ProfileEditor } from "./ProfileEditor";
 
 function inferMediaKind(contentType: string): MediaKind | null {
@@ -73,36 +73,6 @@ function resolveUploadMedia(file: File): { kind: MediaKind; contentType: string 
   return null;
 }
 
-async function sha256Hex(file: File): Promise<string> {
-  if (!globalThis.crypto?.subtle) {
-    throw new Error("Try uploading this file in a different browser.");
-  }
-  if (file.size < 4 * 1024 * 1024) {
-    const buffer = await file.arrayBuffer();
-    const digest = await globalThis.crypto.subtle.digest("SHA-256", buffer);
-    return Array.from(new Uint8Array(digest)).map((v) => v.toString(16).padStart(2, "0")).join("");
-  }
-  const CHUNK_SIZE = 2 * 1024 * 1024;
-  const chunks: Uint8Array[] = [];
-  let offset = 0;
-  while (offset < file.size) {
-    const slice = file.slice(offset, offset + CHUNK_SIZE);
-    const buffer = await slice.arrayBuffer();
-    chunks.push(new Uint8Array(buffer));
-    offset += CHUNK_SIZE;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-  const totalLength = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-  const combined = new Uint8Array(totalLength);
-  let pos = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, pos);
-    pos += chunk.length;
-  }
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", combined);
-  return Array.from(new Uint8Array(digest)).map((v) => v.toString(16).padStart(2, "0")).join("");
-}
-
 export default function ProfilePage(): JSX.Element {
   const { user } = useSession();
   return <MemberProfile key={user?.userId} />;
@@ -122,6 +92,7 @@ function MemberProfile(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [mediaAssets, setMediaAssets] = useState<MediaAssetRecord[]>([]);
   const [mediaCursor, setMediaCursor] = useState<string | null>(null);
+  const { upload, busy } = useMediaUpload();
   const [uploadFiles, setUploadFiles] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -206,7 +177,7 @@ function MemberProfile(): JSX.Element {
         getMyVerification(accessToken).catch(() => null)
       ]);
       if (read !== profileRead.current) return;
-      setMediaAssets(mediaPage.items);
+      setMediaAssets(previous => [...previous, ...mediaPage.items.filter(item => !previous.some(asset => asset.id === item.id))]);
       setMediaCursor(mediaPage.nextCursor);
       setOwnApprovedMedia(publicMediaPage.items);
       setVerified(verification?.status === "approved");
@@ -225,7 +196,7 @@ function MemberProfile(): JSX.Element {
   const loadMoreMedia = async (): Promise<void> => {
     if (!accessToken || !mediaCursor) return;
     const page = await listMyMediaPage(accessToken, mediaCursor);
-    setMediaAssets((previous) => [...previous, ...page.items]);
+    setMediaAssets(previous => [...previous, ...page.items.filter(item => !previous.some(asset => asset.id === item.id))]);
     setMediaCursor(page.nextCursor);
   };
 
@@ -235,6 +206,7 @@ function MemberProfile(): JSX.Element {
 
   const onFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
     const selected = Array.from(event.target.files ?? []);
+    event.target.value = "";
     setUploadFiles((previous) => [...previous, ...selected]);
     setUploadError(null);
     setUploadSuccess(null);
@@ -253,60 +225,38 @@ function MemberProfile(): JSX.Element {
     setUploadSuccess(null);
   };
 
-  const uploadProfileFiles = async (files: File[]): Promise<MediaAssetRecord[]> => {
-    if (!accessToken) throw new Error("Sign in before uploading profile media.");
-    const invalidFile = files.find((file) => !resolveUploadMedia(file));
-    if (invalidFile) {
-      throw new Error(`Only professional image/video files are supported. Remove ${invalidFile.name}.`);
-    }
-    const completedUploads: MediaAssetRecord[] = [];
-    for (const file of files) {
-      const resolvedMedia = resolveUploadMedia(file);
-      if (!resolvedMedia) continue;
-      const checksumSha256 = await sha256Hex(file);
-      const ticket = await createMediaUploadTicket(
-        {
-          kind: resolvedMedia.kind,
-          purpose: "profile",
-          contentType: resolvedMedia.contentType,
-          fileSizeBytes: file.size,
-          checksumSha256,
-          originalFileName: file.name
-        },
-        accessToken
-      );
-      const uploadResponse = await fetch(ticket.uploadUrl, { method: "PUT", headers: ticket.requiredHeaders, body: file });
-      if (!uploadResponse.ok) throw new Error(`Upload failed with status ${uploadResponse.status}`);
-      const etagHeader = uploadResponse.headers.get("etag") ?? undefined;
-      const completed = await completeMediaUpload(ticket.mediaId, { etag: etagHeader ? etagHeader.replaceAll('"', "") : undefined }, accessToken);
-      completedUploads.push(completed);
-    }
-    return completedUploads;
+  const uploadProfileFile = async (file: File, token: string): Promise<MediaAssetRecord> => {
+    const media = resolveUploadMedia(file);
+    if (!media) throw new Error("Unsupported media");
+    const completed = await upload(file, { ...media, purpose: "profile" }, token);
+    setMediaAssets(previous => [completed, ...previous.filter(asset => asset.id !== completed.id)]);
+    return completed;
   };
 
   const onUploadMedia = async (): Promise<void> => {
-    if (!accessToken) return;
-    if (uploadFiles.length === 0) {
+    if (!accessToken || busy()) return;
+    if (!uploadFiles.length) {
       setUploadError("Choose one or more photos or videos to upload.");
+      return;
+    }
+    if (uploadFiles.some(file => !resolveUploadMedia(file))) {
+      setUploadError("Remove any files that aren’t photos or videos and try again.");
       return;
     }
     setUploading(true);
     setUploadError(null);
     setUploadSuccess(null);
+    let count = 0;
     try {
-      const completedUploads = await uploadProfileFiles(uploadFiles);
-      setMediaAssets((previous) => [
-        ...completedUploads,
-        ...previous.filter((item) => !completedUploads.some((completed) => completed.id === item.id))
-      ]);
-      setUploadSuccess(
-        `${completedUploads.length} profile ${completedUploads.length === 1 ? "file" : "files"} uploaded for review.`
-      );
-      setUploadFiles([]);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      for (const file of uploadFiles) {
+        await uploadProfileFile(file, accessToken);
+        setUploadFiles(previous => previous.slice(1));
+        count++;
+      }
     } catch (requestError) {
-      setUploadError(formatUiError(requestError, "Couldn’t upload your photos or videos. Try uploading again."));
+      setUploadError(formatUiError(requestError, "Couldn’t upload the remaining files. Try uploading them again."));
     } finally {
+      if (count) setUploadSuccess(`${count} profile ${count === 1 ? "file" : "files"} uploaded for review.`);
       setUploading(false);
     }
   };
@@ -324,7 +274,7 @@ function MemberProfile(): JSX.Element {
   };
 
   const onUploadProfilePicture = async (): Promise<void> => {
-    if (!accessToken) return;
+    if (!accessToken || busy()) return;
     if (!profilePictureFile) {
       setProfilePictureError("Choose an image to upload as your profile picture.");
       return;
@@ -333,12 +283,7 @@ function MemberProfile(): JSX.Element {
     setProfilePictureError(null);
     setProfilePictureSuccess(null);
     try {
-      const completedUploads = await uploadProfileFiles([profilePictureFile]);
-      const completedPicture = completedUploads.find((asset) => asset.kind === "image") ?? null;
-      setMediaAssets((previous) => [
-        ...completedUploads,
-        ...previous.filter((item) => !completedUploads.some((completed) => completed.id === item.id))
-      ]);
+      const completedPicture = await uploadProfileFile(profilePictureFile, accessToken);
       setPendingProfilePicture(completedPicture);
       setProfilePictureSuccess("Profile picture uploaded for review.");
       setProfilePictureFile(null);
@@ -441,7 +386,7 @@ function MemberProfile(): JSX.Element {
                       />
                       <Button
                         type="button"
-                        disabled={profilePictureUploading || !profilePictureFile}
+                        disabled={uploading || profilePictureUploading || !profilePictureFile}
                         onClick={() => void onUploadProfilePicture()}
                       >
                         {profilePictureUploading ? "Uploading photo…" : "Submit photo for review"}
@@ -456,7 +401,7 @@ function MemberProfile(): JSX.Element {
                     uploadLabel="Upload for review"
                     selectedFiles={uploadFiles}
                     inputRef={fileInputRef}
-                    pendingItems={pendingReviewMedia(mediaAssets.filter((asset) => asset.purpose === "profile"))}
+                    pendingItems={pendingReviewMedia(mediaAssets.filter((asset) => asset.purpose === "profile" && asset.state !== "uploaded"))}
                     rejectedItems={mediaAssets.filter((asset) => asset.purpose === "profile" && asset.state === "rejected")}
                     onRequestReview={async (mediaId) => {
                       if (!accessToken) throw new Error("Sign in to request a review.");
@@ -466,6 +411,7 @@ function MemberProfile(): JSX.Element {
                     error={uploadError}
                     success={uploadSuccess}
                     uploading={uploading}
+                    uploadDisabled={profilePictureUploading}
                     testId="profile-media-upload"
                     onFileChange={onFileChange}
                     onClearFile={clearUploadFile}
