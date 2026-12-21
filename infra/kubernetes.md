@@ -137,6 +137,8 @@ make k8s-up K8S_API_TARGET=speech
 make k8s-smoke
 ```
 
+The local ClamAV chart uses the pinned image to seed missing databases on its volume before the daemon starts. The initializer runs as user and group 1000 and requires group write access on the claim. It leaves existing CVD and CLD databases in place. The daemon still runs FreshClam. It requests 1536 MiB and has a 3 GiB limit for [concurrent signature reloads](https://docs.clamav.net/manual/Installing/Docker.html#memory-ram-requirements). Its readiness check confirms that the daemon responds, so check signature age and update connectivity separately. See the [offline startup tests](../docs/qa/automation.md#workload-isolation).
+
 The local deployment selects the speech API tag and the ClamAV service from the infrastructure release. For a hosted Helm deployment, use `images.api.repository=ghcr.io/gidhin1/illamhelp/api-speech`, set `images.api.tag` to the CI build SHA and `config.clamavHost` to your ClamAV service. `config.clamavPort` defaults to 3310. The image includes FFmpeg, English and Malayalam OCR, whisper.cpp v1.9.5, and the pinned multilingual tiny model. Speech results are evidence for staff review.
 
 Use the existing Helm rollback command to restore a prior release. For local kind, running the standard build and up commands selects the standard API image again.

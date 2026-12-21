@@ -23,7 +23,7 @@ def docker(*args):
     return subprocess.check_output(["docker", *args], text=True, timeout=60).strip()
 
 
-REDIS = "redis@sha256:d146f83b1e0f02fc27c26a50cee39338c736674c5959db84363e6ae3cd9e02d2"
+REDIS = "redis@sha256:5624857f9a20b7d187dcf8d14b2aa7a5e4bf853ffb8658ceb83b6dfa74d6ab22"
 
 
 def free_port():

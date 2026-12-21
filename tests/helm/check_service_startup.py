@@ -1,6 +1,7 @@
-"""TC-OPS-007-A. Exercise cached infrastructure images in disposable networkless containers."""
+"""TC-OPS-006-A / TC-OPS-007-A. Exercise cached infrastructure images in disposable networkless containers."""
 import json
 import os
+import re
 import secrets
 import subprocess
 import time
@@ -36,6 +37,91 @@ class ServiceStartup(unittest.TestCase):
             env={"NATS_USER": "unused", "NATS_PASSWORD": "unused",
                  "REDIS_PASSWORD": "unused", **values},
         ))["services"][role]
+
+    def test_curl_hook_reaches_all_three_loopback_endpoints(self):
+        hook, = [obj["spec"] for obj in render("illamhelp-app", "fixture") if obj["kind"] == "Pod"]
+        client, = hook["containers"]
+        security = hook["securityContext"]
+        self.assertRegex(client["image"], r"^curlimages/curl@sha256:[a-f0-9]{64}$")
+        command, = client["args"]
+        # Exercise the actual hook in its own network namespace. One listener
+        # per service. Wait for the ports without consuming the test replies.
+        hosts = ("fixture-api", "fixture-web", "fixture-admin")
+        ports = [int(re.search(rf"http://{host}:(\d+)/", command)[1]) for host in hosts]
+        self.assertEqual(len(set(ports)), 3)
+        serve = r"""
+            for port in "$@"; do
+              printf 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK' |
+                timeout 8 nc -l -p "$port" | awk 'NR == 1 { print $1, $2, $3 }' &
+              for tries in $(seq 1 50); do
+                grep -q "$(printf ':%04X ' "$port")" /proc/net/tcp && break
+                sleep 0.05
+              done
+            done
+        """
+        result = docker("run", "--pull=never", "--rm", "--network=none", "--read-only", "--cap-drop=ALL",
+                        "--security-opt=no-new-privileges", "--user",
+                        f"{security['runAsUser']}:{security['runAsGroup']}",
+                        *(flag for host in hosts for flag in ("--add-host", f"{host}:127.0.0.1")),
+                        "--entrypoint", client["command"][0], client["image"], *client["command"][1:],
+                        serve + "{ " + command + "; } >/dev/null\nwait", "hook", *map(str, ports))
+        self.assertCountEqual(result.splitlines(), [b"GET /api/health HTTP/1.1", b"GET / HTTP/1.1",
+                                                    b"GET / HTTP/1.1"])
+
+    def test_clamav_seeds_an_empty_volume_and_scans_offline(self):
+        compose = self.compose("clamav", {})
+        manifest, = [obj for obj in self.infra if obj["kind"] == "StatefulSet"
+                     and obj["metadata"]["name"] == "fixture-clamav"]
+        spec = manifest["spec"]["template"]["spec"]
+        init, = spec["initContainers"]
+        daemon, = spec["containers"]
+        image = daemon["image"]
+        self.assertEqual(init["image"], image)
+        self.assertEqual(compose["image"], image)
+        self.assertRegex(image, r"^clamav/clamav-debian:stable@sha256:[a-f0-9]{64}$")
+
+        # Use a disposable volume with copy-up disabled to reproduce a fresh PVC.
+        volume = docker("volume", "create").decode().strip()
+        self.addCleanup(docker, "volume", "rm", volume)
+        mount = f"type=volume,source={volume},volume-nocopy,target="
+        run = ("run", "--network=none", "--pull=never", "--security-opt=no-new-privileges")
+        seed_path = init["volumeMounts"][0]["mountPath"]
+        seed = (*run, "--rm", "--mount", mount + seed_path, "--read-only")
+        group = spec["securityContext"]["fsGroup"]
+        docker(*seed, "--entrypoint", "sh", image, "-ec", f"chgrp {group} /seed && chmod 770 /seed")
+        user = init["securityContext"]
+        restricted = (*seed, "--user", f"{user['runAsUser']}:{user['runAsGroup']}", "--cap-drop=ALL")
+        for _ in range(2):
+            docker(*restricted, "--entrypoint", init["command"][0], image, *init["command"][1:], *init["args"])
+
+        self.assertEqual(daemon["resources"]["limits"]["memory"], "3Gi")
+        cid = docker(*run, "--detach", "--memory=3g", "--memory-swap=3g", "--cpus=1", "--mount",
+                     mount + daemon["volumeMounts"][0]["mountPath"], image).decode().strip()
+        self.addCleanup(docker, "rm", "-f", "-v", cid)
+        for _ in range(90):
+            if docker("exec", cid, "sh", "-c", "clamdscan --ping 1 >/dev/null 2>&1 && echo ready || true").strip():
+                break
+            time.sleep(1)
+        else:
+            self.fail("ClamAV did not start with the bundled signatures")
+        docker("exec", cid, *daemon["readinessProbe"]["exec"]["command"])
+        docker("exec", cid, "sh", "-ec", compose["healthcheck"]["test"][1])
+        self.assertEqual(docker("exec", "-i", cid, "nc", "-w", "3", "127.0.0.1", "3310",
+                                stdin=b"nPING\n").strip(), b"PONG")
+        # A concurrent reload allocates a second engine. Confirm completion,
+        # then scan again to catch daemons that died under memory pressure.
+        marker = b"Database correctly reloaded"
+        previous = docker("logs", cid).count(marker)
+        docker("exec", cid, "clamdscan", "--reload")
+        for _ in range(60):
+            if docker("logs", cid).count(marker) > previous:
+                break
+            time.sleep(1)
+        else:
+            self.fail("ClamAV did not complete the database reload")
+        self.assertEqual(docker("inspect", "--format", "{{.State.OOMKilled}}", cid).strip(), b"false")
+        self.assertIn(b"OK", docker("exec", "-i", cid, "clamdscan", "--no-summary", "-",
+                                    stdin=b"IllamHelp synthetic clean upload\n"))
 
     def test_opensearch_health_without_application_credentials(self):
         key = "OPENSEARCH_INITIAL_ADMIN_PASSWORD"

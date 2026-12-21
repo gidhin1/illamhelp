@@ -218,12 +218,27 @@ class ScopeTest(unittest.TestCase):
                     self.assertFalse(log.exists())
 
     def test_all_pinned_scans_run_and_any_failure_blocks(self):  # TC-QAQ-003-A
-        expected = set()
-        for path in ("infra/docker-compose.yml", "charts/illamhelp-app/values.yaml",
-                     "charts/illamhelp-local-infra/values.yaml"):
+        compose = "infra/docker-compose.yml"
+        app = "charts/illamhelp-app/values.yaml"
+        infra = "charts/illamhelp-local-infra/values.yaml"
+        references = {}
+        for path in (compose, app, infra):
             # The application chart splits Envoy's repository and pinned tag.
             source = re.sub(r"repository:\s+(\S+)\s+tag:\s+(\S+)", r"image: \1:\2", (ROOT / path).read_text())
-            expected.update(re.findall(r"[\w-]+:\s+(?:&\S+\s+)?(\S+@sha256:[a-f0-9]{64})", source))
+            references[path] = re.findall(r"[\w-]+:\s+(?:&\S+\s+)?(\S+@sha256:[a-f0-9]{64})", source)
+        expected = set().union(*references.values())
+
+        def pin(path, repository):
+            matches = [ref for ref in references[path] if ref.split("@")[0].split(":")[0] == repository]
+            self.assertEqual(len(matches), 1, f"Expected one pinned {repository} image in {path}")
+            return matches[0]
+
+        pin(app, "curlimages/curl")
+        for repository in ("redis", "clamav/clamav-debian"):
+            self.assertEqual(pin(compose, repository), pin(infra, repository))
+        for path, key in (("tests/overload/rehearse.py", "REDIS"), ("tests/redis/ranked_window_memory.py", "IMAGE")):
+            fixture = (ROOT / path).read_text()
+            self.assertEqual(re.findall(rf'^{key} = "([^"]+)"$', fixture, re.M), [pin(compose, "redis")], path)
         self.assertTrue(any(name.startswith("axllent/mailpit:") for name in expected))
         policy = Path("infra/trivy-image-exceptions.txt")
         approved = "postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"

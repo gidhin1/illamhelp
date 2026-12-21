@@ -1,5 +1,26 @@
 # Local verification record
 
+## Infrastructure image replacements and scanner startup
+
+**21 December 2026 · STD-007, QAQ-003, QAQ-005 and OPS-006** · [Image checks](automation.md#image-inventory-and-release-checks) · [Startup checks](automation.md#workload-isolation)
+
+We compared the previous and replacement digests with the same local Trivy database on Linux AMD64 and ARM64. Counts include repeated package findings. Both architectures gave the same results for the three replacements. No new high or critical package and advisory pair appeared.
+
+| Image | Previous high | Replacement high | Critical before and after |
+|---|---:|---:|---:|
+| Redis | 26 | 9 | 0 |
+| curl | 47 | 5 | 0 |
+| ClamAV | 145 | 64 | 1 |
+
+Across the eleven current AMD64 pins, the inventory fell from **430 to 290 high findings**. Two critical findings remain. The three candidate PostgreSQL builds checked still had critical findings. We kept the current PostgreSQL pin and did not expand the routine exception. The routine scan passed all eleven images. The publication policy blocked all eleven on findings. No scan failed to execute. App workflow fixtures distinguished findings, scanner errors and an inventory error after a file was written. Each failure stopped evidence creation and kept raw diagnostics out of the job log.
+
+- Both charts passed lint. Eight rendered workload tests and five offline service tests passed. The restricted curl hook reached three loopback endpoints. Redis and NATS rejected anonymous access. OpenSearch passed authenticated readiness.
+- With an empty mount and no network, ClamAV originally exited while fetching its initial database. Seeding missing databases from the pinned image allowed startup, daemon and port checks, and a synthetic clean scan. Repeat initialization preserved existing databases. A reload reached the 2 GiB memory limit. At the new 3 GiB limit it peaked at 2.13 GiB without hitting the limit, then completed another clean scan.
+- A disposable kind cluster mounted a fresh claim and restarted the scanner with the same three database files. Synthetic policy probes verified 33 allowed paths, 33 denied paths and DNS across seven roles. The cluster was removed after the checks.
+- Two API replicas shared the Redis request limit across four attempts (400, 400, 429, 429). Both failed readiness within 1.662 seconds during a 60-second database pause and recovered in 0.209 seconds after service resumed. An admitted logout completed during shutdown. Sixteen sequential samples of 62,500 windows with 200 IDs each gave a 3.45 GiB estimate for one million windows before replication and headroom.
+
+These are local checks. Signature freshness, live update delivery, production capacity, deployment and release approval remain unverified.
+
 ## Image inventory and release controls
 
 **21 December 2026 · STD-007 and QAQ-003–005** · [Reproduction](automation.md#image-inventory-and-release-checks) · [Private publication rules](../../infra/kubernetes.md#ci-images)

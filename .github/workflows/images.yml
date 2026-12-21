@@ -152,10 +152,24 @@ jobs:
             true) filters=(--ignore-unfixed=false) ;;
             *) exit 1 ;;
           esac
-          trivy image --image-src docker --scanners vuln --severity CRITICAL,HIGH --exit-code 1 \
-            --timeout 10m --ignorefile /dev/null "${filters[@]}" --output "$evidence/scan.txt" "$image"
+          # Keep reports and raw diagnostics out of the job log. Only findings use status 42.
+          trivy image --image-src docker --scanners vuln --severity CRITICAL,HIGH --exit-code 42 \
+            --timeout 10m --ignorefile /dev/null "${filters[@]}" --output "$evidence/scan.txt" "$image" \
+            >/dev/null 2>&1 || {
+              status=$?
+              if [[ "$status" == 42 ]]; then
+                echo "Image blocked by high or critical vulnerability findings." >&2
+              else
+                echo "Image vulnerability scan failed (status $status)." >&2
+              fi
+              exit 1
+            }
           trivy image --image-src docker --offline-scan --skip-db-update --skip-java-db-update \
-            --timeout 10m --format cyclonedx --output "$evidence/image.cdx.json" "$image"
+            --timeout 10m --format cyclonedx --output "$evidence/image.cdx.json" "$image" \
+            >/dev/null 2>&1 || {
+              echo "Image inventory generation failed (status $?)." >&2
+              exit 1
+            }
           digest=$(python3 -B scripts/image_evidence.py record --directory "$evidence" --app "$APP_NAME" \
             --revision "$GITHUB_SHA" --image-id "$IMAGE_ID" --trivy "$TRIVY_PIN" --api-sha256 "$API_JAR_SHA256")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
