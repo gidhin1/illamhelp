@@ -242,7 +242,7 @@ jobs:
           version: ${{ env.TRIVY_VERSION }}
           scan-type: fs
           scan-ref: .
-          ignore-unfixed: true
+          ignore-unfixed: ${{ github.event_name != 'workflow_dispatch' || !inputs.publish }}
           severity: CRITICAL,HIGH
           exit-code: "1"
 
@@ -259,7 +259,12 @@ jobs:
         with:
           version: ${{ env.TRIVY_VERSION }}
       - name: Scan all pinned images
+        env:
+          SCAN_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
         run: bash scripts/scan-infra-images.sh
+      - name: Block publication while infrastructure exceptions remain
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        run: python3 -B scripts/check_release_exceptions.py
 
   semgrep:
     needs: scope

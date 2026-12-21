@@ -19,6 +19,20 @@ CI = (ROOT / ".github/workflows/ci.yml").read_text()
 IMAGES = (ROOT / ".github/workflows/images.yml").read_text()
 
 
+def fixture_repository(root):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Fixture", "-c", "user.email=ci@example.invalid",
+             "-c", "core.autocrlf=false", "-c", "commit.gpgSign=false", *args],
+            cwd=root, env=env, text=True
+        ).strip()
+
+    git("init", "-q")
+    return git, env
+
+
 class ScopeTest(unittest.TestCase):
     def test_qualification_inputs_and_unknowns_require_full_checks(self):  # TC-QAQ-002-A
         for path in ("docs/qa/interface-shapes.md", "docs/evidence/fixture.json.gz",
@@ -47,13 +61,7 @@ class ScopeTest(unittest.TestCase):
     def test_committed_rename_and_missing_metadata(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-
-            def git(*args):
-                return subprocess.check_output(
-                    ["git", "-c", "user.name=Fixture", "-c", "user.email=ci@example.invalid", *args],
-                    cwd=root, env=env, text=True
-                ).strip()
+            git, env = fixture_repository(root)
 
             def plan(event, payload):
                 source, output = root / "event", root / "output"
@@ -65,7 +73,6 @@ class ScopeTest(unittest.TestCase):
                 entries = (line.split("=", 1) for line in output.read_text().splitlines())
                 return {key: json.loads(value) for key, value in entries}
 
-            git("init", "-q")
             (root / "web").mkdir()
             (root / "web/file.ts").write_text("export {}")
             git("add", "web")
@@ -159,7 +166,8 @@ class ScopeTest(unittest.TestCase):
                 calls.write_text("")
                 env = dict(PATH=f"{folder}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin:/sbin",
                            RUNNER_TEMP=folder, DOCKERFILE="infra/docker/api.Dockerfile", BUILD_TARGET="",
-                           APP_IMAGE="fixture", API_JAR_SHA256=expected, IMAGE_SHA=actual)
+                           APP_IMAGE="fixture", API_JAR_SHA256=expected, IMAGE_SHA=actual,
+                           GITHUB_SHA="a" * 40, GITHUB_REPOSITORY="gidhin1/illamhelp")
                 result = subprocess.run(["bash", "-ec", shell], env=env, capture_output=True)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
                 self.assertEqual(calls.read_text().splitlines(), ["build", "run"] if expected == digest else [])
@@ -199,6 +207,7 @@ class ScopeTest(unittest.TestCase):
                 env = dict(PATH=f"{root}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
                            RUNNER_TEMP=folder, APP_NAME="api", GITHUB_ACTOR="test",
                            GITHUB_REPOSITORY="gidhin1/illamhelp", GITHUB_SHA="a" * 40,
+                           VERIFIED_IMAGE="sha256:" + "b" * 64,
                            METADATA="" if patch is None else json.dumps({**package, **patch}))
                 result = subprocess.run(["bash", "-ec", shell], env=env, capture_output=True)
                 if patch == {}:
@@ -210,22 +219,117 @@ class ScopeTest(unittest.TestCase):
 
     def test_all_pinned_scans_run_and_any_failure_blocks(self):  # TC-QAQ-003-A
         expected = set()
-        for path in ("infra/docker-compose.yml", "charts/illamhelp-app/values.yaml"):
-            expected.update(re.findall(r"image:\s+(?:&\S+\s+)?(\S+@sha256:[a-f0-9]{64})", (ROOT / path).read_text()))
+        for path in ("infra/docker-compose.yml", "charts/illamhelp-app/values.yaml",
+                     "charts/illamhelp-local-infra/values.yaml"):
+            # The application chart splits Envoy's repository and pinned tag.
+            source = re.sub(r"repository:\s+(\S+)\s+tag:\s+(\S+)", r"image: \1:\2", (ROOT / path).read_text())
+            expected.update(re.findall(r"[\w-]+:\s+(?:&\S+\s+)?(\S+@sha256:[a-f0-9]{64})", source))
+        self.assertTrue(any(name.startswith("axllent/mailpit:") for name in expected))
+        policy = Path("infra/trivy-image-exceptions.txt")
+        approved = "postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+        entries = (ROOT / policy).read_text().splitlines()
+        if any(row.strip() and not row.lstrip().startswith("#") for row in entries):
+            self.assertIn(f"# Image: {approved}", entries)
+            self.assertIn(approved, expected)
         with tempfile.TemporaryDirectory() as folder:
             scanner = Path(folder) / "trivy"
-            scanner.write_text('#!/bin/bash\necho "$*" >> "$LOG"\n[[ "$*" != *"$FAIL"* ]]\n')
+            scanner.write_text(
+                '#!/bin/bash\necho "$*" >> "$LOG"\necho raw-report\necho raw-diagnostic >&2\n'
+                'if [[ "$*" == *"postgres:"* && "$FAIL" == "vuln" ]]; then exit 42; fi\n'
+                'if [[ "$*" == *"mailpit:"* && "$FAIL" == "error" ]]; then exit 1; fi\n'
+            )
             scanner.chmod(0o700)
             log = Path(folder) / "log"
-            for fail in ("postgres:", "nothing"):
+            for mode, fail in [(None, "vuln"), ("false", "error"), ("false", "none"),
+                               ("true", "vuln"), ("true", "error"), ("true", "none")]:
                 log.write_text("")
                 env = dict(PATH=f"{folder}:{os.environ['PATH']}", LOG=str(log), FAIL=fail)
+                if mode is not None:
+                    env["SCAN_PUBLISH"] = mode
                 proc = subprocess.run(["bash", "scripts/scan-infra-images.sh"], cwd=ROOT,
-                                      capture_output=True, env=env)
-                self.assertEqual(proc.returncode, int(fail == "postgres:"))
+                                      capture_output=True, env=env, text=True)
+                self.assertEqual(proc.returncode, int(fail != "none"), proc.stderr)
+                self.assertNotIn("raw-", proc.stdout + proc.stderr)
+                if fail == "vuln":
+                    self.assertIn("vulnerability findings", proc.stderr)
+                elif fail == "error":
+                    self.assertIn("scan failed", proc.stderr)
                 commands = log.read_text().splitlines()
-                self.assertEqual(len(commands), 10)
+                self.assertEqual(len(commands), len(expected))
                 self.assertEqual({cmd.split()[-1] for cmd in commands}, expected)
                 for cmd in commands:
-                    self.assertIn("--severity CRITICAL --exit-code 1", cmd)
-                    self.assertIn("--ignorefile infra/trivy-image-exceptions.txt", cmd)
+                    published = mode == "true"
+                    filters = ("--ignore-unfixed=false --severity HIGH,CRITICAL"
+                               if published else "--ignore-unfixed --severity CRITICAL")
+                    self.assertIn(filters + " --exit-code 42", cmd)
+                    waived = not published and "CVE-2025-68121" in entries and cmd.split()[-1] == approved
+                    self.assertIn(f"--ignorefile {policy if waived else '/dev/null'} ", cmd)
+
+    def test_routine_waiver_cannot_transfer_to_a_new_image_or_a_second_cve(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            policy = root / "infra/trivy-image-exceptions.txt"
+            policy.parent.mkdir()
+            scanner = root / "trivy"
+            scanner.write_text('#!/bin/bash\necho "$*" >> calls\n')
+            scanner.chmod(0o700)
+            env = dict(PATH=f"{root}:{os.environ['PATH']}")
+            command = ["bash", ROOT / "scripts/scan-infra-images.sh"]
+            policy.write_text("# Image: postgres:18-alpine@sha256:" + "a" * 64 + "\nCVE-2025-68121\n")
+            subprocess.run(command, cwd=root, env=env, check=True, capture_output=True)
+            for cmd in (root / "calls").read_text().splitlines():
+                self.assertIn("--ignorefile /dev/null ", cmd)
+            for mode in ("", "yes", "TRUE"):
+                self.assertNotEqual(subprocess.run(command, cwd=root, env=dict(env, SCAN_PUBLISH=mode),
+                                                   capture_output=True).returncode, 0)
+            policy.write_text(policy.read_text() + "CVE-2025-0001\n")
+            self.assertNotEqual(subprocess.run(command, cwd=root, env=env, capture_output=True).returncode, 0)
+
+    def test_only_publication_requires_zero_infrastructure_exceptions(self):  # TC-QAQ-004-A
+        job = CI.split("\n  trivy-images:", 1)[1].split("\n  semgrep:", 1)[0]
+        step = "run: python3 -B scripts/check_release_exceptions.py"
+        self.assertIn("SCAN_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}", job)
+        self.assertIn("ignore-unfixed: ${{ github.event_name != 'workflow_dispatch' || !inputs.publish }}", CI)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.publish\n        " + step, job)
+        self.assertLess(job.index("run: bash scripts/scan-infra-images.sh"), job.index(step))
+        self.assertIn("trivy-images", CI.split("\n  release:", 1)[1].split("if:", 1)[0])
+        self.assertIn("needs.trivy-images.result == 'success'", CI.split("\n  required:", 1)[1])
+
+    def test_publication_rejects_exceptions_and_tampered_policy(self):  # TC-STD-007-A
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            policy = root / "infra/trivy-image-exceptions.txt"
+            policy.parent.mkdir()
+            git, env = fixture_repository(root)
+
+            def check(allowed=False):
+                result = subprocess.run(["python3", "-B", ROOT / "scripts/check_release_exceptions.py"],
+                                        cwd=root, env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+
+            clean = b"  # No exceptions\r\n\t\n"
+            for data in (b"", clean, b"CVE-2025-68121", b"  CVE-2025-14813 exp:2000-01-01\n",
+                         b"# note\nunknown", b"# note\rCVE-2025-68121", b"# bad\x00", b"\xff"):
+                with self.subTest(data=data):
+                    policy.write_bytes(data)
+                    git("add", "infra")
+                    git("commit", "-qm", "policy")
+                    env["GITHUB_SHA"] = git("rev-parse", "HEAD")
+                    check(data in (b"", clean))
+            # Do not allow replacing the rejected file with an empty policy.
+            git("update-index", "--assume-unchanged", str(policy))
+            policy.write_bytes(clean)
+            check()
+            git("update-index", "--no-assume-unchanged", str(policy))
+            git("add", "infra")
+            git("commit", "-qm", "cleared")
+            check()  # Wrong revision.
+            env["GITHUB_SHA"] = git("rev-parse", "HEAD")
+            check(True)
+            policy.chmod(0)
+            check()
+            policy.unlink()
+            check()
+            (root / "alternate").write_bytes(clean)
+            policy.symlink_to(root / "alternate")
+            check()

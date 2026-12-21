@@ -1,5 +1,18 @@
 # Local verification record
 
+## Image inventory and release controls
+
+**21 December 2026 · STD-007 and QAQ-003–005** · [Reproduction](automation.md#image-inventory-and-release-checks) · [Private publication rules](../../infra/kubernetes.md#ci-images)
+
+**The routine infrastructure scan passed. The stricter publication rehearsal correctly refused all eleven images.** Trivy 0.76.2 evaluated the pinned Linux AMD64 images without exceptions for the release check. The inventory contained 430 high and two critical package findings across the images, counting repeated findings separately. These counts describe this scan only.
+
+- Added the optional Mailpit service to scanning. The replacement image had three high findings and zero critical findings, down from 90 high and two critical. Its readiness endpoint and SMTP greeting worked under the chart’s user and capability restrictions in an isolated container.
+- Two prior exceptions were unnecessary. The remaining routine exception applies only to the pinned PostgreSQL image. The checked replacement candidate still contained the affected helper. The other critical finding had no listed fix at scan time.
+- Trivy matched all five cached local test image IDs and tags. Missing licence data, bundled components, models and native executables still need review. A matching ID alone does not establish a signer or source.
+- Workflow fixture checks covered a failed scanner, changed policy, image substitution, source mismatch, altered build input, modified inventory and replaced record. No registry login, publication or deployment was attempted.
+
+Release acceptance still requires clean scans, independent review, licence reconciliation, verified signatures and provenance, registry digest checks and rollback evidence.
+
 ## Workload isolation and runtime credentials
 
 **21 December 2026 · OPS-006 and OPS-007** · [Reproduction](automation.md#workload-isolation) · [Workload rules](../../infra/kubernetes.md#workload-boundaries)

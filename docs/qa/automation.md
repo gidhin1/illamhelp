@@ -281,7 +281,32 @@ Before making the repository public, review existing Actions logs and unexpired 
 
 The [scope selector](../../scripts/ci_scope.py) compares both sides of renames. Its allowlisted document changes retain the QA suites and security checks. The Java contract fixture `docs/qa/interface-shapes.md` requires full verification. All code changes retain cross-client testing and the API rebuild. A mobile-only change has no deployable container. Member and staff web changes select their own images. Java, database and protocol changes require all three API images. Mixed changes take the union. Unknown inputs, missing bases, shared packages, build tooling and manual runs select all five images.
 
-The [ten infrastructure scans](../../scripts/scan-infra-images.sh) share a single runner and attempt every pinned image. A failing scan blocks dependent jobs. Verification runs cannot publish images. See [private releases](../../infra/kubernetes.md). Local `make ci-local` uses act with a simulated PR and no diff base, so it selects full checks. If a public action download requires authentication, supply only a dedicated read-only `ACT_GITHUB_TOKEN`. The local runner no longer reads your GitHub CLI token.
+The [eleven infrastructure scans](../../scripts/scan-infra-images.sh) share a single runner and attempt every pinned image. A failing scan blocks dependent jobs. Verification runs cannot publish images. See [private releases](../../infra/kubernetes.md). Local `make ci-local` uses act with a simulated PR and no diff base, so it selects full checks. If a public action download requires authentication, supply only a dedicated read-only `ACT_GITHUB_TOKEN`. The local runner no longer reads your GitHub CLI token.
+
+### Image inventory and release checks
+
+Run the [workflow tests](../../tests/qa/test_ci_scope.py) and [image evidence tests](../../tests/qa/test_image_evidence.py) from the repository root.
+
+```sh
+python3 -B -m unittest discover -s tests/qa -p 'test_ci_scope.py'
+python3 -B -m unittest discover -s tests/qa -p 'test_image_evidence.py'
+bash scripts/scan-infra-images.sh
+```
+
+The routine infrastructure scan checks all eleven AMD64 pins, including the optional Mailpit service. A single [temporary exception](../../infra/trivy-image-exceptions.txt) applies only to its recorded PostgreSQL digest. Routine source dependency and app image checks block fixable high and critical findings. Routine infrastructure checks block fixable critical findings outside that exception.
+
+To rehearse publication controls without writing to a registry, run both checks below separately in a clean checkout. Each must succeed for eligibility. A nonzero exit is expected while blocking findings or exceptions remain.
+
+```sh
+SCAN_PUBLISH=true bash scripts/scan-infra-images.sh
+GITHUB_SHA=$(git rev-parse HEAD) python3 -B scripts/check_release_exceptions.py
+```
+
+Publication scans include unfixed high and critical findings. The policy check rejects a missing or edited policy file and any active, expired or unrecognized entries. An empty file or comments alone are allowed when they match the commit. Review detailed findings in restricted storage. The console distinguishes scanner failures from blocking findings.
+
+The [image workflow](../../.github/workflows/images.yml) captures the Docker ID after building, scans for vulnerabilities and separately creates a CycloneDX software bill of materials for each selected image. The [record and verification steps](../../scripts/image_evidence.py) compare the local ID, checked-out revision, source labels, Trivy version, component data, selected build inputs and tested API digest where applicable. Verification recomputes the record using the separate digest from the producing step. Publishing tags the verified ID. The raw reports remain on the runner and are never uploaded by this workflow. The shared checks gate every image. A failed app image scan stops that upload but other matrix jobs can finish.
+
+For a local rehearsal keep the two steps’ files under a private directory outside the image build context, with a separate copy of the expected digest. Compare the component list with bundled JavaScript, model files, native binaries and licences before sign-off. A local record cannot prove the registry manifest identity or signer. Retain independently verified signed provenance and the previous rollback digest before any promotion.
 
 ## Integration and delivery
 

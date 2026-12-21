@@ -62,7 +62,7 @@ keycloak:
 # Private local-stage mail capture. Hosted staging uses its managed SMTP relay.
 mailpit:
   enabled: false
-  image: axllent/mailpit:v1.29.3@sha256:fdaf09bd71dc0829ce8b62e4bfb5180bc5c0674c3e444283fc90681853f5a3c0
+  image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
 
 opa:
   replicas: 1

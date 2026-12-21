@@ -30,6 +30,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Require an exception-free infrastructure policy
+        if: inputs.publish
+        run: python3 -B scripts/check_release_exceptions.py
       - name: Download the tested API package
         if: >-
           matrix.app.dockerfile == 'infra/docker/api.Dockerfile' &&
@@ -80,11 +83,21 @@ jobs:
             test "${digest%% *}" = "$API_JAR_SHA256"
             args+=(--build-context "verified-api=$RUNNER_TEMP/verified-api" --build-arg API_JAR_SOURCE=verified-api)
           fi
-          docker build "${args[@]}" -f "$DOCKERFILE" -t "$APP_IMAGE" .
+          docker build "${args[@]}" -f "$DOCKERFILE" -t "$APP_IMAGE" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
           if [[ "$DOCKERFILE" == infra/docker/api.Dockerfile ]]; then
             digest=$(docker run --rm --network none --read-only --entrypoint sha256sum "$APP_IMAGE" /app/api.jar)
             test "${digest%% *}" = "$API_JAR_SHA256"
           fi
+      - name: Capture the local image identity
+        id: built
+        env:
+          APP_IMAGE: illamhelp/${{ matrix.app.name }}:${{ github.sha }}
+        run: |
+          image_id=$(docker image inspect --format '{{.Id}}' "$APP_IMAGE")
+          [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "image_id=$image_id" >> "$GITHUB_OUTPUT"
       - name: Check speech tools offline
         if: matrix.app.target == 'speech' || matrix.app.target == 'visual'
         env:
@@ -117,17 +130,46 @@ jobs:
               time timeout --kill-after=1s 15s "$MEDIA_VISUAL_EXECUTABLE" < /tmp/visual-smoke.png > /tmp/visual-smoke-score
               python -c "from pathlib import Path; score=float(Path(\"/tmp/visual-smoke-score\").read_text()); assert 0 <= score <= 1; print(score)"
             '
-      - name: Scan image
-        uses: aquasecurity/trivy-action@df678dbccf677bc6937338d569ba0da18964a8cc
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567
         with:
           version: ${{ inputs.trivy_version }}
-          image-ref: illamhelp/${{ matrix.app.name }}:${{ github.sha }}
-          scan-type: image
-          scanners: vuln
-          ignore-unfixed: true
-          severity: CRITICAL,HIGH
-          exit-code: "1"
-          timeout: 10m
+      - name: Scan image and record the local inventory
+        id: inventory
+        env:
+          APP_NAME: ${{ matrix.app.name }}
+          IMAGE_ID: ${{ steps.built.outputs.image_id }}
+          TRIVY_PIN: ${{ inputs.trivy_version }}
+          API_JAR_SHA256: ${{ inputs.api_sha256 }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          umask 077
+          image="illamhelp/$APP_NAME:$GITHUB_SHA"
+          test "$(docker image inspect --format '{{.Id}}' "$image")" = "$IMAGE_ID"
+          evidence="$RUNNER_TEMP/image-evidence"
+          mkdir -m 700 "$evidence"
+          case "$PUBLISH" in
+            false) filters=(--ignore-unfixed) ;;
+            true) filters=(--ignore-unfixed=false) ;;
+            *) exit 1 ;;
+          esac
+          trivy image --image-src docker --scanners vuln --severity CRITICAL,HIGH --exit-code 1 \
+            --timeout 10m --ignorefile /dev/null "${filters[@]}" --output "$evidence/scan.txt" "$image"
+          trivy image --image-src docker --offline-scan --skip-db-update --skip-java-db-update \
+            --timeout 10m --format cyclonedx --output "$evidence/image.cdx.json" "$image"
+          digest=$(python3 -B scripts/image_evidence.py record --directory "$evidence" --app "$APP_NAME" \
+            --revision "$GITHUB_SHA" --image-id "$IMAGE_ID" --trivy "$TRIVY_PIN" --api-sha256 "$API_JAR_SHA256")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Verify inventory and source before any registry access
+        env:
+          APP_NAME: ${{ matrix.app.name }}
+          IMAGE_ID: ${{ steps.built.outputs.image_id }}
+          TRIVY_PIN: ${{ inputs.trivy_version }}
+          API_JAR_SHA256: ${{ inputs.api_sha256 }}
+          EXPECTED: ${{ steps.inventory.outputs.digest }}
+        run: |
+          python3 -B scripts/image_evidence.py verify --directory "$RUNNER_TEMP/image-evidence" \
+            --app "$APP_NAME" --revision "$GITHUB_SHA" --image-id "$IMAGE_ID" --trivy "$TRIVY_PIN" \
+            --api-sha256 "$API_JAR_SHA256" --expected "$EXPECTED"
       - name: Publish image to GHCR
         if: >-
           github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' &&
@@ -136,6 +178,7 @@ jobs:
         env:
           APP_NAME: ${{ matrix.app.name }}
           GH_TOKEN: ${{ github.token }}
+          VERIFIED_IMAGE: ${{ steps.built.outputs.image_id }}
         run: |
           # Never create a package or write to an unverified registry destination.
           package="illamhelp%2F$APP_NAME"
@@ -149,5 +192,5 @@ jobs:
           mkdir -m 700 "$DOCKER_CONFIG"
           trap 'docker logout ghcr.io >/dev/null' EXIT
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker tag "illamhelp/$APP_NAME:$GITHUB_SHA" "$image"
+          docker tag "$VERIFIED_IMAGE" "$image"
           docker push "$image"
