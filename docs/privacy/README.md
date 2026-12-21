@@ -34,7 +34,7 @@ These codes identify the justification to seek from counsel and the purpose owne
 | `upload`, `safety`, `verify` | Obtain informed permission for the specific audience and review. Identify any required safety processing separately. Approve identity evidence type, alternatives and deletion before requesting it. |
 | `receipt`, `rights`, `security` | Identify the exact compliance duty, claimant authority, incident or lawful order, and the evidence needed. Seek a separate lawful ground for discretionary prevention or monitoring. |
 | `replay`, `recovery` | Limit copies to the authorized source purpose and necessary resilience. Recheck every recipient and expiry before redisclosure. |
-| `optional`, `preference` | Separate affirmative analytics choice, default off. Saving a choice or theme conveys no permission to track. Verify vendor erasure on withdrawal. |
+| `optional`, `preference` | Separate affirmative analytics choice, default off. A theme preference never authorizes measurement. Treat damaged or missing receipts as off. A native withdrawal marker contains no account data and takes precedence over a saved grant. Verify vendor erasure on withdrawal. |
 | `delivery`, `control` | Approve workforce and supplier processing separately. Allow only synthetic product fixtures and genuinely non-identifying operational data. |
 
 ## Retention, hold and restore

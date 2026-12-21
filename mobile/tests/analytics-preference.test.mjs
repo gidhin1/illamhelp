@@ -213,3 +213,134 @@ it("TC-DAT-005-A clears Expo Web storage without using a native secure store", a
   expect(device.getFlag).not.toHaveBeenCalled();
   expect(device.mark).not.toHaveBeenCalled();
 });
+
+const allowed = JSON.stringify(grant);
+const declined = JSON.stringify({ ...grant, analytics: "denied" });
+function notifyStorage(newValue, changedKey = key, storageArea = globalThis.localStorage) {
+  globalThis.dispatchEvent(new globalThis.StorageEvent("storage", { key: changedKey, newValue, storageArea }));
+}
+
+it("TC-ANA-001-A mirrors another Expo Web tab's withdrawal, regrant and storage clear", async () => {
+  device.platform.OS = "web";
+  globalThis.localStorage.setItem(key, allowed);
+  const analytics = await boot();
+  await act(async () => {
+    globalThis.localStorage.setItem(key, declined);
+    notifyStorage(declined);
+    analytics.trackPageView("home");
+  });
+  expect(button("Turn on analytics")).toBeDefined();
+  expect(sdk.logEvent).not.toHaveBeenCalled();
+  await act(async () => {
+    globalThis.localStorage.setItem(key, allowed);
+    notifyStorage(allowed);
+  });
+  expect(button("Turn off analytics")).toBeDefined();
+  analytics.trackPageView("profile");
+  await act(async () => {
+    globalThis.localStorage.clear();
+    notifyStorage(null, null);
+    analytics.trackPageView("home");
+  });
+  expect(button("Decline analytics")).toBeDefined();
+  expect(sdk.logEvent).toHaveBeenCalledExactlyOnceWith("page_viewed", { surface: "mobile", route: "profile" });
+});
+
+it("TC-ANA-005-A drops pre-withdrawal callbacks even when a regrant beats the storage event", async () => {
+  device.platform.OS = "web";
+  globalThis.localStorage.setItem(key, allowed);
+  const analytics = await boot();
+  const delayed = analytics.captureAnalytics();
+  await act(async () => {
+    globalThis.localStorage.setItem(key, declined);
+    globalThis.localStorage.setItem(key, allowed);
+    notifyStorage(declined);
+    delayed("job_applied", { surface: "mobile" });
+    analytics.trackPageView("home");
+    globalThis.localStorage.removeItem(key);
+    notifyStorage(allowed);
+    analytics.trackPageView("profile");
+  });
+  expect(button("Decline analytics")).toBeDefined();
+  expect(sdk.logEvent).toHaveBeenCalledExactlyOnceWith("page_viewed", { surface: "mobile", route: "home" });
+});
+
+it("TC-DAT-005-A blocks an Expo Web grant when reading another tab's choice fails", async () => {
+  device.platform.OS = "web";
+  globalThis.localStorage.setItem(key, allowed);
+  const analytics = await boot();
+  vi.spyOn(Storage.prototype, "getItem").mockImplementationOnce(() => { throw new Error("Blocked"); });
+  await act(async () => notifyStorage(allowed));
+  expect(document.body.textContent).toContain("Couldn’t read");
+  expect(button("Turn on analytics")).toBeDefined();
+  analytics.trackPageView("home");
+  expect(sdk.logEvent).not.toHaveBeenCalled();
+});
+
+it("TC-DAT-005-A keeps a failed Expo Web withdrawal off until the member retries saving", async () => {
+  device.platform.OS = "web";
+  globalThis.localStorage.setItem(key, allowed);
+  const analytics = await boot();
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new Error("Full"); });
+  vi.spyOn(Storage.prototype, "removeItem").mockImplementationOnce(() => { throw new Error("Blocked"); });
+  await press("Turn off analytics");
+  await act(async () => notifyStorage(allowed));
+  expect(button("Retry saving")).toBeDefined();
+  analytics.trackPageView("profile");
+  expect(sdk.logEvent).not.toHaveBeenCalled();
+  await press("Retry saving");
+  expect(JSON.parse(globalThis.localStorage.getItem(key)).analytics).toBe("denied");
+  expect(button("Turn on analytics")).toBeDefined();
+});
+
+it("TC-DAT-005-A checks the latest Expo Web choice before publishing a local grant", async () => {
+  device.platform.OS = "web";
+  const analytics = await boot();
+  const write = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(function (name, value) {
+    write.call(this, name, value);
+    write.call(this, key, declined);
+    notifyStorage(declined);
+  });
+  await press("Turn on analytics");
+  analytics.trackPageView("home");
+  expect(sdk.logEvent).not.toHaveBeenCalled();
+  expect(button("Turn on analytics")).toBeDefined();
+  await press("Turn on analytics");
+  expect(button("Turn off analytics")).toBeDefined();
+  expect(sdk.logEvent).toHaveBeenCalledOnce();
+});
+
+it("TC-DAT-005-A does not reopen Expo Web dispatch if a grant finishes after unmount", async () => {
+  device.platform.OS = "web";
+  const analytics = await boot();
+  const { saveAnalyticsPreference } = await import("../src/analytics-preference");
+  await act(async () => {
+    const pending = saveAnalyticsPreference(true);
+    root.unmount();
+    root = undefined;
+    await pending;
+  });
+  analytics.trackPageView("home");
+  expect(sdk.logEvent).not.toHaveBeenCalled();
+});
+
+it("TC-ANA-001-A ignores unrelated stores and detaches the Expo Web listener on unmount", async () => {
+  device.platform.OS = "web";
+  globalThis.localStorage.setItem(key, allowed);
+  const analytics = await boot();
+  const delayed = analytics.captureAnalytics();
+  await act(async () => {
+    notifyStorage(null, "other");
+    notifyStorage(null, key, globalThis.sessionStorage);
+  });
+  delayed("job_applied", { surface: "mobile" });
+  expect(sdk.logEvent).toHaveBeenCalledOnce();
+  await act(async () => root.unmount());
+  root = undefined;
+  sdk.resetAnalyticsData.mockClear();
+  notifyStorage(allowed);
+  analytics.trackPageView("home");
+  expect(sdk.resetAnalyticsData).not.toHaveBeenCalled();
+  expect(sdk.logEvent).toHaveBeenCalledOnce();
+});

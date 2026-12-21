@@ -80,14 +80,29 @@ export function remainingTokenSeconds(token: string, now = Date.now()): number |
   return typeof exp === "number" && Number.isFinite(exp) ? Math.max(0, exp - now / 1000) : null;
 }
 
-// A member can have multiple independent Keycloak sessions.
+// Issuer, member and session stay fixed during rotation. Missing claims
+// cannot establish continuity, even when both tokens omit the same field.
+function directLoginKey(token: string): string | undefined {
+  const hints = tokenHints(token);
+  const parts = [hints?.iss, hints?.sub, hints?.sid];
+  if (parts.every(value => typeof value === "string" && value.trim() !== "")) return JSON.stringify(parts);
+}
+
 export function sameDirectLogin(previous: string, current: string): boolean {
-  const before = tokenHints(previous);
-  const after = tokenHints(current);
-  return (["iss", "sub", "sid"] as const).every(key => {
-    const value = before?.[key];
-    return typeof value === "string" && value.trim() !== "" && value === after?.[key];
-  });
+  const before = directLoginKey(previous);
+  return before !== undefined && before === directLoginKey(current);
+}
+
+function browserDirectLogin(): string | null | undefined {
+  const token = typeof document === "undefined" ? null : readAccessToken();
+  return token === null ? null : directLoginKey(token);
+}
+
+// A sibling tab writes the cookie before checking /auth/me and announcing
+// its login. Return only a continuity check, never the cookie or its claims.
+export function captureDirectLogin(): (() => boolean) | undefined {
+  const before = browserDirectLogin();
+  if (before !== undefined) return () => before === browserDirectLogin();
 }
 
 // Only an invalidation signal is shared with other tabs. Credentials stay in the session cookies.

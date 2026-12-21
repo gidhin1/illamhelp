@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+test.use({ trace: "off", screenshot: "off", video: "off" });
+
 async function currentCollector(page: Page) {
   await expect(page.frameLocator('iframe[title="Usage measurement"]').locator("title")).toBeAttached();
   const collector = page.frame({ url: "about:srcdoc" });
@@ -106,6 +108,39 @@ test("the first-visit consent prompt leaves the landing actions usable on a narr
   await expect(choice).toBeHidden();
 });
 
+test("TC-DAT-005-A a blocked decline stays visible until the retry persists", async ({ page, baseURL }) => {
+  test.skip(process.env.PW_ANALYTICS_SANDBOX !== "true" || !baseURL || new URL(baseURL).hostname !== "127.0.0.1",
+    "Use the disposable loopback G-PLAYWRIGHT sink.");
+  await page.goto("/");
+  const choice = page.getByLabel("Analytics privacy choice");
+  await expect(choice).toBeVisible();
+  const key = "illamhelp.analyticsConsent";
+  await page.evaluate(name => {
+    localStorage.setItem(name, JSON.stringify({ analytics: "granted", ads: "denied", updatedAt: new Date().toISOString() }));
+    const { setItem, removeItem } = Storage.prototype;
+    Storage.prototype.setItem = function (target, value) {
+      if (target !== name) return setItem.call(this, target, value);
+      throw new Error("Write blocked");
+    };
+    Storage.prototype.removeItem = function (target) {
+      if (target !== name) return removeItem.call(this, target);
+      Object.assign(Storage.prototype, { setItem, removeItem });
+      throw new Error("Removal blocked");
+    };
+  }, key);
+  await choice.getByRole("button", { name: "Decline analytics" }).click();
+  await expect(choice.getByRole("alert")).toContainText("may reset");
+  await expect(choice.getByRole("button", { name: "Allow analytics" })).toHaveCount(0);
+  await expect(page.locator('iframe[title="Usage measurement"]')).toHaveCount(0);
+  await choice.getByRole("button", { name: "Retry saving" }).click();
+  await expect(choice).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole("main")).toBeVisible();
+  expect(await page.evaluate(name => JSON.parse(localStorage.getItem(name)!).analytics, key)).toBe("denied");
+  await expect(choice).toBeHidden();
+  await expect(page.locator('iframe[title="Usage measurement"]')).toHaveCount(0);
+});
+
 test("TC-DAT-005-A damaged permission stays off and withdrawal reaches another tab", async ({ page, context, baseURL }) => {
   test.skip(process.env.PW_ANALYTICS_SANDBOX !== "true" || !baseURL || new URL(baseURL).hostname !== "127.0.0.1",
     "Use the disposable loopback G-PLAYWRIGHT sink.");
@@ -174,32 +209,73 @@ test("TC-ANA-003-A private URL and form markers never enter the consented browse
   expect(collectors).toEqual([]);
 });
 
-test("TC-ANA-005-A sign-out and cross-tab withdrawal retire the previous collector", async ({ page }) => {
+function canRegister(baseURL?: string): boolean {
+  return process.env.PW_DISPOSABLE_SIGNUP === "true" &&
+    [baseURL, process.env.PW_API_BASE_URL].every(url => url && new URL(url).hostname === "127.0.0.1");
+}
+
+async function registerWithConsent(page: Page, firstVisit: boolean) {
+  const name = "qa" + crypto.randomUUID().slice(0, 8);
+  await page.goto("/auth/register");
+  if (firstVisit) await page.getByRole("button", { name: "Allow analytics" }).click();
+  await page.getByLabel("First name").fill("Disposable");
+  await page.getByLabel("Last name").fill("Test");
+  await page.getByLabel("Email").fill(name + "@example.com");
+  await page.getByLabel("Member ID").fill(name);
+  await page.getByLabel("Password").fill("Test-" + crypto.randomUUID());
+  await page.getByLabel(/I agree to the current Terms and Conditions and Privacy Policy/i).check();
+  await page.locator("form button[type='submit']").first().click();
+  await expect(page).toHaveURL(/\/jobs\/discover$/);
+}
+
+test("TC-ANA-005-A sign-out and cross-tab withdrawal retire the previous collector", async ({ page, baseURL }) => {
+  // Use the full desktop sidebar. At the headless 800px default the dev
+  // indicator covers the compact sign-out icon.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const disposable = canRegister(baseURL);
   const first = process.env.PW_APPLICANT_USER;
   const second = process.env.PW_SECOND_USER;
-  test.skip(process.env.PW_ANALYTICS_SANDBOX !== "true" || !first || !second ||
-    !process.env.PW_APPLICANT_PASSWORD || !process.env.PW_SECOND_PASSWORD, "Use the disposable owner fixture and G-PLAYWRIGHT.");
+  test.skip(process.env.PW_ANALYTICS_SANDBOX !== "true" || (!disposable && (!first || !second ||
+    !process.env.PW_APPLICANT_PASSWORD || !process.env.PW_SECOND_PASSWORD)), "Use the disposable owner fixture and G-PLAYWRIGHT.");
   test.setTimeout(60_000);
-  await page.goto("/auth/login");
-  await page.getByRole("button", { name: "Allow analytics" }).click();
-  const login = async (name: string, password: string) => {
+  const login = async (firstVisit: boolean, name?: string, password?: string) => {
+    if (disposable) return registerWithConsent(page, firstVisit);
+    if (!name || !password) throw new Error("Missing test member");
+    await page.goto("/auth/login");
+    if (firstVisit) await page.getByRole("button", { name: "Allow analytics" }).click();
     await page.getByLabel("Username or email").fill(name);
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Discover jobs", exact: true })).toBeVisible();
   };
-  await login(first!, process.env.PW_APPLICANT_PASSWORD!);
+  await login(true, first, process.env.PW_APPLICANT_PASSWORD);
   const original = await currentCollector(page);
   await page.getByRole("button", { name: "Sign out" }).first().click();
   await expect.poll(() => original.isDetached()).toBe(true);
-  await page.goto("/auth/login");
-  await login(second!, process.env.PW_SECOND_PASSWORD!);
+  await login(false, second, process.env.PW_SECOND_PASSWORD);
   const sandbox = page.locator('iframe[title="Usage measurement"]');
   await expect(sandbox).toHaveCount(1);
   const tab = await page.context().newPage();
   try {
     await tab.goto("/settings");
+    if (disposable) {
+      await tab.evaluate(() => {
+        const original = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key !== "illamhelp.analyticsConsent") return original.call(this, key, value);
+          Storage.prototype.setItem = original;
+          throw new Error("Full");
+        };
+      });
+    }
     await tab.getByRole("button", { name: "Turn off analytics" }).click();
+    if (disposable) {
+      await expect(tab.getByText(/may reset when you reload/)).toBeVisible();
+      await expect(tab.getByRole("button", { name: "Turn on analytics" })).toHaveCount(0);
+      await expect(sandbox).toHaveCount(0);
+      await tab.getByRole("button", { name: "Retry saving" }).click();
+      await tab.reload();
+    }
     await expect(tab.getByTestId("settings-analytics-status")).toHaveText("Analytics off");
     await expect(sandbox).toHaveCount(0);
     await expect(tab.locator('iframe[title="Usage measurement"]')).toHaveCount(0);
@@ -209,20 +285,9 @@ test("TC-ANA-005-A sign-out and cross-tab withdrawal retire the previous collect
 });
 
 test("TC-ANA-005-B accepting deletion retires the collector in both tabs", async ({ page, baseURL }) => {
-  test.skip(process.env.PW_ANALYTICS_SANDBOX !== "true" || process.env.PW_DISPOSABLE_SIGNUP !== "true" ||
-    !baseURL || new URL(baseURL).hostname !== "127.0.0.1", "Use a fresh account on the isolated local fixture only.");
+  test.skip(process.env.PW_ANALYTICS_SANDBOX !== "true" || !canRegister(baseURL), "Use a fresh account on the isolated local fixture only.");
   test.setTimeout(60_000);
-  const name = "qa" + crypto.randomUUID().slice(0, 8);
-  await page.goto("/auth/register");
-  await page.getByRole("button", { name: "Allow analytics" }).click();
-  await page.getByLabel("First name").fill("Disposable");
-  await page.getByLabel("Last name").fill("Test");
-  await page.getByLabel("Email").fill(name + "@example.com");
-  await page.getByLabel("Member ID").fill(name);
-  await page.getByLabel("Password").fill("Test-" + crypto.randomUUID());
-  await page.getByLabel(/I agree to the current Terms and Conditions and Privacy Policy/i).check();
-  await page.locator("form button[type='submit']").first().click();
-  await expect(page).toHaveURL(/\/jobs\/discover$/);
+  await registerWithConsent(page, true);
   const tab = await page.context().newPage();
   try {
     await tab.goto("/settings");

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { analyticsDestination, collect, resetCollector } from "./analytics-collector";
-import { ANALYTICS_CONSENT_STORAGE_KEY, resetAnalytics, setAnalyticsConsent } from "./analytics";
-import { SESSION_CHANGE } from "../components/session/session-storage";
+import { ANALYTICS_CONSENT_STORAGE_KEY, captureAnalytics, resetAnalytics, setAnalyticsConsent } from "./analytics";
+import { clearAccessToken, SESSION_CHANGE, writeAccessToken } from "../components/session/session-storage";
 import { WEB_SESSION_MARKER } from "./member-session";
 
 beforeEach(() => {
@@ -18,6 +18,7 @@ beforeEach(() => {
 afterEach(() => {
   resetAnalytics();
   localStorage.clear();
+  clearAccessToken();
   document.cookie = WEB_SESSION_MARKER + "=; Max-Age=0; Path=/";
   vi.useRealTimers();
   vi.unstubAllEnvs();
@@ -65,6 +66,45 @@ function connect(source: Window, origin = "null") {
   }));
   return port.postMessage;
 }
+
+const first = { iss: "private_issuer", sub: "private_member", sid: "private_session" };
+function directToken(hints: Partial<typeof first>, sequence = 1) {
+  return `header.${btoa(JSON.stringify({ ...hints, sequence })).replace(/=+$/, "")}.signature`;
+}
+
+it.each([
+  ["new account", directToken({ ...first, sub: "other" })],
+  ["new session", directToken({ ...first, sid: "second" })],
+  ["new issuer", directToken({ ...first, iss: "other" })],
+  ["incomplete login", directToken({ sub: first.sub })],
+  ["logout", null]
+] as const)("TC-ANA-005-A drops queued and delayed events on a direct %s before the tab signal", (_, replacement) => {
+  writeAccessToken(directToken(first));
+  setAnalyticsConsent({ analytics: "granted", ads: "denied" });
+  const late = captureAnalytics();
+  const frame = document.querySelector("iframe")!;
+  if (replacement) writeAccessToken(replacement);
+  else clearAccessToken();
+  expect(connect(frame.contentWindow!)).not.toHaveBeenCalled();
+  late("faq_viewed", { surface: "web" });
+  expect(document.querySelector("iframe")).toBeNull();
+});
+
+it("TC-ANA-005-A allows same-login rotation without handing identity or tokens to the collector", () => {
+  writeAccessToken(directToken(first));
+  setAnalyticsConsent({ analytics: "granted", ads: "denied" });
+  const frame = document.querySelector("iframe")!;
+  writeAccessToken(directToken(first, 2));
+  const send = connect(frame.contentWindow!);
+  expect(send).toHaveBeenCalledOnce();
+  expect(JSON.stringify(send.mock.calls)).not.toMatch(/private_|header\.|signature/);
+});
+
+it("TC-ANA-005-A never opens a collector on an unreadable direct login", () => {
+  writeAccessToken("unreadable");
+  setAnalyticsConsent({ analytics: "granted", ads: "denied" });
+  expect(document.querySelector("iframe")).toBeNull();
+});
 
 it("transfers the event stream only once to the current isolated frame", () => {
   collect("landing_viewed", { surface: "web", route: "/" }, () => true);

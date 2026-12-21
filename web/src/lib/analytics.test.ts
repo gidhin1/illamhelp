@@ -6,7 +6,7 @@ import { collect, resetCollector } from "./analytics-collector";
 import { login } from "./api";
 import { SESSION_CHANGE, SESSION_RENEWED } from "../components/session/session-storage";
 import {
-  ANALYTICS_CONSENT_STORAGE_KEY, captureAnalytics, captureUtmFromLocation, identifyAnalyticsUser,
+  ANALYTICS_CONSENT_STORAGE_KEY, analyticsPreferenceStatus, captureAnalytics, captureUtmFromLocation, identifyAnalyticsUser,
   readAnalyticsConsent, resetAnalytics, setAnalyticsConsent, watchAnalyticsBoundaries, trackEvent, trackPageView
 } from "./analytics";
 
@@ -245,8 +245,21 @@ describe("web analytics boundaries", () => {
     storage.setItem.mockImplementationOnce(() => { throw new Error("unavailable"); });
     storage.removeItem.mockImplementationOnce(() => { throw new Error("unavailable"); });
     expect(setAnalyticsConsent(deny).analytics).toBe("denied");
+    expect(analyticsPreferenceStatus()).toBe("retry-withdrawal");
+    expect(setAnalyticsConsent(grant).analytics).toBe("denied");
     trackPageView("/profile");
     expect(collect).toHaveBeenCalledTimes(1);
     setAnalyticsConsent(deny);
+    expect(analyticsPreferenceStatus()).toBe("denied");
+  });
+
+  it("keeps both choices available when a grant cannot be stored", () => {
+    const storage = installWindow();
+    storage.setItem.mockImplementationOnce(() => { throw new Error("full"); });
+    setAnalyticsConsent(grant);
+    expect(analyticsPreferenceStatus()).toBe("retry-grant");
+    expect(collect).not.toHaveBeenCalled();
+    setAnalyticsConsent(deny);
+    expect(analyticsPreferenceStatus()).toBe("denied");
   });
 });

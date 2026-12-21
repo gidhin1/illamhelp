@@ -2,6 +2,38 @@ import { expect, test } from "@playwright/test";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
+test("TC-DAT-005-A Expo Web retires the bridge after another tab clears a grant", async ({ page, context, baseURL }) => {
+  test.skip(!baseURL || new URL(baseURL).hostname !== "127.0.0.1", "Use the local Expo Web fixture.");
+  test.setTimeout(60_000);
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      illamhelpNativeAnalytics: {
+        resetAnalyticsData() {},
+        setConsent(choice: { analytics: boolean }) {
+          document.documentElement.dataset.localMeasurement = choice.analytics ? "on" : "off";
+        }
+      }
+    });
+  });
+  await page.goto("/");
+  const allow = page.getByRole("button", { name: "Allow analytics" });
+  await expect(allow).toBeVisible({ timeout: 35_000 });
+  await allow.click();
+  await expect(page.locator("html")).toHaveAttribute("data-local-measurement", "on");
+  const other = await context.newPage();
+  try {
+    await other.goto("/");
+    await other.evaluate(() => localStorage.removeItem("illamhelp.analyticsConsent"));
+    await expect(page.locator("html")).toHaveAttribute("data-local-measurement", "off");
+    await expect(allow).toBeVisible();
+    await other.getByRole("button", { name: "Decline analytics" }).click();
+    await expect(allow).toBeHidden();
+    await expect(page.locator("html")).toHaveAttribute("data-local-measurement", "off");
+  } finally {
+    await other.close();
+  }
+});
+
 for (const colorScheme of ["light", "dark"] as const) {
   test(`TC-DAT-005-A a failed opt-out can be saved again on compact Expo Web in ${colorScheme} mode`,
     async ({ page, baseURL }) => {

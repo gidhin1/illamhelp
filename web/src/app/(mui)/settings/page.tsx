@@ -2,13 +2,13 @@
 
 import { analyticsPreferenceDescription, appearanceChoices } from "@illamhelp/shared-types";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 import { PageShell } from "@/components/PageShell";
 import { RequireSession } from "@/components/session/RequireSession";
 import { useThemePreference } from "@/components/ThemeProvider";
 import { Banner, Button, Card, SectionHeader } from "@/components/ui/primitives";
-import { readAnalyticsConsent, setAnalyticsConsent, subscribeAnalyticsConsent } from "@/lib/analytics";
+import { analyticsPreferenceStatus, analyticsSaveWarning, setAnalyticsConsent, subscribeAnalyticsConsent } from "@/lib/analytics";
 
 const shortcuts = [
   { title: "Contact sharing", detail: "Choose who can see your contact details.", href: "/consent", label: "Manage contact sharing" },
@@ -18,30 +18,10 @@ const shortcuts = [
 
 export default function SettingsPage(): JSX.Element {
   const { preference, setPreference } = useThemePreference();
-  const [analytics, setAnalytics] = useState<boolean | null>(null);
-  const [analyticsError, setAnalyticsError] = useState("");
-
-  useEffect(() => {
-    const refresh = (): void => {
-      try {
-        setAnalytics(readAnalyticsConsent().analytics === "granted");
-        setAnalyticsError("");
-      } catch {
-        setAnalyticsError("Couldn’t read your analytics choice. Check browser storage and reload.");
-      }
-    };
-    refresh();
-    return subscribeAnalyticsConsent(refresh);
-  }, []);
-
+  const analytics = useSyncExternalStore(subscribeAnalyticsConsent, analyticsPreferenceStatus, () => null);
+  const retry = analytics === "retry-withdrawal";
   const changeAnalytics = (enabled: boolean): void => {
-    try {
-      const choice = setAnalyticsConsent({ analytics: enabled ? "granted" : "denied", ads: "denied" });
-      setAnalytics(choice.analytics === "granted");
-      setAnalyticsError(choice.updatedAt ? "" : "Couldn’t save your choice. Analytics are off in this tab.");
-    } catch {
-      setAnalyticsError("Couldn’t save your analytics choice. Check browser storage and try again.");
-    }
+    setAnalyticsConsent({ analytics: enabled ? "granted" : "denied", ads: "denied" });
   };
 
   return (
@@ -64,11 +44,15 @@ export default function SettingsPage(): JSX.Element {
               <Card variant="action" className="stack">
                 <h2>Analytics</h2>
                 <p className="muted-text" id="analytics-preference-description">{analyticsPreferenceDescription}</p>
-                {analyticsError ? <Banner tone="error">{analyticsError}</Banner> : null}
+                {(retry || analytics === "retry-grant") && <Banner tone="error">{analyticsSaveWarning}</Banner>}
                 <div className="alert-actions">
-                  <span role="status" data-testid="settings-analytics-status">{analytics === null ? "Loading preference…" : analytics ? "Analytics on" : "Analytics off"}</span>
+                  <span role="status" data-testid="settings-analytics-status">{analytics === null ? "Loading preference…" : analytics === "granted" ? "Analytics on" : "Analytics off"}</span>
                   <Button type="button" variant="secondary" aria-describedby="analytics-preference-description" disabled={analytics === null}
-                    onClick={() => changeAnalytics(!analytics)}>{analytics ? "Turn off analytics" : "Turn on analytics"}</Button>
+                    onClick={() => changeAnalytics(!retry && analytics !== "granted")}>
+                    {retry ? "Retry saving" : analytics === "granted" ? "Turn off analytics" : "Turn on analytics"}
+                  </Button>
+                  {(analytics === "unset" || analytics === "retry-grant") &&
+                    <Button type="button" variant="secondary" onClick={() => changeAnalytics(false)}>Decline analytics</Button>}
                 </div>
               </Card>
               <Card variant="action" className="stack">

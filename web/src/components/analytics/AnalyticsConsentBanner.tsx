@@ -6,37 +6,41 @@ import { useState, useSyncExternalStore } from "react";
 import { useSession } from "@/components/session/SessionProvider";
 
 import {
-  e2eAnalyticsConsentGranted,
-  hasStoredAnalyticsConsent,
+  analyticsPreferenceStatus,
+  analyticsSaveWarning,
   readAnalyticsConsent,
   setAnalyticsConsent,
   subscribeAnalyticsConsent
 } from "@/lib/analytics";
 
-function consentBannerVisibleSnapshot(): boolean {
-  return !e2eAnalyticsConsentGranted() && !hasStoredAnalyticsConsent();
-}
-
 export function AnalyticsConsentBanner({ inline = false }: { inline?: boolean }): JSX.Element | null {
   const pathname = usePathname();
   const { user } = useSession();
   const isInlinePage = (pathname === "/" && !user) || pathname === "/auth/onboarding";
-  const shouldShowBanner = useSyncExternalStore(
-    subscribeAnalyticsConsent,
-    consentBannerVisibleSnapshot,
-    () => false
-  );
-  const [dismissed, setDismissed] = useState(false);
+  const status = useSyncExternalStore(subscribeAnalyticsConsent, analyticsPreferenceStatus, () => null);
   const [expanded, setExpanded] = useState(false);
 
-  if (inline !== isInlinePage || !shouldShowBanner || dismissed) {
+  if (inline !== isInlinePage || (user && pathname === "/settings") || !status || status === "granted" || status === "denied") {
     return null;
   }
 
+  if (status === "retry-withdrawal") {
+    return (
+      <aside className={inline ? "analytics-consent-banner analytics-consent-inline" : "analytics-consent-banner"}
+        aria-label="Analytics privacy choice">
+        <p role="alert">{analyticsSaveWarning}</p>
+        <div className="analytics-consent-actions">
+          <button type="button" className="button" onClick={() => setAnalyticsConsent({ analytics: "denied", ads: "denied" })}>
+            Retry saving
+          </button>
+        </div>
+      </aside>
+    );
+  }
+
   const current = readAnalyticsConsent();
-  const closeWith = (analytics: "granted" | "denied"): void => {
+  const save = (analytics: "granted" | "denied"): void => {
     setAnalyticsConsent({ analytics, ads: "denied" });
-    setDismissed(true);
   };
 
   return (
@@ -46,6 +50,7 @@ export function AnalyticsConsentBanner({ inline = false }: { inline?: boolean })
     >
       <div>
         <strong>Share app usage data?</strong>
+        {status === "retry-grant" && <p role="alert">{analyticsSaveWarning}</p>}
         <p>
           Analytics are off by default. If you allow them, we measure app use without sending names, phone numbers, addresses, media links, or verification document details.
         </p>
@@ -54,10 +59,10 @@ export function AnalyticsConsentBanner({ inline = false }: { inline?: boolean })
         </p>
       </div>
       <div className="analytics-consent-actions">
-        <button type="button" className="button" onClick={() => closeWith("granted")}>
+        <button type="button" className="button" onClick={() => save("granted")}>
           Allow analytics
         </button>
-        <button type="button" className="button secondary" onClick={() => closeWith("denied")}>
+        <button type="button" className="button secondary" onClick={() => save("denied")}>
           Decline analytics
         </button>
         <button
