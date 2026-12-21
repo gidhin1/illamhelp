@@ -14,6 +14,8 @@ spec:
       app.kubernetes.io/component: nats
   template:
     metadata:
+      annotations:
+        checksum/startup: {{ .Files.Get "files/start-broker.sh" | sha256sum }}
       labels:
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/component: nats
@@ -26,16 +28,24 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
           image: {{ .Values.images.nats | quote }}
-          command: ["sh", "-c", "nats-server -js -sd /data -m 8222 --user \"$NATS_USER\" --pass \"$NATS_PASSWORD\""]
-          envFrom:
-            - secretRef:
-                name: {{ include "illamhelp-local-infra.secretName" . }}
+          args: ["sh", "/bootstrap/start-broker.sh", "nats"]
+          env:
+            {{- range $key := list "NATS_USER" "NATS_PASSWORD" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "illamhelp-local-infra.secretName" $ | quote }}
+                  key: {{ $key }}
+            {{- end }}
           ports:
             - name: client
               containerPort: 4222
             - name: monitor
               containerPort: 8222
           volumeMounts:
+            - name: bootstrap
+              mountPath: /bootstrap
+              readOnly: true
             - name: data
               mountPath: /data
           readinessProbe:
@@ -46,6 +56,10 @@ spec:
             periodSeconds: 10
           resources:
             {{- toYaml .Values.nats.resources | nindent 12 }}
+      volumes:
+        - name: bootstrap
+          configMap:
+            name: {{ include "illamhelp-local-infra.fullname" . }}-broker-start
   volumeClaimTemplates:
     - metadata:
         name: data

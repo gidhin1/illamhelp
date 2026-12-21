@@ -30,7 +30,7 @@ capabilities:
 
 {{- define "illamhelp-app.secretName" -}}
 {{- if .Values.secrets.name -}}
-{{- .Values.secrets.name | trunc 63 | trimSuffix "-" -}}
+{{- .Values.secrets.name -}}
 {{- else -}}
 {{- printf "%s-secrets" (include "illamhelp-app.fullname" .) | trunc 63 | trimSuffix "-" -}}
 {{- end -}}

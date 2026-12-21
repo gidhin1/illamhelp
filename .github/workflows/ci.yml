@@ -330,6 +330,9 @@ jobs:
             --set images.api.repository=illamhelp/api-visual \
             --set-string config.clamavHost=illamhelp-clamav >/tmp/illamhelp-app-with-visual.yaml
 
+      - name: Check workload routes and credential boundaries
+        run: python3 -B tests/helm/check_workloads.py
+
   app-images:
     needs: [scope, quality, trivy, trivy-images, semgrep, gitleaks, build, helm]
     if: needs.scope.outputs.images != '[]' && !inputs.publish

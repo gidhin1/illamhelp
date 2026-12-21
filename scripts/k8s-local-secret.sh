@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+set +ax
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null 2>&1 && pwd)"
@@ -12,44 +13,71 @@ if [[ "$SECRET_NAME" == "$API_SECRET_NAME" ]]; then
 fi
 INFRA_RELEASE="${K8S_INFRA_RELEASE:-illamhelp}"
 
-trim_quotes() {
-  local value="$1"
-  value="${value%\"}"
-  value="${value#\"}"
-  value="${value%\'}"
-  value="${value#\'}"
-  printf "%s" "$value"
-}
+# Parse only the keys used by this deployment. Never source the developer's
+# file or inherit exported credentials as substitutes for missing values.
+infra=(
+  POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD REDIS_PASSWORD
+  MINIO_ROOT_USER MINIO_ROOT_PASSWORD KEYCLOAK_ADMIN KEYCLOAK_ADMIN_PASSWORD
+  NATS_USER NATS_PASSWORD OPENSEARCH_INITIAL_ADMIN_PASSWORD
+)
+runtime=(
+  POSTGRES_USER POSTGRES_PASSWORD NATS_USER NATS_PASSWORD
+  PROFILE_PII_ENCRYPTION_KEY KEYCLOAK_SERVICE_SECRET MEDIA_ACCESS_KEY MEDIA_SECRET_KEY
+)
+required=("${infra[@]}" "${runtime[@]}")
+optional=(KEYCLOAK_CLIENT_SECRET OPENSEARCH_USERNAME OPENSEARCH_PASSWORD)
+unset "${required[@]}" "${optional[@]}" DATABASE_URL REDIS_URL NATS_URL
 
-read_env_value() {
-  local key="$1"
-  awk -v target="$key" '
-    $0 ~ "^[[:space:]]*" target "=" {
-      line = $0
-      sub(/^[[:space:]]*[^=]*=/, "", line)
-      value = line
-    }
-    END { print value }
-  ' "$ENV_FILE"
-}
-
-env_value() {
-  trim_quotes "$(read_env_value "$1")"
-}
-
-required_value() {
-  local key="$1"
-  local value
-  value="$(env_value "$key")"
-  if [[ -z "$value" ]]; then
-    echo "Missing required ${key} in ${ENV_FILE}." >&2
+load_values() {
+  local line key value quote
+  local allowed=" ${required[*]} ${optional[*]} "
+  if [[ ! -f "$ENV_FILE" || ! -r "$ENV_FILE" ]]; then
+    echo "Missing or unreadable environment file. Run 'make init-env' and fill the required values." >&2
     exit 1
   fi
-  printf "%s" "$value"
+  if IFS= read -r -d '' line < "$ENV_FILE"; then
+    echo "Environment entries cannot contain NUL bytes." >&2
+    exit 1
+  fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    if [[ "$line" =~ ^[[:blank:]]*(#|$) ]]; then continue; fi
+    if [[ "$line" == *$'\r'* || "$line" != *=* ]]; then
+      echo "Expected one KEY=value assignment per line." >&2
+      exit 1
+    fi
+    # Preserve unrelated settings, including custom keys, without expanding them.
+    if [[ ! "$line" =~ ^[[:blank:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then continue; fi
+    key="${BASH_REMATCH[1]}"
+    if [[ "$allowed" != *" $key "* ]]; then continue; fi
+    value="${BASH_REMATCH[2]}"
+    quote="${value:0:1}"
+    if [[ "$quote" == '"' || "$quote" == "'" ]]; then
+      if [[ ${#value} -lt 2 || "${value: -1}" != "$quote" ]]; then
+        echo "Unterminated quoted value. Use a single line for each setting." >&2
+        exit 1
+      fi
+      value="${value:1:${#value}-2}"
+    fi
+    if [[ -n "${!key+x}" ]]; then
+      echo "Duplicate assignment for $key." >&2
+      exit 1
+    fi
+    printf -v "$key" '%s' "$value"
+  done < "$ENV_FILE"
+  for key in "${required[@]}"; do
+    if [[ ! "${!key:-}" =~ [^[:space:]] ]]; then
+      echo "Missing required $key in the environment file." >&2
+      exit 1
+    fi
+  done
+  for key in "${optional[@]}"; do
+    if [[ -z "${!key+x}" ]]; then printf -v "$key" '%s' ""; fi
+  done
 }
 
 url_encode() {
-  local value="$1"
+  local LC_ALL=C value="$1"
   local encoded=""
   local char
   local hex
@@ -59,76 +87,53 @@ url_encode() {
     case "$char" in
       [a-zA-Z0-9.~_-]) encoded+="$char" ;;
       *)
-        printf -v hex '%%%02X' "'$char"
-        encoded+="$hex"
+        # Bash 3 on macOS sign-extends UTF-8 bytes.
+        printf -v hex '%02X' "'$char"
+        encoded+="%${hex: -2}"
         ;;
     esac
   done
   printf "%s" "$encoded"
 }
 
-if [[ ! -f "$ENV_FILE" ]]; then
-  echo "${ENV_FILE} is missing. Run 'make init-env' and fill the required values." >&2
+load_values
+if [[ ! "$INFRA_RELEASE" =~ ^[a-z0-9][-a-z0-9]*$ ]]; then
+  echo "Use a valid local infrastructure release name." >&2
+  exit 1
+fi
+DATABASE_URL="jdbc:postgresql://${INFRA_RELEASE}-postgres:5432/${POSTGRES_DB}"
+REDIS_URL="redis://:$(url_encode "$REDIS_PASSWORD")@${INFRA_RELEASE}-redis:6379"
+NATS_URL="nats://${INFRA_RELEASE}-nats:4222"
+runtime+=(DATABASE_URL REDIS_URL NATS_URL KEYCLOAK_CLIENT_SECRET)
+
+if [[ "$MEDIA_ACCESS_KEY" == "$MINIO_ROOT_USER" || "$MEDIA_SECRET_KEY" == "$MINIO_ROOT_PASSWORD" ||
+      "$KEYCLOAK_SERVICE_SECRET" == "$KEYCLOAK_ADMIN_PASSWORD" || "$KEYCLOAK_CLIENT_SECRET" == "$KEYCLOAK_ADMIN_PASSWORD" ]]; then
+  echo "Use dedicated media and identity credentials for the application." >&2
   exit 1
 fi
 
-POSTGRES_DB="$(required_value POSTGRES_DB)"
-POSTGRES_USER="$(required_value POSTGRES_USER)"
-POSTGRES_PASSWORD="$(required_value POSTGRES_PASSWORD)"
-REDIS_PASSWORD="$(required_value REDIS_PASSWORD)"
-MINIO_ROOT_USER="$(required_value MINIO_ROOT_USER)"
-MINIO_ROOT_PASSWORD="$(required_value MINIO_ROOT_PASSWORD)"
-KEYCLOAK_ADMIN="$(required_value KEYCLOAK_ADMIN)"
-KEYCLOAK_ADMIN_PASSWORD="$(required_value KEYCLOAK_ADMIN_PASSWORD)"
-PROFILE_PII_ENCRYPTION_KEY="$(required_value PROFILE_PII_ENCRYPTION_KEY)"
-NATS_USER="$(required_value NATS_USER)"
-NATS_PASSWORD="$(required_value NATS_PASSWORD)"
-OPENSEARCH_INITIAL_ADMIN_PASSWORD="$(required_value OPENSEARCH_INITIAL_ADMIN_PASSWORD)"
-OPENSEARCH_USERNAME="$(env_value OPENSEARCH_USERNAME)"
-OPENSEARCH_PASSWORD="$(env_value OPENSEARCH_PASSWORD)"
+# PostgreSQL needs neither key. When supplied, require a separate runtime account.
+if [[ -n "$OPENSEARCH_PASSWORD" || -n "$OPENSEARCH_USERNAME" ]]; then
+  if [[ -z "$OPENSEARCH_USERNAME" || "$OPENSEARCH_USERNAME" == *[[:space:]]* ||
+        "$OPENSEARCH_USERNAME" == [aA][dD][mM][iI][nN] || ! "$OPENSEARCH_PASSWORD" =~ [^[:space:]] ||
+        "$OPENSEARCH_PASSWORD" == "$OPENSEARCH_INITIAL_ADMIN_PASSWORD" ]]; then
+    echo "Use a scoped OPENSEARCH_USERNAME and independent OPENSEARCH_PASSWORD, or omit both." >&2
+    exit 1
+  fi
+  runtime+=(OPENSEARCH_USERNAME OPENSEARCH_PASSWORD)
+fi
 
-OPENSEARCH_USERNAME="${OPENSEARCH_USERNAME:-admin}"
-OPENSEARCH_PASSWORD="${OPENSEARCH_PASSWORD:-$OPENSEARCH_INITIAL_ADMIN_PASSWORD}"
-REDIS_PASSWORD_URI="$(url_encode "$REDIS_PASSWORD")"
-
-# Provisioners receive the individual runtime keys they configure.
-scoped=(
-  "--from-literal=KEYCLOAK_SERVICE_SECRET=$(required_value KEYCLOAK_SERVICE_SECRET)"
-  "--from-literal=MEDIA_ACCESS_KEY=$(required_value MEDIA_ACCESS_KEY)"
-  "--from-literal=MEDIA_SECRET_KEY=$(required_value MEDIA_SECRET_KEY)"
-)
-infra=(
-  "--from-literal=POSTGRES_DB=${POSTGRES_DB}"
-  "--from-literal=POSTGRES_USER=${POSTGRES_USER}"
-  "--from-literal=POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
-  "--from-literal=REDIS_PASSWORD=${REDIS_PASSWORD}"
-  "--from-literal=MINIO_ROOT_USER=${MINIO_ROOT_USER}"
-  "--from-literal=MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}"
-  "--from-literal=KEYCLOAK_ADMIN=${KEYCLOAK_ADMIN}"
-  "--from-literal=KEYCLOAK_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD}"
-  "--from-literal=NATS_USER=${NATS_USER}"
-  "--from-literal=NATS_PASSWORD=${NATS_PASSWORD}"
-  "--from-literal=OPENSEARCH_INITIAL_ADMIN_PASSWORD=${OPENSEARCH_INITIAL_ADMIN_PASSWORD}"
-)
-runtime=(
-  "--from-literal=POSTGRES_USER=${POSTGRES_USER}"
-  "--from-literal=POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
-  "--from-literal=DATABASE_URL=jdbc:postgresql://${INFRA_RELEASE}-postgres:5432/${POSTGRES_DB}"
-  "--from-literal=REDIS_URL=redis://:${REDIS_PASSWORD_URI}@${INFRA_RELEASE}-redis:6379"
-  "--from-literal=KEYCLOAK_CLIENT_SECRET=$(env_value KEYCLOAK_CLIENT_SECRET)"
-  "--from-literal=PROFILE_PII_ENCRYPTION_KEY=${PROFILE_PII_ENCRYPTION_KEY}"
-  "--from-literal=NATS_URL=nats://${INFRA_RELEASE}-nats:4222"
-  "--from-literal=NATS_USER=${NATS_USER}"
-  "--from-literal=NATS_PASSWORD=${NATS_PASSWORD}"
-  "--from-literal=OPENSEARCH_USERNAME=${OPENSEARCH_USERNAME}"
-  "--from-literal=OPENSEARCH_PASSWORD=${OPENSEARCH_PASSWORD}"
-)
 apply_secret() {
-  local name=$1
+  local name=$1 key
   shift
-  kubectl create secret generic "$name" --namespace "$NAMESPACE" "$@" --dry-run=client -o yaml |
+  # Only identifiers are passed as arguments. Keep the plaintext entries and
+  # rendered Secret on pipes between processes, never in temporary files.
+  for key in "$@"; do
+    printf '%s=%s\n' "$key" "${!key}"
+  done | kubectl create secret generic "$name" --namespace "$NAMESPACE" \
+    --from-env-file=/dev/stdin --dry-run=client -o yaml |
     kubectl apply -f - >/dev/null
 }
 apply_secret "$SECRET_NAME" "${infra[@]}"
-apply_secret "$API_SECRET_NAME" "${runtime[@]}" "${scoped[@]}"
+apply_secret "$API_SECRET_NAME" "${runtime[@]}"
 echo "Applied infrastructure and API Secrets in ${NAMESPACE}."

@@ -8,6 +8,7 @@ Use Compose for source development and kind with the existing Helm charts for lo
 - kind
 - kubectl
 - Helm
+- Python 3.10 or later for the chart tests
 
 The local workflow reads credentials from the ignored `.env` file. Create and populate it before deploying:
 
@@ -17,7 +18,9 @@ make init-env
 
 `make k8s-up` creates separate infrastructure and API Secrets, `illamhelp-secrets` and `illamhelp-api-runtime`, in the deployment namespace. The API receives the media account and identity-service secret. The two infrastructure bootstrap Jobs read the individual runtime keys they provision. Use independent generated secrets for `MEDIA_SECRET_KEY` and `KEYCLOAK_SERVICE_SECRET`. Keep `MEDIA_ACCESS_KEY` stable when rotating its password. For custom buckets, match the infrastructure chart’s `minio.buckets` values to the app chart’s three bucket settings.
 
-After changing the two secrets in the protected environment file, use `make k8s-up`. The existing Helm hooks apply the credentials before the API rolls to the new Secret resource version. A pod using the previous credentials can receive an authentication error during the transition. Previously issued media tickets may need to be requested again. For rollback, restore the previous secret values and repeat provisioning and rollout.
+Use a single `KEY=value` assignment per line. Duplicate recognized keys and incomplete credential pairs stop local provisioning. The script passes values through standard input and keeps them out of `kubectl` arguments. The API and workers read individual keys from the runtime Secret. Use an existing Secret for hosted installations and keep credentials out of chart files and release logs.
+
+After changing the media and identity secrets in the protected environment file, use `make k8s-up`. The existing Helm hooks apply the credentials before the API rolls to the new Secret resource version. A pod using the previous credentials can receive an authentication error during the transition. Previously issued media tickets may need to be requested again. For rollback, restore the previous secret values and repeat provisioning and rollout.
 
 ## Commands
 
@@ -65,13 +68,44 @@ The web and admin `NEXT_PUBLIC_*` URLs are compiled into their Next.js images. L
 ```bash
 make k8s-template
 make k8s-smoke
-helm test illamhelp-app -n illamhelp --logs
 helm history illamhelp-app -n illamhelp
 ```
 
-For an authorized rollback, select the last known good application revision from that history and run `helm rollback illamhelp-app "$REVISION" -n illamhelp --wait` with `REVISION` set to that number. Repeat the smoke and Helm tests. Rolling back an application release does not restore database contents or secret values.
+For an authorized rollback, select the last known good application revision from that history and run `helm rollback illamhelp-app "$REVISION" -n illamhelp --wait` with `REVISION` set to that number. Repeat `make k8s-smoke`, which runs the chart’s labeled Helm test pod. Rolling back an application release does not restore database contents or secret values.
 
-Application pods run as explicit non-root users with read-only root filesystems, dropped Linux capabilities, seccomp `RuntimeDefault`, and disabled service-account token mounts. Set `networkPolicy.enabled=true` when an ingress controller is installed; update `networkPolicy.ingressNamespaceLabels` if its namespace is not `ingress-nginx`.
+## Workload boundaries
+
+Application pods declare non-root users, read-only roots, dropped capabilities, `RuntimeDefault` seccomp, no privilege escalation and no automatic service-account tokens. The Helm smoke test uses these settings too.
+
+The [network policies](../charts/illamhelp-app/templates/networkpolicy.yaml) are opt-in. The default local installation **does not restrict network traffic**. For a policy-capable kind cluster, use `make k8s-template K8S_NETWORK_POLICY=true` to inspect the manifests. Set the same variable on every `make k8s-up` that should enforce them. For a direct Helm installation set `networkPolicy.enabled=true` and match `networkPolicy.infraRelease` to the infrastructure release in the same namespace. Ensure all configured endpoints refer to the selected pods. A policy plugin and effective connection tests are required.
+
+With the policy enabled, the application release denies inbound and outbound connections by default. The following rules grant specific paths. Configured application ports replace the defaults below.
+
+| Workload | Incoming connections | Outgoing connections |
+|---|---|---|
+| API | Envoy gRPC on 9090. Controller and smoke HTTP on 4000. Optional member paths below | PostgreSQL 5432, Keycloak 8080, MinIO 9000, Redis 6379, NATS 4222 and OPA 8181. OpenSearch 9200 when enabled |
+| Scanner | Envoy gRPC on 9090 | PostgreSQL, Keycloak and MinIO. Configured ClamAV port when a host is set |
+| Cleanup | No application callers | PostgreSQL, Keycloak, MinIO and enabled OpenSearch |
+| Envoy | Controller on 9091 and optional member paths | API and scanner gRPC. Local member HTTPS adds API HTTP, web, Keycloak and the Envoy gRPC-Web listener |
+| Member web | Controller and smoke on 3000. Local member HTTPS from Envoy | With hosted login, internal Keycloak, Redis, API HTTP and Envoy gRPC-Web |
+| Admin | Controller and smoke on 3003 | None. The browser makes its own requests |
+| Helm test | None | API HTTP, web and admin |
+
+- Only callers with outbound routes get TCP and UDP 53 to the resolver pods. Check `dnsNamespaceLabels` and `dnsPodLabels` under `networkPolicy`. Node-local DNS, off-cluster services, different namespaces and managed databases require a separately reviewed route matrix.
+- The controller must match both `ingressNamespaceLabels` and `ingressPodLabels`. Controller rules require `ingress.enabled=true`. The private member HTTPS listener uses port forwarding. Approve public and staff ingress, TLS, authentication and any second network policies independently. Policies are additive. Restrict who can create workloads and assign trusted labels.
+- These policies cover application pods. They do not set an infrastructure-wide policy, restrict individual HTTP paths, or decide which user may invoke an RPC. Review direct storage, identity provider and SMTP traffic separately. See [Kubernetes network policy semantics](https://kubernetes.io/docs/concepts/services-networking/network-policies/) and the [local route test](../docs/qa/automation.md#workload-isolation).
+
+### Runtime keys
+
+The three Java roles currently require the database connection, media identity and profile encryption key. The API and cleanup worker also use the Keycloak service credential. Only the API receives the optional login client secret, Redis connection and NATS credentials. Enabling OpenSearch requires separate `OPENSEARCH_USERNAME` and `OPENSEARCH_PASSWORD` for API and cleanup. Provision the scoped account first. Leave both empty for PostgreSQL. The OpenSearch readiness probe uses the server’s own bootstrap setting inside the container. Keep this value aligned with the active local administrator password. Bootstrap credentials for Keycloak, storage and search stay with infrastructure.
+
+Infrastructure pods also select individual keys. Redis and NATS receive only their own credentials. Their [shared startup script](../charts/illamhelp-local-infra/files/start-broker.sh) passes a Redis ACL through standard input and writes a private NATS configuration to the container’s memory filesystem so that reloads retain authentication. Replace broker pods to read updated environment values. A configuration reload alone keeps the previous credentials.
+
+Operators with container access can inspect environment values. The Keycloak and storage bootstrap tools still pass some credentials to child processes as arguments. Isolate these Jobs and restrict process and debug access.
+
+For hosted member login supply a separate `web.memberAuthSecretName`. The chart selects only the [member login settings](../docs/IDENTITY.md). When policies are enabled, set all three internal routes. Envoy mounts only `tls.crt` and `tls.key` from its separate member TLS Secret.
+
+Per-key projection limits the environment of each process. The shared local database user, media identity, encryption key and broad identity management grant still need production separation or approval. Verify overlapping rotations, revocation, rollback, encryption at rest and effective access under the target cluster’s policies before launch.
 
 ## CI Images
 

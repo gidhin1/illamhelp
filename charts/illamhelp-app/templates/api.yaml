@@ -1,7 +1,56 @@
+{{- if eq (int .Values.api.httpPort) (int .Values.api.grpcPort) -}}
+  {{- fail "API HTTP and gRPC must listen on distinct ports" -}}
+{{- end -}}
 {{- $budget := .Values.api.databaseBudget -}}
 {{- $live := add .Values.api.replicas 1 (max .Values.api.replicas $budget.drainingPods) -}}
 {{- if gt (add (mul $live $budget.poolPerPod) 24 $budget.reservedConnections) (int64 $budget.serverConnections) -}}
 {{- fail "API pools across serving, surge and draining pods exceed the PostgreSQL connection budget" -}}
+{{- end }}
+{{/* All three roles run the same Spring context, including its contact data key check. */}}
+{{- $shared := list "DATABASE_URL" "POSTGRES_USER" "POSTGRES_PASSWORD" "PROFILE_PII_ENCRYPTION_KEY" "MEDIA_ACCESS_KEY" "MEDIA_SECRET_KEY" }}
+{{- $sharedOptions := list "DB_STATEMENT_TIMEOUT_MS" "DB_LOCK_TIMEOUT_MS" "DB_POOL_IDLE_TIMEOUT_MS" "DB_POOL_CONNECT_TIMEOUT_MS" }}
+{{- $apiAndCleanup := list "KEYCLOAK_SERVICE_SECRET" }}
+{{- $searchOptions := list }}
+{{- if eq (lower (toString .Values.config.openSearchEnabled)) "true" }}
+  {{- $apiAndCleanup = concat $apiAndCleanup (list "OPENSEARCH_USERNAME" "OPENSEARCH_PASSWORD") }}
+  {{- $searchOptions = list "OPENSEARCH_INDEX_JOBS" "OPENSEARCH_TIMEOUT_MS" }}
+{{- end }}
+{{- $mediaOptions := list "MEDIA_MAX_IMAGE_BYTES" "MEDIA_MAX_VIDEO_BYTES" "MEDIA_ALLOWED_IMAGE_TYPES" "MEDIA_ALLOWED_VIDEO_TYPES" }}
+{{- $apiOptions := list
+  "KEYCLOAK_CLIENT_SECRET" "OUTBOX_ENABLED" "REDIS_RATE_LIMIT_ENABLED" "REDIS_CONNECT_TIMEOUT_MS" "REDIS_COMMAND_TIMEOUT_MS"
+  "AUTH_RATE_LIMIT_WINDOW_MS" "AUTH_RATE_LIMIT_MAX" "JOBS_WRITE_RATE_LIMIT_WINDOW_MS" "JOBS_WRITE_RATE_LIMIT_MAX"
+  "CONNECTIONS_WRITE_RATE_LIMIT_WINDOW_MS" "CONNECTIONS_WRITE_RATE_LIMIT_MAX" "CONSENT_WRITE_RATE_LIMIT_WINDOW_MS"
+  "CONSENT_WRITE_RATE_LIMIT_MAX" "MEDIA_WRITE_RATE_LIMIT_WINDOW_MS" "MEDIA_WRITE_RATE_LIMIT_MAX"
+  "SEARCH_RATE_LIMIT_WINDOW_MS" "SEARCH_RATE_LIMIT_MAX" "JOB_ASSIGNMENT_REVOKE_WINDOW_MINUTES" "JOB_SEARCH_PROVIDER"
+  "ILLAMHELP_DISCOVER_RECOMMENDED_ENABLED" "ILLAMHELP_DISCOVER_MAX_CONCURRENT" }}
+{{- $scannerOptions := list
+  "MEDIA_MODERATION_WORKER_BATCH_SIZE" "MEDIA_MODERATION_WORKER_DELAY_MS"
+  "VIDEO_FFMPEG_EXECUTABLE" "VIDEO_FFPROBE_EXECUTABLE" "VIDEO_WHISPER_EXECUTABLE"
+  "VIDEO_WHISPER_MODEL" "PHOTO_OCR_EXECUTABLE" "MEDIA_VISUAL_EXECUTABLE" }}
+{{- $cleanupOptions := list "ILLAMHELP_UPLOAD_CLEANUP_DELAY_MS" "ILLAMHELP_ACCOUNT_DELETION_DELAY_MS" }}
+{{- $required := dict
+  "api" (concat $shared $apiAndCleanup (list "REDIS_URL" "NATS_URL" "NATS_USER" "NATS_PASSWORD"))
+  "scanner" $shared
+  "cleanup" (concat $shared $apiAndCleanup) }}
+{{- $optional := dict
+  "api" (concat $sharedOptions $searchOptions $mediaOptions $apiOptions)
+  "scanner" (concat $sharedOptions $mediaOptions $scannerOptions)
+  "cleanup" (concat $sharedOptions $searchOptions $cleanupOptions) }}
+{{- if .Values.secrets.create }}
+  {{- $allowed := concat $required.api $optional.api $optional.scanner $optional.cleanup }}
+  {{- range $key, $_ := .Values.secrets.values }}
+    {{- if not (has $key $allowed) }}
+      {{- fail (printf "Unsupported runtime Secret key %s" $key) }}
+    {{- end }}
+  {{- end }}
+  {{- range $key := $required.api }}
+    {{- if not (trim (get $.Values.secrets.values $key)) }}
+      {{- fail (printf "Missing required runtime Secret key %s" $key) }}
+    {{- end }}
+  {{- end }}
+  {{- if eq (lower (trim (get .Values.secrets.values "OPENSEARCH_USERNAME"))) "admin" }}
+    {{- fail "Use a scoped OpenSearch runtime account" }}
+  {{- end }}
 {{- end }}
 {{- range $role := list "api" "scanner" "cleanup" }}
 {{- with $ }}
@@ -85,11 +134,19 @@ spec:
               value: {{ .Values.api.httpPort | quote }}
             - name: GRPC_PORT
               value: {{ .Values.api.grpcPort | quote }}
+            {{- range $key := concat (index $required $role) (index $optional $role) }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "illamhelp-app.secretName" $ | quote }}
+                  key: {{ $key }}
+                  {{- if has $key (index $optional $role) }}
+                  optional: true
+                  {{- end }}
+            {{- end }}
           envFrom:
             - configMapRef:
                 name: {{ include "illamhelp-app.fullname" . }}-config
-            - secretRef:
-                name: {{ include "illamhelp-app.secretName" . }}
           startupProbe:
             httpGet:
               path: /api/health/startup

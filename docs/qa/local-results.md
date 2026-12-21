@@ -1,5 +1,18 @@
 # Local verification record
 
+## Workload isolation and runtime credentials
+
+**21 December 2026 · OPS-006 and OPS-007** · [Reproduction](automation.md#workload-isolation) · [Workload rules](../../infra/kubernetes.md#workload-boundaries)
+
+**The isolated cluster admitted all 33 allowed connections and refused all 33 prohibited connections.** Each of the 66 synthetic paths had worked before the policies were applied. The DNS check passed. The local kind cluster used a separate kubeconfig and restricted namespaces. The Kubernetes server accepted 23 application and 22 infrastructure resources in separate dry runs.
+
+- Seven synthetic role pods used the application chart’s security contexts and environment projections. Checks inside the running containers verified non-root users, read-only roots, no effective capabilities, active seccomp, no privilege escalation, absent service-account tokens and the intended credential subsets. Unrelated values in the same source Secrets stayed out of the environments.
+- All seven rendered checks passed with Helm 3.19.0 and 4.3.2. They verified both charts, the default configuration, controller and resolver selectors, custom ports, separate app and infrastructure releases, hosted login, private HTTPS, optional search and ClamAV. Invalid settings and administrator fallback were rejected.
+- Four local provisioning tests passed on macOS and Linux with synthetic inputs and a command double. A separate client-only dry run used the installed kubectl, with apply intercepted. Eleven infrastructure and twelve runtime keys were generated for the PostgreSQL configuration. No credential value appeared in the create arguments.
+- Three offline container checks passed with the pinned Redis, NATS and OpenSearch images. Compose and Helm agreed on the launch commands. Both brokers accepted the configured credentials and refused anonymous clients, including after a NATS configuration reload. The tests checked broker process arguments, Redis persistence and privilege drop, and private in-memory NATS configuration. The OpenSearch probe succeeded without application credentials and the same request without authentication returned 401.
+
+This exercise used synthetic listeners and pod addresses. No application release was deployed. Production acceptance still requires target service and ingress checks, review of shared identities and key access, effective staff authority, signed network rules, encryption at rest and overlapping credential rotation.
+
 ## Shared quotas, staff metrics and upload recovery
 
 **21 December 2026 · REL-011, OPS-008, REL-004 and MED-002** · [Two API processes](automation.md#request-quotas-and-operator-access) · [Browser and device cases](automation.md#interrupted-media-batches) · [Operational checks](../../infra/kubernetes.md)

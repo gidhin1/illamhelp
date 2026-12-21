@@ -54,12 +54,12 @@ spec:
             - name: KC_BOOTSTRAP_ADMIN_USERNAME
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "illamhelp-local-infra.secretName" . }}
+                  name: {{ include "illamhelp-local-infra.secretName" . | quote }}
                   key: KEYCLOAK_ADMIN
             - name: KC_BOOTSTRAP_ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "illamhelp-local-infra.secretName" . }}
+                  name: {{ include "illamhelp-local-infra.secretName" . | quote }}
                   key: KEYCLOAK_ADMIN_PASSWORD
           ports:
             - name: http

@@ -15,7 +15,7 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 {{- end -}}
 
 {{- define "illamhelp-local-infra.secretName" -}}
-{{- .Values.secrets.name | default (printf "%s-secrets" (include "illamhelp-local-infra.fullname" .)) | trunc 63 | trimSuffix "-" -}}
+{{- .Values.secrets.name -}}
 {{- end -}}
 
 {{- define "illamhelp-local-infra.podSecurityContext" -}}

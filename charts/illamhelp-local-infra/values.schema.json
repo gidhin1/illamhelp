@@ -1,17 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
-  "required": ["images", "storageClassName", "secrets", "postgres", "redis", "minio", "nats", "keycloak", "opa", "clamav", "opensearch"],
+  "required": ["images", "storageClassName", "secrets", "runtimeSecretName", "postgres", "redis", "minio", "nats", "keycloak", "opa", "clamav", "opensearch"],
   "properties": {
     "images": { "type": "object" },
-    "runtimeSecretName": { "type": "string", "minLength": 1 },
+    "runtimeSecretName": { "allOf": [{"$ref": "#/$defs/secretName"}], "minLength": 1 },
     "storageClassName": { "type": "string" },
     "secrets": {
       "type": "object",
       "required": ["create", "name", "values"],
       "properties": {
         "create": { "type": "boolean" },
-        "name": { "type": "string", "minLength": 1 },
+        "name": { "allOf": [{"$ref": "#/$defs/secretName"}], "minLength": 1 },
         "values": { "type": "object", "additionalProperties": { "type": "string" } }
       }
     },
@@ -19,12 +19,20 @@
     "redis": { "$ref": "#/$defs/statefulWorkload" },
     "minio": { "$ref": "#/$defs/statefulWorkload" },
     "nats": { "$ref": "#/$defs/statefulWorkload" },
-    "keycloak": { "$ref": "#/$defs/workload" },
+    "keycloak": {
+      "allOf": [{"$ref": "#/$defs/workload"}],
+      "required": ["memberWebSecretName"],
+      "properties": { "memberWebSecretName": { "$ref": "#/$defs/secretName" } }
+    },
     "opa": { "$ref": "#/$defs/workload" },
     "clamav": { "$ref": "#/$defs/statefulWorkload" },
     "opensearch": { "$ref": "#/$defs/statefulWorkload" }
   },
   "$defs": {
+    "secretName": {
+      "type": "string", "maxLength": 253,
+      "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
+    },
     "workload": {
       "type": "object",
       "required": ["replicas", "resources"],

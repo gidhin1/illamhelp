@@ -227,9 +227,19 @@ spec:
               mountPath: /tmp
       volumes:
         {{- if .Values.envoy.memberHttps.tlsSecretName }}
+        {{- if eq (int .Values.envoy.port) (int .Values.envoy.memberHttps.port) }}
+          {{- fail "Envoy HTTP and member HTTPS must listen on distinct ports" }}
+        {{- end }}
+        {{- $cert := .Values.envoy.memberHttps.tlsSecretName }}
+        {{- if or (eq $cert (include "illamhelp-app.secretName" .)) (eq $cert .Values.web.memberAuthSecretName) }}
+          {{- fail "Member HTTPS requires its own TLS Secret" }}
+        {{- end }}
         - name: member-tls
           secret:
-            secretName: {{ .Values.envoy.memberHttps.tlsSecretName | quote }}
+            secretName: {{ $cert | quote }}
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
         {{- end }}
         - name: config
           configMap:

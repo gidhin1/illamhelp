@@ -1,31 +1,107 @@
-{{- if .Values.networkPolicy.enabled }}
+{{- if .Values.networkPolicy.enabled -}}
+{{- $policy := .Values.networkPolicy -}}
+{{- $app := .Release.Name -}}
+{{- $infra := $policy.infraRelease -}}
+{{- if eq $app $infra -}}
+  {{- fail "Application and infrastructure releases must have distinct names" -}}
+{{- end -}}
+{{- $http := .Values.api.httpPort -}}
+{{- $grpc := .Values.api.grpcPort -}}
+{{- $gateway := .Values.envoy.port -}}
+{{- $web := .Values.web.port -}}
+{{- $admin := .Values.admin.port -}}
+{{/* Each internal route defines both the caller's egress and the receiver's ingress.
+     Keep each destination paired with its own port, even when services share a pod. */}}
+{{- $routes := list
+  (list "test" "api" $http)
+  (list "test" "web" $web)
+  (list "test" "admin" $admin)
+  (list "envoy" "api" $grpc)
+  (list "envoy" "scanner" $grpc) -}}
+{{- $dependencies := dict
+  "api" (dict "postgres" 5432 "keycloak" 8080 "minio" 9000 "redis" 6379 "nats" 4222 "opa" 8181)
+  "scanner" (dict "postgres" 5432 "keycloak" 8080 "minio" 9000)
+  "cleanup" (dict "postgres" 5432 "keycloak" 8080 "minio" 9000) -}}
+{{- if eq (lower (toString .Values.config.openSearchEnabled)) "true" -}}
+  {{- $_ := set $dependencies.api "opensearch" 9200 -}}
+  {{- $_ := set $dependencies.cleanup "opensearch" 9200 -}}
+{{- end -}}
+{{- if .Values.config.clamavHost -}}
+  {{- $_ := set $dependencies.scanner "clamav" .Values.config.clamavPort -}}
+{{- end -}}
+{{- if .Values.web.memberAuthSecretName -}}
+  {{- $routes = concat $routes (list (list "web" "api" $http) (list "web" "envoy" $gateway)) -}}
+  {{- $_ := set $dependencies "web" (dict "keycloak" 8080 "redis" 6379) -}}
+{{- end -}}
+{{- if .Values.envoy.memberHttps.tlsSecretName -}}
+  {{- $routes = concat $routes (list (list "envoy" "api" $http) (list "envoy" "web" $web) (list "envoy" "envoy" $gateway)) -}}
+  {{- $_ := set $dependencies "envoy" (dict "keycloak" 8080) -}}
+{{- end -}}
+{{- $public := dict "web" $web "admin" $admin "api" $http "envoy" $gateway -}}
+{{- $instance := "app.kubernetes.io/instance" -}}
+{{- $component := "app.kubernetes.io/component" -}}
+{{- $controller := dict
+  "namespaceSelector" (dict "matchLabels" $policy.ingressNamespaceLabels)
+  "podSelector" (dict "matchLabels" $policy.ingressPodLabels) -}}
+{{- $dns := dict
+  "namespaceSelector" (dict "matchLabels" $policy.dnsNamespaceLabels)
+  "podSelector" (dict "matchLabels" $policy.dnsPodLabels) -}}
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "illamhelp-app.fullname" . }}
+  name: {{ $app }}-deny
   labels:
     {{- include "illamhelp-app.labels" . | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/instance: {{ .Release.Name }}
-  policyTypes:
-    - Ingress
-  ingress:
-    - from:
-        - podSelector: {}
-        {{- with .Values.networkPolicy.ingressNamespaceLabels }}
-        - namespaceSelector:
-            matchLabels:
-              {{- toYaml . | nindent 14 }}
-        {{- end }}
-      ports:
-        - { protocol: TCP, port: {{ .Values.api.httpPort }} }
-        - { protocol: TCP, port: {{ .Values.api.grpcPort }} }
-        - { protocol: TCP, port: {{ .Values.web.port }} }
-        - { protocol: TCP, port: {{ .Values.admin.port }} }
-        - { protocol: TCP, port: {{ .Values.envoy.port }} }
-        {{- if .Values.envoy.memberHttps.tlsSecretName }}
-        - { protocol: TCP, port: {{ .Values.envoy.memberHttps.port }} }
-        {{- end }}
+      app.kubernetes.io/instance: {{ $app | quote }}
+  policyTypes: [Ingress, Egress]
+{{- range $role := list "api" "scanner" "cleanup" "envoy" "web" "admin" "test" }}
+{{- $in := list -}}
+{{- $out := list -}}
+{{- if and $.Values.ingress.enabled (hasKey $public $role) -}}
+  {{- $ports := list (dict "protocol" "TCP" "port" (get $public $role)) -}}
+  {{- $in = append $in (dict "from" (list $controller) "ports" $ports) -}}
+{{- end -}}
+{{- range $route := $routes -}}
+  {{- $src := index $route 0 -}}
+  {{- $dst := index $route 1 -}}
+  {{- $ports := list (dict "protocol" "TCP" "port" (index $route 2)) -}}
+  {{- if eq $role $src -}}
+    {{- $peer := dict "podSelector" (dict "matchLabels" (dict $instance $app $component $dst)) -}}
+    {{- $out = append $out (dict "to" (list $peer) "ports" $ports) -}}
+  {{- end -}}
+  {{- if eq $role $dst -}}
+    {{- $peer := dict "podSelector" (dict "matchLabels" (dict $instance $app $component $src)) -}}
+    {{- $in = append $in (dict "from" (list $peer) "ports" $ports) -}}
+  {{- end -}}
+{{- end -}}
+{{- range $service, $port := get $dependencies $role | default dict -}}
+  {{- $peer := dict "podSelector" (dict "matchLabels" (dict $instance $infra $component $service)) -}}
+  {{- $ports := list (dict "protocol" "TCP" "port" $port) -}}
+  {{- $out = append $out (dict "to" (list $peer) "ports" $ports) -}}
+{{- end -}}
+{{- if $out -}}
+  {{- $ports := list (dict "protocol" "TCP" "port" 53) (dict "protocol" "UDP" "port" 53) -}}
+  {{- $out = append $out (dict "to" (list $dns) "ports" $ports) -}}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $app }}-{{ $role }}
+  labels:
+    {{- include "illamhelp-app.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $role }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $app | quote }}
+      app.kubernetes.io/component: {{ $role }}
+  policyTypes: [Ingress, Egress]
+  ingress: {{- $in | toYaml | nindent 4 }}
+  egress: {{- $out | toYaml | nindent 4 }}
+{{- end }}
 {{- end }}

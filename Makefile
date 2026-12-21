@@ -19,6 +19,15 @@ K8S_SECRET_NAME ?= illamhelp-secrets
 K8S_API_SECRET_NAME ?= illamhelp-api-runtime
 K8S_APP_RELEASE ?= illamhelp-app
 K8S_INFRA_RELEASE ?= illamhelp
+K8S_NETWORK_POLICY ?= false
+K8S_APP_ROUTES = --set networkPolicy.enabled="$(K8S_NETWORK_POLICY)" \
+	--set-string networkPolicy.infraRelease="$(K8S_INFRA_RELEASE)" \
+	--set-string config.keycloakUrl="http://$(K8S_INFRA_RELEASE)-keycloak:8080" \
+	--set-string ingress.keycloakServiceName="$(K8S_INFRA_RELEASE)-keycloak" \
+	--set-string config.opaUrl="http://$(K8S_INFRA_RELEASE)-opa:8181" \
+	--set-string config.minioEndpoint="http://$(K8S_INFRA_RELEASE)-minio:9000" \
+	--set-string config.openSearchUrl="http://$(K8S_INFRA_RELEASE)-opensearch:9200" \
+	--set-string config.clamavHost="$(K8S_CLAMAV_HOST)"
 K8S_KEYCLOAK_PERSISTENCE ?=
 K8S_IMAGE_TAG ?= local
 K8S_API_TARGET ?= standard
@@ -289,7 +298,8 @@ k8s-template:
 	@command -v helm >/dev/null 2>&1 || { echo "'helm' is required for k8s-template."; exit 1; }
 	helm lint charts/illamhelp-local-infra charts/illamhelp-app
 	helm template "$(K8S_INFRA_RELEASE)" charts/illamhelp-local-infra --namespace "$(K8S_NAMESPACE)" >/tmp/illamhelp-local-infra.yaml
-	helm template "$(K8S_APP_RELEASE)" charts/illamhelp-app --namespace "$(K8S_NAMESPACE)" >/tmp/illamhelp-app.yaml
+	helm template "$(K8S_APP_RELEASE)" charts/illamhelp-app --namespace "$(K8S_NAMESPACE)" $(K8S_APP_ROUTES) >/tmp/illamhelp-app.yaml
+	python3 -B tests/helm/check_workloads.py
 	@echo "Rendered manifests: /tmp/illamhelp-local-infra.yaml and /tmp/illamhelp-app.yaml"
 
 k8s-up:
@@ -309,7 +319,7 @@ k8s-up:
 		$(if $(filter visual,$(K8S_API_TARGET)),--values charts/illamhelp-app/values-visual.yaml) \
 		--set images.api.repository=illamhelp/api \
 		--set-string images.api.tag="$(K8S_API_TAG)" \
-		--set-string config.clamavHost="$(K8S_CLAMAV_HOST)" \
+		$(K8S_APP_ROUTES) \
 		--set images.web.repository=illamhelp/web \
 		--set images.web.tag="$(K8S_IMAGE_TAG)" \
 		--set images.admin.repository=illamhelp/admin \
@@ -338,8 +348,7 @@ k8s-port-forward:
 	@K8S_NAMESPACE="$(K8S_NAMESPACE)" K8S_APP_RELEASE="$(K8S_APP_RELEASE)" bash scripts/k8s-port-forward.sh
 
 k8s-smoke:
-	kubectl run illamhelp-smoke --namespace "$(K8S_NAMESPACE)" --image=curlimages/curl@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93 --restart=Never --rm -i -- \
-		sh -ec 'curl -fsS http://$(K8S_APP_RELEASE)-api:4000/api/health; curl -fsS -o /dev/null http://$(K8S_APP_RELEASE)-web:3000/; curl -fsS -o /dev/null http://$(K8S_APP_RELEASE)-admin:3003/'
+	helm test "$(K8S_APP_RELEASE)" --namespace "$(K8S_NAMESPACE)" --logs
 
 k8s-down:
 	-helm uninstall "$(K8S_APP_RELEASE)" --namespace "$(K8S_NAMESPACE)"
