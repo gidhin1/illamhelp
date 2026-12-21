@@ -42,6 +42,7 @@ type Config = NonNullable<ReturnType<typeof memberAuthConfig>>;
 interface LoginFlow { verifier: string; nonce: string; returnTo?: "/delete-account" }
 interface Session {
   marker: string;
+  renewing?: string;
   accessToken: string;
   refreshToken: string;
   accessExpires: number;
@@ -253,13 +254,36 @@ export async function endSession(config: Config, request: NextRequest) {
   return NextResponse.json({ success: true }, { headers });
 }
 
-// A late grant must still own the lease even if the next worker is using
-// exactly the same session value. Check both before any write or removal.
-const settleRefresh = `
-  if redis.call('GET', KEYS[2]) ~= ARGV[2] then return 0 end
+// Record consumption before dispatch. If a worker dies, an expired lease
+// alone must never authorize replay of a possibly spent refresh token.
+const claimRefresh = `
   if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+  if redis.call('GET', KEYS[2]) then return 0 end
+  if ARGV[3] == '' then
+    redis.call('DEL', KEYS[1])
+    return -1
+  end
+  redis.call('SET', KEYS[2], ARGV[2], 'PX', 8000)
+  redis.call('SET', KEYS[1], ARGV[3], 'KEEPTTL')
+  return 1
+`;
+
+// Only the lease holder can publish a replacement or restore an unused
+// credential. If that exact reservation outlived its lease, retire it.
+const settleRefresh = `
+  if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+  local owner = redis.call('GET', KEYS[2])
+  if not owner then
+    redis.call('DEL', KEYS[1])
+    return -1
+  end
+  if owner ~= ARGV[2] then return 0 end
   if ARGV[3] == '' then return redis.call('DEL', KEYS[1]) end
-  redis.call('SET', KEYS[1], ARGV[3], 'EX', ARGV[4])
+  if ARGV[4] == '0' then
+    redis.call('SET', KEYS[1], ARGV[3], 'KEEPTTL')
+  else
+    redis.call('SET', KEYS[1], ARGV[3], 'EX', ARGV[4])
+  end
   return 1
 `;
 
@@ -288,14 +312,16 @@ export async function sessionAccessToken(config: Config, request: NextRequest) {
     const session = JSON.parse(value) as Session;
     if (marker !== session.marker) return null;
     if (session.expires <= Date.now()) return null;
-    if (session.accessExpires > Date.now() + 1000) return session.accessToken;
+    if (!session.renewing && session.accessExpires > Date.now() + 1000) return session.accessToken;
     const owner = randomId();
-    if (!await store.set(lock, owner, { NX: true, PX: 8000 })) {
+    const reserved = session.renewing ? "" : JSON.stringify({ ...session, renewing: owner });
+    const claim = await store.eval(claimRefresh, { keys: [key, lock], arguments: [value, owner, reserved] });
+    if (claim === -1) return null;
+    if (claim !== 1) {
       await delay(100);
       continue;
     }
     try {
-      if (await store.get(key) !== value) continue;
       let response: Response | undefined;
       let updated: Session | undefined;
       let replacement: string | undefined;
@@ -309,17 +335,25 @@ export async function sessionAccessToken(config: Config, request: NextRequest) {
       } catch (error) {
         // Connection failures before dispatch leave the grant usable. A lost
         // or malformed reply can mean the issuer already consumed it.
-        if (!response && beforeExchange(error)) throw error;
+        if (!response && beforeExchange(error)) {
+          await store.eval(settleRefresh, { keys: [key, lock], arguments: [reserved, owner, value, "0"] });
+          throw error;
+        }
       }
       const settled = await store.eval(settleRefresh, {
-        keys: [key, lock], arguments: [value, owner, updated ? JSON.stringify(updated) : "", updated ? String(ttl(updated)) : "0"]
+        keys: [key, lock], arguments: [reserved, owner, updated ? JSON.stringify(updated) : "", updated ? String(ttl(updated)) : "0"]
       });
-      if (settled && updated) return updated.accessToken;
-      if (!settled) {
+      if (settled === 1 && updated) return updated.accessToken;
+      if (settled === 0) {
         const latest = await store.get(key);
         // Never retry the previous grant or revoke a winner's issuer session.
-        if (latest === value) throw new Error("Member session refresh is busy.");
-        if (latest && (JSON.parse(latest) as Session).marker === marker) continue;
+        if (latest) {
+          const current = JSON.parse(latest) as Session;
+          if (current.marker === marker) {
+            if (current.renewing) throw new Error("Member session refresh is busy.");
+            continue;
+          }
+        }
       }
       // The matching login was retired here or disappeared during exchange.
       // Even an incomplete response can carry a live replacement credential.

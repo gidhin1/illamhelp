@@ -36,7 +36,7 @@ async function hostedFixture() {
 }
 
 it.skipIf(!url)("TC-SES-006-A serializes concurrent refreshes and prevents a late refresh restoring a logged-out Redis session", async () => {
-  const { db, key, config, marker, other, cookie, request, logout, expired, cleanup } = await hostedFixture();
+  const { db, key, lock, config, marker, other, cookie, request, logout, expired, cleanup } = await hostedFixture();
   let refreshed = 0;
   const revoked: string[] = [];
   let release: (() => void) | undefined;
@@ -61,7 +61,7 @@ it.skipIf(!url)("TC-SES-006-A serializes concurrent refreshes and prevents a lat
     const reads = Promise.all(Array.from({ length: 6 }, () => sessionAccessToken(config,request)));
     await vi.waitFor(() => expect(refreshed).toBe(1));
     expect((await logout(other)).status).toBe(401);
-    expect(await db.get(key)).toBe(expired);
+    expect(JSON.parse((await db.get(key))!)).toMatchObject({ ...JSON.parse(expired), renewing: await db.get(lock) });
     release!();
     expect(await reads).toEqual(Array(6).fill("fresh"));
     expect(refreshed).toBe(1);
@@ -122,8 +122,9 @@ it.skipIf(!url).each(["late success", "lost reply", "incomplete reply"])(
       await db.set(key, expired, { EX: 60 });
       const first = sessionAccessToken(config, request);
       await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(1));
-      // Expire just this worker's lease without waiting for a wall-clock timeout.
+      // A different grant was already installed while the stale worker slept.
       expect(await db.del(lock)).toBe(1);
+      await db.set(key, JSON.stringify({ ...JSON.parse(expired), refreshToken: "independent" }), { EX: 60 });
       expect(await sessionAccessToken(config, request)).toBe("winner");
       release();
       expect(await first).toBe("winner");
@@ -179,7 +180,7 @@ it.skipIf(!url).each(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"])(
 );
 
 it.skipIf(!url).each(["late success", "lost reply", "incomplete reply"])(
-  "TC-SES-007-A fences a previous worker while its successor is still exchanging the same grant (%s)", async outcome => {
+  "TC-SES-007-A fences a previous worker while its successor is exchanging a different grant (%s)", async outcome => {
     const { db, key, lock, config, request, expired, cleanup } = await hostedFixture();
     let releaseFirst!: () => void, releaseSecond!: () => void;
     const firstGate = new Promise<void>(resolve => { releaseFirst = resolve; });
@@ -199,13 +200,14 @@ it.skipIf(!url).each(["late success", "lost reply", "incomplete reply"])(
       const first = sessionAccessToken(config, request);
       await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(1));
       expect(await db.del(lock)).toBe(1);
+      await db.set(key, JSON.stringify({ ...JSON.parse(expired), refreshToken: "independent" }), { EX: 60 });
       const second = sessionAccessToken(config, request);
       await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(2));
       const owner = await db.get(lock);
       expect(owner).toBeTruthy();
       releaseFirst();
       await expect(first).rejects.toThrow("Member session refresh is busy.");
-      expect(await db.get(key)).toBe(expired);
+      expect(JSON.parse((await db.get(key))!)).toMatchObject({ refreshToken: "independent", renewing: owner });
       expect(await db.get(lock)).toBe(owner);
       releaseSecond();
       expect(await second).toBe("winner");
@@ -242,3 +244,36 @@ it.skipIf(!url).each(["missing access", "missing lifetime", "concurrent logout"]
     } finally { release(); await cleanup(); }
   }
 );
+
+for (const arrival of ["before", "after"] as const) {
+  it.skipIf(!url).each(["lost reply", "late success", "incomplete reply"])(
+    `TC-SES-007-A never exchanges an abandoned grant twice when the next read arrives ${arrival} settlement (%s)`,
+    async outcome => {
+      const { db, key, lock, config, request, expired, cleanup } = await hostedFixture();
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const provider = vi.fn(async (uri: string) => {
+        if (uri.endsWith("/logout")) return new Response(null, { status: 204 });
+        await gate;
+        if (outcome === "lost reply") throw new Error("offline");
+        if (outcome === "incomplete reply") return Response.json({ refresh_token: "orphan" });
+        return Response.json({ refresh_token: "orphan", access_token: "late", expires_in: 60 });
+      });
+      vi.stubGlobal("fetch", provider);
+      try {
+        await db.set(key, expired, { EX: 60 });
+        const first = sessionAccessToken(config, request);
+        await vi.waitFor(() => expect(provider).toHaveBeenCalledOnce());
+        expect(await db.del(lock)).toBe(1);
+        if (arrival === "before") expect(await sessionAccessToken(config, request)).toBeNull();
+        release();
+        expect(await first).toBeNull();
+        expect(await sessionAccessToken(config, request)).toBeNull();
+        expect(await db.exists(key)).toBe(0);
+        expect(await db.exists(lock)).toBe(0);
+        const paths = provider.mock.calls.map(([uri]) => new URL(uri).pathname.split("/").pop());
+        expect(paths).toEqual(outcome === "lost reply" ? ["token"] : ["token", "logout"]);
+      } finally { release(); await cleanup(); }
+    }
+  );
+}
