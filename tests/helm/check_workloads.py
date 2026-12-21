@@ -116,6 +116,10 @@ class WorkloadTest(unittest.TestCase):
         self.assertEqual(seed["volumeMounts"], [{"name": "data", "mountPath": "/seed"}])
         self.assertEqual(daemon["volumeMounts"], [{"name": "data", "mountPath": "/var/lib/clamav"}])
         self.assertEqual(daemon["readinessProbe"]["exec"]["command"], ["clamdscan", "--ping", "3"])
+        self.assertEqual({env["name"]: env["value"] for env in daemon["env"]}, {
+            "CLAMD_CONF_StreamMaxLength": "100M", "CLAMD_CONF_MaxFileSize": "100M",
+            "CLAMD_CONF_MaxScanSize": "400M", "CLAMD_CONF_AlertExceedsMax": "yes",
+        })
         self.assertEqual(spec["securityContext"]["fsGroup"], 1000)
         self.assertEqual(daemon["resources"]["limits"]["memory"], "3Gi")
         self.assertEqual(daemon["resources"]["requests"]["memory"], "1536Mi")

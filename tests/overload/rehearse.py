@@ -16,6 +16,8 @@ import time
 import zipfile
 from pathlib import Path
 
+from alerts import PRIMARY, Receiver
+
 POSTGRES = "postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
 
 
@@ -186,11 +188,15 @@ def run(jar):
             start = time.monotonic()
             return probe(*item), time.monotonic() - start
 
+        receiver = Receiver()
+        receiver.readiness(0, [probe(port) for port in ports])
+        assert not receiver.active
         docker("pause", database)
         start = time.monotonic()
         try:
             with concurrent.futures.ThreadPoolExecutor(max_workers=len(work)) as clients:
                 while time.monotonic() - start < 60:
+                    readiness = []
                     for (port, path), (status, duration) in zip(work, clients.map(measure, work)):
                         elapsed = time.monotonic() - start
                         if path:
@@ -199,8 +205,13 @@ def run(jar):
                             unavailable.setdefault(port, elapsed)
                         else:
                             assert status == 200 and elapsed < 5 and port not in unavailable, (port, status, elapsed)
+                        if not path:
+                            readiness.append(status)
                         maximum = max(maximum, duration)
                         samples += 1
+                    receiver.readiness(elapsed, readiness)
+                    if receiver.active and len(receiver.receipts) == 1:
+                        receiver.acknowledge(elapsed, receiver.receipts[0].incident, PRIMARY)
                     time.sleep(0.4)
         finally:
             docker("unpause", database)
@@ -208,6 +219,12 @@ def run(jar):
         recovery = time.monotonic()
         wait_until(lambda: all(probe(port) == 200 for port in ports), 20)
         recovered = time.monotonic() - recovery
+        receiver.readiness(time.monotonic() - start, [probe(port) for port in ports])
+        assert [(r.signal, r.action) for r in receiver.receipts] == [
+            ("zero-ready", "opened"), ("zero-ready", "acknowledged"), ("zero-ready", "recovered")
+        ]
+        print(f"Zero-ready alert at {receiver.receipts[0].at:.3f}s, local acknowledgement, "
+              f"recovery at {receiver.receipts[-1].at:.3f}s.")
         drain = time.monotonic()
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as client:
             grant = '{"refreshToken":"fixture"}'

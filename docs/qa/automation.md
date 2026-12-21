@@ -29,7 +29,7 @@ Use the [application chart](../../infra/kubernetes.md#workload-boundaries) for T
 
 Run `python3 -B -m unittest discover -s tests/qa -p test_k8s_local_secret.py` for [synthetic provisioning](../../tests/qa/test_k8s_local_secret.py). Check missing, duplicate and malformed entries, UTF-8 and reserved characters, administrator reuse, projected key sets and the exact arguments sent to the test double. Never use a real environment file as a fixture.
 
-Run `python3 -B tests/helm/check_service_startup.py -v` with Docker Compose, Helm and the pinned Redis, NATS, OpenSearch, ClamAV and curl images already cached. The [offline service tests](../../tests/helm/check_service_startup.py) compare Compose and Helm, then run isolated containers without published ports or image pulls. They verify readiness, credential handling, anonymous denial, authenticated access, NATS reload and OpenSearch health without an application login. They also run the HTTP smoke hook against three loopback listeners and start ClamAV with an empty volume, two initialization passes, a protocol ping, a concurrent database reload and a clean synthetic scan at the chart’s 3 GiB limit with swap disabled. The rendered checks exercise preservation of updated databases. Run this separately from the chart rendering job.
+Run `python3 -B tests/helm/check_service_startup.py -v` with Docker Compose, Helm and the pinned Redis, NATS, OpenSearch, ClamAV and curl images already cached. The [offline service tests](../../tests/helm/check_service_startup.py) compare Compose and Helm, then run isolated containers without published ports or image pulls. They verify readiness, credential handling, anonymous denial, authenticated access, NATS reload and OpenSearch health without an application login. They also run the HTTP smoke hook against three loopback listeners and start ClamAV with an empty volume, two initialization passes, a protocol ping, [a full upload boundary and signature age check](../SEARCH_MODERATION.md), a concurrent database reload and a clean synthetic scan at the chart’s 3 GiB limit with swap disabled. The rendered checks exercise preservation of updated databases. Run this separately from the chart rendering job.
 
 ### Disposable connection exercise
 
@@ -52,6 +52,20 @@ Use a new kind cluster with the existing local toolchain, a policy-capable netwo
 ```
 
 Require all 66 positive controls to respond before changing access. Apply the actual chart policies. Expect 33 permitted and 33 refused connections and a successful DNS lookup. Check non-root execution, read-only root, dropped capabilities, seccomp, privilege escalation, token absence and selected synthetic credentials inside all seven role pods. These peers exercise pod IP paths. Recheck the actual application images, service routing, TLS, controller identity, other policies, network plugin, external dependencies and signed route matrix separately. TC-OPS-007-A also requires a real credential change with overlapping instances and proof that retired values stop working.
+
+### Operational alerts
+
+Run these from the repository root. The [local receiver](../../tests/overload/alerts.py) uses elapsed seconds and two fixture responders. The [tabletop](incident-drill.md) covers five service incidents. Neither contacts a live endpoint.
+
+```sh
+python3 -B tests/overload/alerts.py
+python3 -B tests/overload/incident_drill.py
+python3 -B -m unittest discover -s tests/qa -p test_operational_alerts.py
+```
+
+For TC-OPS-008-B use one cumulative counter per expected process, separated by lane and transport. Baseline at zero seconds, then observe every 60 seconds. Five consecutive positive intervals open one incident at 300 seconds. Missing samples, counter resets and process replacement break continuity. A flat, complete interval clears the alert. The exercise escalates a missed acknowledgement after 120 seconds. Verify the backup acknowledgement and one recovery receipt per notified responder. Never infer zero ready replicas from a missing probe.
+
+Run the [packaged overload rehearsal](../../tests/overload/rehearse.py) on the tested API JAR for the second signal. It records actual readiness responses from both processes during a 60-second PostgreSQL pause. The synthetic receiver must observe exactly one opening, acknowledgement and recovery. Check live delivery and escalation separately with an approved destination.
 
 ## Request quotas and operator access
 
