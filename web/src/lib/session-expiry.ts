@@ -1,5 +1,5 @@
 import { createSessionExpiry } from "@illamhelp/shared-types";
-import { readAccessToken } from "../components/session/session-storage";
+import { loginSignal, readAccessToken } from "../components/session/session-storage";
 import { CONFIRMED_LOGIN_HEADER, hostedSession, hostedSessionMarker } from "./member-session";
 
 const expiry = createSessionExpiry();
@@ -35,7 +35,7 @@ export function subscribeMemberExpiry(expire: () => void) {
     void hostedSessionExpired(marker).then(expired => {
       if (expired && subscribed && !readAccessToken() && hostedSessionMarker() === marker) expire();
     });
-  });
+  }, loginSignal);
   return () => {
     subscribed = false;
     unsubscribe();

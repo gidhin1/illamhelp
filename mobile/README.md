@@ -28,6 +28,10 @@ For a physical device, set both URLs to reachable services. Check that the objec
 
 Username or email and password are available on both phones. [Hosted sign-in](src/hosted-auth.ts) is Android-specific. Configure `EXPO_PUBLIC_ANDROID_AUTH_ISSUER` and `EXPO_PUBLIC_ANDROID_AUTH_REDIRECT_URI` before building. The verified HTTPS App Link must end at `/auth/android/callback`. Configure Google, Facebook and password reset separately through the [identity guide](../docs/IDENTITY.md). The hosted session stores refresh credentials in SecureStore.
 
+Android removes the saved refresh token before exchanging it and saves the replacement after checking the member’s identity. If the provider temporarily refuses the exchange during startup or renewal, Android keeps the unused token for the next launch unless a sign-out or newer login has taken its place. Direct registration and hosted profile setup clear any previous login before the new member enters the app. Unfinished profile setup stays in memory only.
+
+Both phone apps retry confirmed temporary refusals during an active session only while the current access token remains valid. A lost renewal reply ends local access because the old refresh token may already have been used. Sign-out clears local access immediately. Remote revocation is best effort, including when a rotated token arrives late.
+
 ## Native build compatibility
 
 Use the dependency set in [package.json](package.json) and the workspace lockfile. [Metro](metro.config.js) resolves React and its JSX runtimes through this app. Native projects are generated locally. Apply changes to [Expo configuration](app.json), [App Links](app.config.js) or [plugins](plugins/) through Expo prebuild before rebuilding. Review local native edits before regenerating.

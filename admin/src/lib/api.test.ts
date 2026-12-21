@@ -8,7 +8,10 @@ import {
   formatDate,
   listModerationQueue,
   listVerifications,
+  login,
+  logoutStaff,
   processModerationQueue,
+  refreshStaff,
   reviewMedia,
   reviewVerification,
   staffExpiry,
@@ -47,6 +50,36 @@ const receipt: VerificationRecord = {
 describe("admin API client", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("TC-INT-001-H03 keeps the staff client on renewal and logout after MFA", async () => {
+    const credentials = { username: "staff", password: "fixture", otp: "123456" };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ refreshToken: "before" }, 201))
+      .mockResolvedValueOnce(jsonResponse({ refreshToken: "after" }, 201))
+      .mockResolvedValueOnce(jsonResponse({}, 201));
+    vi.stubGlobal("fetch", fetchMock);
+    const initial = await login(credentials);
+    const renewed = await refreshStaff(initial.refreshToken!);
+    await logoutStaff(renewed.refreshToken!);
+    expect(fetchMock.mock.calls.map(([url, options]) => [
+      new URL(url).pathname, options.method, JSON.parse(options.body), options.headers.has("Authorization")
+    ])).toEqual([
+      ["/api/auth/login", "POST", credentials, false],
+      ["/api/auth/refresh", "POST", { refreshToken: "before", staff: true }, false],
+      ["/api/auth/logout", "POST", { refreshToken: "after", staff: true }, false]
+    ]);
+  });
+
+  it("TC-SES-007-A preserves a lost rotation code without exposing issuer diagnostics or retrying", async () => {
+    const transport = vi.fn().mockResolvedValue(jsonResponse({
+      code: "REFRESH_UNCONFIRMED", message: "private issuer detail"
+    }, 503));
+    vi.stubGlobal("fetch", transport);
+    const result = await refreshStaff("old").catch(error => error);
+    expect(result).toMatchObject({ statusCode: 503, code: "REFRESH_UNCONFIRMED" });
+    expect(result.message).not.toContain("private issuer detail");
+    expect(transport).toHaveBeenCalledTimes(1);
   });
 
   it("passes verification cursor filters using bearer authorization", async () => {
@@ -195,14 +228,18 @@ describe("admin API client", () => {
 
   it.each(["REST", "media HTTP", "media gRPC"])("TC-SES-007-A expires only the initiating staff session on %s rejection", async transport => {
     let token = "first";
+    let loginId = "first-login";
     const expire = vi.fn();
-    const unsubscribe = staffExpiry.subscribe(() => token, expire);
+    const unsubscribe = staffExpiry.subscribe(() => token, expire, () => loginId);
     const request = () => transport === "REST" ? authMe(token) : listModerationQueue(token);
     vi.stubGlobal("fetch", vi.fn(async () => transport === "media gRPC" ? rpcResponse([], "16") : jsonResponse({}, 401)));
     try {
       const stale = request();
       token = "rotated";
       await expect(stale).rejects.toMatchObject({ statusCode: 401 });
+      const replaced = request();
+      loginId = "second-login";
+      await expect(replaced).rejects.toMatchObject({ statusCode: 401 });
       expect(expire).not.toHaveBeenCalled();
       await expect(request()).rejects.toMatchObject({ statusCode: 401 });
       expect(expire).toHaveBeenCalledExactlyOnceWith();

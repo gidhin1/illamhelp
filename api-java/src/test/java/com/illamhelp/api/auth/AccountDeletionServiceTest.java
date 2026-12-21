@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
 
 class AccountDeletionServiceTest {
@@ -62,6 +63,16 @@ class AccountDeletionServiceTest {
     when(users.isDeleted(member)).thenReturn(true);
     service.request(token().build(), "DELETE");
     verifyNoInteractions(deletions, keycloak);
+  }
+
+  @Test
+  void failedOrMissingSessionProofCannotStartDeletionWithoutAnAcceptedRequest() {
+    var unavailable = new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Unavailable");
+    when(keycloak.sessionStartedAt(member, "member-session")).thenThrow(unavailable).thenReturn(null);
+    assertThatThrownBy(() -> service.request(token().build(), "DELETE")).isSameAs(unavailable);
+    assertThatThrownBy(() -> service.request(token().build(), "DELETE"))
+        .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.FORBIDDEN));
+    verifyNoInteractions(deletions);
   }
 
   private Jwt.Builder token() {

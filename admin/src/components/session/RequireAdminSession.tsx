@@ -8,12 +8,25 @@ import { Button, Card } from "@/components/ui/primitives";
 import { useSession } from "./SessionProvider";
 
 export function RequireAdminSession({ children }: { children: React.JSX.Element }): React.JSX.Element {
-  const { loginId, loading, user, error, hasAdminAccess, signOut } = useSession();
+  const { loginId, loading, user, error, hasAdminAccess, refreshUser, signOut } = useSession();
 
   if (loading) {
     return (
       <Card className="stack" style={{ margin: "var(--spacing-xl)" }}>
         <h1>Checking staff access…</h1>
+      </Card>
+    );
+  }
+
+  if (!user && loginId && error) {
+    return (
+      <Card className="stack" style={{ margin: "var(--spacing-xl)" }}>
+        <h1>Staff access unavailable</h1>
+        <p className="muted-text" role="status">{error}</p>
+        <div className="section-actions">
+          <Button type="button" onClick={() => void refreshUser()}>Retry access check</Button>
+          <Button type="button" variant="secondary" onClick={signOut}>Sign out</Button>
+        </div>
       </Card>
     );
   }

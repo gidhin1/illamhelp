@@ -3,6 +3,15 @@ import { formatUiError, mustRecheckMutation, safeResponseMessage } from "../src/
 
 describe("TC-INT-004-A safe error translation", () => {
   const fallback = "Check the queue.";
+  it("TC-SES-007-A gives safe guidance without claiming remote logout succeeded", () => {
+    const failure = (statusCode: number, code: string) => Object.assign(new Error("PRIVATE"), { statusCode, code });
+    expect(formatUiError(failure(503, "REFRESH_UNCONFIRMED"), fallback))
+      .toBe("We couldn’t renew your session. Sign in again.");
+    expect(formatUiError(failure(503, "LOGOUT_UNCONFIRMED"), fallback))
+      .toBe("We couldn’t confirm sign-out with the sign-in service.");
+    expect(formatUiError(failure(503, "SERVICE_BUSY"), fallback)).toBe(fallback);
+    expect(formatUiError(failure(500, "REFRESH_UNCONFIRMED"), fallback)).toBe(fallback);
+  });
   it("TC-IDN-009-A distinguishes uncertain registration, incomplete setup and an existing account", () => {
     const failure = (statusCode: number, code: string) => Object.assign(new Error("PRIVATE"), { statusCode, code });
     expect(formatUiError(failure(503, "REGISTRATION_UNCONFIRMED"), fallback))

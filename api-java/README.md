@@ -18,7 +18,11 @@ Start from a clean checkout without earlier compiler output. From the repository
 
 Send access tokens in the `Authorization: Bearer` header on protected API routes. Hosted web sign-in keeps session state in Redis and forwards access tokens from the server. Direct member sign-in and native clients have different credential storage. See [sign-in paths](../docs/IDENTITY.md#sign-in-paths).
 
-The four public POST endpoints under `/api/auth` for registration, login, refresh and logout accept `application/json`. They read credentials from the request body. Cross-origin browser calls must pass the configured CORS allowlist. Spring Security enforces CSRF protection on other unsafe requests that lack a bearer token.
+The four public POST endpoints under `/api/auth` for registration, login, refresh and logout accept `application/json`. They read credentials from the request body. The credential and client context must match. The [session recovery tests](src/test/java/com/illamhelp/api/AuthRecoveryHttpTest.java) cover competing requests.
+
+During renewal, a temporary refusal before exchange (429 or 503 `SERVICE_BUSY`) permits a bounded retry for the same login. A timeout, lost reply or 503 `REFRESH_UNCONFIRMED` can follow rotation. Use a verified concurrent result or sign in again. Clear the local login immediately on sign-out. A 201 logout confirms issuer logout for that session. A 503 `LOGOUT_UNCONFIRMED` leaves remote status unknown. Neither result promises immediate invalidation of a signed access token.
+
+Cross-origin browser calls must pass the configured CORS allowlist. Spring Security enforces CSRF protection on other unsafe requests that lack a bearer token.
 
 ## Persistence Notes
 

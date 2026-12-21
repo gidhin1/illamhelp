@@ -72,6 +72,12 @@ export function formatUiError(error: unknown, fallback: string): string {
   if (status === 403 && code === "REGISTRATION_INCOMPLETE") {
     return "Your account setup is incomplete. Contact support for help finishing it.";
   }
+  if (status === 503 && code === "REFRESH_UNCONFIRMED") {
+    return "We couldn’t renew your session. Sign in again.";
+  }
+  if (status === 503 && code === "LOGOUT_UNCONFIRMED") {
+    return "We couldn’t confirm sign-out with the sign-in service.";
+  }
   // A gateway failure cannot establish a policy rejection or a validation result.
   if (status && (status >= 500 || status === 408)) return fallback;
   const guidance = byCode.get(code);

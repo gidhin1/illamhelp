@@ -66,10 +66,10 @@ def stop(process):
             raise
 
 
-def logout(port):
+def session_request(port, action, body):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=6)
     try:
-        connection.request("POST", "/api/auth/logout", '{"refreshToken":"fixture"}',
+        connection.request("POST", "/api/auth/" + action, body,
                            {"Content-Type": "application/json"})
         response = connection.getresponse()
         response.read()
@@ -210,10 +210,13 @@ def run(jar):
         recovered = time.monotonic() - recovery
         drain = time.monotonic()
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as client:
-            pending = client.submit(logout, ports[0])
+            grant = '{"refreshToken":"fixture"}'
+            pending = client.submit(session_request, ports[0], "logout", grant)
             try:
                 assert identity.entered.wait(3), "API did not reach the fixture identity provider"
-                assert logout(ports[0]) == 503, "The occupied recovery slot must reject immediately"
+                assert session_request(ports[0], "logout", grant) == 503, "Logout capacity must remain bounded"
+                # Invalid input must reach validation without exchanging another grant.
+                assert session_request(ports[0], "refresh", "{}") == 400, "Logout blocked independent renewal"
                 processes[0].terminate()
 
                 def draining():

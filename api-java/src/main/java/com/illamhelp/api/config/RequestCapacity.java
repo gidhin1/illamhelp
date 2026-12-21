@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 class RequestCapacity {
-  enum Lane { GENERAL, APPLY, BOOKING, CONTACT, RECOVERY, MODERATION }
+  enum Lane { GENERAL, APPLY, BOOKING, CONTACT, REFRESH, LOGOUT, MODERATION }
 
   private static final Pattern APPLY = Pattern.compile("/api/jobs/[^/]+/apply");
   private static final Pattern BOOKING = Pattern.compile(
@@ -28,16 +28,20 @@ class RequestCapacity {
 
   RequestCapacity(@Value("${spring.datasource.hikari.maximum-pool-size}") int pool, MeterRegistry metrics) {
     this.metrics = metrics;
-    if (pool < Lane.values().length) throw new IllegalArgumentException("DB_POOL_MAX must be at least six");
+    // Logout only contacts the issuer. Bound it independently so a slow renewal
+    // cannot prevent sign-out or take capacity from database-backed requests.
+    int databaseLanes = Lane.values().length - 1;
+    if (pool < databaseLanes) throw new IllegalArgumentException("DB_POOL_MAX must be at least six");
     int apply = Math.max(1, pool / 6);
     int booking = Math.max(1, pool / 6);
     int contact = Math.max(1, pool / 10);
-    int headroom = Math.min(2, pool - Lane.values().length);
+    int headroom = Math.min(2, pool - databaseLanes);
     add(Lane.GENERAL, pool - apply - booking - contact - 2 - headroom);
     add(Lane.APPLY, apply);
     add(Lane.BOOKING, booking);
     add(Lane.CONTACT, contact);
-    add(Lane.RECOVERY, 1);
+    add(Lane.REFRESH, 1);
+    add(Lane.LOGOUT, 1);
     add(Lane.MODERATION, 1);
   }
 
@@ -50,7 +54,8 @@ class RequestCapacity {
 
   Lane httpLane(String method, String path) {
     if (!"POST".equals(method)) return Lane.GENERAL;
-    if (path.equals("/api/auth/logout") || path.equals("/api/auth/refresh")) return Lane.RECOVERY;
+    if (path.equals("/api/auth/refresh")) return Lane.REFRESH;
+    if (path.equals("/api/auth/logout")) return Lane.LOGOUT;
     if (APPLY.matcher(path).matches()) return Lane.APPLY;
     if (BOOKING.matcher(path).matches()) return Lane.BOOKING;
     if (CONTACT.matcher(path).matches()) return Lane.CONTACT;

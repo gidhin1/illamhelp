@@ -137,8 +137,8 @@ async function keycloak(config: Config, endpoint: string, data: Record<string, s
 
 function parseSession(token: Record<string, unknown>, previous?: Session): Session {
   const { access_token, refresh_token, expires_in, refresh_expires_in } = token;
-  if (typeof access_token !== "string" || typeof refresh_token !== "string"
-      || typeof expires_in !== "number" || expires_in <= 0) {
+  if (typeof access_token !== "string" || !access_token || typeof refresh_token !== "string" || !refresh_token
+      || typeof expires_in !== "number" || !Number.isFinite(expires_in) || expires_in <= 0) {
     throw new Error("Identity service returned an incomplete session.");
   }
   const now = Date.now();
@@ -215,7 +215,8 @@ export async function finishLogin(config: Config, request: NextRequest) {
 }
 
 async function revoke(config: Config, refreshToken: string) {
-  await keycloak(config, "logout", { refresh_token: refreshToken }).catch(() => undefined);
+  return keycloak(config, "logout", { refresh_token: refreshToken })
+    .then(response => response.status === 204 || response.status === 200, () => false);
 }
 
 function requestedSession(request: NextRequest) {
@@ -244,25 +245,43 @@ export async function endSession(config: Config, request: NextRequest) {
     keys: [login.key], arguments: [login.marker]
   });
   if (typeof token !== "string") return new NextResponse(null, { status: 401, headers });
-  await revoke(config, token);
+  if (!await revoke(config, token)) {
+    return NextResponse.json({ code: "LOGOUT_UNCONFIRMED" }, { status: 503, headers });
+  }
   // Never expire cookies from a delayed reply. The old HttpOnly ID no longer
   // resolves in Redis and the initiating tab can clear only its own marker.
   return NextResponse.json({ success: true }, { headers });
 }
 
-const compareSet = `
+// A late grant must still own the lease even if the next worker is using
+// exactly the same session value. Check both before any write or removal.
+const settleRefresh = `
+  if redis.call('GET', KEYS[2]) ~= ARGV[2] then return 0 end
   if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
-  if ARGV[2] == '' then return redis.call('DEL', KEYS[1]) end
-  redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+  if ARGV[3] == '' then return redis.call('DEL', KEYS[1]) end
+  redis.call('SET', KEYS[1], ARGV[3], 'EX', ARGV[4])
   return 1
 `;
+
+const releaseRefresh = `
+  if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+  return redis.call('DEL', KEYS[1])
+`;
+
+function beforeExchange(error: unknown) {
+  if (error instanceof TokenRequestError) return [401, 403, 429].includes(error.status);
+  const cause = error instanceof Error ? error.cause : null;
+  return !!cause && typeof cause === "object" && "code" in cause
+    && (cause.code === "ECONNREFUSED" || cause.code === "ENOTFOUND" || cause.code === "EAI_AGAIN");
+}
 
 export async function sessionAccessToken(config: Config, request: NextRequest) {
   const login = requestedSession(request);
   if (!login) return null;
   const store = await redis(config);
   const { key, marker } = login;
-  const lock = `${key}:refresh`;
+  // Use the session key as the hash tag so both Lua keys share a Redis slot.
+  const lock = `{${key}}:refresh`;
   for (let attempt = 0; attempt < 60; attempt += 1) {
     const value = await store.get(key);
     if (!value) return null;
@@ -277,20 +296,37 @@ export async function sessionAccessToken(config: Config, request: NextRequest) {
     }
     try {
       if (await store.get(key) !== value) continue;
-      const token = await (await keycloak(config, "token", {
-        grant_type: "refresh_token", refresh_token: session.refreshToken
-      })).json();
-      const updated = parseSession(token, session);
-      const saved = await store.eval(compareSet, { keys: [key], arguments: [value, JSON.stringify(updated), String(ttl(updated))] });
-      if (saved) return updated.accessToken;
-      await revoke(config, updated.refreshToken);
-      return null;
-    } catch (error) {
-      if (!(error instanceof TokenRequestError) || error.status !== 400) throw error;
-      await store.eval(compareSet, { keys: [key], arguments: [value, "", "0"] });
+      let response: Response | undefined;
+      let updated: Session | undefined;
+      let replacement: string | undefined;
+      try {
+        response = await keycloak(config, "token", {
+          grant_type: "refresh_token", refresh_token: session.refreshToken
+        });
+        const token = await response.json();
+        if (typeof token?.refresh_token === "string") replacement = token.refresh_token;
+        updated = parseSession(token, session);
+      } catch (error) {
+        // Connection failures before dispatch leave the grant usable. A lost
+        // or malformed reply can mean the issuer already consumed it.
+        if (!response && beforeExchange(error)) throw error;
+      }
+      const settled = await store.eval(settleRefresh, {
+        keys: [key, lock], arguments: [value, owner, updated ? JSON.stringify(updated) : "", updated ? String(ttl(updated)) : "0"]
+      });
+      if (settled && updated) return updated.accessToken;
+      if (!settled) {
+        const latest = await store.get(key);
+        // Never retry the previous grant or revoke a winner's issuer session.
+        if (latest === value) throw new Error("Member session refresh is busy.");
+        if (latest && (JSON.parse(latest) as Session).marker === marker) continue;
+      }
+      // The matching login was retired here or disappeared during exchange.
+      // Even an incomplete response can carry a live replacement credential.
+      if (replacement) await revoke(config, replacement);
       return null;
     } finally {
-      await store.eval(compareSet, { keys: [lock], arguments: [owner, "", "0"] });
+      await store.eval(releaseRefresh, { keys: [lock], arguments: [owner] });
     }
   }
   throw new Error("Member session refresh is busy.");

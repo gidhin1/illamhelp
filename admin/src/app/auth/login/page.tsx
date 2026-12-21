@@ -3,7 +3,7 @@
 import { formatUiError } from "@illamhelp/shared-types";
 
 import { useRouter } from "next/navigation";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { PageShell } from "@/components/PageShell";
 import { useSession } from "@/components/session/SessionProvider";
@@ -26,6 +26,9 @@ export default function AdminLoginPage(): React.JSX.Element {
   const [otp, setOtp] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pending = useRef<AbortController | null>(null);
+
+  useEffect(() => () => pending.current?.abort(), []);
 
   useEffect(() => {
     if (!loading && user && hasAdminAccess) {
@@ -35,16 +38,19 @@ export default function AdminLoginPage(): React.JSX.Element {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    if (pending.current) return;
+    const attempt = new AbortController();
+    pending.current = attempt;
     setSubmitting(true);
     setError(null);
     try {
-      const session = await login({ username, password, otp });
-      await applyAuthSession(session);
-      router.replace("/");
+      // Still receive an abandoned exchange so the provider can revoke its credential.
+      if (await applyAuthSession(() => login({ username, password, otp }), attempt.signal)) router.replace("/");
     } catch (requestError) {
-      setError(formatUiError(requestError, "Couldn’t sign in. Try again."));
+      if (!attempt.signal.aborted) setError(formatUiError(requestError, "Couldn’t sign in. Try again."));
     } finally {
-      setSubmitting(false);
+      pending.current = null;
+      if (!attempt.signal.aborted) setSubmitting(false);
     }
   }
 

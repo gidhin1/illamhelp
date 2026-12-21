@@ -5,6 +5,7 @@ const maximumRefreshLeadMs = 30_000;
 
 export interface SessionBinding {
   isCurrent: () => boolean;
+  rememberForLogout: (refreshToken: string) => boolean;
   rotate: (refreshToken?: string) => SessionBinding | null;
   end: () => { refreshToken?: string } | null;
 }
@@ -21,6 +22,13 @@ export function createSessionTracker() {
     const isCurrent = () => active === login && login.generation === generation;
     return {
       isCurrent,
+      // A hosted grant can rotate before the profile check completes. Only
+      // change the logout target here, never the identity or access token.
+      rememberForLogout(token) {
+        if (!isCurrent()) return false;
+        login.refreshToken = token;
+        return true;
+      },
       rotate: token => isCurrent() ? bind(login, token) : null,
       end() {
         if (active !== login) return null;
@@ -52,6 +60,7 @@ export function createSessionRefresh(
   let active = false;
   let stopped = false;
   let refreshing = false;
+  let retrying = false;
 
   function clearTimer(): void {
     clearTimeout(timer);
@@ -75,7 +84,9 @@ export function createSessionRefresh(
       schedule();
       return;
     }
-    if (!session.refreshToken) {
+    // A first foreground check is allowed even after a suspended app's
+    // access token expires. Never extend a retry loop past that expiry.
+    if (!session.refreshToken || (retrying && Date.now() >= expiresAt)) {
       stop();
       onExpire();
       return;
@@ -88,16 +99,18 @@ export function createSessionRefresh(
         stop();
         // Only an explicit login may replace the member who owns the open
         // screens, queued commands and private media.
-        if (updated.userId !== session.userId) onExpire();
+        if (updated?.userId !== session.userId || typeof updated.accessToken !== "string" || !updated.accessToken.trim() ||
+            !Number.isFinite(updated.expiresIn) || updated.expiresIn <= 0) onExpire();
         else onRefresh(updated);
       }
     } catch (error) {
       if (stopped) return;
-      if (isRejected(error)) {
+      if (isRejected(error) || Date.now() >= expiresAt) {
         stop();
         onExpire();
       } else {
-        nextCheckAt = Date.now() + retryDelayMs;
+        retrying = true;
+        nextCheckAt = Math.min(Date.now() + retryDelayMs, expiresAt);
       }
     } finally {
       refreshing = false;

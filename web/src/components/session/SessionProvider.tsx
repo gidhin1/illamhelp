@@ -109,44 +109,48 @@ export function SessionProvider({
     setLoading(false);
   }, [invalidatePending]);
 
-  // Only a definitive refusal for the credentials still in this browser can
-  // end a login. A service outage must leave recovery possible.
+  // Never replay a grant that may have rotated without returning its
+  // replacement. A confirmed pre-exchange outage still permits recovery.
   const rejectDenied = useCallback((cause: unknown, expected: string) => {
-    if (!(cause instanceof ApiRequestError) || ![400, 401, 403].includes(cause.statusCode)
-      || readAccessToken() !== expected) return false;
+    if (!(cause instanceof ApiRequestError) || readAccessToken() !== expected) return false;
+    const uncertain = cause.statusCode === 503 && cause.code === "REFRESH_UNCONFIRMED";
+    if (!uncertain && ![400, 401, 403].includes(cause.statusCode)) return false;
     clearAccessToken();
     clearRefreshToken();
     announceSessionChange();
     discard();
-    setError("Your session expired. Sign in again.");
+    setError(uncertain ? "We couldn’t confirm your sign-in. Sign in again." : "Your session expired. Sign in again.");
     return true;
   }, [discard]);
 
-  const scheduleRefresh = useCallback((expiresInSeconds: number) => {
+  const scheduleRefresh = useCallback((expiresInSeconds: number, reconcile: () => Promise<void>) => {
     if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
     const owner = active.current;
     refreshTimerRef.current = setTimeout(async () => {
       const token = readRefreshToken();
-      if (!token || !owner || active.current !== owner || browserSession() !== owner.token) return;
+      if (!owner || active.current !== owner) return;
+      if (browserSession() !== owner.token || loginSignal() !== owner.signal) return void reconcile();
+      if (!token) return;
       try {
-        const session = await renewSession(token, owner.userId);
-        if (!session || active.current !== owner || readAccessToken() !== session.accessToken) return;
+        const session = await renewSession(token, owner.userId, rejectDenied);
+        if (active.current !== owner) return;
+        if (!session || readAccessToken() !== session.accessToken) return void reconcile();
         owner.token = session.accessToken;
         setAccessToken(session.accessToken);
-        scheduleRefresh(session.expiresIn);
-      } catch (cause) {
-        if (active.current === owner && readRefreshToken() === token) rejectDenied(cause, owner.token);
+        scheduleRefresh(session.expiresIn, reconcile);
+      } catch {
+        // Temporary outage. Recheck on focus or on the next authorized request.
       }
     }, Math.max((expiresInSeconds - 60) * 1000, 10_000));
   }, [rejectDenied]);
 
-  const refreshUser = useCallback(async (): Promise<void> => {
+  const refreshUser = useCallback(async function refreshUser(): Promise<void> {
     let token = browserSession();
     const marker = hostedMarkerFor(token);
     const signal = loginSignal();
     const previous = active.current;
-    const sameLogin = previous && (previous.token === token || (
-      token && !marker && !hostedMarkerFor(previous.token) && signal && signal === previous.signal
+    const sameLogin = previous && signal === previous.signal && (previous.token === token || (
+      token && !marker && !hostedMarkerFor(previous.token)
         && sameDirectLogin(previous.token, token)
     ));
     if (previous ? !sameLogin : observed.current !== undefined && observed.current !== token) {
@@ -155,7 +159,7 @@ export function SessionProvider({
     }
     observed.current = token;
     const check = ++generation.current;
-    const current = () => check === generation.current && browserSession() === token;
+    const current = () => check === generation.current && browserSession() === token && loginSignal() === signal;
     try {
       if (!token) return;
       let me: AuthenticatedUser;
@@ -171,7 +175,7 @@ export function SessionProvider({
         } catch (cause) {
           const refresh = readRefreshToken();
           if (!current() || !refresh || !(cause instanceof ApiRequestError) || cause.statusCode !== 401) throw cause;
-          const session = await renewSession(refresh, sameLogin ? previous.userId : undefined);
+          const session = await renewSession(refresh, sameLogin ? previous.userId : undefined, rejectDenied);
           if (!session || check !== generation.current) return;
           token = session.accessToken;
           if (!current()) return;
@@ -188,7 +192,7 @@ export function SessionProvider({
       setLoading(false);
       if (!marker && readRefreshToken()) {
         const remaining = remainingTokenSeconds(token);
-        if (remaining !== null) scheduleRefresh(remaining);
+        if (remaining !== null) scheduleRefresh(remaining, refreshUser);
       }
     } catch (cause) {
       if (!current()) return;
@@ -200,7 +204,12 @@ export function SessionProvider({
         setError("We couldn’t verify your sign-in. Try again.");
       }
     } finally {
-      if (current()) setLoading(false);
+      // Another tab can replace the cookies before its storage signal is
+      // delivered. Recheck that login instead of stranding the old screen.
+      if (check === generation.current) {
+        if (current()) setLoading(false);
+        else void refreshUser();
+      }
     }
   }, [discard, rejectDenied, scheduleRefresh]);
 
@@ -305,22 +314,25 @@ export function SessionProvider({
     // (including a deletion receipt) remain bound to their original token.
     const current = readAccessToken();
     const owner = active.current;
+    if (owner && owner.signal !== loginSignal()) return void refreshUser();
     const rotated = accessToken && current && current !== accessToken && owner?.token === accessToken
-      && owner.signal === loginSignal() && sameDirectLogin(accessToken, current);
+      && sameDirectLogin(accessToken, current);
     endLogin(rotated ? current : accessToken);
-  }, [accessToken, endLogin]);
+  }, [accessToken, endLogin, refreshUser]);
   const finishAccountDeletion = useCallback((token: string) => endLogin(token, true), [endLogin]);
 
   useEffect(() => subscribeMemberExpiry(() => {
     const owner = active.current;
-    if (!owner || browserSession() !== owner.token) return;
+    if (!owner) return;
+    if (browserSession() !== owner.token || loginSignal() !== owner.signal) return void refreshUser();
     const refresh = readRefreshToken();
     if (refresh && !hostedMarkerFor(owner.token)) {
-      void renewSession(refresh, owner.userId).then(session => {
-        if (!session || active.current !== owner || readAccessToken() !== session.accessToken) return;
+      void renewSession(refresh, owner.userId, rejectDenied).then(session => {
+        if (active.current !== owner) return;
+        if (!session || readAccessToken() !== session.accessToken) return void refreshUser();
         owner.token = session.accessToken;
         setAccessToken(session.accessToken);
-        scheduleRefresh(session.expiresIn);
+        scheduleRefresh(session.expiresIn, refreshUser);
       }).catch(cause => {
         if (active.current !== owner || readRefreshToken() !== refresh || browserSession() !== owner.token) return;
         if (rejectDenied(cause, owner.token)) return;
@@ -331,7 +343,7 @@ export function SessionProvider({
       endLogin(owner.token);
       setError("Your session expired. Sign in again.");
     }
-  }), [discard, endLogin, rejectDenied, scheduleRefresh]);
+  }), [discard, endLogin, refreshUser, rejectDenied, scheduleRefresh]);
 
   const value = useMemo<SessionContextValue>(
     () => ({

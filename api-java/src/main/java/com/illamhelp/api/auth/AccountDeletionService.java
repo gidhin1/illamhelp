@@ -43,16 +43,25 @@ public class AccountDeletionService {
     }
     CurrentUser.fromJwt(token, props.keycloakClientId()).roles().forEach(AccountDeletionService::rejectStaff);
     if (users.isDeleted(userId)) return;
-    Instant now = Instant.now();
     Object authTime = token.getClaim("auth_time");
-    Instant signedInAt = authTime instanceof Number seconds
-        ? Instant.ofEpochSecond(seconds.longValue())
-        : authTime instanceof Instant instant ? instant : keycloak.sessionStartedAt(userId, token.getClaimAsString("sid"));
+    Instant signedInAt;
+    try {
+      signedInAt = authTime instanceof Number seconds
+          ? Instant.ofEpochSecond(seconds.longValue())
+          : authTime instanceof Instant instant ? instant : keycloak.sessionStartedAt(userId, token.getClaimAsString("sid"));
+    } catch (ApiException error) {
+      // A concurrent deletion may already have committed while the issuer was unavailable.
+      if (error.status() == HttpStatus.SERVICE_UNAVAILABLE && users.isDeleted(userId)) return;
+      throw error;
+    }
+    // Never wait for the issuer while holding the subject lock. Its session
+    // may have disappeared precisely because another request was accepted.
+    users.lockIdentity(userId);
+    if (users.isDeleted(userId)) return;
+    Instant now = Instant.now();
     if (signedInAt == null || !signedInAt.isAfter(now.minus(RECENT_SIGN_IN)) || signedInAt.isAfter(now.plusSeconds(30))) {
       throw new ApiException(HttpStatus.FORBIDDEN, "Sign out and sign back in before deleting your account.");
     }
-    users.lockIdentity(userId);
-    if (users.isDeleted(userId)) return;
     users.lockMember(userId).ifPresent(member -> rejectStaff(member.getRole()));
     if (deletions.hasActiveBooking(userId)) {
       throw new ApiException(HttpStatus.CONFLICT, "Finish or cancel your active bookings before deleting your account.",

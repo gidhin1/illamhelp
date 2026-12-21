@@ -2,7 +2,7 @@
 import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, authMe, logoutStaff, refreshStaff, type AuthenticatedUser, type AuthSessionResponse } from "@/lib/api";
+import { ApiRequestError, authMe, logoutStaff, refreshStaff, staffExpiry, type AuthenticatedUser, type AuthSessionResponse } from "@/lib/api";
 import { SessionProvider, useSession } from "./SessionProvider";
 import { RequireAdminSession } from "./RequireAdminSession";
 import { currentSession, endSession, readSession, saveSession, STAFF_SESSION_KEY } from "./session-storage";
@@ -126,7 +126,7 @@ describe("staff account boundaries", () => {
     const fresh = deferred<AuthenticatedUser>();
     vi.mocked(authMe).mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise);
     await act(async () => { void session.refreshUser(); });
-    await act(async () => { void session.applyAuthSession(loginB); });
+    await act(async () => { void session.applyAuthSession(async () => loginB); });
     await act(async () => { stale.reject(new ApiRequestError("Denied", 403)); });
     expect(host.textContent).toBe("Checking staff access…");
     await act(async () => { fresh.resolve(staffB); });
@@ -138,6 +138,132 @@ describe("staff account boundaries", () => {
     expect(host.textContent).toContain("reviewer-b");
     expect(host.textContent).not.toContain("private draft");
     expect(logoutStaff).not.toHaveBeenCalled();
+  });
+
+  it("TC-ADM-002-A ignores a late MFA result and a prior logout after another operator signs in", async () => {
+    await mountReview();
+    const pending = deferred<AuthSessionResponse>();
+    const staleLogout = session.signOut;
+    vi.mocked(authMe).mockResolvedValue(staffB);
+    await act(async () => {
+      void session.applyAuthSession(() => pending.promise);
+      await session.applyAuthSession(async () => loginB);
+    });
+    const replacement = readSession();
+    await act(async () => {
+      staleLogout();
+      pending.resolve({ ...loginA, refreshToken: "obsolete" });
+    });
+    expect(readSession()).toEqual(replacement);
+    expect(host.textContent).toContain("reviewer-b");
+    expect(host.textContent).not.toContain("private draft");
+    expect(logoutStaff).toHaveBeenCalledExactlyOnceWith("obsolete");
+  });
+
+  it("TC-ADM-002-A cancels outstanding MFA even if there was no session before sign-out", async () => {
+    await act(async () => { root.render(<SessionProvider><Screen /></SessionProvider>); });
+    const pending = deferred<AuthSessionResponse>();
+    await act(async () => {
+      void session.applyAuthSession(() => pending.promise);
+      session.signOut();
+      pending.resolve(loginA);
+    });
+    expect(readSession()).toBeNull();
+    expect(host.textContent).toContain("Sign in required");
+    expect(authMe).not.toHaveBeenCalled();
+    expect(logoutStaff).toHaveBeenCalledExactlyOnceWith("refresh-a");
+  });
+
+  it("TC-ADM-002-A revokes credentials arriving after the staff sign-in page closes", async () => {
+    await act(async () => { root.render(<SessionProvider><Screen /></SessionProvider>); });
+    const abandoned = deferred<AuthSessionResponse>();
+    const page = new AbortController();
+    const submitted = session.applyAuthSession(() => abandoned.promise, page.signal);
+    page.abort();
+    abandoned.resolve(loginA);
+    await expect(submitted).resolves.toBe(false);
+    expect(readSession()).toBeNull();
+    expect(authMe).not.toHaveBeenCalled();
+    expect(logoutStaff).toHaveBeenCalledExactlyOnceWith("refresh-a");
+  });
+
+  it("TC-ADM-002-A signs out the accepted MFA login while its access check is pending", async () => {
+    await mountReview();
+    const identity = deferred<AuthenticatedUser>();
+    vi.mocked(authMe).mockReturnValueOnce(identity.promise);
+    await act(async () => { void session.applyAuthSession(async () => loginB); });
+    expect(host.textContent).toContain("Checking staff access");
+    act(session.signOut);
+    expect(readSession()).toBeNull();
+    await act(async () => { identity.resolve(staffB); });
+    expect(host.textContent).toContain("Sign in required");
+    expect(logoutStaff).toHaveBeenCalledExactlyOnceWith("refresh-b");
+  });
+
+  it("TC-SES-007-A ignores a delayed denial even if a fresh MFA sign-in returns the same token", async () => {
+    await mountReview();
+    const denied = staffExpiry.capture(loginA.accessToken);
+    const initial = session.loginId;
+    await act(async () => { await session.applyAuthSession(async () => loginA); });
+    act(denied);
+    expect(session.loginId).not.toBe(initial);
+    expect(readSession()?.loginId).toBe(session.loginId);
+    expect(host.textContent).toContain("reviewer-a");
+    expect(host.textContent).not.toContain("private draft");
+    expect(logoutStaff).not.toHaveBeenCalled();
+  });
+
+  it("TC-ADM-002-A discards the one pending rotation after offline logout and another sign-in", async () => {
+    await mountReview();
+    const pending = deferred<AuthSessionResponse>();
+    vi.mocked(refreshStaff).mockReturnValueOnce(pending.promise);
+    vi.mocked(logoutStaff).mockRejectedValue(new TypeError("Offline"));
+    saveSession({ ...loginA, expiresIn: 1 }, session.loginId!);
+    await act(async () => {
+      void session.refreshUser();
+      void session.refreshUser();
+      void session.refreshUser();
+    });
+    expect(refreshStaff).toHaveBeenCalledExactlyOnceWith("refresh-a");
+    act(session.signOut);
+    expect(readSession()).toBeNull();
+    expect(host.textContent).not.toContain("private draft");
+    vi.mocked(authMe).mockResolvedValue(staffB);
+    await act(async () => { await session.applyAuthSession(async () => loginB); });
+    await act(async () => { pending.resolve({ ...loginA, refreshToken: "rotation-a" }); });
+    expect(logoutStaff).toHaveBeenCalledTimes(2);
+    expect(logoutStaff).toHaveBeenNthCalledWith(1, "refresh-a");
+    expect(logoutStaff).toHaveBeenNthCalledWith(2, "rotation-a");
+    expect(readSession()?.refreshToken).toBe("refresh-b");
+    expect(host.textContent).toContain("reviewer-b");
+  });
+
+  it("TC-ADM-002-A does not clear a replacement login after a lost renewal reply", async () => {
+    await mountReview();
+    const pending = deferred<AuthSessionResponse>();
+    vi.mocked(refreshStaff).mockReturnValueOnce(pending.promise);
+    saveSession({ ...loginA, expiresIn: 1 }, session.loginId!);
+    await act(async () => { void session.refreshUser(); });
+    vi.mocked(authMe).mockResolvedValue(staffB);
+    await act(async () => { await session.applyAuthSession(async () => loginB); });
+    await act(async () => { pending.reject(new ApiRequestError("Lost response", 503, "REFRESH_UNCONFIRMED")); });
+    expect(host.textContent).toContain("reviewer-b");
+    expect(readSession()?.refreshToken).toBe("refresh-b");
+    expect(logoutStaff).not.toHaveBeenCalled();
+  });
+
+  it("TC-ADM-002-A clears drafts and requires sign-in after an unconfirmed renewal, even on focus", async () => {
+    await mountReview();
+    saveSession({ ...loginA, expiresIn: 1 }, session.loginId!);
+    vi.mocked(refreshStaff).mockRejectedValueOnce(new ApiRequestError("Unconfirmed", 503, "REFRESH_UNCONFIRMED"));
+    await act(async () => { await session.refreshUser(); });
+    expect(host.textContent).toContain("Sign in again.");
+    expect(host.textContent).not.toContain("private draft");
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(host.textContent).toContain("Sign in required");
+    expect(readSession()).toBeNull();
+    expect(refreshStaff).toHaveBeenCalledExactlyOnceWith("refresh-a");
+    expect(logoutStaff).toHaveBeenCalledExactlyOnceWith("refresh-a");
   });
 
   it("keeps the current review on token rotation and ignores unrelated tab changes", async () => {
@@ -162,15 +288,38 @@ describe("staff account boundaries", () => {
     await mountReview();
     vi.mocked(authMe).mockRejectedValueOnce(new ApiRequestError("Unavailable", 503));
     await act(async () => { await session.refreshUser(); });
-    expect(host.textContent).toContain("Sign in required");
+    expect(host.textContent).toContain("Staff access unavailable");
+    expect(host.textContent).toContain("Retry access check");
     expect(host.textContent).not.toContain("private draft");
     expect(readSession()?.accessToken).toBe(loginA.accessToken);
-    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await act(async () => { host.querySelector("button")!.click(); });
     expect(host.textContent).toContain("reviewer-a");
     expect(host.textContent).not.toContain("private draft");
     vi.mocked(authMe).mockRejectedValueOnce(new ApiRequestError("Denied", 403));
     await act(async () => { await session.refreshUser(); });
     expect(readSession()).toBeNull();
     expect(host.textContent).toContain("Sign in required");
+  });
+
+  it("TC-ADM-002-A lets a staffer sign out during an outage without trusting the network", async () => {
+    await mountReview();
+    const pending = deferred<AuthenticatedUser>();
+    vi.mocked(authMe).mockRejectedValueOnce(new TypeError("Offline")).mockReturnValueOnce(pending.promise);
+    vi.mocked(logoutStaff).mockRejectedValueOnce(new TypeError("Offline"));
+    await act(async () => { await session.refreshUser(); });
+    expect(host.textContent).toContain("Staff access unavailable");
+    expect(host.textContent).not.toMatch(/private draft|reviewer-a/);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    const signOut = [...host.querySelectorAll("button")].find(button => button.textContent === "Sign out")!;
+    act(() => signOut.click());
+    expect(readSession()).toBeNull();
+    expect(logoutStaff).toHaveBeenCalledExactlyOnceWith("refresh-a");
+    await act(async () => {
+      pending.resolve(staffA);
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(host.textContent).toContain("Sign in required");
+    expect(host.textContent).not.toMatch(/Sign out|Retry access check|private draft|reviewer-a/);
+    expect(authMe).toHaveBeenCalledTimes(3);
   });
 });

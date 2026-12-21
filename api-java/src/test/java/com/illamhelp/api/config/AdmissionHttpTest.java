@@ -128,6 +128,28 @@ class AdmissionHttpTest extends MemberHttpContract {
     }
   }
 
+  @DisplayName("TC-REL-010-A A busy refresh and a busy logout shed only their own traffic")
+  @Test void recoveryCallsHaveIndependentBounds() throws Exception {
+    for (String occupied : new String[]{"refresh", "logout"}) {
+      String path = "/auth/" + occupied;
+      String other = occupied.equals("refresh") ? "/auth/logout" : "/auth/refresh";
+      var lane = capacity.httpLane("POST", "/api" + path);
+      assertThat(capacity.acquire(lane, "test")).isTrue();
+      try {
+        var busy = post(null, path);
+        assertThat(busy.statusCode()).isEqualTo(503);
+        assertThat(busy.headers().firstValue("Retry-After")).contains("1");
+        assertThat(json.readTree(busy.body()).path("code").asText()).isEqualTo("SERVICE_BUSY");
+        // A deliberately empty body reaches request validation without contacting an issuer.
+        assertThat(post(null, other).statusCode()).isEqualTo(400);
+        assertThat(get(null, "/health/live").statusCode()).isEqualTo(200);
+      } finally {
+        capacity.release(lane);
+      }
+      assertThat(post(null, path).statusCode()).isEqualTo(400);
+    }
+  }
+
   @DisplayName("TC-INT-004-B Enforce the maximum body with and without declared length")
   @Test void declaredAndChunkedBodiesRejectOneByteOverAndAllowTheBoundary() throws Exception {
     for (boolean chunked : new boolean[]{false,true}) {

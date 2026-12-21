@@ -33,7 +33,7 @@ import { AppNavigator } from "./src/navigation/AppNavigator";
 import { createSessionRefresh, createSessionTracker, type SessionBinding } from "./src/session-refresh";
 import type { TokenResponse } from "expo-auth-session";
 import {
-  hostedAndroidAuth, nativeSession, renewHostedSession, restoreHostedSession, revokeHostedSession,
+  hostedAndroidAuth, nativeSession, createHostedRenewal, restoreHostedSession, revokeHostedSession,
   saveHostedRefresh, startHostedAuth, type HostedMethod
 } from "./src/hosted-auth";
 import { MemberOnboardingScreen } from "./src/screens/MemberOnboardingScreen";
@@ -110,7 +110,7 @@ function AppContent(): JSX.Element {
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [session, setSession] = useState<{
     credentials: AuthSessionResponse;
-    source: "legacy" | "hosted";
+    source: "direct" | "hosted";
     binding: SessionBinding;
     receivedAt: number;
     user: AuthenticatedUser;
@@ -190,7 +190,7 @@ function AppContent(): JSX.Element {
   }, [session, signOut]);
 
   const applySession = useCallback(async (
-    credentials: AuthSessionResponse, source: "legacy" | "hosted" = "legacy", setup?: SessionBinding
+    credentials: AuthSessionResponse, source: "direct" | "hosted" = "direct", setup?: SessionBinding
   ): Promise<void> => {
     const receivedAt = Date.now();
     const user = source === "hosted" ? mapSessionUser(credentials) : await authMe(credentials.accessToken);
@@ -200,7 +200,18 @@ function AppContent(): JSX.Element {
       }
       throw new ApiRequestError("Couldn’t confirm your account. Sign in again.", 401);
     }
-    if (source === "hosted") await saveHostedRefresh(credentials.refreshToken);
+    if (source === "hosted") {
+      await saveHostedRefresh(credentials.refreshToken);
+    } else if (hostedAndroidAuth) {
+      // A refused startup exchange may have left another member's grant.
+      // Direct registration must not restore it on the next launch.
+      try {
+        await saveHostedRefresh();
+      } catch {
+        if (credentials.refreshToken) void logoutSession(credentials.refreshToken).catch(() => undefined);
+        throw new Error("Couldn’t clear the previous sign-in. Sign in again.");
+      }
+    }
     const binding = setup ? setup.rotate(credentials.refreshToken) : beginLogin(credentials.refreshToken);
     if (!binding) return;
     clearAuthForms();
@@ -213,18 +224,22 @@ function AppContent(): JSX.Element {
   useEffect(() => {
     if (!session) return;
 
+    const renew = session.source === "hosted" ? createHostedRenewal(session.binding) : async (token: string) => {
+      const updated = await refreshSession(token);
+      if (updated?.userId === session.user.userId && updated.refreshToken &&
+          !session.binding.rememberForLogout(updated.refreshToken) && updated.refreshToken !== token) {
+        void logoutSession(updated.refreshToken).catch(() => undefined);
+      }
+      return updated;
+    };
     const refresh = createSessionRefresh(
       session.credentials,
       session.receivedAt,
-      async token => {
-        const hosted = session.source === "hosted";
-        const updated = await (hosted ? renewHostedSession(token) : refreshSession(token));
-        if (!session.binding.isCurrent() && updated.refreshToken) {
-          await (hosted ? revokeHostedSession(updated.refreshToken) : logoutSession(updated.refreshToken)).catch(() => undefined);
-        }
-        return updated;
-      },
-      (error) => error instanceof ApiRequestError && [400, 401, 403].includes(error.status),
+      renew,
+      // Retry only a definite pre-exchange refusal or a safe identity read.
+      // A lost response (including REFRESH_UNCONFIRMED) may have rotated.
+      (error) => !(error instanceof ApiRequestError &&
+        (error.status === 429 || (error.status === 503 && error.code === "SERVICE_BUSY"))),
       (credentials) => {
         const binding = session.binding.rotate(credentials.refreshToken);
         if (!binding) return;
@@ -258,11 +273,8 @@ function AppContent(): JSX.Element {
     let cancelled = false;
     void restoreHostedSession().then(async (credentials) => {
       if (!cancelled && credentials) await applySession(credentials, "hosted");
-    }).catch((error: unknown) => {
+    }).catch(() => {
       if (cancelled) return;
-      if (error instanceof ApiRequestError && [400, 401, 403].includes(error.status)) {
-        void saveHostedRefresh().catch(() => undefined);
-      }
       setAuthError("Couldn’t restore your session. Sign in again.");
     }).finally(() => {
       if (!cancelled) setRestoring(false);
@@ -277,8 +289,14 @@ function AppContent(): JSX.Element {
       tokens = await startHostedAuth(method);
       if (!tokens) return;
       const status = await memberOnboarding(tokens.accessToken);
-      if (status.complete) await applySession(await nativeSession(tokens), "hosted");
-      else setHostedSetup({ tokens, status, binding: beginLogin(tokens.refreshToken) });
+      if (status.complete) {
+        await applySession(await nativeSession(tokens), "hosted");
+      } else {
+        // Incomplete onboarding lives only in this process. A restart must
+        // never resume the previous member's login underneath it.
+        await saveHostedRefresh();
+        setHostedSetup({ tokens, status, binding: beginLogin(tokens.refreshToken) });
+      }
     } catch (error) {
       void revokeHostedSession(tokens?.refreshToken);
       setAuthError(error instanceof ApiRequestError
