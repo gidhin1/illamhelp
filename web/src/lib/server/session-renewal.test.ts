@@ -35,6 +35,45 @@ async function hostedFixture() {
   return { db, key, lock, config, marker, other, cookie, request, logout, expired, cleanup };
 }
 
+it.skipIf(!url).each([0, 1])("TC-SES-007-A does not return a grant received %i ms past the login deadline", async offset => {
+  const { db, key, lock, config, request, expired, cleanup } = await hostedFixture();
+  const deadline = JSON.parse(expired).expires;
+  // The server reaches the deadline while Redis still holds the reservation.
+  // Never change the clock of the Redis container or depend on a real sleep.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(deadline - 1);
+  const provider = vi.fn().mockImplementationOnce(async () => {
+    clock.mockReturnValue(deadline + offset);
+    return Response.json({ access_token: "too-late", refresh_token: "replacement", expires_in: 60 });
+  }).mockResolvedValueOnce(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", provider);
+  try {
+    await db.set(key, expired, { EX: 60 });
+    expect(await sessionAccessToken(config, request)).toBeNull();
+    expect(await db.exists(key)).toBe(0);
+    expect(await db.exists(lock)).toBe(0);
+    expect(await sessionAccessToken(config, request)).toBeNull();
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(provider.mock.calls[1][0]).toMatch(/\/logout$/);
+    expect(provider.mock.calls[1][1].body.get("refresh_token")).toBe("replacement");
+  } finally { clock.mockRestore(); await cleanup(); }
+});
+
+it.skipIf(!url).each([5, 60])("TC-SES-006-A renewal honours the earlier exact deadline in Redis (%i s grant)", async lifetime => {
+  const { db, key, config, request, expired, cleanup } = await hostedFixture();
+  const deadline = JSON.parse(expired).expires;
+  const now = deadline - 10_321;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(
+    Response.json({ access_token: "fresh", refresh_token: "replacement", expires_in: 60, refresh_expires_in: lifetime })));
+  try {
+    await db.set(key, expired, { EX: 60 });
+    expect(await sessionAccessToken(config, request)).toBe("fresh");
+    const expiry = Math.min(deadline, now + lifetime * 1000);
+    expect(await db.pExpireTime(key)).toBe(expiry);
+    expect(JSON.parse((await db.get(key))!).expires).toBe(expiry);
+  } finally { clock.mockRestore(); await cleanup(); }
+});
+
 it.skipIf(!url)("TC-SES-006-A serializes concurrent refreshes and prevents a late refresh restoring a logged-out Redis session", async () => {
   const { db, key, lock, config, marker, other, cookie, request, logout, expired, cleanup } = await hostedFixture();
   let refreshed = 0;
@@ -51,7 +90,10 @@ it.skipIf(!url)("TC-SES-006-A serializes concurrent refreshes and prevents a lat
   });
   vi.stubGlobal("fetch", provider);
   try {
-    await expect(sessionAccessToken({ ...config, redisUrl: "redis://127.0.0.1:1" }, request)).rejects.toThrow();
+    // Simulate a cold replica, independent of the shared client in earlier tests.
+    vi.resetModules();
+    const cold = await import("./member-auth");
+    await expect(cold.sessionAccessToken({ ...config, redisUrl: "redis://127.0.0.1:1" }, request)).rejects.toThrow();
     expect(provider).not.toHaveBeenCalled();
     await db.set(key,expired,{EX:60});
     for (const headers of [new Headers({ cookie }), new Headers({ cookie, [CONFIRMED_LOGIN_HEADER]: other })]) {

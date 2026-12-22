@@ -94,6 +94,32 @@ function mockProvider(nonce: string | null) {
 }
 
 describe("hosted member sign-in", () => {
+  it("TC-SES-007-A discards a login that expires while checking onboarding", async () => {
+    const { location, callback } = await googleFlow();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const provider = mockProvider(location.searchParams.get("nonce"));
+    provider.mockReset()
+      .mockResolvedValueOnce(Response.json({
+        access_token: "access", refresh_token: "retire", id_token: "identity",
+        expires_in: 60, refresh_expires_in: 1
+      }))
+      .mockImplementationOnce(async () => {
+        clock.mockReturnValue(now + 1000);
+        return Response.json({ complete: true });
+      })
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    try {
+      const response = await finishLogin(config(), callback());
+      expect(response.headers.get("location")).toBe(origin + "/auth/login?signin=retry");
+      expect(response.cookies.has("illamhelp_member_session")).toBe(false);
+      expect(response.cookies.has(WEB_SESSION_MARKER)).toBe(false);
+      expect(fixtures.store.size).toBe(0);
+      expect(provider.mock.calls[2][0]).toMatch(/\/logout$/);
+      expect(provider.mock.calls[2][1].body.get("refresh_token")).toBe("retire");
+    } finally { clock.mockRestore(); }
+  });
+
   it("TC-SES-007-A a stale logout cannot revoke or erase a replacement login", async () => {
     const { location, callback } = await googleFlow();
     const provider = mockProvider(location.searchParams.get("nonce"));
