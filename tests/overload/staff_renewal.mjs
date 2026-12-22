@@ -1,7 +1,7 @@
 // Run inside the temporary admin wrapper,
 // once per disposable realm. Only this fixture's generated account may change.
 import { execFileSync } from "node:child_process";
-import { lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { staffCode } from "../../scripts/e2e-staff-otp.cjs";
@@ -44,6 +44,7 @@ function checkFixture() {
   requireCheck(/^ops_admin_\d{10}$/.test(username) && /^Adm!\d{8}aZ$/.test(env.E2E_ADMIN_PASSWORD));
   requireCheck(/^[a-f0-9]{48}$/.test(env.E2E_ADMIN_OTP_SECRET));
   const state = resolve(env.E2E_ADMIN_STATE_FILE ?? ".cache/e2e-admin-state.env");
+  requireCheck(!env.KEYCLOAK_SERVICE_SECRET && !existsSync(resolve(state, "../../.env")));
   requireCheck(state.endsWith("/.cache/e2e-admin-state.env") && lstatSync(state).isFile());
   requireCheck(readFileSync(state, "utf8") ===
     `E2E_ADMIN_CREATED_USERNAME=${username}\nE2E_ADMIN_CREATED_REALM=${realm}\n`);

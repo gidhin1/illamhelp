@@ -38,8 +38,8 @@ def run(jar):
     image, = re.findall(r"^\s*image: (quay.io/keycloak/keycloak:\S+@sha256:[0-9a-f]{64})$", compose, re.M)
     with contextlib.ExitStack() as cleanup:
         work = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="illamhelp-staff-")))
-        # The development wrappers write .env and their account receipt beside
-        # the scripts. Grant them a clean project root for this one run.
+        # Isolate the non-secret account receipt. Credentials stay in the
+        # environment of the processes that need them, never in a dotenv file.
         for path in ("scripts/keycloak-dev-bootstrap.sh", "scripts/e2e-admin-setup.sh",
                      "scripts/e2e-admin-cleanup.sh", "scripts/run-with-e2e-admin-env.sh",
                      "charts/illamhelp-local-infra/files/configure-staff.sh",
@@ -47,7 +47,6 @@ def run(jar):
             (work / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / path, work / path)
         secret = secrets.token_hex(24)
-        (work / ".env").write_text(f"KEYCLOAK_SERVICE_SECRET={secret}\n")
         issuer, address = start(cleanup, image, 8080, "-e", "KC_BOOTSTRAP_ADMIN_USERNAME=fixture-admin",
                                 secrets_env={"KC_BOOTSTRAP_ADMIN_PASSWORD": secrets.token_hex(24)},
                                 command=("start-dev",))
@@ -56,9 +55,9 @@ def run(jar):
                    KEYCLOAK_REALM="illamhelp", KEYCLOAK_CLIENT_ID="illamhelp-api",
                    KEYCLOAK_URL=f"http://{address}", E2E_ADMIN_STATE_FILE=str(work / ".cache/e2e-admin-state.env"))
         # Keep issuer and credential provisioning output out of test logs.
-        log = cleanup.enter_context(tempfile.TemporaryFile())
-        subprocess.run(["bash", "scripts/keycloak-dev-bootstrap.sh"], env=env, cwd=work,
-                       stdout=log, stderr=subprocess.STDOUT, check=True, timeout=240)
+        subprocess.run(["bash", "scripts/keycloak-dev-bootstrap.sh"], cwd=work,
+                       env=dict(env, KEYCLOAK_SERVICE_SECRET=secret),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, check=True, timeout=240)
         password = secrets.token_hex(24)
         db, pg = start(cleanup, POSTGRES, 5432, secrets_env={"POSTGRES_PASSWORD": password})
         _, redis = start(cleanup, REDIS, 6379)
@@ -73,7 +72,7 @@ def run(jar):
                    OPENSEARCH_ENABLED="false", OUTBOX_ENABLED="false", CLEANUP_WORKER_ENABLED="false",
                    MEDIA_MODERATION_WORKER_ENABLED="false")
         process = subprocess.Popen(["java", "-Xmx384m", "-jar", str(jar)], env=api, cwd=work,
-                                   stdout=log, stderr=subprocess.STDOUT)
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
         cleanup.callback(stop, process)
 
         def ready():
