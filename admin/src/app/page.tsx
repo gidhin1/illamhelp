@@ -8,6 +8,7 @@ import Link from "next/link";
 import { PageShell } from "@/components/PageShell";
 import { RequireAdminSession } from "@/components/session/RequireAdminSession";
 import { useSession } from "@/components/session/SessionProvider";
+import { VisibleRows } from "@/components/ui/VisibleRows";
 import {
   Banner,
   Button,
@@ -18,6 +19,9 @@ import {
   ModerationQueueItem,
   listModerationQueue
 } from "@/lib/api";
+
+const previewSize = 5;
+const summaryTimeoutMs = 8_000;
 
 function formatQueuedDate(value: string): string {
   return new Intl.DateTimeFormat("en", {
@@ -44,13 +48,16 @@ function DashboardContent(): React.JSX.Element {
     if (!accessToken) return;
 
     let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const deadline = window.setTimeout(() => controller.abort(), summaryTimeoutMs);
     void (async () => {
       try {
         const [pending, approved, rejected, all] = await Promise.all([
-          listModerationQueue(accessToken, { status: "pending", limit: 5, newestFirst: false }),
-          listModerationQueue(accessToken, { status: "approved", limit: 1 }),
-          listModerationQueue(accessToken, { status: "rejected", limit: 1 }),
-          listModerationQueue(accessToken, { limit: 1 })
+          listModerationQueue(accessToken, { signal, status: "pending", limit: previewSize, newestFirst: false }),
+          listModerationQueue(accessToken, { signal, status: "approved", limit: 1 }),
+          listModerationQueue(accessToken, { signal, status: "rejected", limit: 1 }),
+          listModerationQueue(accessToken, { signal, limit: 1 })
         ]);
         if (!cancelled) {
           setSummary({
@@ -65,17 +72,29 @@ function DashboardContent(): React.JSX.Element {
       } catch (requestError) {
         if (!cancelled) {
           setSummary(null);
-          setError(formatUiError(requestError, "Couldn’t load uploads. Refresh the queue to try again."));
+          setError(signal.aborted
+            ? "Uploads took too long to load. Check your connection and retry."
+            : formatUiError(requestError, "Couldn’t load uploads. Refresh the queue to try again."));
         }
+        controller.abort();
+      } finally {
+        window.clearTimeout(deadline);
       }
     })();
 
     return () => {
       cancelled = true;
+      controller.abort();
+      window.clearTimeout(deadline);
     };
   }, [accessToken, revision]);
 
-  const pendingItems = summary?.items ?? [];
+  const pendingItems = (summary?.items ?? []).map(item => ({
+    id: item.mediaId,
+    state: item.mediaState.replaceAll("_", " "),
+    title: `${item.kind === "image" ? "Photo" : "Video"} · ${item.purpose.replaceAll("_", " ")}`,
+    queued: formatQueuedDate(item.moderationCreatedAt)
+  }));
   const unavailable = error ? "Unavailable" : "Loading…";
   const nextItem = pendingItems[0] ?? null;
 
@@ -115,13 +134,12 @@ function DashboardContent(): React.JSX.Element {
               {!summary ? <p role="status" className="muted-text">{unavailable}</p> : nextItem ? (
                 <div className="admin-next-review-card">
                   <div>
-                    <div className="admin-next-title">{nextItem.kind} media awaiting review</div>
-                    <div className="muted-text">Purpose: {nextItem.purpose.replaceAll("_", " ")}</div>
-                    <div className="admin-review-id">Media ID: {nextItem.mediaId}</div>
+                    <div className="admin-next-title">{nextItem.title}</div>
+                    <div className="admin-review-id">Media ID: {nextItem.id}</div>
                   </div>
                   <div className="admin-next-meta">
-                    <span className="pill">{nextItem.mediaState.replaceAll("_", " ")}</span>
-                    <span className="muted-text">Queued {formatQueuedDate(nextItem.moderationCreatedAt)}</span>
+                    <span className="pill">{nextItem.state}</span>
+                    <span className="muted-text">Queued {nextItem.queued}</span>
                   </div>
                 </div>
               ) : (
@@ -160,31 +178,34 @@ function DashboardContent(): React.JSX.Element {
           <div className="grid two" style={{ alignItems: "start" }} aria-label="Operations actions">
             <Card variant="action" className="stack">
               <div>
-                 <h3 style={{ fontFamily: "var(--font-display)" }}>Pending review queue</h3>
-                 <p className="muted-text" style={{ fontSize: "0.95rem" }}>
+                 <h3>Pending review queue</h3>
+                 <p className="muted-text">
                    {!summary ? unavailable : summary.pending > 0 ? `${summary.pending} item${summary.pending === 1 ? " needs" : "s need"} a human decision.` : "No uploads are waiting for a staff decision."}
                  </p>
               </div>
               <div className="admin-pending-list" data-testid="dashboard-pending-list">
-                {pendingItems.map((item) => (
-                  <div key={item.mediaId} className="admin-pending-item">
-                    <div>
-                      <strong>{item.kind === "image" ? "Photo" : "Video"} · {item.purpose}</strong>
-                      <div className="admin-review-id">Media ID: {item.mediaId}</div>
-                    </div>
-                    <span className="muted-text">Queued {formatQueuedDate(item.moderationCreatedAt)}</span>
-                  </div>
-                ))}
+                <VisibleRows rows={pendingItems} label={`Filter the ${previewSize} oldest uploads`}
+                  placeholder="Media ID, type or purpose" fields={item => [item.id, item.title, item.queued]}>
+                  {items => items.length > 0 && (
+                    <ul className="admin-pending-rows">
+                      {items.map(item => (
+                        <li key={item.id} className="admin-pending-item">
+                          <strong>{item.title}</strong>
+                          <div className="admin-review-id">Media ID: {item.id}</div>
+                          <span className="muted-text">Queued {item.queued}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </VisibleRows>
               </div>
               <Link href="/moderation" className="button secondary" style={{ marginTop: 8, width: "100%" }}>Review pending media</Link>
             </Card>
 
             <Card variant="action" className="stack">
-              <div>
-                 <h3 style={{ fontFamily: "var(--font-display)" }}>Search contact sharing and account activity</h3>
-              </div>
-              <p className="muted-text" style={{ fontSize: "0.95rem" }}>
-                Search by member ID to review contact sharing and account activity.
+              <h3>Search contact sharing and account activity</h3>
+              <p className="muted-text">
+                Use a member ID to check who requested contact details and when access changed.
               </p>
               <Link href="/audit" className="button secondary" style={{ marginTop: 8, width: "100%" }}>Search member activity</Link>
             </Card>

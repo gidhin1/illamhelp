@@ -29,21 +29,43 @@ export async function checkAuditScope(
   await expect(summary.getByRole("heading")).toHaveText("staffqa000");
   await expect(summary).toContainText(/Role:\s*both/i);
   await expect(summary).toContainText(/Member since \d/);
+  const requests = page.getByTestId("timeline-access-requests");
+  const requestFilter = requests.getByRole("searchbox", { name: "Filter requests on this page" });
+  const grants = page.getByTestId("timeline-consent-grants");
+  await requestFilter.fill("APPOINTMENT 101");
+  await expect(requests.getByText("1 of 10 shown")).toBeVisible();
+  await expect(requests.getByRole(rows)
+    .filter({ hasText: "Confirm appointment" })).toHaveText([/Confirm appointment 101/]);
+  await expect(grants.getByRole(rows).filter({ hasText: "Confirm appointment" })).toHaveCount(10);
+  await capture?.("request-filter");
   for (const [key, label] of sections) {
     const section = page.getByTestId(`timeline-${key}`);
     const older = section.getByRole("button", { name: `Load older ${label}` });
     const newer = section.getByRole("button", { name: `Newer ${label}` });
     const range = section.getByRole("status");
+    const filter = section.getByRole("searchbox", { name: `Filter ${label} on this page` });
     await expect(range).toHaveText("1–10 · 10 per page · 100 per request");
     await expect(newer).toBeDisabled();
+    // The oldest appointment is on a later page. A local miss must leave paging usable.
+    await filter.fill("Confirm appointment 001");
+    await expect(section.getByText("0 of 10 shown")).toBeVisible();
+    await expect(section.getByText(/No matches/)).toBeVisible();
+    await expect(section.getByRole(rows).filter({ hasText: "staffqa000" })).toHaveCount(0);
+    await section.getByRole("button", { name: "Clear filter" }).click();
+    await expect(filter).toBeFocused();
+    await expect(filter).toHaveValue("");
+    await expect(section.getByRole(rows).filter({ hasText: "staffqa000" })).toHaveCount(10);
+    await filter.fill("Confirm appointment 001");
     // Staff lookups add real audit events, so this section can span extra pages.
     let start = 1;
     while (await older.isEnabled()) {
       await older.click();
       start += 10;
       await expect(range).toHaveText(new RegExp(`^${start}–[0-9]+ · 10 per page · 100 per request$`));
+      if (start === 11) await expect(filter).toHaveValue("");
     }
     expect(start).toBeGreaterThanOrEqual(101);
+    if (label !== "events") await expect(filter).toHaveCount(0);
     const oldest = section.getByRole(rows).last();
     await expect(oldest).toContainText("Confirm appointment 001");
     await expect(oldest).toContainText("staffqa001");
@@ -57,9 +79,13 @@ export async function checkAuditScope(
     for (; start > 91; start -= 10) await newer.click();
     await expect(range).toHaveText("91–100 · 10 per page · 100 per request");
   }
+  // Scrolling a record under the pinned heading must not mix its text with the title.
+  const title = page.getByRole("heading", { name: "Contact sharing and account activity", exact: true });
+  await expect(page.locator(".top-header").filter({ has: title })).toHaveCSS("background-color", /^rgb\(/);
   await capture?.("timeline");
 
   const longId = "staffqa" + "x".repeat(57);
+  await requestFilter.fill("staffqa001");
   await lookup(longId);
   await expect(summary.getByRole("heading")).toHaveText(longId);
   await expect(page.getByText("No contact detail requests")).toBeVisible();
@@ -77,4 +103,7 @@ export async function checkAuditScope(
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(summary).toHaveCount(0);
   for (const [key] of sections) await expect(page.getByTestId(`timeline-${key}`)).toHaveCount(0);
+  await lookup("staffqa000");
+  await expect(requestFilter).toHaveValue("");
+  await expect(requests.getByRole("status")).toHaveText("1–10 · 10 per page · 100 per request");
 }

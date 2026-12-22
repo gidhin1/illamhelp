@@ -6,8 +6,9 @@ export interface CommandStorage {
 }
 
 interface Attempt {
-  key: Promise<string>;
+  key: Promise<{ value: string; restored: boolean }>;
   storageName: Promise<string | undefined>;
+  dispatches: number;
   clearing?: Promise<void>;
 }
 
@@ -43,6 +44,10 @@ export class MemberCommands {
     const actor = this.actor;
     const storage = this.storage;
     let attempt = this.attempts.get(intent);
+    if (attempt?.clearing) {
+      // Do not dispatch against a journal entry being removed by a prior reply.
+      throw new Error("This action is finishing. Refresh to check its status.");
+    }
     if (!attempt) {
       const storageName = actor && storage
         ? storage.fingerprint(JSON.stringify([actor, path, body])).then(hash => "illamhelp.command." + hash)
@@ -52,28 +57,38 @@ export class MemberCommands {
         if (name && storage) {
           const saved = await storage.read(name);
           requireLogin();
-          if (saved) return saved;
+          if (saved) return { value: saved, restored: true };
         }
         const nextKey = Math.floor(Date.now() / 1000) + "." + await uuid();
         requireLogin();
         if (name && storage) await storage.write(name, nextKey);
-        return nextKey;
+        return { value: nextKey, restored: false };
       });
-      attempt = { storageName, key };
+      attempt = { storageName, key, dispatches: 0 };
       this.attempts.set(intent, attempt);
     }
     const current = attempt;
+    // Count a competing submission before yielding, even on a resolved key.
+    // An earlier denial may already be queued to run on the next microtask.
+    current.dispatches++;
     const forget = async () => {
       if (this.attempts.get(intent) !== current) return;
       current.clearing ??= (async () => {
         const name = await current.storageName;
         requireLogin();
-        if (name && storage) await storage.remove(name);
+        if (name && storage) {
+          try {
+            await storage.remove(name);
+          } catch {
+            requireLogin();
+            throw new Error("Couldn’t clear the saved action. Refresh to check its status.");
+          }
+        }
         if (this.attempts.get(intent) === current) this.attempts.delete(intent);
       })();
       try { await current.clearing; } finally { current.clearing = undefined; }
     };
-    let key: string;
+    let key: Awaited<Attempt["key"]>;
     try {
       key = await current.key;
     } catch {
@@ -82,18 +97,26 @@ export class MemberCommands {
       throw new Error("Couldn’t save this action for retry. Check device storage and try again.");
     }
     requireLogin();
+    if (current.clearing || this.attempts.get(intent) !== current) {
+      throw new Error("This action is finishing. Refresh to check its status.");
+    }
+    let result: T;
     try {
-      const result = await send(key);
-      await forget();
-      requireLogin();
-      return result;
+      result = await send(key.value);
     } catch (error) {
       requireLogin();
       const response = error as { status?: number; statusCode?: number } | null;
       const status = response?.status ?? response?.statusCode ?? 0;
-      if (status >= 400 && status < 500 && ![401, 408, 429].includes(status)) await forget();
+      // A denied replay says nothing about an earlier or concurrent commit.
+      // A first, isolated rejection can still retire its unused key.
+      const accessLost = (status === 403 || status === 404) && (key.restored || current.dispatches > 1);
+      if (!accessLost && status >= 400 && status < 500 && ![401, 408, 429].includes(status)) await forget();
+      requireLogin();
       throw error;
     }
+    await forget();
+    requireLogin();
+    return result;
   }
 }
 

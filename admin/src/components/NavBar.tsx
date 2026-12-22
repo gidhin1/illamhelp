@@ -68,6 +68,7 @@ export function NavBar(): React.JSX.Element | null {
           style={{
             width: "32px",
             height: "32px",
+            flexShrink: 0,
             borderRadius: "50%",
             background: "linear-gradient(145deg, var(--brand), var(--brand-2))",
             display: "flex",
@@ -107,9 +108,9 @@ export function NavBar(): React.JSX.Element | null {
                 borderRadius: "var(--radius-md)",
                 color: active ? "var(--ink)" : "var(--muted)",
                 background: active ? "var(--surface-hover)" : "transparent",
-                fontWeight: active ? 700 : 500,
-                fontSize: "1.1rem",
-                transition: "background 0.2s"
+                fontWeight: active ? 700 : 600,
+                fontSize: "var(--font-md)",
+                transition: "background-color var(--motion-state) var(--ease-out)"
               }}
               className="nav-item-hover"
             >
@@ -140,7 +141,7 @@ export function NavBar(): React.JSX.Element | null {
           >
              <LogOut size={18} /> <span className="sidebar-label">Sign out</span>
           </Button>
-          <div className="sidebar-label" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 14, fontSize: "0.78rem" }}>
+          <div className="sidebar-links">
             <a href={`${webAppUrl}/privacy-policy`} target="_blank" rel="noreferrer">Privacy</a>
             <a href={`${webAppUrl}/terms`} target="_blank" rel="noreferrer">Terms</a>
             <a href={`${webAppUrl}/faq`} target="_blank" rel="noreferrer">FAQ</a>

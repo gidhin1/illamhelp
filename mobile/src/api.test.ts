@@ -19,6 +19,7 @@ import {
   completeMediaUpload,
   createMediaUploadTicket,
   createJob,
+  type JobRecord,
   formatDate,
   getJob,
   getProfileByUserId,
@@ -217,19 +218,52 @@ describe("mobile API client", () => {
     expect(send.mock.calls[3][0]).toBe(send.mock.calls[2][0]);
   });
 
-  it("reuses the posting key after a lost reply with the current member token", async () => {
-    const fetchMock = vi.fn().mockRejectedValueOnce(new Error("lost response"))
-      .mockResolvedValueOnce(jsonResponse({ id: "created" }, 201));
-    vi.stubGlobal("fetch", fetchMock);
-    const draft = { category: "Plumbing", title: "Fix a tap", description: "Repair the leak",
-      locationText: "Pune", visibility: "public" as const };
+  const draft = { category: "Plumbing", title: "Fix a tap", description: "Repair the leak",
+    locationText: "Pune", visibility: "public" as const };
+  const posted: JobRecord = {
+    ...draft, id: "ae339bb4-5f60-4892-b400-14812906cc66", status: "posted",
+    seekerUserId: "c786f742-8bc0-415a-8e7e-74ff3b1c3b9b", seekerRating: null,
+    locationLatitude: null, locationLongitude: null, assignedProviderUserId: null,
+    acceptedApplicationId: null, assignmentRevokeUntil: null, serverNow: null,
+    createdAt: "2026-12-22T12:00:00Z", updatedAt: "2026-12-22T12:00:00Z"
+  };
+
+  it.each([403, 404])("TC-REL-004-A keeps a lost posting key through HTTP %i and restored access", async status => {
+    const next = { ...posted, id: "012328df-f40e-4205-82c0-d48b0cbae96b" };
+    const send = vi.fn().mockRejectedValueOnce(new Error("lost response"))
+      .mockResolvedValueOnce(jsonResponse({}, status))
+      .mockResolvedValueOnce(jsonResponse(posted, 201))
+      .mockResolvedValueOnce(jsonResponse(next, 201));
+    vi.stubGlobal("fetch", send);
     await expect(createJob(draft, "first-token")).rejects.toThrow();
-    await expect(createJob(draft, "renewed-token")).resolves.toMatchObject({ id: "created" });
-    const headers = fetchMock.mock.calls.map(([, options]) => new Headers(options.headers));
-    const key = headers[0].get("Idempotency-Key");
-    expect(key).toMatch(/^\d{10}\.[a-f0-9-]{36}$/);
-    expect(headers[1].get("Idempotency-Key")).toBe(key);
-    expect(headers[1].get("Authorization")).toBe("Bearer renewed-token");
+    await expect(createJob(draft, "restricted-token")).rejects.toMatchObject({ status });
+    expect(send).toHaveBeenCalledTimes(2);
+    await expect(createJob(draft, "renewed-token")).resolves.toEqual(posted);
+    await expect(createJob(draft, "renewed-token")).resolves.toEqual(next);
+    const headers = send.mock.calls.map(([, options]) => new Headers(options.headers));
+    const keys = headers.map(h => h.get("Idempotency-Key"));
+    expect(keys[0]).toMatch(/^\d{10}\.[a-f0-9-]{36}$/);
+    expect(keys.slice(0, 3)).toEqual([keys[0], keys[0], keys[0]]);
+    expect(headers[2].get("Authorization")).toBe("Bearer renewed-token");
+    expect(keys[3]).toBeTruthy();
+    expect(keys[3]).not.toBe(keys[0]);
+  });
+
+  it.each([
+    ["204", new Response(null, { status: 204 })],
+    ["null", jsonResponse(null, 201)],
+    ["empty object", jsonResponse({}, 201)],
+    ["missing poster", jsonResponse({ ...posted, seekerUserId: " " }, 201)]
+  ])("TC-REL-004-A retains a posting key after an incomplete receipt (%s)", async (_, response) => {
+    const send = vi.fn().mockResolvedValueOnce(response).mockResolvedValueOnce(jsonResponse(posted, 201));
+    vi.stubGlobal("fetch", send);
+    await expect(createJob(draft, "member")).rejects.toThrow();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(trackEvent).not.toHaveBeenCalled();
+    await expect(createJob(draft, "member")).resolves.toEqual(posted);
+    const keys = send.mock.calls.map(([, options]) => options.headers.get("Idempotency-Key"));
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
   });
 
   it("includes the iPhone cancellation target in the retry identity, even for a posting without a worker", async () => {

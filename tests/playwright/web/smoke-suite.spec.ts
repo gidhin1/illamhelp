@@ -348,7 +348,7 @@ test("web jobs page posts a valid job", async ({ page }) => {
   await page.getByLabel("Description").fill("Need urgent kitchen sink leak repair service.");
   await page.getByRole("button", { name: "Post job" }).click();
 
-  await waitForSuccessMessage(page, "Job posted successfully.");
+  await waitForSuccessMessage(page, "Job posted.");
   const card = jobCard(page, jobTitle);
   await expect(card).toBeVisible();
   await expect(card.getByText("Public").first()).toBeVisible();
@@ -372,7 +372,7 @@ test("web jobs page posts connections-only job and shows visibility in posted se
     .fill("Connections-only posting for trusted-network visibility checks.");
   await page.getByRole("combobox", { name: /Visibility/i }).first().selectOption("connections_only");
   await page.getByRole("button", { name: "Post job" }).click();
-  await waitForSuccessMessage(page, "Job posted successfully.");
+  await waitForSuccessMessage(page, "Job posted.");
 
   await page.getByRole("link", { name: jobTitle }).first().click();
   await expect(page.getByText("Visibility: Connections only").first()).toBeVisible();
@@ -393,7 +393,7 @@ test("web jobs page shows posted job under 'Jobs posted by me' with applicant-ma
     .getByLabel("Description")
     .fill("Need support for leaking sink valve replacement in kitchen.");
   await page.getByRole("button", { name: "Post job" }).click();
-  await waitForSuccessMessage(page, "Job posted successfully.");
+  await waitForSuccessMessage(page, "Job posted.");
 
   const targetJobCard = jobCard(page, jobTitle);
   await expect(targetJobCard).toBeVisible();
@@ -415,7 +415,7 @@ test("web jobs posted by me opens applicant manager with empty applicants state"
     .getByLabel("Description")
     .fill("New posting to validate applicant manager empty state rendering.");
   await page.getByRole("button", { name: "Post job" }).click();
-  await waitForSuccessMessage(page, "Job posted successfully.");
+  await waitForSuccessMessage(page, "Job posted.");
 
   const targetJobCard = jobCard(page, jobTitle);
   await expect(targetJobCard).toBeVisible();
@@ -443,7 +443,7 @@ test("web job detail uploads multiple job media images and videos", async ({ pag
     .getByLabel("Description")
     .fill("Need job media upload validation with images and videos.");
   await page.getByRole("button", { name: "Post job" }).click();
-  await waitForSuccessMessage(page, "Job posted successfully.");
+  await waitForSuccessMessage(page, "Job posted.");
 
   const targetJobCard = jobCard(page, jobTitle);
   await expect(targetJobCard).toBeVisible();

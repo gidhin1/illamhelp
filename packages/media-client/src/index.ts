@@ -140,10 +140,10 @@ export function createMediaClient(options: MediaClientOptions = {}) {
   const baseUrl = (options.baseUrl ?? defaultGrpcWebBaseUrl()).replace(/\/$/, "");
   const fetchImpl = options.fetchImpl;
 
-  async function call(path: string, payload: Uint8Array, accessToken: string): Promise<Uint8Array> {
+  async function call(path: string, payload: Uint8Array, accessToken: string, signal?: RequestInit["signal"]): Promise<Uint8Array> {
     const expire = options.captureExpiry?.(accessToken);
     try {
-      return await grpcWebFetch(fetchImpl ?? fetch, `${baseUrl}/${path}`, payload, accessToken);
+      return await grpcWebFetch(fetchImpl ?? fetch, `${baseUrl}/${path}`, payload, accessToken, signal);
     } catch (error) {
       if (error instanceof GrpcWebError && error.statusCode === 401) expire?.();
       throw error;
@@ -228,6 +228,7 @@ export function createMediaClient(options: MediaClientOptions = {}) {
     },
 
     async listModerationQueue(accessToken: string, options?: {
+      signal?: RequestInit["signal"];
       status?: string;
       stage?: string;
       limit?: number;
@@ -244,7 +245,7 @@ export function createMediaClient(options: MediaClientOptions = {}) {
         intField(5, options?.newestFirst ? 1 : 0),
         stringField(6, options?.cursor ?? ""),
         stringField(7, options?.purpose ?? "")
-      ]), accessToken));
+      ]), accessToken, options?.signal));
     },
 
     async getModerationDetails(mediaId: string, accessToken: string, verificationRequestId?: string): Promise<ModerationDetails> {
@@ -272,12 +273,13 @@ export function createMediaClient(options: MediaClientOptions = {}) {
   };
 }
 
-async function grpcWebFetch(fetchImpl: typeof fetch, url: string, payload: Uint8Array, accessToken: string): Promise<Uint8Array> {
+async function grpcWebFetch(fetchImpl: typeof fetch, url: string, payload: Uint8Array, accessToken: string, signal?: RequestInit["signal"]): Promise<Uint8Array> {
   const requestBody = frame(payload);
   let response: Response;
   try {
     response = await fetchImpl(url, {
       method: "POST",
+      signal,
       headers: {
         "Content-Type": "application/grpc-web+proto",
         "X-Grpc-Web": "1",

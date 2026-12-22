@@ -91,6 +91,10 @@ describe("mobile analytics", () => {
         dispatched();
         await hold;
         if (url.endsWith("/CompleteUpload")) return rpcAsset("approved", "image", media++ ? "profile" : "job");
+        if (url.endsWith("/jobs")) return new Response(JSON.stringify({
+          id: "ae339bb4-5f60-4892-b400-14812906cc66", seekerUserId: "owner", status: "posted", category: "repair",
+          title: "private", description: "private", locationText: "private", visibility: "public"
+        }), { status: 201 });
         return new Response(JSON.stringify({
           id: "private_record", userType: "both", createdAt: grant.updatedAt, ...documents,
           status: url.endsWith("/grant") ? "active" : "pending"

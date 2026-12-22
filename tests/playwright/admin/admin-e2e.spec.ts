@@ -856,17 +856,20 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
         const start = async () => {
           test.setTimeout(90_000);
           await page.setViewportSize({ width, height: 844 });
-          await page.emulateMedia({ colorScheme });
+          await page.emulateMedia({ colorScheme, reducedMotion: "no-preference" });
           await gotoAdminHome(page);
           await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
         };
 
-        test("TC-SCR-041-A dashboard recovery" + variant, async () => {
+        test(`TC-SCR-041-A dashboard recovery TC-UXQ-004-A TC-UXQ-008-A${variant}`, async () => {
           await start();
           const dashboard = page.getByTestId("dashboard-pending-list");
           const totals = page.getByText(/^(?:\d+|Unavailable)(?:Total items|Pending|Approved|Rejected)$/);
+          const counts = ["108Total items", "106Pending", "1Approved", "1Rejected"];
+          const filter = dashboard.getByRole("searchbox", { name: "Filter the 5 oldest uploads" });
           const checkSummary = async () => {
-            await expect(totals).toHaveText(["108Total items", "106Pending", "1Approved", "1Rejected"]);
+            await expect(totals).toHaveText(counts);
+            await expect(filter).toHaveValue("");
             await expect(dashboard.getByText(/^Media ID:/)).toHaveText(
               [1, 2, 3, 4, 5].map(index => `Media ID: ${fixtureId(200, index)}`)
             );
@@ -874,6 +877,45 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
           await checkSummary();
           await fits();
           await capture("dashboard");
+
+          if (width >= 1024) {
+            const pending = page.getByRole("heading", { name: "Pending review queue" });
+            const lookup = page.getByRole("heading", { name: "Search contact sharing and account activity" });
+            for (const boundary of [719, 720, 1440]) {
+              await page.setViewportSize({ width: boundary, height: 844 });
+              await fits();
+              const left = await pending.evaluate(el => el.getBoundingClientRect().left);
+              const right = await lookup.evaluate(el => el.getBoundingClientRect().left);
+              if (boundary < 720) expect(left).toBeCloseTo(right, 0);
+              else expect(left).toBeLessThan(right);
+            }
+            const sidebar = page.getByRole("navigation", { name: "Admin navigation" });
+            const sidebarWidth = await sidebar.evaluate(el => el.getBoundingClientRect().width);
+            expect(sidebarWidth).toBeGreaterThanOrEqual(240);
+            expect(sidebarWidth).toBeLessThanOrEqual(260);
+            await page.setViewportSize({ width, height: 844 });
+          }
+
+          await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+          await filter.fill("JOB");
+          await expect(dashboard.getByText("2 of 5 shown")).toBeVisible();
+          await expect(dashboard.getByText(/^Media ID:/)).toHaveText(
+            [2, 4].map(index => `Media ID: ${fixtureId(200, index)}`)
+          );
+          const firstMatch = dashboard.getByRole("listitem").first();
+          await firstMatch.hover();
+          await expect(firstMatch).toHaveCSS("transform", "none");
+          await capture("pending-filter");
+          // The sixth item exists in the full queue but is outside the five-row preview.
+          await filter.fill(fixtureId(200, 6));
+          await expect(dashboard.getByText("0 of 5 shown")).toBeVisible();
+          await expect(dashboard.getByText(/No matches/)).toBeVisible();
+          await expect(dashboard.getByRole("listitem")).toHaveCount(0);
+          await expect(totals).toHaveText(counts);
+          await fits();
+          await dashboard.getByRole("button", { name: "Clear filter" }).press("Enter");
+          await expect(filter).toBeFocused();
+          await checkSummary();
 
           // Return to the cached page offline. The queue must not look empty.
           await page.getByRole("link", { name: "Review pending media" }).click();
@@ -887,6 +929,7 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
               "UnavailableTotal items", "UnavailablePending", "UnavailableApproved", "UnavailableRejected"
             ]);
             await expect(dashboard.getByText(/^Media ID:/)).toHaveCount(0);
+            await expect(filter).toHaveCount(0);
             await expect(page.getByText("No pending media reviews")).toHaveCount(0);
             await fits();
           } finally {
@@ -915,7 +958,7 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
           }
         });
 
-        test("TC-SCR-042-A protected media" + variant, async () => {
+        test(`TC-SCR-042-A protected media${variant}`, async () => {
           await start();
           await page.getByRole("link", { name: "Review pending media" }).click();
           const uploads = page.getByRole("region", { name: "Moderation queue" });
@@ -972,12 +1015,12 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
           }
         });
 
-        test("TC-SCR-044-A verification search and previews" + variant, async () => {
+        test(`TC-SCR-044-A verification search and previews${variant}`, async () => {
           await start();
           await checkVerificationScope(page, width, capture);
         });
 
-        test("TC-SCR-047-A audit history and member isolation" + variant, async () => {
+        test(`TC-SCR-047-A audit history and member isolation TC-UXQ-004-A${variant}`, async () => {
           await start();
           await checkAuditScope(page, width, capture);
           await fits();
