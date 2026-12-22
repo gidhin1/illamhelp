@@ -1,4 +1,5 @@
 """TC-OPS-008-B. Local receiver and deterministic timing, with no live destination."""
+import csv
 import json
 from pathlib import Path
 import sys
@@ -8,6 +9,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overload"))
 from alerts import BACKUP, PRIMARY, Receiver, rehearse
 from incident_drill import check, examples, read, write_example
+import reporting_drill
 sys.path.pop(0)
 
 
@@ -111,13 +113,33 @@ class AlertTest(unittest.TestCase):
 class IncidentTest(unittest.TestCase):
     """TC-OPS-013-A. These checks never grant real sign-off."""
 
-    def test_five_injects_cover_every_band(self):
+    def test_five_injects_cover_every_band(self):  # TC-OPS-013-A
         log = examples()
-        check(log)
+        check(log, reporting_drill.example())
         self.assertEqual({row["severity"] for row in log}, {"SEV-1", "SEV-2", "SEV-3", "SEV-4"})
         for entries in (log[:-1], log + log[:1], [log[1]] + log[1:]):
             with self.assertRaises(ValueError):
-                check(entries)
+                check(entries, reporting_drill.example())
+
+    def test_exposure_requires_matching_reporting_exercise(self):  # TC-OPS-013-A
+        log = examples()
+        reporting = reporting_drill.example()
+        for changes in [
+            {"closed": "22"}, {"contained": "7"},
+            {"business_owner": "independent-reviewer"},
+            {"custodian": "person@example.invalid"}, {"action": "private details"},
+            {"recovery_receipt": "mock-private note"}, {"evidence": "mock-" + "x" * 65},
+            {"privacy_clearance": log[1]["evidence"]},
+            {"privacy_clearance": "mock-other-privacy-clearance"},
+            {"evidence": log[1]["evidence"]},
+            {"recovery_receipt": reporting["cert-in"].ref},
+            {"recovery_receipt": reporting["privacy-clearance"].ref.upper()},
+        ]:
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                check([{**log[0], **changes}] + log[1:], reporting)
+        for missing in ("member-B", "cert-in", "privacy-clearance", "closed"):
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                check(log, {k: v for k, v in reporting.items() if k != missing})
 
     def test_example_roundtrip_never_overwrites_and_rejects_unknown_columns(self):
         with TemporaryDirectory() as folder:
@@ -126,11 +148,15 @@ class IncidentTest(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 write_example(path)
             self.assertEqual(read(path), examples())
+            prefix, last = path.read_text(encoding="utf-8").rstrip().rsplit(",", 1)
+            path.write_text(prefix + ',"' + last, encoding="utf-8")
+            with self.assertRaises(csv.Error):
+                read(path)
             path.write_text("wrong,columns\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 read(path)
 
-    def test_incomplete_drills_do_not_pass(self):
+    def test_incomplete_drills_do_not_pass(self):  # TC-OPS-013-A
         log = examples()
         exposure = log[0]
         for changes in [
@@ -149,4 +175,4 @@ class IncidentTest(unittest.TestCase):
             {"action": ""}, {"action_owner": ""}, {"due": "21"}, {"closed": "-1"},
         ]:
             with self.subTest(changes=changes), self.assertRaises(ValueError):
-                check([{**exposure, **changes}] + log[1:])
+                check([{**exposure, **changes}] + log[1:], reporting_drill.example())

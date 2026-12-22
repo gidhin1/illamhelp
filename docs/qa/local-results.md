@@ -1,5 +1,16 @@
 # Local verification record
 
+## Incident reporting and log retention
+
+**22 December 2026 · IND-006, IND-007 and OPS-013** · [Run the exercises](../privacy/drills.md) · [Paired files](incident-drill.md#exercise-log-and-closure)
+
+- The three focused suites passed 27 tests. The full Python checks passed 172 QA, five media and four capacity tests. The catalogue linked the cases to their assertions across 449 requirements, 683 cases and 26 controls.
+- In the simulated June 2027 incident, the CERT-In receipt at 15:00 IST passed and the next microsecond failed. Handover preserved the original clocks. The two affected recipients and Board required separate receipts. A failure on one primary route needed escalation and alternate delivery. An unrelated recipient, missing protective steps and an unresolved failure each prevented closure.
+- Both the ordinary and extended Board timelines passed through the paired CSV checker. A request alone, an altered grant, a missed deadline, a reused receipt and premature closure failed. Malformed timestamps and an unclosed CSV field were rejected. A synthetic private input marker stayed out of the error output.
+- The temporary log store kept the exact 180-day boundary and removed the eligible record a second later. A longer schedule and a scoped hold survived normal rotation. Missing or drifting time and a future event paused deletion. Revoked access and unverified mock storage locations prevented retrieval.
+
+The collection check remained blocked for 22 December 2026 and 13 May 2027. All delivery, time, location and approval records were simulated. Named contacts, authorized routes, actual storage and clock evidence, applicability review and independent sign-off remain open.
+
 ## Operational alerts and incomplete scans
 
 **21 December 2026 · OPS-008, OPS-013 and MOD-004** · [Reproduction](automation.md#operational-alerts) · [Tabletop](incident-drill.md) · [Scanner checks](../SEARCH_MODERATION.md)

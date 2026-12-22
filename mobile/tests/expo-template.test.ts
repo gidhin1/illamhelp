@@ -5,6 +5,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 
+test("Expo's Xcode tooling reads and writes XML property lists", async () => {
+  const fromExpo = createRequire(createRequire(__filename).resolve("expo/package.json"));
+  const fromPlugins = createRequire(fromExpo.resolve("@expo/config-plugins"));
+  const fromXcode = createRequire(fromPlugins.resolve("xcode"));
+  const plist = fromXcode("simple-plist");
+  const root = await mkdtemp(join(tmpdir(), "illamhelp-ios-plist-"));
+  try {
+    const file = join(root, "Info.plist");
+    const settings = {
+      CFBundleDisplayName: "IllamHelp & സഹായം",
+      CFBundleURLTypes: [{ CFBundleURLSchemes: ["illamhelp"] }],
+      UIRequiresFullScreen: false
+    };
+    const xml = plist.stringify(settings);
+    await writeFile(file, xml);
+    expect(plist.readFileSync(file)).toEqual(settings);
+    expect(plist.parse(xml)).toEqual(settings);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("Expo extracts a filtered template, renames entries and hashes the original archive", async () => {
   const fromExpo = createRequire(createRequire(__filename).resolve("expo/package.json"));
   const fromCli = createRequire(fromExpo.resolve("@expo/cli/package.json"));

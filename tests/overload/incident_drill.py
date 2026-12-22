@@ -1,7 +1,11 @@
 """TC-OPS-013-A. Validate missed-ack exercise logs offline, without printing their contents."""
 import csv
+from datetime import timedelta
 from pathlib import Path
+import re
 import sys
+
+import reporting_drill
 
 COLUMNS = (
     "exercise severity commander deputy primary backup delivered escalated ack_by ack_at "
@@ -24,6 +28,7 @@ EXERCISES = {
 def examples():
     """Author synthetic cases in memory. Never read an incident log to produce an example."""
     rows = []
+    reporting = reporting_drill.example()
     for case, primary, backup, action in (
         ("exposure", "access", "security", "review-link-lifetime"),
         ("identity", "issuer", "platform", "exercise-issuer-failover"),
@@ -33,16 +38,20 @@ def examples():
     ):
         severity = EXERCISES[case]
         escalate, interval, audience = SCHEDULE[severity]
+        exposure = case == "exposure"
+        closed = 2 * interval + 2
+        if exposure:
+            closed = (reporting["closed"].time - reporting_drill.START) // timedelta(minutes=1)
         rows.append(dict(
             exercise=case, severity=severity, commander="duty-lead", deputy="deputy",
             primary=primary, backup=backup, delivered="0", escalated=str(escalate),
             ack_by=backup, ack_at=str(escalate + 1), custodian="scribe", evidence=f"mock-{case}",
-            contained=str(escalate + 2), stakeholders=audience, updates=f"{interval} {2 * interval}",
+            contained=str(10 if exposure else escalate + 2), stakeholders=audience, updates=f"{interval} {2 * interval}",
             verified=str(2 * interval + 1), recovery_receipt=f"mock-recovery-{case}",
             privacy_decision="approved" if case == "exposure" else "not-required",
-            privacy_clearance="mock-privacy" if case == "exposure" else "",
-            business_owner="business-lead", decision="approved", closed=str(2 * interval + 2),
-            action=action, action_owner=primary, due=str(12 * interval),
+            privacy_clearance=reporting["privacy-clearance"].ref if exposure else "",
+            business_owner="business-lead", decision="approved", closed=str(closed),
+            action=action, action_owner=primary, due=str(closed + 10 * interval),
         ))
     return rows
 
@@ -54,7 +63,9 @@ def write_example(path):
         writer.writerows(examples())
 
 
-def check(rows):
+def check(rows, reporting):
+    reporting_closed = reporting_drill.review_breach(reporting)
+    used = {receipt.ref for receipt in reporting.values()}
     if len(rows) != len(EXERCISES) or {row.get("exercise") for row in rows} != EXERCISES.keys():
         raise ValueError("Run each of the five injects exactly once")
     for row in rows:
@@ -76,7 +87,9 @@ def check(rows):
         require(row["severity"] == severity, "Check impact against the inject")
         escalation, interval, audience = SCHEDULE[severity]
         roles = {key: row[key].casefold() for key in
-                 ("commander", "deputy", "primary", "backup", "ack_by", "business_owner", "action_owner")}
+                 ("commander", "deputy", "primary", "backup", "ack_by", "business_owner", "action_owner", "custodian")}
+        require(all(re.fullmatch(r"[a-z][a-z0-9-]{0,47}", row[name]) for name in (*roles, "action")),
+                "Use short exercise aliases")
         require(roles["commander"] != roles["deputy"], "Assign a deputy")
         require(roles["primary"] != roles["backup"] == roles["ack_by"], "Require backup acknowledgement")
         received, escalated, ack, contained, verified, closed, due = (
@@ -89,13 +102,20 @@ def check(rows):
         require(row["stakeholders"] == audience and updates and updates[0] <= interval,
                 "Missing stakeholder update")
         require(all(0 < b - a <= interval for a, b in zip(updates, updates[1:]))
-                and 0 <= closed - updates[-1] <= interval, "Late or unordered updates")
-        require(row["evidence"] != row["recovery_receipt"], "Separate recovery evidence required")
+                and 0 <= verified - updates[-1] <= interval, "Late or unordered updates")
+        for key in ("evidence", "recovery_receipt"):
+            require(re.fullmatch(r"mock-[a-z0-9-]{1,64}", row[key]), "Use a mock receipt reference")
+            require(row[key] not in used, "Separate incident and recovery evidence required")
+            used.add(row[key])
         if case == "exposure":
-            require(row["privacy_decision"] == "approved" and row["privacy_clearance"].startswith("mock-")
-                    and len(row["privacy_clearance"]) > 5, "Missing simulated privacy clearance")
-            require(row["privacy_clearance"] not in {row["evidence"], row["recovery_receipt"]},
-                    "Separate privacy clearance required")
+            require(row["privacy_decision"] == "approved"
+                    and row["privacy_clearance"] == reporting["privacy-clearance"].ref,
+                    "Missing simulated privacy clearance")
+            require(reporting_drill.at(contained) == reporting["contained"].time
+                    and reporting_drill.at(closed) >= reporting_closed.time,
+                    "Reconcile exposure containment and closure with the reporting exercise")
+            require(roles["business_owner"] != reporting["privacy-clearance"].officer,
+                    "Privacy clearance and business approval require separate roles")
         else:
             require(row["privacy_decision"] == "not-required" and not row["privacy_clearance"],
                     "Unexpected reporting status for this inject")
@@ -106,7 +126,7 @@ def check(rows):
 
 def read(path):
     with path.open(encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle)
+        reader = csv.DictReader(handle, strict=True)
         if reader.fieldnames != COLUMNS:
             raise ValueError("Use the exercise template columns")
         return list(reader)
@@ -117,9 +137,12 @@ if __name__ == "__main__":
         if len(sys.argv) == 3 and sys.argv[1] == "--example":
             write_example(Path(sys.argv[2]))
             raise SystemExit(0)
-        if len(sys.argv) > 2:
-            raise SystemExit("Supply one private rehearsal CSV or --example NEW_PATH")
-        check(read(Path(sys.argv[1])) if len(sys.argv) == 2 else examples())
+        if len(sys.argv) == 1:
+            check(examples(), reporting_drill.example())
+        elif len(sys.argv) == 3:
+            check(read(Path(sys.argv[1])), reporting_drill.read(Path(sys.argv[2])))
+        else:
+            raise SystemExit("Supply INCIDENT_CSV REPORTING_CSV or --example NEW_PATH")
     except FileExistsError:
         raise SystemExit("Choose a new output file. Existing data was preserved.") from None
     except (OSError, UnicodeError, csv.Error):
