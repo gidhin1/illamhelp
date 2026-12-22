@@ -1,0 +1,26 @@
+key,label,meaning,example,avoid,specialist,requirement
+job_owner,Job owner,Member who posted this job.,The job owner will review your application.,Property owner or IllamHelp as the employer,none,JOB-002
+worker,Worker,Member offering a service.,Find a worker for this job.,Guaranteed availability or qualification,none,PPL-004
+applicant,Applicant,Member who applied for a particular job.,Review applicants.,Assigned worker,none,APP-002
+profile,Profile,Member details available to the current viewer.,View profile.,All details are public,none,PRF-006
+apply,Apply for this job,Ask the job owner to consider you.,Send application.,Accept a booking,none,APP-001
+shortlist,Shortlist,Private mark visible only to the job owner.,Add to your shortlist.,Notify the worker or assign the job,trust,APP-006
+withdraw_application,Withdraw application,Applicant ends their own application permanently for this job.,You cannot apply for this job again.,Cancel the whole job or pause the application,trust,APP-004
+reject_application,Reject application,Job owner ends this application permanently for this job.,This applicant cannot apply again for this job.,Reject every applicant or block a member,trust,APP-004
+cancel_job,Job cancelled,The job has ended without completion.,The owner cancelled this job.,The worker withdrew or was rejected,trust,APP-007
+booking,Booking,A job assigned to a worker.,View booking.,Payment guarantee or confirmed appointment time,none,BKG-001
+end_assignment,End assignment,The job owner removes the assigned worker before work starts and reopens the job.,This job will reopen for new applications.,Cancel the job,trust,BKG-007
+payment_sent,Mark payment as sent,The job owner reports sending money directly to the worker.,This only records what you report. IllamHelp does not send or guarantee payment.,Payment received or verified by IllamHelp,trust,BKG-004
+payment_received,Confirm payment received,The worker acknowledges receiving the payment.,Confirm only after you receive the money.,Request a transfer or guarantee payment,trust,BKG-005
+verification_pending,Verification pending,A request awaits a decision.,We have received your request. A decision is pending.,Verified or rejected,trust,VER-003
+approve_verification,Approve verification,Reviewer approves the submitted request.,Approve this verification request.,Guarantee future work quality or safety,trust,VER-007
+reject_verification,Reject verification,Reviewer rejects this request and gives a reason.,Explain why this request was rejected.,Ban the member or request a new document automatically,trust,VER-007
+connection,Connection,A relationship formed when the recipient accepts an invitation.,You are now connected. Contact details still need separate permission.,Contact grant,counsel,CON-001
+grant,Share selected details,The contact owner allows a named connection to see selected fields.,Share only the details you select.,Publish the full profile,counsel,CON-002
+withdraw_request,Withdraw request,Requester cancels a pending contact request.,Withdraw your request for contact details.,Revoke an existing permission,counsel,CON-003
+revoke_grant,Stop sharing,The contact owner ends an existing permission.,Stop sharing the details covered by this permission.,Erase copies already seen or withdraw an application,counsel,CON-005
+block,Block member,Prevent new interactions and revoke active contact grants while preserving permitted booking actions.,Blocking someone does not cancel your assigned job.,Report a member or erase a booking,trust,PPL-009
+report,Report a concern,Send a concern for confidential review.,Report this interaction.,Block automatically or promise an emergency response,trust,SAF-002
+analytics,Allow analytics,Separate optional permission to measure app use.,You can decline analytics and still use IllamHelp.,Accept terms or share contacts,counsel,ANA-001
+terms,Terms of use,Rules for using the service.,Read the terms of use.,Opt in to analytics,counsel,HLP-003
+delete_account,Delete account,Request permanent deletion after the required checks.,Type DELETE to confirm.,Sign out or guarantee immediate erasure of every copy,counsel,ACC-001

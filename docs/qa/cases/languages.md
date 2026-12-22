@@ -1,0 +1,55 @@
+# Language access test cases
+
+[Launch requirements and locales](../../brd/languages.md) · [Screen cases](screens.md) · [Release evidence](acceptance.md)
+
+Use synthetic jobs, accounts, notices and decisions. Keep identifiable reviewer assignments and private screenshots in restricted evidence storage. Record the build, surface, locale, script direction, role, state, artifact digest, reviewer decision and evidence reference for each applicable variant. Do not put real member text or access links in the test record.
+
+**Evidence boundary.** The named automated checks examine source coverage, review metadata and synthetic decisions. Each requires a separate run record. They cannot approve wording, confer legal authority or demonstrate a working interface. Record unavailable builds, materials and signatories as blockers.
+
+From the repository root with workspace dependencies installed, check the baseline and run the named language tests.
+
+```sh
+python3 -B scripts/language_inventory.py --check
+python3 -B scripts/notice_languages.py
+python3 -B scripts/language_review.py
+python3 -B -m unittest discover -s tests/qa -p 'test_*language*.py'
+python3 -B scripts/qa_catalogue.py --check
+```
+
+## English reference and launch coverage
+
+Use the [inventory](../../language/inventory.md), [alert register](../../brd/alert-delivery.md) and [source checks](../../../tests/qa/test_language_inventory.py). Preserve both a source location and the rendered context, including multiple audiences for one event.
+
+| Case | Stage | Technique | Setup and data | Procedure | Observable expected result | Standards | Gate |
+|---|---|---|---|---|---|---|
+| TC-LNG-001-A | Review | Source reconciliation | Current routes, native entries, inbox producers and SCR-001 through SCR-074 | Compare inventory with the checkout. Inject unmapped web and native entries, omit a producer and change one message in memory. Check bulk cancellation and both assignment revocation messages. | All 74 requirements have traceable sources. Each synthetic omission or change is detected. Owner and worker instructions stay distinct. | STD-001 | GAT-009 |
+| TC-LNG-001-B | Unit | Message extraction | Synthetic accessible label, dynamic welcome, repeated text and protected terms | Extract “Return home” and “Welcome to IllamHelp, {0}”. Count the welcome at high and critical risk and “Save now” twice at standard risk. Check the literal DELETE challenge. | Preserve the label, IllamHelp, placeholder and DELETE. Count two critical, zero high and two standard words. Repeated content counts once at its highest risk. Protected terms add no words. | STD-001 STD-006 | GAT-009 |
+| TC-LNG-001-C | Review | Human source audit | Candidate inventory, redacted screenshots and observer access to each surface | Reconcile displayed states, prompts, alternative labels, metadata, emails, hosted pages, help, generated documents, errors and 23 published alert types. Check role-specific and bulk delivery and the reserved announcement type. | Explain every omission and false positive. Each message has owner, context, risk, protected terms, evidence and change trigger. Separate member and provider content. No unowned critical wording. Product and QA sign the English reference only after reconciliation. | STD-001 STD-002 STD-006 IND-014 | GAT-009 |
+| TC-LNG-001-D | Acceptance | Launch language matrix | UXQ-010 platform matrix and same candidate for all eleven languages | Choose before sign-in, change later and recover after restart. Follow the matrix below through every enabled journey including staff, identity, support, failures and recovery. Compare meaning, reading order and access with the reference. | All eleven pass in both themes on every applicable surface with qualified support. No missing or clipped action, wrong role, silent language substitution, unintended data change or misleading amount. A single missing language holds launch. | STD-001 STD-002 STD-011 IND-014 | GAT-009 |
+| TC-LNG-001-E | Qualification | Directed translation and revocation | Held-out synthetic job descriptions and service text with negation, prices, dates, private markers and mixed scripts | Test all 110 directions below. Observe idle browsing, request translation, switch to the original, edit, block or delete during processing, then request a cached result. Repeat on approved transcripts only if discussions are enabled. | Translate only on request and only permitted current text. Label output, preserve original and deny stale or unauthorised results. No disclosure, replacement voice, price reversal or unresolved dangerous error. Require independent quality evidence for each direction. | STD-003 STD-006 STD-008 IND-003 | GAT-009 |
+
+For **TC-LNG-001-D**, run each applicable [screen](../../brd/screens.md) on desktop and mobile member web, both staff widths, signed Android and iPhone builds and the Android browser return. Include hosted identity, mail, permission prompts, store-controlled steps and support handoffs. Check both themes, 320 CSS px where applicable, enlarged text, keyboard, screen readers, TalkBack and VoiceOver. Try Urdu around a Latin handle, mixed-script names, ₹1,23,456.78 and a booking crossing midnight India time. Compare dates, numerals, focus, direction, glyphs and navigation. Check recommendation reasons and eligibility when enabled. Exercise installation independently under GAT-012. Repeat the relevant checks for expansion under GAT-015.
+
+For **TC-LNG-001-E**, use every ordered pair of distinct launch languages. Include ten from English, ten into English and ninety between Indian languages. Evaluate each supported processing route independently with bilingual reviewers. Approve sampling, thresholds, error severity and stop conditions before scoring. Record disagreement, uncertainty, cost and response time by direction. Hold any direction without a qualified, privacy-approved delivery route.
+
+## Notice and rights access
+
+Use the [privacy register](../../privacy/README.md), [notice access design](../../privacy/language-access.md) and [synthetic checks](../../../tests/qa/test_notice_languages.py). The 23-language design target is separate from the eleven interface languages. Applicability and final delivery require dated legal decisions.
+
+| Case | Stage | Technique | Setup and data | Procedure | Observable expected result | Standards | Gate |
+|---|---|---|---|---|---|---|
+| TC-LNG-002-A | Review | Register reconciliation | Processing purposes, collection points and notice language register | Compare mappings and mandatory metadata with the privacy register. Check English plus 22 scheduled languages and distinguish them from the interface set. | No unaccounted purpose, missing collection route or accidental restriction to menu languages. Pending sign-off remains visible. | STD-001 STD-006 IND-002 IND-003 | GAT-008 |
+| TC-LNG-002-B | Unit | Synthetic pre-collection decision | Test records for a notice outside the interface set, missing approval, changed document and offline access | Exercise the selection and permission checks with a current approved fixture. Change one condition at a time and retry with missing or stale review, incomplete permission and unavailable material. | A language switch alone grants nothing. Stale evidence, missing review or inability to present required material holds the affected collection. Only a fully evidenced fixture is eligible. | STD-006 IND-003 | GAT-008 |
+| TC-LNG-002-C | Review | Applicability and signatory challenge | Proposed collection date, India review calendar, DEC-001 and DEC-005 | Counsel and privacy lead assess applicable provisions, commencement, rules and sector duties. Trace each collection and rights route to owner, approved languages, access method, authoritative source, artifact digest and re-review trigger. | A named signatory records a dated decision and any restrictions for every route. Unsigned or superseded requirements block affected collection even if interface coverage is complete. | STD-006 IND-002 IND-003 | GAT-008 |
+| TC-LNG-002-D | System | Independent notice route | Signed-out person and account holder, reviewed material beyond the interface menu and a stale offline copy | Change notice language before collection. Decline, retry offline, reconnect and withdraw. Exercise grievance, nomination, correction and deletion including access without a login. Check requests, receipts and stored changes independently. | Current reviewed text is immediately available where required. No implicit acceptance, premature collection, machine substitute, forced language or delayed support substitute. Sensitive actions verify authority. Receipts bind actual purpose, language, document and time. | STD-002 STD-003 STD-006 IND-003 IND-014 | GAT-008 |
+
+## Independent language review
+
+Use the [terminology workflow](../../language/terminology.md) and [synthetic review exercises](../../../tests/qa/test_language_review.py). Retain real approvals only in authorised review systems.
+
+| Case | Stage | Technique | Setup and data | Procedure | Observable expected result | Standards | Gate |
+|---|---|---|---|---|---|---|
+| TC-LNG-003-A | Unit | Separation of duties | Synthetic editor, native reviewer, counsel and trust decisions | Remove each required role. Reuse an identity or proof, request a correction and submit an unreviewed machine draft. | Every missing, conflicting or unfinished approval blocks sign-off. A preparer cannot independently approve the same work. | STD-001 STD-006 | GAT-009 |
+| TC-LNG-003-B | Unit | Source change and reapproval | Trial approved batch with a payment example | Change the English source, correct the draft, reuse stale review, supply fresh decisions and then change the glossary. | Source and glossary changes reopen review. Old approvals cannot qualify a corrected draft. Fresh matching evidence passes the synthetic check. | STD-001 STD-006 | GAT-009 |
+| TC-LNG-003-C | Unit | Meaning reversal | Glossary entries and synthetic reviewer readbacks | Swap approve and reject, pending and approved, sent and received, grant and revoke. Inspect the payment and pending examples. | Each contradictory meaning is rejected. A reported payment has no platform guarantee. Pending verification remains undecided. | STD-001 STD-006 | GAT-009 |
+| TC-LNG-003-D | Acceptance | Staffed language trial | Qualified reviewers for all eleven languages, approved tools and synthetic screens, email, support and notices | Verify role assignments and private access. Carry one batch through amendment, correction and independent readback in each language. Check protected terms, accessible speech, formality, legal and trust decisions. Reconcile word counts by risk to cost and staffing. | Evidence identifies distinct qualified reviewers, required specialists and current materials. No real data, secrets or private screenshots leave approved tools. Budget editing, translation, independent review, specialist review, voice support, assistive checks and maintenance separately. | STD-001 STD-002 STD-006 IND-014 IND-015 | GAT-009 |

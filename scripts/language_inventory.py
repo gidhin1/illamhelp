@@ -1,0 +1,257 @@
+"""Collect English source candidates for human review. Never execute application code."""
+import argparse
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import tempfile
+from typing import NamedTuple
+from urllib.parse import unquote
+from xml.etree import ElementTree
+
+ROOT = Path(__file__).resolve().parents[1]
+LEDGER = ROOT / "docs/language/english-baseline.csv"
+CHANNELS = ROOT / "docs/language/channels.csv"
+FIELDS = ["source", "screens", "owner", "risk", "occurrences", "digest"]
+RISKS = ("standard", "high", "critical")
+PROTECTED = re.compile(
+    r"https?://[^\s<>]+|[\w.+-]+@[\w.-]+|\$\([A-Z_]+\)|\{\d+\}|[₹%]|\b\w+_\w+\b|"
+    r"\b(?:IllamHelp|DELETE|INR|OTP|PIN|MFA|ID|"
+    r"JPEG|PNG|WebP|MP4|PDF|MB|GB|Android|Google|Facebook|iPhone|Apple|iOS|\d+(?:[.,]\d+)*)\b"
+)
+
+
+class Record(NamedTuple):
+    file: str
+    line: int
+    kind: str
+    text: str
+
+
+def protected(text):
+    return PROTECTED.findall(text)
+
+
+def distinct(entries):
+    highest = {}
+    for risk, text in entries:
+        key = " ".join(text.split())
+        highest[key] = max(highest.get(key, 0), RISKS.index(risk))
+    return {text: RISKS[tier] for text, tier in highest.items()}
+
+
+def words(entries):
+    counts = dict.fromkeys(RISKS, 0)
+    for text, risk in distinct(entries).items():
+        counts[risk] += len(re.findall(r"[A-Za-z]+(?:[’'-][A-Za-z]+)*", PROTECTED.sub(" ", text)))
+    return counts
+
+
+def screens():
+    result = {}
+    for line in (ROOT / "docs/brd/screens.md").read_text(encoding="utf-8").splitlines():
+        if not line.startswith("| SCR-"):
+            continue
+        key, _, context, actions, recovery = (c.strip() for c in line.strip("|").split("|"))
+        paths = [unquote(p) for p in re.findall(r"\]\(\.\./\.\./(\S+?\.[tj]sx?)\)", context)]
+        if key in result or not paths or not actions or not recovery or any(not (ROOT / p).is_file() for p in paths):
+            raise ValueError(f"Missing or invalid screen source or state for {key}")
+        result[key] = dict(context=context, sources=paths, actions=actions, recovery=recovery)
+    return result
+
+
+def client_records(files):
+    output = subprocess.run(["node", "scripts/language_sources.cjs", *sorted(files)], cwd=ROOT, check=True,
+                            text=True, encoding="utf-8", stdout=subprocess.PIPE)
+    return [Record(*json.loads(line)) for line in output.stdout.splitlines()]
+
+
+# These bounded patterns recognise the current Java producers. Opaque/dynamic values
+# are kept out of the exported text. The enum check below catches missing producers.
+JAVA = re.compile(r'//[^\n]*|/\*.*?\*/|""".*?"""|"(?:[^"\\\n]|\\.)*"', re.S)
+ALERT = re.compile(r"\b(?:notificationService|notifications)\.create\((.*?)\);", re.S)
+
+
+def event_types():
+    sql = (ROOT / "infra/db/migrations/V0001__baseline.sql").read_text(encoding="utf-8")
+    enum = sql.split("CREATE TYPE notification_type AS ENUM (", 1)[1].split(");", 1)[0]
+    return set(re.findall(r"'([^']+)'", enum))
+
+
+def java_records(path, source, types):
+    for match in JAVA.finditer(source):
+        literal = match.group()
+        if literal.startswith("/") or literal.startswith('"""'):
+            if "INSERT INTO notifications " in literal and literal.startswith('"""'):
+                events = dict(re.findall(r"(THEN|ELSE) '([^']+)'::notification_type", literal))
+                for cell in re.finditer(r"(THEN|ELSE) '([^']+ [^']+)'", literal):
+                    event = events[cell[1]]
+                    yield Record(path, source.count("\n", 0, match.start() + cell.start()) + 1, "inbox/" + event, cell[2])
+            continue
+        text = literal[1:-1]
+        if not re.search(r"[A-Za-z]", text):
+            continue
+        prefix = source[max(0, match.start() - 1500):match.start()].rsplit(";", 1)[-1]
+        if path.endswith("/MediaService.java") and "static String rejectionMessage(" in source[:match.start()] and (
+                "case " in prefix or "default ->" in prefix) and " " in text:
+            kind = "media outcome"
+        elif path.endswith("/DiscoverRanking.java") and text[:1].isupper():
+            kind = "ranking reason"
+        elif ("ApiException(" in prefix or "withDescription(" in prefix or path.endswith("/ApiExceptionHandler.java")) and " " in text:
+            kind = "protocol"
+        else:
+            continue
+        yield Record(path, source.count("\n", 0, match.start()) + 1, kind, text)
+
+    for call in ALERT.finditer(source):
+        literals = [m for m in JAVA.finditer(call[1]) if m.group().startswith('"')]
+        events = [m.group()[1:-1] for m in literals if m.group()[1:-1] in types]
+        labels = [m for m in literals if " " in m.group()]
+        if not events or len(events) > 2 or not labels:
+            raise ValueError(f"Review unrecognised inbox creation in {path}")
+        # For paired decisions Java uses the same condition for type, title and body.
+        # The rejected media body is supplied separately by MediaService.
+        for i, label in enumerate(labels):
+            line = source.count("\n", 0, call.start(1) + label.start()) + 1
+            yield Record(path, line, "inbox/" + events[i % len(events)], label.group()[1:-1])
+
+
+def scan():
+    files = {"mobile/App.tsx"}
+    for pattern in ("web/src/**/*", "admin/src/**/*", "mobile/src/**/*", "packages/*/src/**/*"):
+        for path in ROOT.glob(pattern):
+            if path.suffix in {".ts", ".tsx", ".js", ".jsx"} and not re.search(r"__tests__|\.(test|spec|d)\.", str(path)):
+                files.add(path.relative_to(ROOT).as_posix())
+    records = client_records(files)
+    manifest = "mobile/app.json"
+    records.append(Record(manifest, 1, "launcher", json.loads((ROOT / manifest).read_text())["expo"]["name"]))
+    types = event_types()
+    for path in sorted(ROOT.glob("api-java/src/main/java/**/*.java")):
+        records.extend(java_records(path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8"), types))
+    required = {p for p in files if Path(p).stem in {"page", "not-found", "layout", "error", "loading"}
+                or p.startswith("mobile/src/screens/") and Path(p).stem.endswith("Screen")}
+    return required | {r.file for r in records}, records
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def read_rows(path, fields):
+    with path.open(encoding="utf-8", newline="") as source:
+        reader = csv.DictReader(source, strict=True)
+        if reader.fieldnames != fields:
+            raise ValueError(f"Unexpected inventory columns in {path.name}")
+        rows = list(reader)
+    if not rows or any(None in row or not all(v and v.strip() == v for v in row.values()) for row in rows):
+        raise ValueError(f"Missing language review context in {path.name}")
+    if len({row["source"] for row in rows}) != len(rows):
+        raise ValueError(f"Repeated language source in {path.name}")
+    return rows
+
+
+def check(surfaces, files, records, refresh=False):
+    published = {r.kind.removeprefix("inbox/") for r in records if r.kind.startswith("inbox/")}
+    if published != event_types() - {"system_announcement"}:
+        raise ValueError("Review missing or unexpected inbox producer")
+    direct = {path for surface in surfaces.values() for path in surface["sources"]}
+    rows = read_rows(LEDGER, FIELDS)
+    ledger = {row["source"]: row for row in rows}
+    if set(ledger) != files | direct:
+        raise ValueError(f"Unmapped or stale English sources: {sorted(set(ledger) ^ (files | direct))}")
+    channels = read_rows(CHANNELS, "source screens owner risk boundary review trigger".split())
+    if {c["boundary"] for c in channels} != {"system", "hosted", "provider", "member", "device"}:
+        raise ValueError("Missing non-static language boundary")
+    for row in rows + channels:
+        scope = row["screens"].split()
+        if (not scope or set(scope) - surfaces.keys() or len(scope) != len(set(scope))
+                or row["risk"] not in RISKS or row["owner"].lower() in {"tbd", "unassigned", "unknown", "-", "?"}):
+            raise ValueError(f"Missing language review context for {row['source']}")
+    for key, screen in surfaces.items():
+        for path in screen["sources"]:
+            if key not in ledger[path]["screens"].split():
+                raise ValueError(f"Unmapped screen anchor for {key} in {path}")
+    changed = []
+    for path, row in ledger.items():
+        content = [(r.kind, r.text) for r in records if r.file == path]
+        context = {k: surfaces[k] for k in row["screens"].split()}
+        digest = fingerprint([path, content, context, row["owner"], row["risk"]])
+        if row["digest"] != digest or row["occurrences"] != str(len(content)):
+            changed.append(path)
+            row.update(digest=digest, occurrences=str(len(content)))
+    if changed and not refresh:
+        raise ValueError(f"English reference changed. Review before refreshing: {changed}")
+    if refresh:
+        with LEDGER.open("w", encoding="utf-8", newline="") as out:
+            writer = csv.DictWriter(out, fieldnames=FIELDS, lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+    return ledger, channels
+
+
+def catalogue(surfaces, files, records, refresh=False):
+    ledger, channels = check(surfaces, files, records, refresh)
+    messages = []
+    repeated = {}
+    for record in records:
+        row = ledger[record.file]
+        key = fingerprint([record.file, record.kind, record.text])[:20]
+        repeated[key] = repeated.get(key, 0) + 1
+        reference = f"en-{key}-{repeated[key]}"
+        messages.append(dict(id=reference, source=record.file, line=record.line, context=record.kind,
+                             text=record.text, protected=protected(record.text), risk=row["risk"], owner=row["owner"],
+                             screens=row["screens"].split(), trigger=row["digest"], capture=f"{reference}.png",
+                             disposition="exclude" if record.kind == "protocol" else "review"))
+    candidates = [m for m in messages if m["disposition"] == "review"]
+    entries = [(m["risk"], m["text"]) for m in candidates]
+    counts = words(entries)
+    unique = distinct(entries)
+    templates = dict.fromkeys(RISKS, 0)
+    for text, risk in unique.items():
+        if re.search(r"\{\d+\}", text):
+            templates[risk] += 1
+    summary = dict(screens=len(surfaces), sources=len(ledger), channels=len(channels), candidates=len(candidates),
+                   distinct=len(unique), excluded=len(messages)-len(candidates),
+                   templates=templates, words=counts, total=sum(counts.values()))
+    return dict(summary=summary, screens=surfaces, channels=channels, messages=messages)
+
+
+def generated_prompts(root):
+    """Optional local build inputs. Avoid copying any other app configuration."""
+    ios = root / "mobile/ios/IllamHelp/Info.plist"
+    android = root / "mobile/android/app/src/main/AndroidManifest.xml"
+    prompts = {"ios": None, "android": None}
+    if ios.is_file():
+        plist = plistlib.loads(ios.read_bytes())
+        prompts["ios"] = {k: v for k, v in plist.items() if k.endswith("UsageDescription")}
+    if android.is_file():
+        name = "{http://schemas.android.com/apk/res/android}name"
+        prompts["android"] = sorted(e.attrib[name] for e in ElementTree.parse(android).findall("uses-permission"))
+    return prompts
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Verify tracked sources and print counts (default)")
+    mode.add_argument("--refresh", action="store_true", help="Recalculate counts and digests for reviewed source rows")
+    mode.add_argument("--export", action="store_true", help="Write private candidate evidence to an ignored local file")
+    args = parser.parse_args()
+    data = catalogue(screens(), *scan(), refresh=args.refresh)
+    if args.export:
+        folder = ROOT / "reports/qa/private/language-coverage"
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        data["generated_inputs"] = generated_prompts(ROOT)
+        with tempfile.NamedTemporaryFile("w", dir=folder, encoding="utf-8", delete=False) as target:
+            json.dump(data, target, ensure_ascii=False, indent=2)
+            target.write("\n")
+        os.replace(target.name, folder / "english-candidates.json")
+    print(json.dumps(data["summary"]))
+
+
+if __name__ == "__main__":
+    main()

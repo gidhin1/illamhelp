@@ -1,5 +1,19 @@
 # Local verification record
 
+## Language readiness
+
+**22 December 2026 · LNG-001–003** · [Reproduce](automation.md#language-readiness) · [Acceptance cases](cases/languages.md)
+
+The local QA suite passed 191 tests. The media and capacity suites passed five and four respectively. Catalogue and privacy checks passed. Seven of the thirteen new language cases have local automated assertions. The remaining six require human, system or qualification evidence.
+
+| Check | Observed locally | Still required |
+|---|---|---|
+| TC-LNG-001-A/B | 74 screen requirements, 166 source files, 14 additional channels and 23 active alert types. The scanner found 2,733 candidate occurrences and excluded 267 protocol entries. Local generated inputs included three iOS usage descriptions and six Android permission declarations. | Inspect every rendered state, generated output, accessible alternative and hosted handoff. Collect redacted evidence and obtain the English freeze. |
+| TC-LNG-002-A/B | Reconciled 32 purposes and 117 copies. The synthetic Punjabi example challenged stale content, missing choices, a changed purpose, substitution and offline acceptance across the proposed 23 choices. | Privacy lead and India counsel must decide applicability and sign off. Test immediate access and enforcement before affected collection. |
+| TC-LNG-003-A/B/C | Checked 25 proposed terms and 11 role pairs. Synthetic reviews caught self-approval, reversed meanings, missing specialists and stale decisions. | Assign qualified people, obtain quotes and run independent reviews on the actual material. |
+
+The 1,770 distinct candidate strings contained an estimated 9,083 translatable words and 65 templates. At the highest assigned risk per string, critical accounted for 8,430 words and 57 templates, high for 179 and one, standard for 474 and seven. Mixed files use conservative risk. Reconcile missing, repeated and split messages before pricing. No language has been certified. The launch matrix and all 110 translation directions remain unexecuted.
+
 ## List query budgets
 
 **22 December 2026 · NFR-007 and TC-NFR-007-A** · [Reproduction](automation.md#list-query-budgets) · [Earlier browser runs](#discover-and-worker-lists)

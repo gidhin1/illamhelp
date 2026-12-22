@@ -1,0 +1,12 @@
+locale,language,preparation,independent_review,focus
+en-IN,English (India),English editor,Indian English reviewer,Plain-language instructions and distinct owner and worker actions
+hi-IN,Hindi,Hindi translator,Hindi reviewer,Conjuncts and mixed Hindi and English
+bn-IN,Bengali,Bengali translator,Bengali reviewer,Indian Bengali service terms and numerals
+mr-IN,Marathi,Marathi translator,Marathi reviewer,Regional trade names distinct from Hindi
+te-IN,Telugu,Telugu translator,Telugu reviewer,Stacked signs and long job descriptions
+ta-IN,Tamil,Tamil translator,Tamil reviewer,Application versus assignment and Tamil typed in Latin letters
+gu-IN,Gujarati,Gujarati translator,Gujarati reviewer,Local digits and entry guidance
+ur-IN,Urdu,Urdu translator,Urdu reviewer,Right-to-left reading order with amounts and Latin handles
+kn-IN,Kannada,Kannada translator,Kannada reviewer,Regional place names and stacked consonants
+or-IN,Odia,Odia translator,Odia reviewer,Combining marks and fallback glyphs
+ml-IN,Malayalam,Malayalam translator,Malayalam reviewer,Chillu forms and long compound words

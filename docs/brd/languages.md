@@ -1,0 +1,41 @@
+# Language access at launch
+
+[Business requirements](../../BUSINESS_REQUIREMENTS.md) · [Release gates](acceptance.md#release-register) · [Test cases](../qa/cases/languages.md)
+
+**Launch is on hold.** All eleven interface languages must pass on the same release candidate, even for a pilot in one city. The product is currently English-led. An inventory, a translation draft or a successful search in a particular script cannot establish that a person can use the service in that language.
+
+## Required interface languages
+
+Choose a language before sign-in and allow changes later. Do not infer a preference from a person's name or location. The labels below are candidates for native review. Hindi and Marathi need separate wording and review. Urdu needs right-to-left navigation and correct reading order for mixed text, amounts and identifiers.
+
+| Language | Locale | Proposed picker label | Direction |
+|---|---|---|---|
+| English (India) | `en-IN` | English | Left to right |
+| Hindi | `hi-IN` | हिन्दी | Left to right |
+| Bengali | `bn-IN` | বাংলা | Left to right |
+| Marathi | `mr-IN` | मराठी | Left to right |
+| Telugu | `te-IN` | తెలుగు | Left to right |
+| Tamil | `ta-IN` | தமிழ் | Left to right |
+| Gujarati | `gu-IN` | ગુજરાતી | Left to right |
+| Urdu | `ur-IN` | اردو | Right to left |
+| Kannada | `kn-IN` | ಕನ್ನಡ | Left to right |
+| Odia | `or-IN` | ଓଡ଼ିଆ | Left to right |
+| Malayalam | `ml-IN` | മലയാളം | Left to right |
+
+## Requirements and evidence
+
+| ID | State | Requirement | Acceptance |
+|---|---|---|---|
+| LNG-001 | Partial | Inventory every language surface and establish an English reference for all eleven languages. Product and QA own scope, context and change control. | Reconcile the [source inventory](../language/inventory.md) with all 74 [screen requirements](screens.md), hosted and generated content, errors and [alert recipients](alert-delivery.md). Account for every state and every critical message. Collect redacted screenshots and human sign-off before freezing the reference. An inventory alone leaves GAT-009 open. |
+| LNG-002 | Decision | Offer immediately accessible, reviewed notices and consent requests independently of the interface language. Privacy and India counsel must decide scope before collection. | Review the [notice and rights register](../privacy/language-access.md) against DEC-001, DEC-005, IND-002 and IND-003 for each purpose and collection point. Test the separate 23-language design target, including access for people without an account. Hold GAT-008 until applicability, delivery and evidence are approved. |
+| LNG-003 | Partial | Govern terminology, independent language review and reapproval when meaning or source changes. The content lead owns staffing, training and review capacity. | Apply the [terminology workflow](../language/terminology.md) to an English edit and each translation. Demonstrate correction and reapproval by distinct qualified people. Require specialist approval for consequential terms. Roles and synthetic trials leave actual staffing and language sign-off outstanding under GAT-009. |
+
+### What must be covered
+
+- **Product and operations.** Include member and staff web at desktop and mobile widths, Android, iPhone, identity and recovery, permission prompts, help, mail, support and privacy. Exercise labels for assistive technology, metadata, documents, alerts, errors, empty states, retries and overlays. Record platform and provider ownership and check the real handoff separately. Verify every enabled capability in each language.
+- **Source control.** Separate IllamHelp wording, member content and third-party text. Record owner, surface, audience, context, risk, protected terms, screenshot reference and change trigger for each message. Count distinct source words and templates by risk before estimating costs. Keep private material out of exports and translation sites. A source, rendering, policy or audience change reopens the affected checks.
+- **Notices and rights.** English plus the 22 Eighth Schedule languages is a design target pending legal review. Record the intended release date, applicability, signatory, authoritative source, approved method, language, purpose and document digest. A language switch grants no permission. Missing or stale required material must stop affected collection. Machine output, an unrelated language and a support callback cannot substitute for the required notice. Preserve access to withdrawal, grievance, nomination, correction and deletion.
+- **Human review.** Assign a native translator or English editor and a separate reviewer for each language. Include counsel or trust review for legal, consent, safety and payment meaning. Budget writing, independent review, notice coverage, voice support, assistive testing and maintenance separately. Unreviewed automated drafts count as unfinished work.
+- **Member content.** At launch readers must be able to request a translation of permitted member text. The reader chooses whether to use it. Qualify all 110 directed pairs across the eleven languages. Preserve the original and its access rules. Never translate in the background or replace evidence. If discussions are activated, only approved, accessible voice transcripts may be translated. Do not synthesise speech.
+
+Apply [UXQ-010](service-quality.md) to the initial eleven under GAT-009. GAT-015 governs later expansion. A missing language, unavailable support, unsafe disclosure, misleading decision, inaccessible action or untested translation direction blocks launch. Discussion, recommendation and automated publication features retain separate activation decisions.

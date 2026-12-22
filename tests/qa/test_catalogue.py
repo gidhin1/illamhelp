@@ -3,6 +3,7 @@ import csv
 import io
 import re
 import unittest
+from collections import Counter, defaultdict
 from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,6 +25,51 @@ class DesignTest(unittest.TestCase):
         for name, data in [("traceability.csv", qa.trace(self.requirements, self.cases)),
                            ("standards.csv", qa.reverse(self.requirements, self.cases))]:
             self.assertEqual((qa.QA / name).read_text(encoding="utf-8"), qa.as_csv(data))
+
+    def test_design_counts_match_the_registers(self):
+        by_annex = defaultdict(Counter)
+        for key, row in self.requirements.items():
+            if key[:3] not in {"BUS", "DEC", "FUT", "GAT", "UAT"}:
+                by_annex[Path(row.source.split("#")[0]).name][row.cells[1]] += 1
+        totals = sum(by_annex.values(), Counter())
+        register = (qa.BRD / "acceptance.md").read_text().replace("**", "")
+        for name, counts in [*by_annex.items(), ("Detailed rows", totals)]:
+            marker = f"]({name}) |" if name in by_annex else f"| {name} |"
+            values = [counts[state] for state in qa.STATES] + [sum(counts.values())]
+            self.assertIn(marker + "".join(f" {n} |" for n in values), register)
+
+        plan = (qa.ROOT / "TEST_PLAN.md").read_text()
+        case_counts = Counter(row.source.split("#")[0] for row in self.cases.values())
+        for source, count in case_counts.items():
+            self.assertIn(f"]({source}) | {count} |", plan)
+        self.assertIn(f"{len(self.cases)} test designs to {len(self.requirements)} BRD identifiers, "
+                      f"including {sum(totals.values())} detailed rows", plan)
+
+    def test_launch_language_matrix_matches_review_roles(self):
+        annex = (qa.BRD / "languages.md").read_text()
+        locales = re.findall(r"^\| ([^|]+) \| `([a-z]+-IN)` \| [^|]+ \| ([^|]+) \|$", annex, re.M)
+        with (qa.ROOT / "docs/language/review-roles.csv").open(encoding="utf-8") as stream:
+            roster = [(row["language"], row["locale"]) for row in csv.DictReader(stream)]
+        self.assertEqual(len(locales), 11)
+        self.assertCountEqual([(name, code) for name, code, _ in locales], roster)
+        for name, code, direction in locales:
+            self.assertEqual(direction, "Right to left" if code == "ur-IN" else "Left to right", name)
+
+    def test_language_checks_and_release_gates(self):
+        named = qa.named_assertions(self.cases)
+        for requirement, gate, filename, automated in [
+                ("LNG-001", "GAT-009", "test_language_inventory.py", "AB"),
+                ("LNG-002", "GAT-008", "test_notice_languages.py", "AB"),
+                ("LNG-003", "GAT-009", "test_language_review.py", "ABC")]:
+            self.assertTrue(self.requirements[gate].cells[1].startswith("P0"))
+            for key, row in self.cases.items():
+                if key.startswith(f"TC-{requirement}-"):
+                    self.assertEqual(row.cells[7], gate, key)
+            for suffix in automated:
+                self.assertIn(f"tests/qa/{filename}#L", named[f"TC-{requirement}-{suffix}"])
+        self.assertIn("UXQ-010", self.cases["TC-LNG-001-D"].cells[3])
+        self.assertEqual(self.cases["TC-UXQ-010-P01"].cells[7], "GAT-012")
+        self.assertEqual(self.cases["TC-UXQ-010-A"].cells[7], "GAT-015")
 
     def test_alert_delivery_table_covers_each_published_type_once(self):
         schema = (qa.ROOT / "infra/db/migrations/V0001__baseline.sql").read_text()
