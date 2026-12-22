@@ -6,7 +6,7 @@
 
 The initial checks reproduced an enqueue timestamp before a concurrent upload reservation, premature completion with no targets, and incorrect success after a short truncated listing or a duplicate version acknowledgement. Search tests also reproduced unconfirmed writes and replay without checking the current revision.
 
-After correction, 42 tests across nine suites passed without skips on fresh local services.
+After correction, the full Java run passed 505 tests with zero failures, errors or skips. That total includes 45 tests across the nine focused suites. The run used disposable local services, including Keycloak, PostgreSQL, object storage, JetStream, OpenSearch and ClamAV.
 
 - An HTTP deletion paused at the simulated issuer while a member reserved an upload. The database recorded enqueue after that reservation. The owner lost profile access. The worker set the second pass exactly 16 minutes from enqueue. A signed PUT then succeeded. An early worker left it intact. After advancing the fixture deadline, the next pass removed the upload, preserved an adjacent key and cleared the raw subject.
 - A second worker could not take a live lease. After expiry it took over, hit a controlled outage and scheduled a one-minute retry. A late response from the first worker could not move the checkpoint. Both passes finished with a single issuer removal. The 35-target fixture also resumed at the last confirmed key.
