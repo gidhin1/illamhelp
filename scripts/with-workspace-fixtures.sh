@@ -24,7 +24,7 @@ redis_image=$(fixture_image redis)
 export PEOPLE_TEST_DB_PASSWORD
 PEOPLE_TEST_DB_PASSWORD=$(openssl rand -hex 24)
 postgres=$(POSTGRES_PASSWORD="$PEOPLE_TEST_DB_PASSWORD" docker run --detach --rm \
-  --publish 127.0.0.1::5432 --env POSTGRES_PASSWORD --env POSTGRES_DB=people_contract "$postgres_image")
+  --publish 127.0.0.1::5432 --label illamhelp.fixture=workspace-postgres --env POSTGRES_PASSWORD --env POSTGRES_DB=people_contract "$postgres_image")
 trap 'docker stop "$postgres" >/dev/null' EXIT
 redis=$(docker run --detach --rm --publish 127.0.0.1::6379 "$redis_image")
 trap 'docker stop "$redis" "$postgres" >/dev/null' EXIT

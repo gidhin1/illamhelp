@@ -179,33 +179,69 @@ The two-tab checks wait for a pending Web Lock in desktop Chromium and compact W
 
 For TC-UXQ-009-A, build and start the member app in production mode on loopback from the same checkout. Keep the build in place. Run `node tests/capacity/login-budget.mjs http://127.0.0.1:3100` from the repository root. The [runner](../../tests/capacity/login-budget.mjs) matches the served build to the local build, opens five clean Chromium contexts and reports each initial script path and decoded size. A median above 632,005 bytes exits 1. An invalid measurement exits 2. Run `node --test tests/capacity/login-budget.test.mjs` for the evaluator checks.
 
-For TC-NFR-007-A use the existing local provisioning process with a new, disposable Keycloak realm and PostgreSQL database named `illamhelp_cards_local`. Point the API at that database and the production member build at that API. Use direct sign-in, an empty member directory and no existing jobs. Set `P13_DB` to the PostgreSQL container ID. The example uses API port 4011 and member port 3100. Keep private reports and the temporary account file out of source control.
+### List query budgets
+
+TC-NFR-007-A uses the [same synthetic cohort](../../api-java/src/test/resources/card-growth.sql) for browser checks, SQL plans and the [HTTP test](../../api-java/src/test/java/com/illamhelp/api/CardQueryBudgetHttpTest.java). Exactly 36 jobs and 36 workers stay in Pune at each size. Plumbing returns one match, painting ten, and electrical work twenty followed by five. Test both the first request and a repeat at 100 and 1,000 records per list.
+
+| HTTP page | First page reads | Continuation reads | Timeout commands, first / continuation |
+|---|---:|---:|---:|
+| Discover · Newest | 6 | 6 | 5 / 5 |
+| Discover · Recommended | 8 | 3 | 7 / 2 |
+| People · Workers | 3 | 2 | 0 / 0 |
+
+Every read total includes the membership check. Ranked continuations reuse the saved order and recheck visibility. Each request without current acceptance must stop after one read. The [test recorder](../../api-java/src/test/java/com/illamhelp/api/CardQueryTrace.java) counts synchronous JDBC executions from the filter through response handling. It excludes unrelated workers, transaction protocol messages and operations inside a database function. A different statement count requires reviewing the plan and the reason for the change. Require zero unclassified executions.
+
+The HTTP test runs in the normal workspace suite. The following focused run also records body bytes and local elapsed microseconds with the recorder enabled. Times include the loopback request and completion of the filter. The test uses local PostgreSQL and Redis with a simulated JWT decoder. Run the [buffer check](../../tests/postgres/card_cache.py) separately on the same machine.
 
 ```sh
+bash scripts/with-workspace-fixtures.sh mvn -o -f api-java/pom.xml \
+  -Dtest=CardQueryBudgetHttpTest -Dillamhelp.test.cardTrace=true test
+bash scripts/with-workspace-fixtures.sh python3 -B tests/postgres/card_cache.py
+```
+
+The buffer check creates a separate database copy for each size, trade and list, using only the disposable workspace PostgreSQL container. A copy must have zero resident PostgreSQL buffers before connection. Replay the selected Newest and worker SQL stages twice, including continuations. Require at least one measured shared read on the first pass. Record actual reads on the repeat. The operating system cache may already contain file data. This exercise measures database buffers only. The wrapper removes its temporary services on exit.
+
+### Native list requests
+
+Run `corepack pnpm --dir mobile exec vitest run tests/card-growth.test.mjs` for the [shared Android and iPhone screens](../../mobile/tests/card-growth.test.mjs). Each platform configuration loads Discover and People, enters the Pune filters and checks the visible card order for 1, 10 and 25 matches. Switch from Newest to Recommended and load the continuation for every 25-card result. Require exactly one authenticated list request per page. Count the unfiltered Discover load and incoming, sent and accepted relationship loads separately.
+
+These tests substitute host controls and the network transport. They exercise the screen, pager and client code with controlled responses. For device qualification, run the two inventory sizes against the isolated API on agreed devices and measure the actual network requests, startup and render durations separately.
+
+### Browser and query plan comparison
+
+For TC-NFR-007-A use the existing local provisioning process with a new, disposable Keycloak realm and PostgreSQL database named `illamhelp_cards_local`. Point the API at that database and the production member build at that API. Use direct sign-in, an empty member directory and no existing jobs. Set `P13_DB` to the PostgreSQL container ID. The example uses API port 4011 and member port 3100. Use a fresh viewer for each run. Keep its credentials in the test environment and reports in the ignored private folder.
+
+```sh
+(
 set -eu
 umask 077
 mkdir -p reports/qa/private
 out=$(mktemp -d "$PWD/reports/qa/private/cards.XXXXXXXX")
-export PW_REUSE_EXISTING_SERVERS=true PW_HEADLESS=true PW_VIDEO=off
-export PW_API_BASE_ORIGIN=http://127.0.0.1:4011 PW_WEB_BASE_URL=http://127.0.0.1:3100
+export PW_WEB_BASE_URL=http://127.0.0.1:3100
+PW_LIST_QA_USER="qa$(openssl rand -hex 5)"
+PW_LIST_QA_PASSWORD="Qa$(openssl rand -hex 12)3"
+export PW_LIST_QA_USER PW_LIST_QA_PASSWORD
 for size in 100 1000; do
   expand=""
-  if [ "$size" = 1000 ]; then expand=--expand; fi
+  if [ "$size" = 1000 ]; then
+    # Both engines share the same viewer. Let the 60-second search window expire.
+    sleep 61
+    expand=--expand
+  fi
   python3 -B tests/fixtures/card_growth.py --postgres-container "$P13_DB" \
-    --api-port 4011 --account-file "$out/viewer.json" $expand
-  PW_LIST_QA_USER=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["username"])' "$out/viewer.json")
-  PW_LIST_QA_PASSWORD=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["password"])' "$out/viewer.json")
-  export PW_LIST_QA_USER PW_LIST_QA_PASSWORD
+    --api-port 4011 $expand
   PW_CARD_INVENTORY="$size" PLAYWRIGHT_JSON_OUTPUT_NAME="$out/card-$size.json" \
-    corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts \
-      tests/playwright/web/card-growth.spec.ts --output "$out/run-$size" --retries=0 --reporter=list,json
-  unset PW_LIST_QA_USER PW_LIST_QA_PASSWORD
+    corepack pnpm exec playwright test -c tests/playwright/playwright.cards.config.ts \
+      --output "$out/run-$size" --reporter=list,json
   python3 -B tests/postgres/card_growth.py --postgres-container "$P13_DB" \
     --inventory "$size" > "$out/card-sql-$size.json"
 done
+)
 ```
 
-The [fixture](../../tests/fixtures/card_growth.py) keeps 36 Pune pairs fixed and adds newer Mumbai pairs. The [browser test](../../tests/playwright/web/card-growth.spec.ts) checks exact card sets, paging and request counts. Compare its `card-growth` attachments with the [read-only plans](../../tests/postgres/card_growth.py). Plan steps replay repository SQL independently of the browser. They exclude session, permission-independent infrastructure and unrelated queries. Repeated searches do not prove cold-cache behaviour. Destroy the disposable environment after the run and keep only redacted measurements.
+The [fixture](../../tests/fixtures/card_growth.py) keeps 36 Pune pairs fixed and adds newer Mumbai pairs. The [browser test](../../tests/playwright/web/card-growth.spec.ts) checks exact card sets, paging and request counts. Its [configuration](../../tests/playwright/playwright.cards.config.ts) uses Chromium and WebKit serially against the local member build, without starting development servers. Both engines together make 76 search requests per size including setup. Keep the two sizes in separate rate-limit windows.
+
+Compare the `card-growth` attachments with the [read-only plans](../../tests/postgres/card_growth.py). Plan steps replay repository SQL independently of the browser. They exclude session, permission-independent infrastructure and unrelated queries. Repeated searches do not prove cold-cache behaviour. Destroy the disposable environment after the run and keep only redacted measurements.
 
 ## Personal data and processors
 
@@ -243,7 +279,7 @@ node tests/postgres/profile_rotation.mjs
 
 Use the [maintenance procedure](../privacy/profile-keys.md) for the operator checks. Never point a test fixture at an existing data store.
 
-The traceability generator links explicit IDs in Playwright test names (including paired actors), JUnit display names and annotated QA tests. Links describe coverage. A multi-case journey still requires review of the individual outcomes. Automatic results intake accepts only an unambiguous case ID.
+The traceability generator links explicit IDs in Playwright test names (including paired actors), individual component tests (including `mobile/tests/*.test.mjs`), JUnit display names and annotated QA tests. Put the ID in the individual title. Component tests can put a literal data table above the title. A suite heading alone cannot establish coverage. A multi-case journey still requires review of the individual outcomes. Automatic results intake accepts only an unambiguous case ID.
 
 ## Staff backlog and media safety
 

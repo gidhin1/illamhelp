@@ -67,6 +67,38 @@ def workers(trade):
         yield statement.replace(":day", ":'day_key'").replace(":cap", cap).replace(":ids", ":worker_ids")
 
 
+MARKETS = (("Plumbing", 1), ("Painting", 10), ("Electrical", 25))
+LISTS = ("discover", "workers")
+
+
+def scenario(trade, count, listing):
+    """Replay a first page, any continuation, then repeat the same search."""
+    sql, samples = [], []
+    for repeat in (False, True):
+        for offset in range(0, count, 20):
+            remaining = count - offset
+            if listing == "discover":
+                for name, expected, query in discover(trade, remaining, offset > 0):
+                    samples.append(("discover", count, repeat, offset, name, expected))
+                    sql.append(EXPLAIN + query + ";")
+                    # Bind actual candidates without adding a subquery to the authority plan.
+                    # Trade and recent are identical here and the viewer has no connections.
+                    if name == "trade":
+                        sql.append(f"SELECT string_agg(quote_literal(id), ',') job_ids FROM ({query}) s \\gset")
+                continue
+            select, hydrate = workers(trade)
+            if not offset:
+                samples.append(("workers", count, repeat, offset, "selection", count))
+                sql.append(EXPLAIN + select + ";")
+            # Match RankedWindows' cached order and 2*(20+1) hydration ceiling.
+            # This setup SELECT is outside the timed plan, not an extra production call.
+            sql.append(f"SELECT string_agg(quote_literal(candidate), ',') worker_ids "
+                       f"FROM (SELECT candidate FROM ({select}) s OFFSET {offset} LIMIT 42) w \\gset")
+            samples.append(("workers", count, repeat, offset, "hydration", remaining))
+            sql.append(EXPLAIN + hydrate + ";")
+    return "\n".join(sql).replace(":actor", ":'viewer'::uuid"), samples
+
+
 def profile(inventory):
     sql = [
         "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;",
@@ -80,29 +112,13 @@ def profile(inventory):
               AND (SELECT count(*) FROM profiles WHERE city='Pune')=36 \\gset"""
     ]
     samples = []
-    for trade, count in [("Plumbing", 1), ("Painting", 10), ("Electrical", 25)]:
-        for repeat in (False, True):
-            select, hydrate = workers(trade)
-            for offset in range(0, count, 20):
-                remaining = count - offset
-                for name, expected, query in discover(trade, remaining, offset > 0):
-                    samples.append(("discover", count, repeat, offset, name, expected))
-                    sql.append(EXPLAIN + query + ";")
-                    # Bind actual candidates without adding a subquery to the authority plan.
-                    # Trade and recent are identical here and the viewer has no connections.
-                    if name == "trade":
-                        sql.append(f"SELECT string_agg(quote_literal(id), ',') job_ids FROM ({query}) s \\gset")
-                if not offset:
-                    samples.append(("workers", count, repeat, offset, "selection", count))
-                    sql.append(EXPLAIN + select + ";")
-                # Match RankedWindows' cached order and 2*(20+1) hydration ceiling.
-                # This setup SELECT is outside the timed plan, not an extra production call.
-                sql.append(f"SELECT string_agg(quote_literal(candidate), ',') worker_ids "
-                           f"FROM (SELECT candidate FROM ({select}) s OFFSET {offset} LIMIT 42) w \\gset")
-                samples.append(("workers", count, repeat, offset, "hydration", remaining))
-                sql.append(EXPLAIN + hydrate + ";")
+    for trade, count in MARKETS:
+        for listing in LISTS:
+            script, steps = scenario(trade, count, listing)
+            sql.append(script)
+            samples.extend(steps)
     sql.append("ROLLBACK;")
-    return "\n".join(sql).replace(":actor", ":'viewer'::uuid"), samples
+    return "\n".join(sql), samples
 
 
 def scans(node):

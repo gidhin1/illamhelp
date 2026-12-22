@@ -1,12 +1,24 @@
 """Guard the read-only card measurement and its regression verdict."""
 import importlib.util
 import json
+import secrets
+import sys
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("plans", Path(__file__).parents[1] / "postgres/card_growth.py")
 plans = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(plans)
+cache_spec = importlib.util.spec_from_file_location("cache", Path(__file__).parents[1] / "postgres/card_cache.py")
+cache = importlib.util.module_from_spec(cache_spec)
+with patch.dict(sys.modules, {"card_growth": plans}):
+    cache_spec.loader.exec_module(cache)
+
+
+fixture_spec = importlib.util.spec_from_file_location("cards", Path(__file__).parents[1] / "fixtures/card_growth.py")
+fixture = importlib.util.module_from_spec(fixture_spec)
+fixture_spec.loader.exec_module(fixture)
 
 
 class CardGrowthTest(unittest.TestCase):
@@ -21,6 +33,56 @@ class CardGrowthTest(unittest.TestCase):
                     pages = [(size, offset) for tab, size, again, offset, name, _ in samples
                              if tab == listing and name == stage and again == repeat]
                     self.assertEqual(pages, [(1, 0), (10, 0), (25, 0), (25, 20)])
+
+    def test_temporary_login_never_uses_an_existing_account_or_file(self):  # TC-NFR-007-A
+        name, password = "qa" + secrets.token_hex(5), "Qa" + secrets.token_hex(12) + "3"
+        with patch.dict(fixture.os.environ, {}, clear=True):
+            for key, value in (("PW_LIST_QA_USER", "unrelated"), ("PW_LIST_QA_PASSWORD", password)):
+                fixture.os.environ[key] = value
+                with self.assertRaisesRegex(ValueError, "temporary card fixture"):
+                    fixture.credentials()
+            fixture.os.environ["PW_LIST_QA_USER"] = name
+            with patch.object(fixture, "urlopen") as send, patch("builtins.open", side_effect=AssertionError):
+                send.return_value.__enter__.return_value.status = 201
+                fixture.register(4011, *fixture.credentials())
+                self.assertEqual(send.call_count, 1)
+                request = send.call_args.args[0]
+                self.assertEqual(request.full_url, "http://127.0.0.1:4011/api/auth/register")
+                self.assertEqual(json.loads(request.data)["username"], name)
+
+    def test_shared_buffer_check_requires_the_disposable_container(self):  # TC-NFR-007-A
+        with patch.dict(cache.os.environ, {}, clear=True), patch.object(cache.subprocess, "check_output") as docker:
+            with self.assertRaisesRegex(ValueError, "workspace fixture"):
+                cache.workspace()
+            docker.assert_not_called()
+            cache.os.environ.update(P13_DB="a" * 64, PEOPLE_TEST_DB_PORT="5432")
+            docker.side_effect = ["unix:///local", "a" * 64 + " true true other"]
+            with self.assertRaisesRegex(ValueError, "PostgreSQL container"):
+                cache.workspace()
+            self.assertEqual(docker.call_count, 2)
+
+    def test_cache_evidence_rejects_warmed_copies_and_missing_reads(self):  # TC-NFR-007-A
+        def execute(database, sql, **options):
+            if database == "card_seed" and "SELECT (SELECT count(*) FROM jobs)" in sql:
+                return inventory
+            if "FROM pg_buffercache" in sql:
+                return resident
+            if database.startswith("cards_"):
+                self.assertNotIn("SELECT count(*) FROM jobs", sql)
+            return ""
+
+        inventory = "36|36|36|36"
+        with self.assertRaisesRegex(ValueError, "Unexpected inventory"):
+            next(cache.measure(execute))
+        inventory = "100|100|36|36"
+        resident = "1"
+        with self.assertRaisesRegex(ValueError, "resident shared buffers"):
+            next(cache.measure(execute))
+        resident = "0"
+        with patch.object(cache, "summarize", return_value=[{"shared_reads": 0, "repeat": False},
+                                                           {"shared_reads": 1, "repeat": True}]):
+            with self.assertRaisesRegex(ValueError, "No first-pass"):
+                next(cache.measure(execute))
 
     def test_worker_plan_detects_directory_walk_and_omits_identifiers(self):  # TC-NFR-007-A
         scan = {"Node Type": "Seq Scan", "Relation Name": "private-test-table", "Filter": "private-query",

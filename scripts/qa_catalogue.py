@@ -181,21 +181,25 @@ def named_assertions(cases):
         assertions[key] = " ".join(filter(None, [assertions.get(key), target]))
 
     def collect(suite, files, pattern):
+        declaration = re.compile("^" + pattern, re.MULTILINE)
         for source in sorted(files):
-            for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
-                title = re.match(pattern, line)
-                if title:
-                    for key in re.findall(r"\bTC-[A-Z0-9-]+\b", title[1]):
-                        add(key, suite, source, number)
+            text = source.read_text(encoding="utf-8")
+            for title in declaration.finditer(text):
+                for key in re.findall(r"\bTC-[A-Z0-9-]+\b", title[1]):
+                    add(key, suite, source, text.count("\n", 0, title.start(1)) + 1)
 
     collect("browser", (ROOT / "tests/playwright").rglob("*.spec.ts"),
             r"""\s*(?:test|pairTest)\(["'`](.+?)["'`],\s*""")
     # The dedicated unit catalogue above has stricter completeness checks.
     # Only link individual component tests, never an enclosing describe block.
-    for directory in ("packages/shared-types/test", "packages/media-client/test", "web/src", "admin/src", "mobile/src"):
-        files = (file for file in (ROOT / directory).rglob("*.test.ts*")
-                 if file.suffix in {".ts", ".tsx"} and file != tests)
-        collect("component", files, r"""\s*(?:it|test)(?:\.skipIf\([^)]*\))?(?:\.each\(\[[^\]]*\]\))?\(["'`](.+?)["'`],\s*""")
+    # Allow a literal table of scalar values or rows on preceding lines.
+    table = r"\[(?:[^\[\]]|\[[^\[\]]*\])*\]"
+    for directory in ("packages/shared-types/test", "packages/media-client/test", "web/src", "admin/src",
+                      "mobile/src", "mobile/tests"):
+        files = (file for file in (ROOT / directory).rglob("*.test.*")
+                 if file.suffix in {".ts", ".tsx", ".mjs"} and file != tests)
+        collect("component", files,
+                rf"""\s*(?:it|test)(?:\.skipIf\([^)]*\))?(?:\.each\({table}\))?\(\s*["'`](.+?)["'`],\s*""")
     # Opt-in integration checks declare their cases on the actual scenario.
     collect("replica", (ROOT / "tests/overload").glob("*.py"),
             r"def check_\w+\(.*\):  # (TC-[A-Z0-9-]+(?: TC-[A-Z0-9-]+)*)$")
