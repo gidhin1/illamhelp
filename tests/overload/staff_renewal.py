@@ -1,4 +1,5 @@
 """Exercise staff renewal against a fresh loopback realm, never the development stack."""
+import argparse
 import contextlib
 import os
 from pathlib import Path
@@ -6,7 +7,6 @@ import re
 import secrets
 import shutil
 import subprocess
-import sys
 import tempfile
 
 from rehearse import POSTGRES, REDIS, docker, free_port, probe, stop, wait_until
@@ -30,7 +30,7 @@ def start(cleanup, image, port, *args, secrets_env=None, command=()):
     return cid, address
 
 
-def run(jar):
+def run(jar, measure_bearer=False):
     if (not jar.is_file() or not os.environ.get("DOCKER_HOST", "unix://").startswith("unix://") or
             not docker("context", "inspect", "--format", '{{(index .Endpoints "docker").Host}}').startswith("unix://")):
         raise RuntimeError("Supply a packaged API and a local Docker context")
@@ -59,7 +59,8 @@ def run(jar):
                        env=dict(env, KEYCLOAK_SERVICE_SECRET=secret),
                        stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, check=True, timeout=240)
         password = secrets.token_hex(24)
-        db, pg = start(cleanup, POSTGRES, 5432, secrets_env={"POSTGRES_PASSWORD": password})
+        db, pg = start(cleanup, POSTGRES, 5432, "--label", f"illamhelp.staff-issuer={issuer}",
+                       secrets_env={"POSTGRES_PASSWORD": password})
         _, redis = start(cleanup, REDIS, 6379)
         wait_until(lambda: subprocess.run(["docker", "exec", db, "pg_isready", "-h", "127.0.0.1",
                    "-U", "postgres"], stdout=subprocess.DEVNULL).returncode == 0, 35)
@@ -81,14 +82,37 @@ def run(jar):
             return probe(port) == 200
 
         wait_until(ready, 60)
-        result = subprocess.run(["bash", str(work / "scripts/run-with-e2e-admin-env.sh"),
-                                 "node", "tests/overload/staff_renewal.mjs"], env=env, cwd=ROOT,
-                                capture_output=True, text=True, timeout=180)
-        if result.returncode:
-            detail = re.search(r"^Staff renewal fixture failed during [a-zA-Z0-9 -]+\.$", result.stderr, re.M)
-            raise RuntimeError(detail.group() if detail else "Staff provisioning or cleanup failed")
-    print("Staff renewal passed with MFA, issuer role removal and replay denial.")
+        # Use a separate disposable MFA identity for each source of revocation.
+        for source in ("application", "issuer"):
+            fixture = dict(env, STAFF_ROLE_SOURCE=source)
+            if source == "application":
+                fixture["STAFF_POSTGRES_ID"] = db
+            elif measure_bearer:
+                # The container ID belongs to this run. Never modify a configured external realm.
+                subprocess.run(["docker", "exec", issuer, "/opt/keycloak/bin/kcadm.sh", "update",
+                                "realms/illamhelp", "-s", "accessTokenLifespan=30",
+                                "--server", "http://localhost:8080"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, check=True, timeout=30)
+                fixture["STAFF_MEASURE_BEARER"] = "true"
+            result = subprocess.run(["bash", str(work / "scripts/run-with-e2e-admin-env.sh"),
+                                     "node", "tests/overload/staff_renewal.mjs"], env=fixture, cwd=ROOT,
+                                    capture_output=True, text=True, timeout=240)
+            if result.returncode:
+                detail = re.search(r"^Staff renewal fixture failed during [a-zA-Z0-9 -]+\.$", result.stderr, re.M)
+                raise RuntimeError(detail.group() if detail else "Staff provisioning or cleanup failed")
+            if fixture.get("STAFF_MEASURE_BEARER"):
+                timing = re.search(r"^Bearer probe: last 200 at (?:none|\d+ ms), first 401 at \d+ ms\.$",
+                                   result.stdout, re.M)
+                if not timing:
+                    raise RuntimeError("Missing bearer timing")
+                print(timing.group())
+            print(f"Staff MFA, {source} role removal and replay denial passed.")
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("jar", type=Path)
+    parser.add_argument("--measure-bearer", action="store_true",
+                        help="Measure the time from issuer role removal until the old bearer receives 401")
+    args = parser.parse_args()
+    run(args.jar.resolve(), args.measure_bearer)

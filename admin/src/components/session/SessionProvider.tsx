@@ -17,6 +17,7 @@ import {
   AuthenticatedUser,
   ApiRequestError,
   authMe,
+  staffAccessDenied,
   staffExpiry
 } from "@/lib/api";
 
@@ -151,6 +152,14 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
       clearView(false, "Your session expired. Sign in again.");
       endSession();
     }, () => readSession()?.loginId ?? null);
+    const unsubscribeDenial = staffAccessDenied.subscribe(() => readSession()?.accessToken ?? null, () => {
+      // Unmount evidence immediately and invalidate reads started before this
+      // denial. A retry checks identity without replaying the staff action.
+      const active = readSession();
+      if (active && !suspended.current) {
+        clearView(false, "Access was denied. Check your staff access before continuing.", active.loginId);
+      }
+    }, () => readSession()?.loginId ?? null);
     const expires = readSession()?.expires;
     const recheck = () => {
       if (readSession()?.loginId !== view.loginId) clearView(true);
@@ -183,6 +192,7 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
     return () => {
       clearTimeout(timer);
       unsubscribe();
+      unsubscribeDenial();
       window.removeEventListener("focus", recheck);
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("pagehide", onPageHide);

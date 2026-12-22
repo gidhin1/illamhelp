@@ -61,11 +61,8 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
   @Modifying
   @Query(value = """
       INSERT INTO users (id, role, username)
-      VALUES (cast(:userId as uuid), cast(:role as user_role), :username)
-      ON CONFLICT (id)
-      DO UPDATE SET role = EXCLUDED.role,
-        username = COALESCE(NULLIF(EXCLUDED.username, ''), users.username),
-        updated_at = now()
+      VALUES (:userId, cast(:role as user_role), :username)
+      ON CONFLICT DO NOTHING
       """, nativeQuery = true)
-  void upsertFromToken(@Param("userId") String userId, @Param("role") String role, @Param("username") String username);
+  int createStaffIfAbsent(@Param("userId") UUID userId, @Param("role") String role, @Param("username") String username);
 }

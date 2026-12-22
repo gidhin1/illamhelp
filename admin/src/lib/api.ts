@@ -127,9 +127,11 @@ const API_BASE_URL =
   "http://localhost:4000/api";
 
 export const staffExpiry = createSessionExpiry();
+export const staffAccessDenied = createSessionExpiry();
 const mediaClient = createMediaClient({
   baseUrl: process.env.NEXT_PUBLIC_MEDIA_GRPC_WEB_URL,
-  captureExpiry: staffExpiry.capture
+  captureExpiry: staffExpiry.capture,
+  captureDenial: staffAccessDenied.capture
 });
 
 
@@ -147,6 +149,9 @@ async function apiRequest<T>(
   }
 
   const expire = accessToken ? staffExpiry.capture(accessToken) : undefined;
+  // The identity check handles its own denial and ends the session. A denied
+  // staff action may be specific to one record and calls for a fresh check.
+  const deny = accessToken && path.startsWith("/admin/") ? staffAccessDenied.capture(accessToken) : undefined;
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     signal: options.signal ?? AbortSignal.timeout(30_000),
@@ -154,6 +159,7 @@ async function apiRequest<T>(
   });
 
   if (!response.ok) {
+    if (response.status === 403) deny?.();
     let payload: ApiErrorPayload | undefined;
     try {
       payload = (await response.json()) as ApiErrorPayload;

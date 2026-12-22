@@ -1,5 +1,5 @@
-// Run inside the temporary admin wrapper,
-// once per disposable realm. Only this fixture's generated account may change.
+// Run inside the temporary admin wrapper, once per generated MFA identity.
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -30,6 +30,7 @@ function kc(...args) {
 }
 
 function checkFixture() {
+  requireCheck(["application", "issuer"].includes(env.STAFF_ROLE_SOURCE));
   requireCheck(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/api$/.test(env.PW_ADMIN_API_BASE_URL));
   requireCheck(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(env.KEYCLOAK_URL));
   requireCheck(env.PW_ADMIN_API_BASE_URL !== env.KEYCLOAK_URL + "/api");
@@ -50,10 +51,12 @@ function checkFixture() {
     `E2E_ADMIN_CREATED_USERNAME=${username}\nE2E_ADMIN_CREATED_REALM=${realm}\n`);
 }
 
+// Synchronous container checks can outlast the API's idle HTTP timeout. Keep
+// each request independent and never retry a potentially spent refresh grant.
 async function auth(path, payload, expected) {
   const response = await fetch(env.PW_ADMIN_API_BASE_URL + "/auth/" + path, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+    headers: { "Content-Type": "application/json", Connection: "close" }, body: JSON.stringify(payload)
   });
   if (response.status !== expected) {
     stage += " HTTP " + response.status + " expected " + expected;
@@ -66,9 +69,107 @@ async function auth(path, payload, expected) {
     requireCheck(body.accessToken && body.refreshToken);
   } else {
     requireCheck(!("accessToken" in body) && !("refreshToken" in body));
-    requireCheck(!JSON.stringify(body).includes(payload.refreshToken));
+    for (const value of [payload.refreshToken, payload.password, payload.otp]) {
+      if (value) requireCheck(!JSON.stringify(body).includes(value));
+    }
   }
   return body;
+}
+
+async function staffRequest(token, path, expected, payload) {
+  const reply = await fetch(env.PW_ADMIN_API_BASE_URL + path, {
+    method: payload ? "POST" : "GET", redirect: "error", signal: AbortSignal.timeout(15_000),
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Connection: "close" },
+    body: payload ? JSON.stringify(payload) : undefined
+  });
+  if (!expected.includes(reply.status)) {
+    stage += " HTTP " + reply.status;
+    requireCheck(false);
+  }
+  const body = await reply.text();
+  requireCheck(!body.includes(token));
+  return { status: reply.status, body };
+}
+
+async function measureBearer(active, withdrawnAt) {
+  stage = "issued bearer measurement";
+  requireCheck(active.expiresIn > 0 && active.expiresIn <= 30);
+  let last = "none";
+  while (performance.now() - withdrawnAt < 120_000) {
+    const { status, body } = await staffRequest(active.accessToken, "/auth/me", [200, 401]);
+    const elapsed = Math.round(performance.now() - withdrawnAt);
+    if (status === 401) {
+      requireCheck(!body.includes(active.userId));
+      console.log("Bearer probe: last 200 at " + last + ", first 401 at " + elapsed + " ms.");
+      return;
+    }
+    requireCheck(JSON.parse(body).userId === active.userId);
+    last = elapsed + " ms";
+    await sleep(2000);
+  }
+  throw new Error("Bearer remained valid beyond the measurement window");
+}
+
+async function revokeApplicationRole(active) {
+  stage = "disposable database checks";
+  const db = env.STAFF_POSTGRES_ID;
+  requireCheck(/^[a-f0-9]{64}$/.test(db) && db !== container);
+  const format = '{{.Id}} {{.State.Running}} {{.HostConfig.AutoRemove}} {{index .Config.Labels "illamhelp.staff-issuer"}}';
+  requireCheck(docker("inspect", "--type", "container", "--format", format, db) === db + " true true " + container);
+  requireCheck(/^127\.0\.0\.1:\d+$/.test(docker("port", db, "5432/tcp")));
+  const owner = randomUUID();
+  const request = randomUUID();
+  const sql = (input) => execFileSync("docker", [
+    "exec", "-i", db, "psql", "-XqAt", "-U", "postgres", "-v", "ON_ERROR_STOP=1",
+    "-v", "staff=" + active.userId, "-v", "username=" + username, "-v", "owner=" + owner, "-v", "request=" + request
+  ], { encoding: "utf8", timeout: 15_000, input }).trim();
+  const queue = "/admin/oversight/verifications";
+  const decision = { decision: "rejected", notes: "Synthetic rejection" };
+  const review = (id, status) => staffRequest(active.accessToken, queue + "/" + id + "/review", [status], decision);
+  // Ensure the same request shape succeeds for this reviewer before withdrawal.
+  stage = "positive verification decision";
+  const control = sql(`
+    WITH member AS (
+      INSERT INTO users(id, username, role)
+      VALUES (gen_random_uuid(), 'control_' || left(:'request', 8), 'both') RETURNING id
+    )
+    INSERT INTO verification_requests(user_id, document_type) SELECT id, 'identity' FROM member RETURNING id;
+  `);
+  requireCheck(uuid.test(control));
+  const completed = JSON.parse((await review(control, 201)).body);
+  requireCheck(completed.id === control && completed.reviewerUserId === active.userId && completed.status === "rejected");
+  stage = "pending verification";
+  sql(`
+    INSERT INTO users(id, username, role) VALUES (:'owner', 'applicant_' || left(:'owner', 8), 'both');
+    INSERT INTO profiles(user_id, first_name) VALUES (:'owner', 'Fixture');
+    INSERT INTO verification_requests(id, user_id, document_type) VALUES (:'request', :'owner', 'identity');
+  `);
+  const read = (status) => staffRequest(active.accessToken, queue + "?query=" + request, [status]);
+  const page = JSON.parse((await read(200)).body);
+  const [item] = page.items;
+  requireCheck(page.items.length === 1 && item.id === request && item.userId === owner && item.status === "pending");
+  stage = "withdraw application role";
+  requireCheck(sql(`
+    UPDATE users SET role='both' WHERE id=:'staff' AND username=:'username' AND role='admin' RETURNING id;
+  `) === active.userId);
+  stage = "denied verification decision";
+  const denied = await review(request, 403);
+  stage = "denied verification read";
+  for (const response of [denied, await read(403)]) {
+    requireCheck(!response.body.includes(owner) && !response.body.includes(decision.notes));
+  }
+  return () => {
+    stage = "application role and pending decision preserved";
+    requireCheck(sql(`
+      SELECT count(*) FROM verification_requests r JOIN users u ON u.id=r.user_id
+      WHERE r.id=:'request' AND u.id=:'owner' AND NOT u.verified AND r.status='pending'
+        AND r.reviewer_user_id IS NULL AND r.reviewed_at IS NULL AND r.reviewer_notes IS NULL
+        AND EXISTS (SELECT FROM users WHERE id=:'staff' AND role='both')
+        AND NOT EXISTS (SELECT FROM notifications WHERE user_id=:'owner')
+        AND NOT EXISTS (SELECT FROM audit_events WHERE actor_user_id=:'staff' AND target_user_id=:'owner'
+                        AND event_type IN ('verification_request_approved', 'verification_request_rejected'));
+    `) === "1");
+  };
 }
 
 async function checkStaffRenewal() { // TC-SES-002-B TC-REL-004-A
@@ -89,7 +190,9 @@ async function checkStaffRenewal() { // TC-SES-002-B TC-REL-004-A
   stage = "staff MFA login";
   const left = 30_000 - Date.now() % 30_000;
   if (left < 3000) await sleep(left + 100);
-  const login = await auth("login", { username, password: env.E2E_ADMIN_PASSWORD, otp: staffCode() }, 201);
+  const signIn = (status) => auth("login", { username, password: env.E2E_ADMIN_PASSWORD, otp: staffCode() }, status);
+  const nextCode = (Math.floor(Date.now() / 30_000) + 1) * 30_000;
+  const login = await signIn(201);
   requireCheck(login.userId === user.id);
   stage = "positive staff renewal";
   const renew = (refreshToken, status) => auth("refresh", { refreshToken, staff: true }, status);
@@ -111,16 +214,36 @@ async function checkStaffRenewal() { // TC-SES-002-B TC-REL-004-A
   const assigned = roles();
   requireCheck(assigned.length === 1 && assigned[0].name === "admin" &&
     assigned[0].clientRole === true && assigned[0].containerId === clientId);
-  stage = "disposable staff role removal";
-  kc("remove-roles", "--uid", user.id, "--cid", clientId, "--rolename", "admin");
-  requireCheck(roles().length === 0);
+  let verifyPending;
+  let withdrawnAt;
+  if (env.STAFF_ROLE_SOURCE === "application") {
+    verifyPending = await revokeApplicationRole(active);
+  } else {
+    stage = "active staff bearer";
+    const me = await staffRequest(active.accessToken, "/auth/me", [200]);
+    stage = "active staff identity";
+    requireCheck(JSON.parse(me.body).userId === user.id);
+    stage = "disposable staff role removal";
+    kc("remove-roles", "--uid", user.id, "--cid", clientId, "--rolename", "admin");
+    withdrawnAt = performance.now();
+    requireCheck(roles().length === 0);
+  }
   stage = "denied staff renewal";
   await renew(active.refreshToken, 403);
   stage = "retirement of the rejected replacement";
   requireCheck(sessions().length === 0);
   stage = "denied replay";
   await renew(active.refreshToken, 401);
-  console.log("Staff MFA and renewal passed. Role removal denied renewal, ended the issuer session and denied replay.");
+  if (verifyPending) {
+    stage = "denied fresh MFA login";
+    if (Date.now() < nextCode + 500) await sleep(nextCode + 500 - Date.now());
+    const refused = await signIn(403);
+    requireCheck(refused.code === "STAFF_ACCESS_UNAVAILABLE");
+    requireCheck(sessions().length === 0);
+    verifyPending();
+  } else if (env.STAFF_MEASURE_BEARER === "true") {
+    await measureBearer(active, withdrawnAt);
+  }
 }
 
 checkStaffRenewal().catch(() => {

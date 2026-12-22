@@ -14,6 +14,7 @@ import {
   refreshStaff,
   reviewMedia,
   reviewVerification,
+  staffAccessDenied,
   staffExpiry,
   type VerificationRecord
 } from "./api";
@@ -246,6 +247,45 @@ describe("admin API client", () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it.each(["REST", "media HTTP", "media gRPC"])("TC-SES-002-B rechecks only the current staff workspace after %s denial", async transport => {
+    let token = "staff";
+    let loginId = "initial";
+    const deny = vi.fn();
+    const expire = vi.fn();
+    const stop = staffAccessDenied.subscribe(() => token, deny, () => loginId);
+    const stopExpiry = staffExpiry.subscribe(() => token, expire, () => loginId);
+    const request = () => transport === "REST" ? listVerifications({}, token) : listModerationQueue(token);
+    const fetchMock = vi.fn(async () => transport === "media gRPC" ? rpcResponse([], "7") : jsonResponse({}, 403));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const rotated = request();
+      token = "renewed";
+      await expect(rotated).rejects.toMatchObject({ statusCode: 403 });
+      const previous = request();
+      loginId = "different";
+      await expect(previous).rejects.toMatchObject({ statusCode: 403 });
+      fetchMock.mockResolvedValueOnce(jsonResponse({}, 503));
+      await expect(request()).rejects.toMatchObject({ statusCode: 503 });
+      fetchMock.mockResolvedValueOnce(jsonResponse({}, 403));
+      await expect(authMe(token)).rejects.toMatchObject({ statusCode: 403 });
+      expect(deny).not.toHaveBeenCalled();
+      await expect(request()).rejects.toMatchObject({ statusCode: 403 });
+      expect(deny).toHaveBeenCalledExactlyOnceWith();
+      expect(expire).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      stopExpiry();
+    }
+  });
+
+  it("TC-SES-002-B directs refused staff sign-in to an administrator without disclosing role details", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
+      code: "STAFF_ACCESS_UNAVAILABLE", message: "private assignment details"
+    }, 403)));
+    const failure = await login({ username: "staff", password: "fixture", otp: "123456" }).catch(error => error);
+    expect(formatUiError(failure, "Sign in again.")).toBe("Contact your administrator to check your staff access.");
   });
 
   it("formats missing and invalid dates defensively", () => {

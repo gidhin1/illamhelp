@@ -1,5 +1,17 @@
 # Local verification record
 
+## Staff role withdrawal
+
+**22 December 2026 · SES-002, ADM-001, REL-004 and SCR-039** · [Exercise](automation.md#renewal-and-sign-out-races) · [Operating limits](../IDENTITY.md#withdrawing-staff-access)
+
+- Five Java regression cases initially failed. Staff sign-in could overwrite an existing role even after a withdrawal. Six focused suites passed 66 tests with disposable PostgreSQL and Keycloak, including a login blocked behind a role update, member identity conflicts and a cleanup outage. The failed login returned no credentials.
+- The [real MFA exercise](../../tests/overload/staff_renewal.mjs) used separate temporary staff identities. The first made an authorised decision on a control request. After the application role changed, the existing token received 403 on the other pending decision and the next queue read. Renewal returned 403, replay returned 401 and a fresh MFA sign-in returned 403. The request stayed pending. No badge, review notes, decision audit or notification changed.
+- Removing only the issuer role denied renewal and replay and ended the issuer session. The old bearer still worked on the identity endpoint for part of its remaining lifetime. Two rehearsals with a 30-second test token observed the last successful read and first denial at 85.523–87.533 and 85.413–87.421 seconds after the removal command returned. The measurements include clock tolerance and polling delay. They apply only to the disposable realm.
+- Two admin component cases initially left a private draft visible after denial. The replacement behaviour closes the review, ignores an earlier identity response and checks permission without replaying a decision. Transport tests cover HTTP and media denials, a changed token, a replacement login and an outage.
+- The production admin build passed 18 browser cases at 320, 390 and 1440 px in both themes. After role withdrawal, refreshing an empty verification queue removed the workspace and navigation. Chromium and WebKit tested **Retry access check** and Chromium also tested **Sign out**. Reload stayed signed out. Neither state overflowed horizontally.
+
+The pending record was verified through the API. Component tests covered the open draft. The browser checks used a clean queue. Deployed issuer timing, accepted access windows, role separation and signed-device checks remain open.
+
 ## Hosted session expiry and staff renewal
 
 **22 December 2026 · SES-002, SES-006, SES-007 and REL-004** · [Reproduction](automation.md#renewal-and-sign-out-races) · [Recovery rules](mutation-recovery.md)

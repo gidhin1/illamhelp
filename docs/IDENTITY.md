@@ -53,6 +53,14 @@ Set `ANDROID_APP_LINK_SHA256_CERT_FINGERPRINTS` on member web to comma-separated
 - [Direct registration](../api-java/src/main/java/com/illamhelp/api/auth/AuthController.java) accepts usernames of 3–64 characters and creates a session before email verification. Hosted setup accepts 3–40. Align identifier, email verification, password and recovery rules across all clients before launch.
 - For a failed callback, check the configured origins, single-use state lifetime, Redis availability, clock, signing keys, issuer, audience and profile status. Restart sign-in with a fresh transaction. Verify refresh across tabs and app suspension, logout during renewal, expired credentials, account switching, Redis interruption and lost provider connectivity. A late response must never restore a signed-out account. Monitor aggregate errors by stage and rehearse signing-key rotation.
 
+### Withdrawing staff access
+
+The first successful staff login may create an account for a new issuer subject. On later sign-ins the assigned application role must match the issuer role. A fresh authenticator code cannot reinstate an old assignment, rename another member or promote an existing member. If the roles differ, the API returns 403 without credentials and attempts to retire that specific grant. A cleanup outage still requires confirmation at the issuer.
+
+For an urgent withdrawal, remove the application entitlement and withdraw the issuer role and sessions. Keep the application identity record. Deleting the record could allow first-time provisioning again. Verify that an existing bearer cannot read the queue or submit a decision, that renewal fails and that fresh MFA cannot restore access. An issuer change alone may leave an issued bearer valid through expiry and clock tolerance. Check outstanding private media links separately.
+
+The staff site hides open work when a protected request receives a permission denial. **Retry access check** verifies identity without submitting the previous decision. Confirm the current queue state before taking another action. See the [local exercise](qa/automation.md#renewal-and-sign-out-races) and [remaining release checks](qa/local-results.md#staff-role-withdrawal).
+
 ## Account deletion
 
 Members can start deletion from Settings on web and native or the public [deletion page](../web/src/app/(mui)/delete-account/page.tsx). `POST /api/auth/account-deletion` requires the exact confirmation `{"text":"DELETE"}` and sign-in less than 15 minutes ago. When `auth_time` is absent the [service](../api-java/src/main/java/com/illamhelp/api/auth/AccountDeletionService.java) checks the matching Keycloak session start. Refresh alone cannot prove recent sign-in. Missing or stale proof returns 403. If Keycloak cannot answer the session lookup, retry after the 503. Resolve assigned, in-progress, completed or payment-acknowledged bookings through closure or permitted cancellation first.

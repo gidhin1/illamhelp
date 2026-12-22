@@ -75,6 +75,9 @@ export function formatUiError(error: unknown, fallback: string): string {
   if (status === 403 && code === "REGISTRATION_INCOMPLETE") {
     return "Your account setup is incomplete. Contact support for help finishing it.";
   }
+  if (status === 403 && code === "STAFF_ACCESS_UNAVAILABLE") {
+    return "Contact your administrator to check your staff access.";
+  }
   if (status === 503 && code === "REFRESH_UNCONFIRMED") {
     return "We couldn’t renew your session. Sign in again.";
   }

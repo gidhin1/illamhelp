@@ -31,9 +31,17 @@ public class AuthUserService {
       }
       return getUsernameByUserId(userId).orElseThrow();
     }
-    String username = normalizePublicUserId(getUsernameByUserId(userId).orElse(publicUserId), userId);
-    userRepository.upsertFromToken(userId, role, username);
-    return username;
+    // Only first sign-in can provision staff. A later MFA grant cannot undo
+    // a local withdrawal, switch roles or promote an existing member.
+    var existing = userRepository.lockMember(subject);
+    if (existing.isPresent()) {
+      if (role.equals(existing.get().getRole())) return existing.get().getUsername();
+    } else {
+      String username = normalizePublicUserId(publicUserId, userId);
+      if (userRepository.createStaffIfAbsent(subject, role, username) == 1) return username;
+    }
+    throw new ApiException(HttpStatus.FORBIDDEN, "Staff access is unavailable. Contact your administrator.",
+        "STAFF_ACCESS_UNAVAILABLE");
   }
 
   public void requireActiveSession(String userId, List<String> roles) {

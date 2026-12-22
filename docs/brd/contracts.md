@@ -28,7 +28,7 @@ Paths in the following tables include the API prefix. A named record links conce
 | Request | Actor and input | Success or boundary |
 |---|---|---|
 | `POST /api/auth/register` | Visitor, RegisterRequest plus legal receipts | 201 AuthSession, member record and profile setup. Reconcile partial identity creation before retry. |
-| `POST /api/auth/login` | Username or email and password, OTP for staff | 201 AuthSession. No privilege from a caller-supplied role. |
+| `POST /api/auth/login` | Username or email and password, OTP for staff | 201 AuthSession. No privilege from a caller-supplied role. Staff sign-in returns 403 with `STAFF_ACCESS_UNAVAILABLE` and no credentials if the issuer role differs from the existing application role or a conflicting handle prevents provisioning. Leave the account and independent sessions unchanged. |
 | `POST /api/auth/refresh` | RefreshRequest, correct client context | 201 renewed session. Reject an invalid credential, prevent a stale refresh overwriting logout. |
 | `POST /api/auth/logout` | RefreshRequest | 201 LogoutResponse. Clear local state and stop future renewal. |
 | `GET /api/auth/me` | Active principal | AuthenticatedUser with identifiers, roles and type. |
