@@ -10,10 +10,13 @@ Run these checks from the root after installing the locked workspace dependencie
 python3 -B scripts/language_inventory.py --check
 python3 -B scripts/notice_languages.py
 python3 -B scripts/language_review.py
+node scripts/language_messages.mjs --check
 python3 -B -m unittest discover -s tests/qa -p 'test_*.py'
 ```
 
 Keep candidate exports and review materials out of CI. Follow the [language cases](cases/languages.md) for independent decisions, the complete signed-client matrix and translation qualification. Record these results separately from the [local checks](local-results.md#language-readiness).
+
+The [compact member checks](../../tests/playwright/web/english-source.spec.ts) exercise the 320 CSS pixel view in both themes. The [mobile check](../../tests/playwright/mobile/auth-recovery.spec.ts) exercises direct sign-in on Expo web with a new browser context and the analytics choice still open. Use the respective existing web and mobile suites. For simulator evidence repeat the same sequence with the analytics choice or recovery panel visible, then open Privacy Policy from registration. Check the bounds of the controls before submitting any information.
 
 ## API validation and uncertain actions
 

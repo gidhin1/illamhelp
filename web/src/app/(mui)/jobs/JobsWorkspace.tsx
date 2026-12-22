@@ -425,46 +425,48 @@ function MemberJobs({ section }: { section: JobListSection }) {
             eyebrow="Jobs"
             title={headerCopy.title}
             subtitle={headerCopy.subtitle}
-            actions={
+            actions={signedIn ? (
               <Button type="button" variant="ghost" onClick={() => void loadJobs()}>
                 Refresh jobs
               </Button>
-            }
+            ) : null}
           />
-          <nav
-            aria-label="Job workspace sections"
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: "12px"
-            }}
-          >
-            {sectionLinks.map((item) => {
-              const active = item.key === section;
-              return (
-                <Link
-                  key={item.key}
-                  href={item.href}
-                  aria-current={active ? "page" : undefined}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    minHeight: "44px",
-                    padding: "0 18px",
-                    borderRadius: "999px",
-                    border: `1px solid ${active ? "var(--brand)" : "var(--line)"}`,
-                    background: active ? "var(--surface-2)" : "var(--surface)",
-                    color: active ? "var(--brand-text)" : "var(--ink)",
-                    fontWeight: active ? 700 : 600,
-                    textDecoration: "none"
-                  }}
-                >
-                  {item.label}
-                </Link>
-              );
-            })}
-          </nav>
+          {signedIn ? (
+            <nav
+              aria-label="Job workspace sections"
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "12px"
+              }}
+            >
+              {sectionLinks.map((item) => {
+                const active = item.key === section;
+                return (
+                  <Link
+                    key={item.key}
+                    href={item.href}
+                    aria-current={active ? "page" : undefined}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      minHeight: "44px",
+                      padding: "0 18px",
+                      borderRadius: "999px",
+                      border: `1px solid ${active ? "var(--brand)" : "var(--line)"}`,
+                      background: active ? "var(--surface-2)" : "var(--surface)",
+                      color: active ? "var(--brand-text)" : "var(--ink)",
+                      fontWeight: active ? 700 : 600,
+                      textDecoration: "none"
+                    }}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </nav>
+          ) : null}
           <RequireSession>
             <div className="stack">
               {section === "posted" ? (

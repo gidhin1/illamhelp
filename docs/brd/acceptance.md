@@ -15,8 +15,8 @@
 | [Interfaces](contracts.md) | 4 | 6 | 4 | 0 | 0 | 14 |
 | [Service quality](service-quality.md) | 16 | 22 | 10 | 8 | 1 | 57 |
 | [Governance](governance.md) | 1 | 13 | 21 | 7 | 0 | 42 |
-| [Language access](languages.md) | 0 | 2 | 0 | 1 | 0 | 3 |
-| **Detailed rows** | **210** | **85** | **56** | **28** | **5** | **384** |
+| [Language access](languages.md) | 0 | 3 | 0 | 1 | 0 | 4 |
+| **Detailed rows** | **210** | **86** | **56** | **28** | **5** | **385** |
 
 Rows include controls, workflows and screen checks at different levels of detail. Several apply to the same capability. Counts cannot be used as a completion percentage. The nine business outcomes, twelve owner decisions, eight future opportunities, gate register and cases below sit outside this count.
 
@@ -59,7 +59,7 @@ P0 is mandatory before exposure to the affected risk, including a pilot involvin
 | GAT-007 | P0 · Safety and support | Staff reporting, block, takedown, complaints, appeals and emergency escalation. Show every pending case beyond current list caps. Demonstrate language coverage, accurate queue totals, working contact addresses and timed response outside ordinary hours. |
 | GAT-008 | P0 · Data protection | Resolve DEC-005 and LNG-002. Demonstrate independent language choice before collection and immediate access to approved notices, consent and rights routes. Supply field register, accepted notices, approved retention schedule, legal holds, rights workflow and audit-versus-erasure decision. Prove no optional transmission before consent and successful cleanup across identity, storage, backups and processors. |
 | GAT-009 | P0 · QA and experience | Apply UXQ-010 to all [eleven languages](languages.md) on the same candidate. Require LNG-001 and LNG-003 evidence, 110 directed translation checks and staffed support. Run the [screen matrix](screens.md) in each language, including light and dark, enlarged text, assistive technologies, low bandwidth, errors, navigation, repeated actions and session transitions. Resolve task-blocking, misleading, access and applicable compliance failures before use. |
-| GAT-010 | P0 · Platform and security | Supply a production target through the existing deployment process, scoped identities, rotated secrets, a reviewed dependency and image inventory and remediation for production-blocking exceptions. Demonstrate protected interfaces, private storage, TLS, isolation, monitoring, patching and independent review with closure evidence. |
+| GAT-010 | P0 · Platform and security | Supply a production target through the existing deployment process, scoped identities, rotated secrets, a reviewed dependency and image inventory and remediation for production-blocking exceptions. Demonstrate protected interfaces, private storage, TLS, isolation, monitoring, patching and independent review with closure evidence. Verify the packaged language resources and safe handling of missing messages under [LNG-004](languages.md). |
 | GAT-011 | P0 · Platform and finance | Resolve DEC-008 for the launch cohort. Approve demand, capacity, operating cost, error budgets, recovery time and allowed loss. Supply representative load, restore, rollback, queue catch-up and incident evidence. No capacity claim beyond the measured envelope. |
 | GAT-012 | P0 for distribution · Mobile release lead | Resolve DEC-011. Replace temporary distribution identifiers, verify associations and signing custody, meet current store requirements and provide signed-build evidence on real devices. Record privacy disclosures, deletion access, UGC controls, reviewer access and store outcomes. |
 | GAT-013 | P0 for activation · Product, privacy and identity | Test each external provider and optional telemetry destination separately. Verify cancellation, unlink, loss of access, equivalent iPhone sign-in when required, deletion, analytics withdrawal, outage and immediate disablement. Keep the password option. |

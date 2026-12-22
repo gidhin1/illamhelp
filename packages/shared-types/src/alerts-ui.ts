@@ -1,3 +1,5 @@
+import { alerts } from "./messages/alerts";
+
 export type AlertDestination = {
   route: "jobs-posted" | "jobs-assigned" | "jobs-applications" | "people" | "privacy" | "verify";
   href: string;
@@ -20,29 +22,29 @@ export function alertPageChanged(
 }
 
 export function alertCategory(type: string): string {
-  if (type.startsWith("job_")) return "Jobs";
-  if (type.startsWith("connection_")) return "People";
-  if (type.startsWith("verification_")) return "Verification";
-  if (type.startsWith("consent_")) return "Contact sharing";
-  if (type.startsWith("media_")) return "Media";
+  if (type.startsWith("job_")) return alerts.jobs;
+  if (type.startsWith("connection_")) return alerts.people;
+  if (type.startsWith("verification_")) return alerts.verification;
+  if (type.startsWith("consent_")) return alerts.contactSharing;
+  if (type.startsWith("media_")) return alerts.media;
   return "IllamHelp";
 }
 
 export function alertDestination(type: string, data: Record<string, unknown>): AlertDestination | null {
   if (type.startsWith("connection_")) {
-    return { route: "people", href: "/connections#current-people-heading", label: "Open People" };
+    return { route: "people", href: "/connections#current-people-heading", label: alerts.openPeople };
   }
   if (type.startsWith("consent_")) {
-    return { route: "privacy", href: "/consent", label: "Review contact sharing" };
+    return { route: "privacy", href: "/consent", label: alerts.reviewContact };
   }
   if (type.startsWith("verification_")) {
-    return { route: "verify", href: "/verification", label: "View verification" };
+    return { route: "verify", href: "/verification", label: alerts.viewVerification };
   }
   if (type === "job_application_rejected" || type === "job_application_cancelled") {
-    return { route: "jobs-applications", href: "/jobs/applications", label: "View my applications" };
+    return { route: "jobs-applications", href: "/jobs/applications", label: alerts.applications };
   }
   if (type === "job_booking_completed" || type === "job_payment_done" || type === "job_booking_closed") {
-    return { route: "jobs-assigned", href: "/jobs/assigned", label: "View assigned jobs" };
+    return { route: "jobs-assigned", href: "/jobs/assigned", label: alerts.assigned };
   }
   if (type === "job_application_received" || type === "job_booking_started" || type === "job_payment_received") {
     const jobId = data.jobId;
@@ -51,7 +53,7 @@ export function alertDestination(type: string, data: Record<string, unknown>): A
       route: "jobs-posted",
       ...(typeof jobId === "string" && jobHref !== "/jobs/posted" ? { jobId } : {}),
       href: type === "job_application_received" && jobHref !== "/jobs/posted" ? `${jobHref}#job-applicants` : jobHref,
-      label: type === "job_application_received" ? "Review applicants" : "Open posted jobs"
+      label: type === "job_application_received" ? alerts.reviewApplicants : alerts.posted
     };
   }
   return null;

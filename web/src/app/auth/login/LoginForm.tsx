@@ -2,6 +2,7 @@
 
 /* eslint-disable @next/next/no-html-link-for-pages -- OAuth routes require top-level browser navigation. */
 
+import { identity } from "@illamhelp/shared-types/messages/identity";
 import { formatUiError } from "@illamhelp/shared-types";
 
 import { FormEvent, useState } from "react";
@@ -31,7 +32,7 @@ export default function LoginForm({ hosted, google, facebook, reset, retry, retu
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(retry ? "Sign-in didn’t finish. Choose a sign-in option to try again." : null);
+  const [error, setError] = useState<string | null>(retry ? identity.interrupted : null);
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -41,7 +42,7 @@ export default function LoginForm({ hosted, google, facebook, reset, retry, retu
     try {
       if (await applyAuthSession(() => login({ username, password }))) router.push(returnTo);
     } catch (requestError) {
-      setError(formatUiError(requestError, "Couldn’t sign in. Try again."));
+      setError(formatUiError(requestError, identity.signInError));
     } finally {
       setLoading(false);
     }
@@ -52,38 +53,38 @@ export default function LoginForm({ hosted, google, facebook, reset, retry, retu
       <section className="section">
         <div className={`container ${styles.container}`}>
           <SectionHeader
-            title="Sign in"
-            subtitle={google || facebook ? "Choose how to sign in to IllamHelp." : "Use your username or email and password."}
+            title={identity.signIn}
+            subtitle={google || facebook ? identity.choose : identity.instructions}
           />
           <div className="card stack login-card">
             {error || sessionError ? <div className="banner error" role="alert">{error ?? sessionError}</div> : null}
             {hosted ? (
               <div className="stack">
-                <a className={`button ${styles.provider}`} href={`/auth/oidc/password${query}`}>Sign in with password</a>
+                <a className={`button ${styles.provider}`} href={`/auth/oidc/password${query}`}>{identity.withPassword}</a>
                 {google ? <GoogleSignInLink query={query} /> : null}
                 {facebook ? <FacebookSignInLink query={query} /> : null}
                 <div className={styles.actions}>
-                  {reset ? <a className={styles.help} href="/auth/oidc/reset">Forgot your password?</a> : null}
-                  <Link prefetch={false} className={styles.help} href="/auth/register">Create an account</Link>
+                  {reset ? <a className={styles.help} href="/auth/oidc/reset">{identity.reset}</a> : null}
+                  <Link prefetch={false} className={styles.help} href="/auth/register">{identity.hostedCreate}</Link>
                 </div>
               </div>
             ) : <form className="stack" onSubmit={onSubmit}>
               <label className="field">
-                <span className="field-label">Username or email</span>
+                <span className="field-label">{identity.username}</span>
                 <input
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
-                  placeholder="Enter your username or email"
+                  placeholder={identity.username}
                   required
                   autoComplete="username"
                 />
               </label>
               <label className="field">
-                <span className="field-label">Password</span>
+                <span className="field-label">{identity.password}</span>
                 <input
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
-                  placeholder="Enter your password"
+                  placeholder={identity.passwordHint}
                   type="password"
                   required
                   autoComplete="current-password"
@@ -91,17 +92,17 @@ export default function LoginForm({ hosted, google, facebook, reset, retry, retu
               </label>
               <div className={styles.actions}>
                 <button className="button" type="submit" disabled={loading}>
-                  {loading ? "Signing in..." : "Sign in"}
+                  {loading ? identity.signingIn : identity.signIn}
                 </button>
-                <Link prefetch={false} href="/auth/register" className="button ghost">Create account</Link>
+                <Link prefetch={false} href="/auth/register" className="button ghost">{identity.create}</Link>
               </div>
             </form>}
           </div>
           <div className="legal-link-row auth-legal-row">
-            <Link prefetch={false} href="/privacy-policy">Privacy Policy</Link>
-            <Link prefetch={false} href="/terms">Terms</Link>
-            <Link prefetch={false} href="/faq">FAQ</Link>
-            <Link prefetch={false} href="/help">Help</Link>
+            <Link prefetch={false} href="/privacy-policy">{identity.privacy}</Link>
+            <Link prefetch={false} href="/terms">{identity.terms}</Link>
+            <Link prefetch={false} href="/faq">{identity.faq}</Link>
+            <Link prefetch={false} href="/help">{identity.help}</Link>
           </div>
         </div>
       </section>

@@ -2,6 +2,25 @@
 
 ## Language readiness
 
+### English source review and message pilot
+
+**22 December 2026 · LNG-001 and LNG-004** · [Message contract](../language/messages.md) · [Reproduce](automation.md#language-readiness)
+
+This review covers part of the English reference. It used signed-out sessions and synthetic signed-in inbox responses. The 17 language designs now include ten cases with local automated mappings. Seven still need human, system or qualification evidence.
+
+| Surface | Observations | Limits |
+|---|---|---|
+| Member and staff web | 84 Chromium scenarios at widths 1,440, 390 and 320 in both themes, 124 screen and accessibility snapshots per comparison build and 24 focused fit probes. At 320 pixels the username hint went from 223 to 143 pixels in 196 available. The FAQ hint went from 206 to 118 pixels in 194 available. The duplicate compact brand disappeared. Sign in on signed-out Discover cleared the bottom bar. | Synthetic local provider buttons and destinations only. No external sign-in. TC-UXQ-009-A passed in five fresh Chromium contexts. The median was 566,187 decoded JS bytes against a 632,005-byte limit. Direct and hosted member login requests excluded the tested staff, inbox and native-only wording. |
+| Member inbox | All 12 Chromium combinations passed across owner and worker roles, three widths and both themes. Checked zero, one and two unread, unavailable counts, failed writes and recovery, unread filters, seven action destinations and a revoked assignment. A response for a different recipient cleared the inbox. | Intercepted browser responses exercise rendering and recovery. Live delivery and server authorisation still need separate tests. |
+| Android and iPhone | A Pixel 10 emulator and iPhone 17e simulator reproduced a stale sign-in error on registration and an analytics panel obscuring Create account. Both fixes passed in light and dark themes. The gap above the panel measured 225 pixels on Android and 85 points on iPhone. The policy reader opened on both. | Android used an arm64 Release APK with 16 KB pages. iPhone used rebuilt Hermes bundles in an unsigned simulator Release shell and exercised the storage recovery panel. Normal signed keychain storage and physical phones remain open. |
+| Alert counts | Separate Release probes on both simulators confirmed Hermes lacked plural rules. The actual English badge and inbox helpers displayed 0, 1, 2, 21 and 1,000,001 correctly without grouping and rejected negative input. Web navigation and inbox hooks recovered from six invalid count cases to a verified zero. | Synthetic formatter screens only. Signed-in native delivery and plural support in the other languages need separate checks. |
+| Hosted sources | Inspected 24 login and seven mail templates in the pinned Keycloak theme bundle. Matched six candidate login keys to template references. The English login files lacked the language menu label used by the templates. The generated properties include it. Both one-time password policy variants had source labels. | Static comparison only. Hosted language selection, MFA, real recovery messages and accessible delivery still require testing. |
+| Shared resources | Six English feature modules and issuer inputs passed the resource and pseudo-localisation checks. The completion check rejected the missing ten language catalogues as intended. The revised inventory has 170 source files, 2,696 candidate occurrences, 1,769 distinct strings, 284 protocol exclusions and 65 templates. | The provisional 9,067 words include 8,420 critical, 179 high and 468 standard. Counts exclude unreviewed hosted and other external materials. Human review remains open. |
+
+The local regression runs passed 618 workspace tests, 196 QA tests, five media tests, four capacity tests and seven focused Playwright tests. No launch clearance or independent linguistic review is implied.
+
+### Initial inventory
+
 **22 December 2026 · LNG-001–003** · [Reproduce](automation.md#language-readiness) · [Acceptance cases](cases/languages.md)
 
 The local QA suite passed 191 tests. The media and capacity suites passed five and four respectively. Catalogue and privacy checks passed. Seven of the thirteen new language cases have local automated assertions. The remaining six require human, system or qualification evidence.

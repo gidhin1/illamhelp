@@ -21,7 +21,9 @@ The optional export replaces `reports/qa/private/language-coverage/english-candi
 | Screens | Each SCR row has its linked implementation, intended actions and failure or recovery states. Check the route and all nested views. A screen can delegate every label. |
 | Messages | The occurrence ID distinguishes repeated strings. Inspect the source line, control or producer, text, protected values, owning role, risk, affected screen IDs and change digest. `capture` is a requested evidence filename. No screenshot exists until observed and recorded. |
 | Channels | The [additional register](channels.csv) assigns responsibility for hosted, provider, device, generated and dynamic content. Check the indicated handoffs even when the code contains no static string. |
-| Generated inputs | Where local native projects exist, inspect iOS usage descriptions and Android permission names. Missing inputs are recorded as null. Confirm the signed builds, OS wording, permission refusals and recovery independently. |
+| Generated inputs | Where local native projects exist, inspect iOS usage descriptions and Android permission names. The Android source scan accepts literal declarations in a bounded manifest without resolving XML. Missing inputs are recorded as null. Confirm the signed builds, OS wording, permission refusals and recovery independently. |
+
+For [shared messages](messages.md), follow the namespace and key back to the English source. The inventory counts the emitted strings once per feature, including separate plural branches. Recheck every consumer when that wording changes. Check owner and worker rows separately for accepted applications and revoked assignments, even when both recipients share an event identifier. Inbox messages belong to SCR-032 and SCR-066. Rejection explanations assembled by the media service also appear outside the inbox.
 
 ## What to count
 

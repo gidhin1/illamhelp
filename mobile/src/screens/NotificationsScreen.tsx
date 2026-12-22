@@ -1,3 +1,5 @@
+import { alertBadge } from "@illamhelp/shared-types/messages/alertBadge";
+import { alerts } from "@illamhelp/shared-types/messages/alerts";
 import type { JSX } from "react";
 import { alertCategory, alertDestination, alertPageChanged, type AlertDestination } from "@illamhelp/shared-types";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -74,7 +76,7 @@ export function NotificationsScreen({
     } catch (requestError) {
       if (signal.aborted) return;
       onUnreadCountChange(null);
-      const message = asError(requestError, "Couldn’t confirm your alerts. Refresh to try again.");
+      const message = asError(requestError, alerts.confirmFailed);
       setError(message);
       if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
@@ -126,38 +128,38 @@ export function NotificationsScreen({
   return (
     <ScrollView contentContainerStyle={styles.screenScroll} testID="notifications-scroll">
       <View style={styles.screenHeader}>
-        <Text style={styles.screenTitle} accessibilityRole="header">Your alerts</Text>
-        <Text style={styles.screenSubtitle}>Updates on jobs, connections, contact sharing, verification and uploads.</Text>
+        <Text style={styles.screenTitle} accessibilityRole="header">{alerts.mobileTitle}</Text>
+        <Text style={styles.screenSubtitle}>{alerts.mobileSubtitle}</Text>
       </View>
       <View style={styles.stackSmall}>
         <View style={styles.roleRow}>
-          <AppButton label="All alerts" selected={!showUnreadOnly} variant={showUnreadOnly ? "secondary" : "primary"}
+          <AppButton label={alerts.all} selected={!showUnreadOnly} variant={showUnreadOnly ? "secondary" : "primary"}
             disabled={busy} onPress={() => chooseFilter(false)} testID="notifications-filter-all" />
-          <AppButton label="Unread only" selected={showUnreadOnly} variant={showUnreadOnly ? "primary" : "secondary"}
+          <AppButton label={alerts.unreadOnly} selected={showUnreadOnly} variant={showUnreadOnly ? "primary" : "secondary"}
             disabled={busy} onPress={() => chooseFilter(true)} testID="notifications-filter-toggle" />
         </View>
         {unreadCount !== undefined ? (
           <Text style={styles.dataMeta} accessibilityLiveRegion="polite" testID="notifications-unread-count">
-            {unreadCount === null ? "Unread count unavailable" : `${unreadCount} unread`}
+            {unreadCount === null ? alertBadge.unavailable : alerts.unread({ count: unreadCount })}
           </Text>
         ) : null}
         <View style={styles.roleRow}>
           {unreadCount ? (
-            <AppButton label={updating === "all" ? "Marking alerts…" : "Mark all as read"} variant="ghost"
+            <AppButton label={updating === "all" ? alerts.markingAll : alerts.markAll} variant="ghost"
               disabled={busy} onPress={() => void load(undefined, "all")} testID="notifications-mark-all" />
           ) : null}
-          <AppButton label={unreadCount === null ? "Retry alerts" : "Refresh alerts"} onPress={() => void load()} variant="ghost" disabled={busy} testID="notifications-refresh" />
+          <AppButton label={unreadCount === null ? alerts.retry : alerts.refresh} onPress={() => void load()} variant="ghost" disabled={busy} testID="notifications-refresh" />
         </View>
       </View>
       {error ? <Banner tone="error" message={error} testID="notifications-error-banner" /> : null}
       {stale && !error ? (
-        <Text style={styles.dataMeta} accessibilityLiveRegion="polite">Alerts changed. Refresh to see the latest updates.</Text>
+        <Text style={styles.dataMeta} accessibilityLiveRegion="polite">{alerts.stale}</Text>
       ) : null}
-      {loading && !notifications.length ? <Text style={styles.cardBodyMuted}>Loading alerts…</Text> : null}
+      {loading && !notifications.length ? <Text style={styles.cardBodyMuted}>{alerts.loading}</Text> : null}
       {!loading && !error && unreadCount !== null && !notifications.length ? (
         <View style={styles.alertRow} testID="notifications-empty">
-          <Text style={styles.dataTitle}>{showUnreadOnly ? "No unread alerts" : "No alerts yet"}</Text>
-          <Text style={styles.cardBodyMuted}>{showUnreadOnly ? "Choose All alerts to see earlier updates." : "New activity will appear here."}</Text>
+          <Text style={styles.dataTitle}>{showUnreadOnly ? alerts.noUnread : alerts.empty}</Text>
+          <Text style={styles.cardBodyMuted}>{showUnreadOnly ? alerts.earlier : alerts.newActivity}</Text>
         </View>
       ) : null}
       <View style={styles.stackSmall}>
@@ -167,13 +169,13 @@ export function NotificationsScreen({
             <View key={item.id} style={styles.alertRow} testID={`notifications-item-${item.id}`}>
               <View style={styles.roleRow}>
                 <Text style={styles.dataMeta}>{alertCategory(item.type)} · {formatDate(item.createdAt)}</Text>
-                {!item.read ? <StatusLabel label="Unread" /> : null}
+                {!item.read ? <StatusLabel label={alerts.unreadStatus} /> : null}
               </View>
               <Text style={styles.dataTitle}>{item.title}</Text>
               <Text style={styles.cardBodyMuted}>{item.body}</Text>
               {action ? <AppButton label={action.label} variant="secondary" onPress={() => onOpen(action.route, action.jobId)} testID={`notifications-open-${item.id}`} /> : null}
               {!item.read ? (
-                <AppButton label={updating === item.id ? "Marking alert…" : "Mark as read"} variant="ghost"
+                <AppButton label={updating === item.id ? alerts.marking : alerts.read} variant="ghost"
                   disabled={busy} onPress={() => void load(undefined, {
                     id: item.id, previousCount: unreadCount, loaded: moreLoaded ? notifications : undefined
                   })}
@@ -184,7 +186,7 @@ export function NotificationsScreen({
         })}
       </View>
       {nextCursor ? (
-        <AppButton label={loading ? "Loading alerts…" : "Load more alerts"} onPress={() => void load(nextCursor)}
+        <AppButton label={loading ? alerts.loading : alerts.more} onPress={() => void load(nextCursor)}
           variant="secondary" disabled={busy} testID="notifications-load-more" />
       ) : null}
     </ScrollView>

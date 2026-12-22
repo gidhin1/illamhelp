@@ -1,6 +1,6 @@
 import {
   checkedJobPost, checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification, contactShareStatus,
-  memberCommands, profileEditCount, safeResponseMessage,
+  checkUnreadCount, memberCommands, profileEditCount, safeResponseMessage,
   type ProfileContactKey, type ProfilePatch, type ProfileSharingPage, type SafetyReportInput
 } from "@illamhelp/shared-types";
 import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
@@ -1105,11 +1105,12 @@ export function listNotifications(
     q ? `/notifications?${q}` : "/notifications",
     { cache: "no-store", signal },
     accessToken
-  );
+  ).then(checkUnreadCount);
 }
 
 export function getUnreadNotificationCount(accessToken: string, signal?: AbortSignal): Promise<{ unreadCount: number }> {
-  return apiRequest<{ unreadCount: number }>("/notifications/unread-count", { cache: "no-store", signal }, accessToken);
+  return apiRequest<{ unreadCount: number }>("/notifications/unread-count", { cache: "no-store", signal }, accessToken)
+    .then(checkUnreadCount);
 }
 
 export function markNotificationRead(

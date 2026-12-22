@@ -2,6 +2,7 @@ export * from "./job-inventory";
 export * from "./legal-ui";
 
 export * from "./alerts-ui";
+export * from "./unread-count";
 export * from "./settings-ui";
 export * from "./verification-ui";
 export * from "./booking-ui";

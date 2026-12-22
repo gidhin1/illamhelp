@@ -1,3 +1,4 @@
+import { nativeIdentity } from "@illamhelp/shared-types/messages/nativeIdentity";
 import { browserCommandStorage, CURRENT_LEGAL_VERSIONS, memberCommands, type CommandStorage } from "@illamhelp/shared-types";
 import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
@@ -22,7 +23,6 @@ import {
   refreshSession,
   register
 } from "./src/api";
-import { AnalyticsConsentBanner } from "./src/AnalyticsConsentBanner";
 import { identifyAnalyticsUser, resetAnalytics, trackEvent } from "./src/analytics";
 import { AppThemeProvider, useAppTheme, useThemePreference } from "./src/theme-context";
 import { asError } from "./src/utils";
@@ -329,11 +329,11 @@ function AppContent(): JSX.Element {
   const onLogin = useCallback(async (): Promise<void> => {
     Keyboard.dismiss();
     if (!loginForm.username.trim()) {
-      setAuthError("Enter your username or email.");
+      setAuthError(nativeIdentity.missingUser);
       return;
     }
     if (!loginForm.password) {
-      setAuthError("Enter your password.");
+      setAuthError(nativeIdentity.missingPassword);
       return;
     }
     if (!beginAuth()) return;
@@ -411,22 +411,23 @@ function AppContent(): JSX.Element {
   }
 
   return (
-    <>
-      <AuthScreen
-        mode={authMode}
-        setMode={setAuthMode}
-        loginForm={loginForm}
-        setLoginForm={setLoginForm}
-        registerForm={registerForm}
-        setRegisterForm={setRegisterForm}
-        busy={authBusy}
-        error={authError}
-        onLogin={onLogin}
-        onHosted={hostedAndroidAuth ? onHosted : undefined}
-        onRegister={onRegister}
-      />
-      {hostedAndroidAuth ? null : <AnalyticsConsentBanner />}
-    </>
+    <AuthScreen
+      mode={authMode}
+      setMode={(next) => {
+        if (authInFlight.current || next === authMode) return;
+        setAuthError(null);
+        setAuthMode(next);
+      }}
+      loginForm={loginForm}
+      setLoginForm={setLoginForm}
+      registerForm={registerForm}
+      setRegisterForm={setRegisterForm}
+      busy={authBusy}
+      error={authError}
+      onLogin={onLogin}
+      onHosted={hostedAndroidAuth ? onHosted : undefined}
+      onRegister={onRegister}
+    />
   );
 }
 

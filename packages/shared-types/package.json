@@ -5,7 +5,8 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./messages/*": "./src/messages/*.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -15,5 +16,12 @@
   },
   "devDependencies": {
     "typescript": "^5.8.2"
+  },
+  "typesVersions": {
+    "*": {
+      "messages/*": [
+        "src/messages/*"
+      ]
+    }
   }
 }
