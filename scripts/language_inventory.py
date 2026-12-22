@@ -11,7 +11,6 @@ import subprocess
 import tempfile
 from typing import NamedTuple
 from urllib.parse import unquote
-from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "docs/language/english-baseline.csv"
@@ -220,6 +219,29 @@ def catalogue(surfaces, files, records, refresh=False):
     return dict(summary=summary, screens=surfaces, channels=channels, messages=messages)
 
 
+def android_permissions(path):
+    """Scan literal names in generated source only. Never resolve XML or load entities."""
+    limit = 512 * 1024
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("Android manifest exceeds the source review limit")
+    text = re.sub(r"<!--.*?-->", "", raw.decode("utf-8"), flags=re.S)
+    if "<!" in text or "\0" in text or not re.search(
+            r"""\bxmlns:android\s*=\s*(["'])http://schemas.android.com/apk/res/android\1""", text):
+        raise ValueError("Review unsupported Android manifest declarations")
+    tags = re.findall(r"<uses-permission(?:-sdk-23)?(?=\s)[^<>]*>", text)
+    if len(tags) != text.count("<uses-permission"):
+        raise ValueError("Review unsupported Android permission declarations")
+    permissions = []
+    for tag in tags:
+        names = re.findall(r"""\sandroid:name\s*=\s*(["'])([A-Za-z_][\w.]+)\1""", tag, re.ASCII)
+        if len(names) != 1 or "&" in tag:
+            raise ValueError("Review nonliteral Android permission name")
+        permissions.append(names[0][1])
+    return sorted(permissions)
+
+
 def generated_prompts(root):
     """Optional local build inputs. Avoid copying any other app configuration."""
     ios = root / "mobile/ios/IllamHelp/Info.plist"
@@ -229,8 +251,7 @@ def generated_prompts(root):
         plist = plistlib.loads(ios.read_bytes())
         prompts["ios"] = {k: v for k, v in plist.items() if k.endswith("UsageDescription")}
     if android.is_file():
-        name = "{http://schemas.android.com/apk/res/android}name"
-        prompts["android"] = sorted(e.attrib[name] for e in ElementTree.parse(android).findall("uses-permission"))
+        prompts["android"] = android_permissions(android)
     return prompts
 
 

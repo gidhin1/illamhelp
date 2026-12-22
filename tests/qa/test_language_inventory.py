@@ -61,3 +61,16 @@ class LanguageInventoryTest(unittest.TestCase):
             self.assertEqual(inventory.generated_prompts(root),
                              {"ios": {"NSCameraUsageDescription": "Use the camera"},
                               "android": ["android.permission.CAMERA"]})
+
+    def test_permission_scan_is_bounded_and_literal_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "AndroidManifest.xml"
+            root = '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+            literal = '<uses-permission android:name="android.permission.CAMERA"/>'
+            manifest.write_text(root + "<!--" + literal + "-->" + literal + "</manifest>")
+            self.assertEqual(inventory.android_permissions(manifest), ["android.permission.CAMERA"])
+            for extra in ["<!DOCTYPE manifest>", '<uses-permission android:name="&unknown;"/>',
+                          '<uses-permission android:name="${appId}.READ"/>', " " * (512 * 1024)]:
+                manifest.write_text(root + extra + "</manifest>")
+                with self.assertRaises(ValueError):
+                    inventory.android_permissions(manifest)
