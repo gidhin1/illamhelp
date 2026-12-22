@@ -201,6 +201,12 @@ bash scripts/with-workspace-fixtures.sh python3 -B tests/postgres/card_cache.py
 
 The buffer check creates a separate database copy for each size, trade and list, using only the disposable workspace PostgreSQL container. A copy must have zero resident PostgreSQL buffers before connection. Replay the selected Newest and worker SQL stages twice, including continuations. Require at least one measured shared read on the first pass. Record actual reads on the repeat. The operating system cache may already contain file data. This exercise measures database buffers only. The wrapper removes its temporary services on exit.
 
+### Native list requests
+
+Run `corepack pnpm --dir mobile exec vitest run tests/card-growth.test.mjs` for the [shared Android and iPhone screens](../../mobile/tests/card-growth.test.mjs). Each platform configuration loads Discover and People, enters the Pune filters and checks the visible card order for 1, 10 and 25 matches. Switch from Newest to Recommended and load the continuation for every 25-card result. Require exactly one authenticated list request per page. Count the unfiltered Discover load and incoming, sent and accepted relationship loads separately.
+
+These tests substitute host controls and the network transport. They exercise the screen, pager and client code with controlled responses. For device qualification, run the two inventory sizes against the isolated API on agreed devices and measure the actual network requests, startup and render durations separately.
+
 ### Browser and query plan comparison
 
 For TC-NFR-007-A use the existing local provisioning process with a new, disposable Keycloak realm and PostgreSQL database named `illamhelp_cards_local`. Point the API at that database and the production member build at that API. Use direct sign-in, an empty member directory and no existing jobs. Set `P13_DB` to the PostgreSQL container ID. The example uses API port 4011 and member port 3100. Use a fresh viewer for each run. Keep its credentials in the test environment and reports in the ignored private folder.
@@ -233,7 +239,9 @@ done
 )
 ```
 
-The [fixture](../../tests/fixtures/card_growth.py) keeps 36 Pune pairs fixed and adds newer Mumbai pairs. The [browser test](../../tests/playwright/web/card-growth.spec.ts) checks exact card sets, paging and request counts. Compare its `card-growth` attachments with the [read-only plans](../../tests/postgres/card_growth.py). Plan steps replay repository SQL independently of the browser. They exclude session, permission-independent infrastructure and unrelated queries. Repeated searches do not prove cold-cache behaviour. Destroy the disposable environment after the run and keep only redacted measurements.
+The [fixture](../../tests/fixtures/card_growth.py) keeps 36 Pune pairs fixed and adds newer Mumbai pairs. The [browser test](../../tests/playwright/web/card-growth.spec.ts) checks exact card sets, paging and request counts. Its [configuration](../../tests/playwright/playwright.cards.config.ts) uses Chromium and WebKit serially against the local member build, without starting development servers. Both engines together make 76 search requests per size including setup. Keep the two sizes in separate rate-limit windows.
+
+Compare the `card-growth` attachments with the [read-only plans](../../tests/postgres/card_growth.py). Plan steps replay repository SQL independently of the browser. They exclude session, permission-independent infrastructure and unrelated queries. Repeated searches do not prove cold-cache behaviour. Destroy the disposable environment after the run and keep only redacted measurements.
 
 ## Personal data and processors
 
@@ -271,7 +279,7 @@ node tests/postgres/profile_rotation.mjs
 
 Use the [maintenance procedure](../privacy/profile-keys.md) for the operator checks. Never point a test fixture at an existing data store.
 
-The traceability generator links explicit IDs in Playwright test names (including paired actors), JUnit display names and annotated QA tests. Links describe coverage. A multi-case journey still requires review of the individual outcomes. Automatic results intake accepts only an unambiguous case ID.
+The traceability generator links explicit IDs in Playwright test names (including paired actors), individual component tests (including `mobile/tests/*.test.mjs`), JUnit display names and annotated QA tests. Put the ID in the individual title. Component tests can put a literal data table above the title. A suite heading alone cannot establish coverage. A multi-case journey still requires review of the individual outcomes. Automatic results intake accepts only an unambiguous case ID.
 
 ## Staff backlog and media safety
 

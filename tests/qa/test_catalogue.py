@@ -59,6 +59,8 @@ class DesignTest(unittest.TestCase):
         self.assertIn("/AuthTests.java#L", named["TC-SES-002-B"])
         self.assertIn("/CardQueryBudgetHttpTest.java#L", named["TC-NFR-007-A"])
         self.assertIn("/test_card_growth.py#L", named["TC-NFR-007-A"])
+        self.assertIn("/web/card-growth.spec.ts#L", named["TC-NFR-007-A"])
+        self.assertEqual(named["TC-NFR-007-A"].count("mobile/tests/card-growth.test.mjs#L"), 2)
         self.assertIn("/SessionProvider.test.tsx#L", named["TC-SES-002-B"])
         self.assertIn("admin/src/lib/api.test.ts#L", named["TC-SES-002-B"])
         self.assertIn("/staff_renewal.mjs#L", named["TC-REL-004-A"])
@@ -71,6 +73,16 @@ class DesignTest(unittest.TestCase):
         self.assertIn("/web/analytics.spec.ts#L", named["TC-ANA-005-B"])
         with self.assertRaisesRegex(ValueError, "Unknown browser case"):
             qa.named_assertions({key: row for key, row in self.cases.items() if key != "TC-ANA-003-A"})
+
+    def test_multiline_components_link_the_title_line(self):
+        named = qa.named_assertions(self.cases)
+        for case, filename, title in [
+                ("TC-SES-007-A", "mobile/tests/session-isolation.test.mjs", "stops on %s"),
+                ("TC-ADM-002-A", "admin/src/components/session/session-storage.test.ts", "cannot replay"),
+                ("TC-DAT-005-A", "mobile/src/analytics.test.ts", "scope every delayed")]:
+            number, = [n for n, line in enumerate((qa.ROOT / filename).read_text().splitlines(), 1)
+                       if case in line and title in line]
+            self.assertIn(f"{filename}#L{number}", named[case].split())
 
     def test_reverse_sets(self):
         for ref, _, _, reqs, gates, count, ids in list(qa.reverse(self.requirements, self.cases))[1:]:

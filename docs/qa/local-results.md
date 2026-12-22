@@ -21,16 +21,18 @@ The database exercise replayed 108 selected query plans. Each of 12 independent 
 | Newest | 35 / 35 / 36 | 37 / 37 / 38 |
 | Workers | 29 / 29 / 31 | 31 / 46 / 58 |
 
-Worker search with 25 matches read more blocks in the larger fixture even though its estimated scan visits fell from 2,865 to 255. Worker detail lookup avoided scanning the full 1,000-row directory. The read-only plan exercise excludes membership, paging setup and application timing. Recommended has HTTP coverage only in this exercise. Signed phones, network profiles, cold device startup and representative load remain open.
+Worker search with 25 matches read more blocks in the larger fixture even though its estimated scan visits fell from 2,865 to 255. Worker detail lookup avoided scanning the full 1,000-row directory. The read-only plan exercise excludes membership, paging setup, Recommended and application timing. Signed phones, network profiles, cold device startup and representative load remain open.
 
 The production member web build passed all 24 cases with local Keycloak, PostgreSQL and Redis. Chromium and WebKit each ran the 390 and 1,440 px layouts. Across 96 searches there were exactly 128 measured page requests, with no extra profile, count or media requests. The browser fixture used shorter worker handles than the HTTP test. Decoded body sizes were unchanged across engines and inventory sizes.
 
 | List | Bytes for 1 / 10 / 25 cards | Chromium, 25 cards at 100 → 1,000 records | WebKit, 25 cards at 100 → 1,000 records |
 |---|---:|---:|---:|
-| Newest | 365 / 2,471 / 6,251 | 130 → 115 ms | 187 → 199 ms |
-| Workers | 237 / 1,596 / 4,086 | 524 → 519 ms | 333 → 344 ms |
+| Newest | 365 / 2,471 / 6,251 | 125 → 130 ms | 206 → 203 ms |
+| Workers | 237 / 1,596 / 4,086 | 513 → 504 ms | 348 → 329 ms |
 
 Each browser time is the median of four observations across two widths and two passes. Each observation sums both pages from button action through visible card checks and two animation frames. It includes Playwright overhead. A first run failed at the expected search limit boundary without recording the HTTP status. Redis then confirmed 76 reads per inventory, including 12 initial Discover loads. With a fresh quota window between sizes all cases passed without retries or increased limits.
+
+All 12 [native component cases](automation.md#native-list-requests) passed across the Android and iOS configurations. The 18 filtered searches, including changes to Recommended, issued 24 list requests. Six 25-card results used a continuation. Six initial Discover reads and 18 relationship reads were independent of the result size. No per-card fetches occurred. Host controls and network responses were simulated. Physical device and inventory-dependent native performance remain unverified.
 
 ## Staff role withdrawal
 
