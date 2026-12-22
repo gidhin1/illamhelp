@@ -57,6 +57,8 @@ class DesignTest(unittest.TestCase):
         self.assertIn("/staff_renewal.mjs#L", named["TC-SES-002-B"])
         self.assertIn("/AuthRecoveryHttpTest.java#L", named["TC-SES-002-B"])
         self.assertIn("/AuthTests.java#L", named["TC-SES-002-B"])
+        self.assertIn("/CardQueryBudgetHttpTest.java#L", named["TC-NFR-007-A"])
+        self.assertIn("/test_card_growth.py#L", named["TC-NFR-007-A"])
         self.assertIn("/SessionProvider.test.tsx#L", named["TC-SES-002-B"])
         self.assertIn("admin/src/lib/api.test.ts#L", named["TC-SES-002-B"])
         self.assertIn("/staff_renewal.mjs#L", named["TC-REL-004-A"])

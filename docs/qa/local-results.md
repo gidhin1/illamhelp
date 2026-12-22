@@ -1,5 +1,37 @@
 # Local verification record
 
+## List query budgets
+
+**22 December 2026 · NFR-007 and TC-NFR-007-A** · [Reproduction](automation.md#list-query-budgets) · [Earlier browser runs](#discover-and-worker-lists)
+
+The HTTP exercise sent 48 successful page requests through the application and three requests after removing the viewer’s legal acceptance. Each refusal returned 403 after one membership read. The successful requests returned exactly the expected Pune cards with no duplicates or partial pages. The test used PostgreSQL, Redis and a simulated JWT decoder. No query text, cursor or viewer identifier is needed in the measurement output.
+
+| List | Reads on first / next page | Response bytes for 1 / 10 / 25 cards | Observed range per page |
+|---|---:|---:|---:|
+| Discover · Newest | 6 / 6 | 364 / 2,470 / 6,249 | 8.1–235.3 ms |
+| Discover · Recommended | 8 / 3 | 378 / 2,565 / 6,484 | 5.9–197.6 ms |
+| Workers | 3 / 2 | 257 / 1,796 / 4,586 | 4.8–31.3 ms |
+
+Read counts and response sizes held at both 100 and 1,000 records per list. The 25-card figures sum two bodies. Worker handles include the HTTP test’s unique cohort prefix. Times include startup effects, the recorder and loopback transport. They do not measure device rendering or forecast production latency. A separate JDK 21 control added one read per worker in a disposable copy. The ten-card search correctly failed at 13 reads against a budget of three.
+
+The database exercise replayed 108 selected query plans. Each of 12 independent database copies started with zero resident PostgreSQL buffers. The table sums measured execution-stage blocks by search, including any continuation. No immediate repeat loaded another block. The run did not flush the operating system cache.
+
+| SQL stages | First-pass shared reads at 100 records · 1 / 10 / 25 matches | At 1,000 records · 1 / 10 / 25 matches |
+|---|---:|---:|
+| Newest | 35 / 35 / 36 | 37 / 37 / 38 |
+| Workers | 29 / 29 / 31 | 31 / 46 / 58 |
+
+Worker search with 25 matches read more blocks in the larger fixture even though its estimated scan visits fell from 2,865 to 255. Worker detail lookup avoided scanning the full 1,000-row directory. The read-only plan exercise excludes membership, paging setup and application timing. Recommended has HTTP coverage only in this exercise. Signed phones, network profiles, cold device startup and representative load remain open.
+
+The production member web build passed all 24 cases with local Keycloak, PostgreSQL and Redis. Chromium and WebKit each ran the 390 and 1,440 px layouts. Across 96 searches there were exactly 128 measured page requests, with no extra profile, count or media requests. The browser fixture used shorter worker handles than the HTTP test. Decoded body sizes were unchanged across engines and inventory sizes.
+
+| List | Bytes for 1 / 10 / 25 cards | Chromium, 25 cards at 100 → 1,000 records | WebKit, 25 cards at 100 → 1,000 records |
+|---|---:|---:|---:|
+| Newest | 365 / 2,471 / 6,251 | 130 → 115 ms | 187 → 199 ms |
+| Workers | 237 / 1,596 / 4,086 | 524 → 519 ms | 333 → 344 ms |
+
+Each browser time is the median of four observations across two widths and two passes. Each observation sums both pages from button action through visible card checks and two animation frames. It includes Playwright overhead. A first run failed at the expected search limit boundary without recording the HTTP status. Redis then confirmed 76 reads per inventory, including 12 initial Discover loads. With a fresh quota window between sizes all cases passed without retries or increased limits.
+
 ## Staff role withdrawal
 
 **22 December 2026 · SES-002, ADM-001, REL-004, SCR-039 and SCR-040** · [Exercise](automation.md#renewal-and-sign-out-races) · [Operating limits](../IDENTITY.md#withdrawing-staff-access)

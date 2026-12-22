@@ -57,6 +57,7 @@ class RepositoryFixtureTest(unittest.TestCase):
                 for route in paths:
                     self.assertRegex(route, r"^/[a-z0-9-]+(?:/[a-z0-9-]+)*(?:\.(?:js|html|yaml)|/)?$")
             elif name in {"charts/illamhelp-app/templates/tests/test-connection.yaml",
+                          "api-java/src/test/resources/card-growth.sql",
                           "tests/postgres/fixtures/discover-pilot-grades.json",
                           "tests/postgres/fixtures/people-search-response.json", "tests/capacity/seed.sql"}:
                 fixtures.check_redacted(path.read_text().splitlines())
