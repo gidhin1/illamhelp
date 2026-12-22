@@ -55,7 +55,7 @@ Require all 66 positive controls to respond before changing access. Apply the ac
 
 ### Operational alerts
 
-Run these from the repository root. The [local receiver](../../tests/overload/alerts.py) uses elapsed seconds and two fixture responders. The [tabletop](incident-drill.md) covers five service incidents. Neither contacts a live endpoint.
+Run these from the repository root. The [local receiver](../../tests/overload/alerts.py) uses elapsed seconds and two fixture responders. The [tabletop](incident-drill.md) covers five service incidents and checks the exposure against the [reporting ledger](../privacy/drills.md#parallel-incident-and-breach-clocks). All recipients are synthetic.
 
 ```sh
 python3 -B tests/overload/alerts.py
@@ -192,6 +192,8 @@ Run from the repository root with Python 3.10 or later. CI discovers the [field]
 ```sh
 python3 -B scripts/privacy_register.py
 python3 -B -m unittest discover -s tests/qa -p 'test_privacy*.py'
+python3 -B -m unittest discover -s tests/qa -p 'test_ict_log_retention.py'
+python3 -B tests/overload/reporting_drill.py
 python3 -B -m unittest discover -s tests/qa -p 'test_processor_exit.py'
 ```
 
@@ -204,7 +206,7 @@ python3 -B scripts/privacy_register.py --collection 2026-12-16
 python3 -B scripts/privacy_register.py --collection 2027-05-13
 ```
 
-Exit 2 means collection is blocked. An exit of 0 still requires independent review of the actual evidence, deployed controls and sign-offs. Preserve full results in restricted storage. Record TC-DAT-001-A, TC-DAT-006-A, TC-IND-002-A and TC-IND-002-B separately. Omit any pass credit for unperformed supplier, legal or operational steps.
+Exit 2 means collection is blocked. An exit of 0 still requires independent review of the actual evidence, deployed controls and sign-offs. Preserve full results in restricted storage. Record TC-DAT-001-A, TC-DAT-006-A, TC-IND-002-A and TC-IND-002-B separately. For TC-IND-006-A/B, TC-IND-007-A and TC-OPS-013-A distinguish local simulations from witnessed exercises. Check the [clock and retention boundaries](../privacy/drills.md) before attaching restricted references. Omit any pass credit for unperformed supplier, legal or operational steps.
 
 ## Shared contact edits, data quality and key recovery
 

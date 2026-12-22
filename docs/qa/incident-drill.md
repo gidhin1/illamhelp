@@ -37,14 +37,21 @@ If a recent application change caused the incident, freeze further promotion. Co
 
 ## Exercise log and closure
 
-Generate a synthetic timeline in a new private run with the [exercise checker](../../tests/overload/incident_drill.py). It refuses to overwrite an existing file.
+Run the [incident checker](../../tests/overload/incident_drill.py) without arguments for an in-memory exercise. To verify a private copy, supply **both** the incident and reporting ledgers. Each export requires a new filename. The tools work offline.
 
 ```sh
 umask 077
 mkdir -p reports/qa/private
-python3 -B tests/overload/incident_drill.py --example reports/qa/private/incident-example.csv
+run=$(mktemp -d reports/qa/private/incident.XXXXXXXX)
+python3 -B tests/overload/incident_drill.py --example "$run/incident.csv"
+python3 -B tests/overload/reporting_drill.py --example "$run/reporting.csv"
+python3 -B tests/overload/incident_drill.py "$run/incident.csv" "$run/reporting.csv"
+python3 -B tests/overload/reporting_drill.py --extended "$run/extension.csv"
+python3 -B tests/overload/incident_drill.py "$run/incident.csv" "$run/extension.csv"
 ```
 
-Use only role aliases and references. Replace the example times with elapsed whole minutes from a single UTC origin per inject. The exposure inject requires a simulated privacy decision and a distinct receipt reference beginning with `mock-`. The other four injects assume no exposure. If that assumption changes, stop and reclassify before continuing. Retain the actual delivery receipts, custody history and timestamped actions separately. Record the receiver, decision basis, incident owner, evidence custodian, containment, periodic updates, recovery checks, corrective action owner and due time. Keep restricted evidence out of GitHub logs. The privacy lead tracks reporting decisions separately, including evidence of review and any failed delivery.
+Use synthetic role and action aliases only, starting with a lowercase letter and containing up to 48 lowercase letters, digits or hyphens. Keep each incident and recovery reference distinct. Use `mock-` followed by 1–64 lowercase letters, digits or hyphens. Keep real identities, addresses, payloads and supporting documents out of both files. Preserve actual delivery evidence and custody records separately in restricted storage.
 
-Run `python3 -B tests/overload/incident_drill.py` to validate the example. Pass the private copy as the only argument to check a completed rehearsal. A valid sequence only checks the structure and timing of the log. The commander needs a separate business recovery decision and any applicable privacy clearance to close. An absent decision, unresolved exposure, missing verification or overdue update keeps the exercise open. Record corrective tasks in the private project, then schedule a repeat with the primary unavailable. Review the playbook after incidents and before the next release exercise.
+Each scenario records elapsed whole minutes from its own start. Use the [reporting drill](../privacy/drills.md#parallel-incident-and-breach-clocks) start for the exposure. The containment times must agree. Service updates continue through verified recovery. Keep the incident open while reporting and follow-up are underway. The exposure requires the matching privacy clearance and cannot close before the reporting case. The other four scenarios assume no exposure. Stop and reclassify if that changes.
+
+Require business recovery approval separately from privacy review. Missing custody, overdue updates, failed receipts or unresolved decisions keep the case open. The checker verifies the synthetic timeline and cannot establish delivery, authenticate a signature or authorize reopening. Record corrective tasks and due times in the private project, then repeat with the primary unavailable. Revisit the playbook after incidents and before the next release exercise.

@@ -3,15 +3,15 @@ import csv
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 
-# A future scenario in which both incident regimes have been assessed as applicable.
-START = datetime(2027, 6, 1, 9, tzinfo=timezone(timedelta(hours=5, minutes=30)))
-
-
-def at(minutes):
-    return START + timedelta(minutes=minutes)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "overload"))
+from reporting_drill import START, at, example, read, review_breach, write_example
+sys.path.pop(0)
 
 
 @dataclass(frozen=True)
@@ -59,45 +59,7 @@ def review_rights(log, *, verified=True, authorized=True, disclosed=("worker",),
     return log["closed"]
 
 
-INCIDENT = receipts("incident", {
-    "informed": 0, "preserved": 3, "contained": 10, "aware": 20,
-    "board": 20, "member-A": 20, "member-B": 20, "handover": 60,
-    "cert-in": 360, "supplement": 400, "board-detail": 20 + 72 * 60,
-    "remediation-verified": 20 + 73 * 60, "closed": 20 + 74 * 60,
-})
-
-
-def review_breach(log, *, extension_until=None):
-    # The original trigger survives handover. The incident and privacy clocks
-    # run independently, including when initial facts are incomplete.
-    check_path("incident", log, "informed", "preserved", "contained", "handover", "closed")
-    check_path("incident", log, "informed", "cert-in", "supplement", "closed")
-    check_path("incident", log, "informed", "aware")
-    if log["informed"].time != START or log["aware"].time != at(20):
-        raise ValueError("Trigger reset")
-    if log["cert-in"].time > log["informed"].time + timedelta(hours=6):
-        raise ValueError("Late CERT-In receipt")
-
-    affected = {"member-A", "member-B"}
-    if {step for step in log if step.startswith("member-")} != affected:
-        raise ValueError("Incorrect affected group")
-    for recipient in ("board", *affected):
-        check_path("incident", log, "aware", recipient, "board-detail",
-                   "remediation-verified", "closed")
-        # In this fixture all channels are ready at awareness. There is no
-        # simulated delivery latency and no invented legal grace period.
-        if log[recipient].time != log["aware"].time:
-            raise ValueError("Unexplained initial delay")
-
-    deadline = log["aware"].time + timedelta(hours=72)
-    if extension_until is not None:
-        check_path("incident", log, "aware", "written-request", "board-approval", "board-detail")
-        if log["board-approval"].time > deadline or extension_until <= deadline:
-            raise ValueError("Invalid Board extension")
-        deadline = extension_until
-    if log["board-detail"].time > deadline:
-        raise ValueError("Late Board detail")
-    return log["closed"]
+INCIDENT = example()
 
 
 CONTROL_FILE = Path(__file__).resolve().parents[2] / "docs/privacy/controls.csv"
@@ -127,7 +89,7 @@ class PrivacyDrillsTest(unittest.TestCase):
         self.register["rights-drill"]["evidence"] = RIGHTS["closed"]
         self.register["breach-drill"]["evidence"] = INCIDENT["closed"]
 
-    def test_first_collection_requires_both_routes_and_closure_proof(self):
+    def test_first_collection_requires_both_routes_and_closure_proof(self):  # TC-IND-002-B
         for missing in (*ROUTES, "rights-drill", "breach-drill"):
             with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, "Missing"):
                 rehearsed = {key: value for key, value in self.register.items() if key != missing}
@@ -165,29 +127,125 @@ class PrivacyDrillsTest(unittest.TestCase):
             with self.subTest(time=time), self.assertRaisesRegex(ValueError, "clock"):
                 review_rights({**RIGHTS, "copies-reconciled": replace(RIGHTS["copies-reconciled"], time=time)})
 
-    def test_cert_in_at_1500_and_1501_after_handover(self):
+    def test_cert_in_at_1500_and_1501_after_handover(self):  # TC-IND-006-A
         review_breach(INCIDENT)
         with self.assertRaisesRegex(ValueError, "Late CERT-In"):
             review_breach({**INCIDENT, "cert-in": replace(INCIDENT["cert-in"], time=at(361))})
         with self.assertRaisesRegex(ValueError, "Trigger reset"):
             review_breach({**INCIDENT, "aware": replace(INCIDENT["aware"], time=at(60))})
 
-    def test_affected_people_and_board_must_each_receive_prompt_initial_notice(self):
+    def test_affected_people_and_board_must_each_receive_prompt_initial_notice(self):  # TC-IND-007-A
         with self.assertRaisesRegex(ValueError, "affected"):
             review_breach({**INCIDENT, **receipts("incident", {"member-C": 20})})
         for step in ("board", "member-A", "member-B"):
             with self.subTest(step=step), self.assertRaisesRegex(ValueError, "initial delay"):
                 review_breach({**INCIDENT, step: replace(INCIDENT[step], time=at(21))})
 
-    def test_later_board_detail_requires_written_request_and_board_approval(self):
-        later = at(20 + 72 * 60 + 1)
-        log = {**INCIDENT, "board-detail": replace(INCIDENT["board-detail"], time=later)}
+    def test_incomplete_cyber_report_requires_responsible_handover_and_follow_up(self):  # TC-IND-006-A
+        for step, changes in [
+            ("informed", {"time": at(1)}),
+            ("acknowledged", {"officer": ""}),
+            ("cert-dispatch", {"checks": "known-facts"}),
+            ("cert-in", {"time": at(360) + timedelta(seconds=1)}),
+            ("cert-in", {"time": at(360).replace(tzinfo=None)}),
+            ("handover", {"officer": "lead"}),
+            ("handover", {"time": at(5)}),
+            ("handover", {"time": at(11)}),
+            ("supplement", {"time": at(359)}),
+            ("preserved", {"ref": "mock-other-preserved"}),
+            ("privacy-clearance", {"officer": "lead"}),
+            ("closed", {"time": at(20)}),
+        ]:
+            with self.subTest(step=step), self.assertRaises(ValueError):
+                review_breach({**INCIDENT, step: replace(INCIDENT[step], **changes)})
+        # The same instant with a different offset does not move the reporting clock.
+        receipt = replace(INCIDENT["cert-in"], time=at(360).astimezone(timezone.utc))
+        self.assertEqual(review_breach({**INCIDENT, "cert-in": receipt}), INCIDENT["closed"])
+
+    def test_failed_delivery_cannot_count_as_a_receipt(self):  # TC-IND-007-A
+        for missing in ("failed-B", "escalated-B", "member-B", "remediation-verified", "privacy-clearance"):
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                review_breach({k: v for k, v in INCIDENT.items() if k != missing})
+        for step, bad in [
+            ("member-B", INCIDENT["failed-B"]),
+            ("member-B", replace(INCIDENT["member-B"], officer="inbox-A")),
+            ("member-A", replace(INCIDENT["member-A"], checks="description")),
+            ("escalated-B", replace(INCIDENT["escalated-B"], time=at(21))),
+            ("board-detail", replace(INCIDENT["board-detail"], checks="update")),
+            ("unresolved", INCIDENT["failed-B"]),
+            ("private-note", INCIDENT["board"]),
+        ]:
+            with self.subTest(step=step), self.assertRaises(ValueError):
+                review_breach({**INCIDENT, step: bad})
+
+    def test_later_board_detail_requires_written_request_and_board_approval(self):  # TC-IND-007-A
+        late = replace(INCIDENT["board-detail"], time=at(20 + 72 * 60) + timedelta(seconds=1))
         with self.assertRaisesRegex(ValueError, "Late Board"):
-            review_breach(log)
-        log.update(receipts("incident", {"written-request": 500}))
-        with self.assertRaisesRegex(ValueError, "board-approval"):
-            review_breach(log, extension_until=later)
-        log.update(receipts("incident", {"board-approval": 600}))
-        review_breach(log, extension_until=later)
+            review_breach({**INCIDENT, "board-detail": late})
+        log = example(extended=True)
+        grant = log["board-approval"]
+        log["board-detail"] = replace(late, time=grant.until)
+        review_breach(log)
+        for missing in ("written-request", "board-approval"):
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                review_breach({k: v for k, v in log.items() if k != missing})
+        for change in ({"until": None}, {"until": grant.until.replace(tzinfo=None)},
+                       {"until": grant.until + timedelta(minutes=1)},
+                       {"time": at(499)}, {"time": late.time},
+                       {"until": at(20 + 72 * 60)}, {"ref": "mock-other-approval"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                review_breach({**log, "board-approval": replace(grant, **change)})
+        with self.assertRaisesRegex(ValueError, "Late Board"):
+            review_breach({**log, "board-detail": replace(late, time=grant.until + timedelta(seconds=1))})
         with self.assertRaisesRegex(ValueError, "Late CERT-In"):
-            review_breach({**log, **receipts("incident", {"cert-in": 361})}, extension_until=later)
+            review_breach({**log, "cert-in": replace(log["cert-in"], time=at(361))})
+        with self.assertRaises(ValueError):
+            review_breach({**log, "written-request": replace(log["written-request"], until=at(5000))})
+
+    def test_private_reporting_copy_rejects_duplicate_or_unexpected_input(self):  # TC-IND-007-A
+        with TemporaryDirectory() as temp:
+            path = Path(temp, "report.csv")
+            write_example(path)
+            with self.assertRaises(FileExistsError):
+                write_example(path)
+            self.assertEqual(read(path), INCIDENT)
+            extended = Path(temp, "extension.csv")
+            write_example(extended, extended=True)
+            self.assertEqual(review_breach(read(extended)), INCIDENT["closed"])
+            original = path.read_text(encoding="utf-8")
+            for stamp in ("15:00:00.0000009+05:30", "15:00:00+04:90", "15:00:00", "09:30:00-00:00"):
+                path.write_text(original.replace("15:00:00+05:30", stamp), encoding="utf-8")
+                with self.subTest(stamp=stamp), self.assertRaises(ValueError):
+                    read(path)
+            path.write_text(original.replace("15:00:00+05:30", "15:00:00.000001+05:30"), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Late CERT-In"):
+                review_breach(read(path))
+            for bad in (original + original.splitlines()[1], original.replace("informed,", "extra,", 1),
+                        original.replace("step,", "private,step,", 1), original.replace("informed,", "", 1),
+                        original.replace(START.isoformat(), "private-note", 1)):
+                path.write_text(bad, encoding="utf-8")
+                with self.assertRaises(ValueError) as error:
+                    read(path)
+                self.assertNotIn("private-note", str(error.exception))
+
+    def test_combined_exercise_must_use_supplied_ledger_and_hide_input(self):  # TC-IND-007-A
+        drills = Path(__file__).resolve().parents[1] / "overload"
+        with TemporaryDirectory() as temp:
+            incident = Path(temp, "incident.csv")
+            report = Path(temp, "report.csv")
+            cli = [sys.executable, "-B", drills / "incident_drill.py"]
+            subprocess.run([*cli, "--example", incident], check=True, capture_output=True)
+            write_example(report)
+            original = report.read_text(encoding="utf-8")
+            subprocess.run([*cli, incident, report], check=True, capture_output=True)
+            for bad in (None, original.replace(START.isoformat(), "private-note", 1),
+                        original.replace("mock-exposure-privacy-clearance", "mock-exposure-cert-in")):
+                args = [*cli, incident]
+                if bad is not None:
+                    report.write_text(bad, encoding="utf-8")
+                    args.append(report)
+                result = subprocess.run(args, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertNotIn("private-note", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
