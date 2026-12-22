@@ -1,5 +1,17 @@
 # Local verification record
 
+## Job posting recovery and staff navigation
+
+**22 December 2026 · REL-004 and UXQ-004** · [Recovery matrix](../../tests/playwright/README.md#recovery-matrix) · [Mutation inventory](mutation-recovery.md) · [Staff checks](automation.md#staff-backlog-and-media-safety)
+
+- Ten client examples initially failed after a lost job reply followed by denied access, or an incomplete success response. A separate test reproduced a second key when a retry began in the same turn as a denial. Web and mobile now retain the original key through an uncertain 403 or 404 and request a fresh key after confirmation. The tests also cover restart, failed storage cleanup, a missing poster ID, inconsistent job details and recovery after the booking progressed.
+- Twelve member browser checks covered 390 and 1440 px in light and dark themes. Going offline before sending kept the draft and its connections-only audience. After reconnecting and checking the list, one explicit submit produced one job. The review link opened that job’s applicants. The separate four-case [HTTP suite](../../api-java/src/test/java/com/illamhelp/api/jobs/JobRecoveryHttpTest.java) exercised recovery after a real database commit and changes in access.
+- Forty-eight staff browser checks covered 390 and 1366 px in both themes with a disposable staff login and MFA. Dashboard showed 108 uploads, 106 pending, one approved and one rejected. Filtering the five oldest uploads kept those counts intact. The sixth ID did not match. Keyboard reset restored focus. The layout checks included 719, 720 and 1440 px and reduced motion. Returning offline initially left Firefox loading past the test deadline. The four reads now share an eight-second deadline. Retry restored the counts and preview.
+- Moderation and verification checks exercised protected previews, server search and paging. Each of the three Audit histories reached entry 101. Page filters remained independent, cleared on page and member changes and left paging available after a miss. The title stayed opaque above scrolling records.
+- The browser runs used local production builds, Chromium and WebKit on macOS, and headless Firefox on Linux through a matching loopback Playwright server. Local macOS Firefox failed to launch. Lint, type checks and 582 workspace tests passed with Redis. The Java build passed 464 tests with eight optional identity and media tests skipped. The Python suites passed 172 QA, five media and four capacity tests.
+
+These checks cover selected recovery and navigation paths. Physical Android and iPhone checks, wider screen coverage, live role changes and the remaining concurrent mutation cases are still open. No hosted deployment or release sign-off.
+
 ## Incident reporting and log retention
 
 **22 December 2026 · IND-006, IND-007 and OPS-013** · [Run the exercises](../privacy/drills.md) · [Paired files](incident-drill.md#exercise-log-and-closure)

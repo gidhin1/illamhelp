@@ -342,7 +342,7 @@ async function createJobByUi(
   }
 
   await page.getByRole("button", { name: "Post job" }).click();
-  await waitForSuccessMessage(page, "Job posted successfully.");
+  await waitForSuccessMessage(page, "Job posted.");
 }
 
 async function sendConnectionRequestByUi(page: Page, targetUserId: string): Promise<void> {

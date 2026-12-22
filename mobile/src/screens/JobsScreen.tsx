@@ -2,7 +2,7 @@ import { useMediaUploader } from "../media-upload";
 import { applicantPreview } from "../member-details";
 import type { JSX } from "react";
 import { useListPosition } from "../navigation/useListPosition";
-import { appendApplicants, type ApplicantPage, readListPages, needsPageRestart, applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, revokeRemainingMs, validateApplicationMessage, type BookingAction, type JobListSection, type JobListEntry, type JobFilters } from "@illamhelp/shared-types";
+import { appendApplicants, type ApplicantPage, readListPages, needsPageRestart, applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, jobPostConfirmation, revokeRemainingMs, validateApplicationMessage, type BookingAction, type JobListSection, type JobListEntry, type JobFilters } from "@illamhelp/shared-types";
 
 import {
   acceptJobApplication, applyToJob, ApiRequestError, getJob,
@@ -90,6 +90,7 @@ export function JobsScreen({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [postedJob, setPostedJob] = useState<JobRecord | null>(null);
+  const confirmation = postedJob && jobPostConfirmation(postedJob.status);
   const position = useListPosition(active);
   const scrollRef = position.props.ref;
   const pages = useRef(1);
@@ -492,7 +493,7 @@ export function JobsScreen({
       setVisibility("public");
       setSelectedApplicantProfile(null);
     } catch (requestError) {
-      const message = asError(requestError, "Couldn’t post the job. Check the details and try again.");
+      const message = asError(requestError, "Couldn’t confirm the job post. Check your posted jobs before trying again.");
       setSubmitError(message);
       if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
@@ -1015,11 +1016,11 @@ export function JobsScreen({
           <Text style={styles.screenSubtitle}>{headerCopy.subtitle}</Text>}
       </View>
       {error ? <Banner tone="error" message={error} testID="jobs-error-banner" /> : null}
-      {postedJob && !focusedJobId ? (
+      {postedJob && confirmation && !focusedJobId ? (
         <CardSurface variant="action">
-          <Banner tone="success" message="Job posted." testID="jobs-success-banner" />
+          <Banner tone="success" message={confirmation.message} testID="jobs-success-banner" />
           <Text style={styles.dataTitle}>{postedJob.title}</Text>
-          <AppButton label="Review applicants" variant="secondary" onPress={() => onOpenJob(postedJob.id)} testID="jobs-posted-review" />
+          <AppButton label={confirmation.action} variant="secondary" onPress={() => onOpenJob(postedJob.id)} testID="jobs-posted-review" />
         </CardSurface>
       ) : null}
       {jobActionError ? (

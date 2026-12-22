@@ -1,5 +1,5 @@
 import {
-  checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification,
+  checkedJobPost, checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification,
   contactShareStatus, memberCommands, profileEditCount, safeResponseMessage,
   type SafetyReportInput, type SafetyReportPage, type SafetyReportReceipt,
   type ProfileContactKey, type ProfilePatch, type ProfileSharingPage
@@ -310,7 +310,7 @@ async function apiRequest<T>(
 }
 
 function sendMemberCommand<T>(
-  path: string, options: RequestInit, accessToken?: string, checkReceipt?: (payload: unknown) => T
+  path: string, options: RequestInit, accessToken?: string, checkReceipt?: (payload: T) => T
 ): Promise<T> {
   return memberCommands.send(path, String(options.body ?? ""), async () => (await import("expo-crypto")).randomUUID(), async key => {
     const headers = new Headers(options.headers);
@@ -474,13 +474,14 @@ export function createJob(
   accessToken: string
 ): Promise<JobRecord> {
   const trackEvent = captureAnalytics();
-  return apiRequest<JobRecord>(
+  return sendMemberCommand<JobRecord>(
     "/jobs",
     {
       method: "POST",
       body: JSON.stringify(payload)
     },
-    accessToken
+    accessToken,
+    job => checkedJobPost(job, payload)
   ).then((job) => {
     trackEvent("job_created", {
       surface: "mobile",

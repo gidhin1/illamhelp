@@ -18,6 +18,9 @@ const nextSteps = new Map<string, string>([
   ["Accept the current Terms and Privacy Policy to create an account.", "Accept the current Terms and Privacy Policy to create an account."],
   ["Enter a member ID with at least 3 characters.", "Enter a member ID with at least 3 characters."],
   ["Couldn’t save this action for retry. Check device storage and try again.", "Check your device storage and try again."],
+  ["Couldn’t clear the saved action. Refresh to check its status.", "Couldn’t clear the saved action. Refresh to check its status."],
+  ["This action is finishing. Refresh to check its status.", "This action is finishing. Refresh to check its status."],
+  ["Couldn’t confirm the job post. Check your posted jobs before trying again.", "Couldn’t confirm the job post. Check your posted jobs before trying again."],
   ["This file changed while it was being read. Choose it again and retry.", "The file changed. Choose it again."],
   ["Could not read this file. Choose it again and retry.", "We couldn’t read the file. Choose it again."],
   ["Try uploading this file in a different browser.", "Try uploading this file in a different browser."]

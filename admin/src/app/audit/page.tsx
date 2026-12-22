@@ -10,6 +10,7 @@ import { PageShell } from "@/components/PageShell";
 import { RequireAdminSession } from "@/components/session/RequireAdminSession";
 import { useSession } from "@/components/session/SessionProvider";
 import { DataTable } from "@/components/ui/DataTable";
+import { VisibleRows } from "@/components/ui/VisibleRows";
 import {
   Banner,
   Button,
@@ -204,7 +205,6 @@ function AuditContent(): React.JSX.Element {
     <div className="stack" style={{ gap: 0 }}>
       <div className="top-header">
         <div>
-           <div className="pill" style={{ marginBottom: "8px", background: "none", border: "none", padding: 0 }}>Privacy Oversight</div>
            <h1 className="display-title" style={{ fontSize: "1.5rem" }}>Contact sharing and account activity</h1>
         </div>
       </div>
@@ -240,7 +240,7 @@ function AuditContent(): React.JSX.Element {
         ) : null}
 
         {timeline && (
-          <div className="stack" style={{ gap: "var(--spacing-2xl)", marginTop: "var(--spacing-lg)" }}>
+          <div className="stack" key={timeline.member.userId}>
             <Card variant="summary" className="stack" data-testid="timeline-member-summary" style={{ borderColor: "color-mix(in srgb, var(--brand) 36%, var(--line))" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
                  <div className="stack" style={{ gap: "4px" }}>
@@ -260,7 +260,12 @@ function AuditContent(): React.JSX.Element {
                 {timeline.accessRequests.length === 0 ? (
                   <EmptyState title="No contact detail requests" body="No request history found." />
                 ) : (
-                  <DataTable ariaLabel="Contact detail requests" columns={accessColumns} manualPagination data={timeline.accessRequests.slice(starts.accessRequests, starts.accessRequests + pageSize)} />
+                  <VisibleRows key={starts.accessRequests} label="Filter requests on this page"
+                    placeholder="Member ID, status, field or purpose"
+                    rows={timeline.accessRequests.slice(starts.accessRequests, starts.accessRequests + pageSize)}
+                    fields={row => [row.requesterUserId, row.ownerUserId, row.status, row.requestedFields.join(", "), row.purpose, formatDate(row.createdAt)]}>
+                    {rows => <DataTable ariaLabel="Contact detail requests" columns={accessColumns} manualPagination data={rows} />}
+                  </VisibleRows>
                 )}
                 {pager("accessRequests", "requests")}
               </Card>
@@ -271,7 +276,12 @@ function AuditContent(): React.JSX.Element {
                 {timeline.consentGrants.length === 0 ? (
                   <EmptyState title="No sharing approvals" body="No contact-sharing history found." />
                 ) : (
-                  <DataTable ariaLabel="Contact sharing approvals" columns={grantColumns} manualPagination data={timeline.consentGrants.slice(starts.consentGrants, starts.consentGrants + pageSize)} />
+                  <VisibleRows key={starts.consentGrants} label="Filter grants on this page"
+                    placeholder="Member ID, status, field or purpose"
+                    rows={timeline.consentGrants.slice(starts.consentGrants, starts.consentGrants + pageSize)}
+                    fields={row => [row.ownerUserId, row.granteeUserId, row.status, row.grantedFields.join(", "), row.purpose, formatDate(row.grantedAt)]}>
+                    {rows => <DataTable ariaLabel="Contact sharing approvals" columns={grantColumns} manualPagination data={rows} />}
+                  </VisibleRows>
                 )}
                 {pager("consentGrants", "grants")}
               </Card>
@@ -283,7 +293,12 @@ function AuditContent(): React.JSX.Element {
               {timeline.auditEvents.length === 0 ? (
                 <EmptyState title="No audit events" body="No audit records for this member." />
               ) : (
-                <DataTable ariaLabel="Recorded account actions" columns={auditColumns} manualPagination data={timeline.auditEvents.slice(starts.auditEvents, starts.auditEvents + pageSize)} />
+                <VisibleRows key={starts.auditEvents} label="Filter events on this page"
+                  placeholder="Event, member ID or context"
+                  rows={timeline.auditEvents.slice(starts.auditEvents, starts.auditEvents + pageSize)}
+                  fields={row => [row.actorUserId ?? "system", row.targetUserId ?? "n/a", row.eventType, row.purpose || "-", formatDate(row.createdAt)]}>
+                  {rows => <DataTable ariaLabel="Recorded account actions" columns={auditColumns} manualPagination data={rows} />}
+                </VisibleRows>
               )}
                 {pager("auditEvents", "events")}
             </Card>

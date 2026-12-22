@@ -3,6 +3,20 @@ import { createMediaClient } from "../src/index";
 import { rpcAsset, rpcPage, rpcResponse } from "./fixture";
 
 describe("gRPC-Web media contract", () => {
+  it("TC-SCR-041-A cancels a stalled dashboard read without expiring staff access", async () => {
+    const expire = vi.fn();
+    const controller = new AbortController();
+    const fetchImpl = vi.fn<typeof fetch>((_, init) => new Promise((_, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new Error("private transport detail")));
+    }));
+    const client = createMediaClient({ fetchImpl, captureExpiry: () => expire });
+    const pending = client.listModerationQueue("token", { signal: controller.signal, limit: 5 });
+    expect(fetchImpl.mock.calls[0][1]?.signal).toBe(controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ statusCode: 503 });
+    expect(expire).not.toHaveBeenCalled();
+  });
+
   it("TC-SES-007-A calls the request's expiry callback on gRPC 16 headers and ignores denial or outage", async () => {
     const expire = vi.fn();
     const captureExpiry = vi.fn(() => expire);

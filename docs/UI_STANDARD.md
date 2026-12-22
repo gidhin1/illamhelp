@@ -247,6 +247,6 @@ Before shipping web or mobile UI, verify:
 ### Outstanding verification
 
 - Current [web and native buttons](../DESIGN.md#buttons) still use the pill radius. Check the shared controls against the `md` requirement before signing off this item.
-- Staging HTTPS and physical-device validation remain open. Repeat the Firefox release smoke for the updated staff review queues in an environment that can run Firefox headlessly.
+- Staging HTTPS and physical-device validation remain open. The [local staff checks](qa/local-results.md#job-posting-recovery-and-staff-navigation) cover Chromium, WebKit and headless Linux Firefox in both themes.
 - Screen-reader follow-up and Android clipping when changing the live font scale to 200% are deferred.
-- The admin Dashboard and Audit redesigns remain open.
+- Dashboard filters the five oldest uploads. Audit filters the current page of each history independently. Keep search scope visible, totals unchanged and paging available on a miss. Verify the remaining staff screens against the same navigation and layout requirements.

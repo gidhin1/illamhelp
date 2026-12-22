@@ -23,6 +23,27 @@ const bookingProgress = {
   cancelled: { label: "Booking cancelled", next: "This booking has ended." }
 } satisfies Record<JobDto["status"], { label: string; next: string }>;
 
+// Recovery can return a later booking state. Check the immutable details
+// before showing a success link or releasing the original command key.
+export function checkedJobPost<T extends JobDto>(
+  job: T, draft: Pick<JobDto, "category" | "title" | "description" | "locationText" | "visibility">
+): T {
+  if (typeof job?.id !== "string" || !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(job.id) ||
+      typeof job.seekerUserId !== "string" || !job.seekerUserId.trim() ||
+      typeof job.status !== "string" || !Object.prototype.hasOwnProperty.call(bookingProgress, job.status) ||
+      job.title !== draft.title || job.category !== draft.category || job.description !== draft.description ||
+      job.locationText !== draft.locationText || job.visibility !== draft.visibility) {
+    throw new Error("Couldn’t confirm the job post. Check your posted jobs before trying again.");
+  }
+  return job;
+}
+
+export function jobPostConfirmation(status: JobDto["status"]) {
+  return status === "posted"
+    ? { message: "Job posted.", action: "Review applicants" }
+    : { message: bookingProgress[status].label, action: "View job" };
+}
+
 // Use the server's clock for both ends. A device's wall clock may be minutes out.
 export function revokeRemainingMs(
   job: { assignmentRevokeUntil?: string | null; serverNow?: string | null },

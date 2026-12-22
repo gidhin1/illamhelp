@@ -1,5 +1,5 @@
 import {
-  checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification, contactShareStatus,
+  checkedJobPost, checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification, contactShareStatus,
   memberCommands, profileEditCount, safeResponseMessage,
   type ProfileContactKey, type ProfilePatch, type ProfileSharingPage, type SafetyReportInput
 } from "@illamhelp/shared-types";
@@ -242,13 +242,20 @@ async function apiRequest<T>(
 ): Promise<T> {
   const consentWrite = path.startsWith("/consent/") && path !== "/consent/can-view";
   if (options.method === "POST" && (consentWrite || path === "/jobs" || path.startsWith("/jobs/") || path.startsWith("/connections/"))) {
-    return memberCommands.send(path, String(options.body ?? ""), () => crypto.randomUUID(), key => {
-      const headers = new Headers(options.headers);
-      headers.set("Idempotency-Key", key);
-      return sendRequest<T>(path, { ...options, headers }, accessToken);
-    });
+    return sendMemberCommand<T>(path, options, accessToken);
   }
   return sendRequest<T>(path, options, accessToken);
+}
+
+function sendMemberCommand<T>(
+  path: string, options: RequestInit, accessToken?: string, checkReceipt?: (result: T) => T
+): Promise<T> {
+  return memberCommands.send(path, String(options.body ?? ""), () => crypto.randomUUID(), async key => {
+    const headers = new Headers(options.headers);
+    headers.set("Idempotency-Key", key);
+    const result = await sendRequest<T>(path, { ...options, headers }, accessToken);
+    return checkReceipt ? checkReceipt(result) : result;
+  });
 }
 
 async function sendRequest<T>(path: string, options: RequestInit, accessToken?: string): Promise<T> {
@@ -377,13 +384,14 @@ export function createJob(
   accessToken: string
 ): Promise<JobRecord> {
   const trackEvent = captureAnalytics();
-  return apiRequest<JobRecord>(
+  return sendMemberCommand<JobRecord>(
     "/jobs",
     {
       method: "POST",
       body: JSON.stringify(payload)
     },
-    accessToken
+    accessToken,
+    job => checkedJobPost(job, payload)
   ).then((job) => {
     trackEvent("job_created", {
       surface: "web",

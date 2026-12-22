@@ -5,6 +5,7 @@
 - `playwright.web.config.ts`: Web app UI flow on desktop Chromium.
 - `playwright.admin.config.ts`: Admin portal UI flow on desktop Chromium.
 - `playwright.mobile.config.ts`: Mobile React Native UI rendered through Expo Web at a phone viewport.
+- `playwright.recovery.config.ts` runs the opt-in [recovery matrix](#recovery-matrix) against isolated production builds.
 - `playwright.migration.config.ts`: Browser and viewport regressions for the member web app and admin portal across Chromium, WebKit, and Firefox.
 
 ## Flows covered
@@ -92,6 +93,30 @@ PW_STAFF_REVIEW_FIXTURE=true PW_HEADLESS=true PW_VIDEO=off \
 Stop the test API before exiting the shell. The wrappers remove the temporary
 account and stop the disposable store. Dispose of the test database container
 separately. Keep credentials and traces private.
+
+## Recovery matrix
+
+Use the [staff fixture](#staff-queue-and-preview-checks) above, with both
+production web builds already serving the same disposable stack. This suite
+creates 12 synthetic member accounts. It never starts servers. Confirm that
+the app builds point at the test API, media proxy and realm before running.
+Set `PW_WEB_BASE_URL` and `PW_ADMIN_BASE_URL` to the respective origins on
+`http://127.0.0.1`. Set `PW_API_BASE_URL` and `PW_ADMIN_API_BASE_URL` to the
+same loopback API including its `/api` path. Use the temporary staff credentials
+from the wrapper above. Start in a fresh authenticator window.
+
+```bash
+PW_DISPOSABLE_SIGNUP=true PW_STAFF_REVIEW_FIXTURE=true \
+  corepack pnpm exec playwright test -c tests/playwright/playwright.recovery.config.ts
+```
+
+Expect 12 job recovery checks at 390 and 1440 px and 48 staff checks at
+390 and 1366 px across both themes, Chromium, WebKit and Firefox. Use
+`--project 'member-*'` or `--project 'staff-*'` to repeat a group. If local
+Firefox cannot launch, set `PW_FIREFOX_WS_ENDPOINT` to a trusted, matching
+Playwright server on `ws://127.0.0.1` inside the same isolated test setup.
+Only that browser uses the connection. Stop it after the run. Keep console
+logs, error contexts and optional captures private.
 
 ## Environment overrides
 

@@ -2,7 +2,7 @@
 
 import { refreshAlertCount } from "@/lib/use-alerts";
 
-import { readListPages, type JobCard, type JobListSection, type JobListEntry, type JobFilters, applicationMessageHint, formatUiError, needsPageRestart, validateApplicationMessage } from "@illamhelp/shared-types";
+import { readListPages, type JobCard, type JobListSection, type JobListEntry, type JobFilters, applicationMessageHint, formatUiError, jobPostConfirmation, needsPageRestart, validateApplicationMessage } from "@illamhelp/shared-types";
 
 import { Dialog } from "@illamhelp/ui-web/dialog";
 
@@ -157,6 +157,7 @@ function MemberJobs({ section }: { section: JobListSection }) {
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [postedJob, setPostedJob] = useState<JobRecord | null>(null);
+  const confirmation = postedJob && jobPostConfirmation(postedJob.status);
 
   const [jobActionLoadingId, setJobActionLoadingId] = useState<string | null>(null);
   const [jobActionError, setJobActionError] = useState<string | null>(null);
@@ -313,7 +314,7 @@ function MemberJobs({ section }: { section: JobListSection }) {
       // A list request started before the write can still return the old list.
       void loadJobs();
     } catch (requestError) {
-      setCreateError(formatUiError(requestError, "Couldn’t post the job. Check the details and try again."));
+      setCreateError(formatUiError(requestError, "Couldn’t confirm the job post. Check your posted jobs before trying again."));
     } finally {
       setCreateLoading(false);
     }
@@ -497,11 +498,11 @@ function MemberJobs({ section }: { section: JobListSection }) {
                     <StatusLabel tone="info">{form.visibility === "public" ? "Public" : "Connections only"}</StatusLabel>
                   </div>
                   {createError ? <Banner tone="error">{createError}</Banner> : null}
-                  {postedJob ? (
+                  {postedJob && confirmation ? (
                     <div className="stack">
-                      <Banner tone="success">Job posted successfully.</Banner>
+                      <Banner tone="success">{confirmation.message}</Banner>
                       <p>{postedJob.title} · {jobPrivacyLabel(postedJob)}</p>
-                      <div><Link className="button secondary" href={`/jobs/${postedJob.id}#job-applicants`}>Review applicants</Link></div>
+                      <div><Link className="button secondary" href={`/jobs/${postedJob.id}${postedJob.status === "posted" ? "#job-applicants" : ""}`}>{confirmation.action}</Link></div>
                     </div>
                   ) : null}
                   <form className="grid two" onSubmit={onCreate}>

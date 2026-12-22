@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { MemberCommands, type CommandStorage } from "../src/member-commands";
+import { checkedJobPost, jobPostConfirmation } from "../src/booking-ui";
+import { formatUiError } from "../src/ui-errors";
 
 describe("member command retries", () => {
   it.each(["read", "write", "send"])("TC-SES-007-A invalidates an old command during %s even if the same member signs back in", async stage => {
@@ -102,5 +104,101 @@ describe("member command retries", () => {
     await expect(commands.send("/jobs", "draft", () => "uuid", send)).rejects.toThrow("storage");
     expect(send).not.toHaveBeenCalled();
     await expect(commands.send("/jobs", "draft", () => "retry", send)).resolves.toBe("posted");
+  });
+
+  it.each([403, 404])("TC-REL-004-A retains a persisted key when a restarted client gets %i", async status => {
+    const remove = vi.fn(async () => {});
+    const write = vi.fn(async () => {});
+    const commands = new MemberCommands();
+    commands.bind("owner", { fingerprint: async () => "hash", read: async () => "original", write, remove });
+    const send = vi.fn().mockRejectedValueOnce({ status }).mockResolvedValue("authorized");
+    const post = () => commands.send("/jobs", "draft", () => "unexpected", send);
+    await expect(post()).rejects.toEqual({ status });
+    expect(remove).not.toHaveBeenCalled();
+    await expect(post()).resolves.toBe("authorized");
+    expect(send.mock.calls).toEqual([["original"], ["original"]]);
+    expect(write).not.toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  it("TC-REL-004-A a concurrent refusal cannot retire a still pending command", async () => {
+    const commands = new MemberCommands();
+    const uuid = vi.fn(() => "intent");
+    let lose!: () => void;
+    const lost = new Promise<never>((_, reject) => { lose = () => reject(new Error("lost")); });
+    const dispatch = vi.fn().mockReturnValueOnce(lost).mockRejectedValueOnce({ statusCode: 403 })
+      .mockResolvedValueOnce("receipt");
+    const submit = () => commands.send("/safety/reports", "report", uuid, dispatch);
+    const first = submit();
+    await expect(submit()).rejects.toEqual({ statusCode: 403 });
+    lose();
+    await expect(first).rejects.toThrow("lost");
+    await expect(submit()).resolves.toBe("receipt");
+    expect(uuid).toHaveBeenCalledTimes(1);
+    expect(new Set(dispatch.mock.calls.map(([key]) => key)).size).toBe(1);
+  });
+
+  it.each([403, 404])("TC-REL-004-A keeps the key when a retry starts in the same turn as a %i", async statusCode => {
+    const commands = new MemberCommands();
+    let deny!: (error: unknown) => void;
+    let started!: () => void;
+    const ready = new Promise<void>(resolve => { started = resolve; });
+    const first = new Promise<never>((_, reject) => { deny = reject; });
+    const uuid = vi.fn().mockReturnValueOnce("first").mockReturnValueOnce("second");
+    const send = vi.fn().mockImplementationOnce(() => { started(); return first; })
+      .mockRejectedValueOnce(new Error("lost")).mockResolvedValueOnce("posted");
+    const post = () => commands.send("/jobs", "same", uuid, send);
+    const original = post();
+    await ready;
+    deny({ statusCode });
+    const retry = post();
+    await Promise.all([
+      expect(original).rejects.toEqual({ statusCode }),
+      expect(retry).rejects.toThrow("lost")
+    ]);
+    await expect(post()).resolves.toBe("posted");
+    expect(uuid).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls).toEqual(Array(3).fill(send.mock.calls[0]));
+  });
+
+  it("TC-REL-003-P02 blocks another dispatch during cleanup and hides storage errors", async () => {
+    const commands = new MemberCommands();
+    let fail!: () => void;
+    let cleaning!: () => void;
+    const started = new Promise<void>(resolve => { cleaning = resolve; });
+    const pending = new Promise<void>((_, reject) => { fail = () => reject(new Error("sensitive path")); });
+    const remove = vi.fn().mockImplementationOnce(() => { cleaning(); return pending; }).mockResolvedValue(undefined);
+    commands.bind("owner", { fingerprint: async () => "hash", read: async () => null, write: async () => {}, remove });
+    const send = vi.fn().mockResolvedValue("posted");
+    const post = () => commands.send("/jobs", "draft", () => "intent", send);
+    const original = post();
+    await started;
+    await expect(post()).rejects.toThrow("finishing");
+    expect(send).toHaveBeenCalledTimes(1);
+    fail();
+    await expect(original).rejects.toThrow("Couldn’t clear the saved action");
+    await expect(post()).resolves.toBe("posted");
+    expect(send.mock.calls[0]).toEqual(send.mock.calls[1]);
+    expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it("TC-REL-004-A confirms the original job even if its booking status changed", () => {
+    const draft = { title: "Fix the tap", category: "Plumbing", description: "Repair leak",
+      locationText: "Pune", visibility: "connections_only" as const };
+    const job = { ...draft, id: "73f45ed9-7021-493e-8c49-7e6fb90e9a55", status: "closed" as const,
+      createdAt: "2026-12-22T10:00:00Z", updatedAt: "2026-12-22T11:00:00Z", seekerUserId: "owner",
+      locationLatitude: null, locationLongitude: null, seekerRating: null, assignedProviderUserId: null,
+      acceptedApplicationId: null, assignmentRevokeUntil: null, serverNow: null };
+    expect(checkedJobPost(job, draft)).toBe(job);
+    expect(jobPostConfirmation(job.status)).toEqual({ message: "Booking closed", action: "View job" });
+    expect(jobPostConfirmation("posted")).toEqual({ message: "Job posted.", action: "Review applicants" });
+    for (const change of [{ id: "unsafe/path" }, { visibility: "public" }, { status: "toString" },
+      { description: "sensitive" }, { locationText: "Delhi" }, { title: "Another job" }, { category: "Other" }]) {
+      const check = () => checkedJobPost({ ...job, ...change } as typeof job, draft);
+      expect(check).toThrow("Check your posted jobs");
+      try { check(); } catch (error) {
+        expect(formatUiError(error, "fallback")).toBe("Couldn’t confirm the job post. Check your posted jobs before trying again.");
+      }
+    }
   });
 });

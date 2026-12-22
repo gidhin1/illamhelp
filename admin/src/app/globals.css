@@ -88,10 +88,6 @@ input, textarea, select {
     transform var(--motion-press) var(--ease-out);
 }
 
-.motion-press:active {
-  transform: scale(0.97);
-}
-
 .motion-enter {
   animation: softSurfaceIn var(--motion-enter) var(--ease-out) both;
 }
@@ -123,16 +119,28 @@ input, textarea, select {
   transform-origin: center;
 }
 
-:where(.button, .nav-item-hover, .admin-sidebar-action, .admin-review-segmented button, .theme-chip, .verification-decision-actions button):where(:hover, :focus-visible) :where(svg) {
-  transform: translateY(-1px) scale(1.06);
-}
+@media (prefers-reduced-motion: no-preference) {
+  :where(.button, .nav-item-hover, .admin-sidebar-action, .admin-review-segmented button, .theme-chip, .verification-decision-actions button):where(:hover, :focus-visible) :where(svg) {
+    transform: translateY(-1px) scale(1.06);
+  }
 
-:where(.button, .nav-item-hover, .admin-sidebar-action, .admin-review-segmented button, .theme-chip, .verification-decision-actions button):active :where(svg) {
-  transform: scale(0.92);
-}
+  :where(.button, .nav-item-hover, .admin-sidebar-action, .admin-review-segmented button, .theme-chip, .verification-decision-actions button):active :where(svg) {
+    transform: scale(0.92);
+  }
 
-:where(.nav-item-hover.active, .admin-review-segmented button.active) :where(svg) {
-  animation: iconSelectedPop 300ms var(--ease-out) both;
+  :where(.nav-item-hover.active, .admin-review-segmented button.active) :where(svg) {
+    animation: iconSelectedPop var(--motion-enter) var(--ease-out) both;
+  }
+
+  .motion-press:active,
+  .button:active {
+    transform: scale(0.97);
+  }
+
+  .admin-review-list-item:active,
+  .verification-queue-item:active {
+    transform: scale(0.995);
+  }
 }
 
 :where(.card, .kpi, .admin-next-review-card, .admin-queue-health > div, .admin-pending-item, .admin-review-panel, .table-card-row, .data-table tbody tr, .verification-queue-item, .moderation-queue-item) {
@@ -146,20 +154,12 @@ input, textarea, select {
     transform var(--motion-state) var(--ease-out);
 }
 
-:where(.card, .kpi, .admin-next-review-card, .admin-queue-health > div, .admin-pending-item, .admin-review-panel, .table-card-row):where(:hover, :focus-within) {
-  transform: translateY(-2px);
-}
-
 :where(.input, .textarea, select.input) {
   transition:
     background-color var(--motion-state) var(--ease-out),
     border-color var(--motion-state) var(--ease-out),
     box-shadow var(--motion-state) var(--ease-out),
     transform var(--motion-press) var(--ease-out);
-}
-
-:where(.input, .textarea, select.input):focus {
-  transform: translateY(-1px);
 }
 
 :where(.status-label, .pill, .badge) {
@@ -172,12 +172,12 @@ input, textarea, select {
 
 .section-header,
 .admin-review-topbar {
-  animation: sectionHeaderIn 300ms var(--ease-out) both;
+  animation: sectionHeaderIn var(--motion-enter) var(--ease-out) both;
 }
 
 .section-header + :where(.stack, .grid, .card, section, div),
 .admin-review-shell {
-  animation: sectionBodyIn 340ms var(--ease-out) 60ms both;
+  animation: sectionBodyIn var(--motion-enter) var(--ease-out) both;
 }
 
 :where(.motion-dialog, .admin-review-detail-panel, .verification-review-panel) {
@@ -226,6 +226,8 @@ input, textarea, select {
 
 .sidebar-nav {
   display: none;
+  flex-shrink: 0;
+  overflow-y: auto;
   width: 80px;
   border-right: 1px solid var(--line);
   padding: var(--spacing-lg) 0;
@@ -239,7 +241,7 @@ input, textarea, select {
 .main-feed {
   flex: 1;
   min-width: 0; /* prevent overflow */
-  padding-bottom: 80px; /* space for bottom nav */
+  padding-bottom: calc(80px + env(safe-area-inset-bottom));
 }
 
 .skip-link {
@@ -274,7 +276,7 @@ input, textarea, select {
 /* Large Desktop Breakpoint */
 @media (min-width: 1024px) {
   .sidebar-nav {
-    width: 275px;
+    width: 252px;
     align-items: flex-start;
     padding: var(--spacing-lg);
   }
@@ -323,9 +325,7 @@ input, textarea, select {
 .top-header {
   position: sticky;
   top: 0;
-  background: color-mix(in srgb, var(--bg) 85%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: var(--bg);
   border-bottom: 1px solid var(--line);
   padding: var(--spacing-md) var(--spacing-xl);
   display: flex;
@@ -361,10 +361,6 @@ input, textarea, select {
 .button:hover {
   background: color-mix(in srgb, var(--brand) 90%, var(--ink));
   color: var(--on-strong);
-}
-
-.button:active {
-  transform: scale(0.97);
 }
 
 .button:disabled {
@@ -646,6 +642,19 @@ input, textarea, select {
 .sidebar-label,
 .sidebar-brand-label {
   display: inline;
+  overflow-wrap: anywhere;
+}
+
+.sidebar-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-md);
+  font-size: var(--font-sm);
+}
+
+.sidebar-nav svg {
+  flex-shrink: 0;
 }
 
 .nav-item-hover:hover {
@@ -736,9 +745,40 @@ input, textarea, select {
   font-size: var(--font-xs);
 }
 
-.admin-pending-list {
+.admin-pending-list,
+.admin-pending-rows {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-sm);
+}
+
+.visible-row-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--spacing-xs) var(--spacing-lg);
+}
+
+.visible-row-filter .field {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.visible-row-actions {
+  display: flex;
+  flex: 1 0 auto;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-sm);
+}
+
+.visible-row-actions .MuiButton-root {
+  padding-inline: var(--spacing-sm);
+  border-radius: var(--radius-md);
 }
 
 .admin-pending-item {
@@ -960,11 +1000,6 @@ input, textarea, select {
   box-shadow: inset 3px 0 0 var(--brand);
 }
 
-.admin-review-list-item:active,
-.verification-queue-item:active {
-  transform: scale(0.995);
-}
-
 .admin-review-detail-panel {
   animation: softSurfaceIn var(--motion-enter) var(--ease-out) both;
 }
@@ -1162,12 +1197,14 @@ input, textarea, select {
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
-    animation-duration: 0.001ms !important;
-    animation-delay: 0ms !important;
-    animation-iteration-count: 1 !important;
+    animation: none !important;
     scroll-behavior: auto !important;
     transition-duration: 0.001ms !important;
     transition-delay: 0ms !important;
+  }
+
+  .MuiTouchRipple-root {
+    display: none;
   }
 }
 
@@ -1179,6 +1216,11 @@ input, textarea, select {
 
   .nav-item-hover {
     justify-content: center;
+  }
+
+  .sidebar-links {
+    justify-content: center;
+    font-size: var(--font-xs);
   }
 
   .admin-sidebar-action {
@@ -1445,8 +1487,25 @@ input, textarea, select {
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 719px) {
+  .grid.two,
+  .grid.three,
+  .admin-queue-health,
   .audit-timeline .timeline-search-form {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admin-workbench-shell,
+  .top-header {
+    padding-inline: var(--spacing-lg);
+  }
+
+  .admin-queue-health > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-direction: row-reverse;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
   }
 }
