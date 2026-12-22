@@ -1,10 +1,10 @@
 # IllamHelp master test plan
 
-**India · Pre-production · 17 December 2026 · Test design for review**
+**India · Pre-production · 22 December 2026 · Test design for review**
 
-The baseline is the [business requirements](BUSINESS_REQUIREMENTS.md) and eight annexes in this checkout, including the [personal data register and collection checks](docs/privacy/README.md). The objective is to establish whether an eligible person can find work, hire, share private information, obtain help and leave safely on every supported client. A second objective is to prove that staff can operate, contain failures and recover the service at the agreed cost and load.
+The baseline is the [business requirements](BUSINESS_REQUIREMENTS.md) and nine annexes in this checkout, including the [personal data register and collection checks](docs/privacy/README.md). The objective is to establish whether an eligible person can find work, hire, share private information, obtain help and leave safely on every supported client. A second objective is to prove that staff can operate, contain failures and recover the service at the agreed cost and load.
 
-**Release assessment remains on hold.** The catalogue maps 683 test designs to 449 BRD identifiers, including 381 detailed rows, nine outcomes, twelve decisions, eight future opportunities, sixteen gates and 23 integrated scenarios. One row can have several execution variants. A mapped requirement establishes design coverage. It does not prove that the software meets it. See the [dated run record](docs/qa/local-results.md) for the limited checks actually performed.
+**Release assessment remains on hold.** The catalogue maps 696 test designs to 452 BRD identifiers, including 384 detailed rows, nine outcomes, twelve decisions, eight future opportunities, sixteen gates and 23 integrated scenarios. One row can have several execution variants. A mapped requirement establishes design coverage. It does not prove that the software meets it. See the [dated run record](docs/qa/local-results.md) for the limited checks actually performed.
 
 ## Start here
 
@@ -33,6 +33,7 @@ Each case gives setup, data, procedure, observable outcome, stage, technique, ap
 | [Engineering](docs/qa/cases/engineering.md) | 21 | Executable client regressions, fresh schema, integrity, failure, generated data and lifecycle exercises |
 | [Quality](docs/qa/cases/service-quality.md) | 83 | UX, accessibility, load, resource use, availability, recovery, release and supply chain |
 | [Governance](docs/qa/cases/governance.md) | 58 | Indian applicability, privacy, standards, safety and accountability |
+| [Language access](docs/qa/cases/languages.md) | 13 | Source coverage, independent review, notice access, eleven launch languages and 110 translation directions |
 | [Acceptance](docs/qa/cases/acceptance.md) | 39 | 23 integrated business rehearsals and 16 independent release evidence challenges |
 
 ## Scope and authority
@@ -42,6 +43,12 @@ Test desktop and mobile member web, responsive admin, Android and iPhone, shared
 For changes since [PR #39](https://github.com/gidhin1/illamhelp/pull/39), compare the [reviewed interfaces](docs/qa/interface-shapes.md) and run the [recovery cases](docs/qa/mutation-recovery.md). Track simultaneous submissions, lost replies and revoked access separately for each action. Exercise the direct storage upload separately from the five media write calls. Check [documentation exposure](docs/qa/cases/service-quality.md) on the packaged API and through staging ingress. Test verification feedback through the staff portal, the direct API and the member’s saved decision. Use the [local record](docs/qa/local-results.md) to identify the remaining release checks.
 
 Source and existing tests describe observed behavior. The approved policy and owner decisions define the required result. Preserve discrepancies as defects. Where a decision is open, test the existing safe boundary and record the decision-dependent expectation as blocked. Keep optional providers, analytics, ranking modes, alternate search and policy automation behind their own activation evidence. For future scope verify absence of unsupported actions and claims. Payment processing, member-written ratings and reviews, chat and insurance are outside current scope. Staff review of media and verification requests remains in scope.
+
+### Language coverage for launch
+
+Run the [language cases](docs/qa/cases/languages.md) against the [eleven required languages](docs/brd/languages.md) on one candidate. Apply UXQ-010 under GAT-009 for launch, GAT-012 for signed distribution and GAT-015 for later expansion. Test each applicable screen and role at both web widths and on both phones in light and dark themes. Include hosted identity, prompts, assistive technologies, email and support. Repeat for enabled capabilities. A translated screen cannot establish search, moderation, support or translation quality.
+
+Record results for all 110 directed pairs of distinct languages for reader-requested translation. Keep the original available and recheck access after an edit, block or deletion. Check approved transcripts only when discussions are enabled. Separately exercise the [notice and rights design](docs/privacy/language-access.md) under GAT-008. The 23-language target awaits counsel review. A menu language, a draft, a case mapping or a synthetic test cannot grant permission to collect data.
 
 ### Risk order
 
@@ -84,7 +91,7 @@ Run the earliest useful stage as soon as its prerequisites exist. Repeat the aff
 1. Start from eligible, denied and boundary partitions. For optional values cover missing, null, blank, Unicode, zero, invalid and explicit removal. Use exact comparisons for identity, counts and permissions. Compare times with a controlled clock immediately before, at and after a cutoff.
 2. Use state tables for each action. Cross role, prior state, current authority and resource identity. Include direct links, a second session, stale UI, simultaneous submissions, rollback, late completion and retries. For read models check exposure before and after catch-up. Never use another copy of the ranking algorithm as the only oracle.
 3. Test safe failure as an outcome. A blocked action must leave the correct state, operator signal and member recovery route. An unavailable queue, number or search is distinct from an observed zero. Test against restored backups and cached copies as well as the live write path.
-4. Exercise all relevant public/private and effective permission states. For shared risk paths run the full role and state matrix. Pairwise reduction is reserved for secondary cosmetic, locale or device combinations after proving each critical journey on every supported platform. Document selected pairs and exclusions.
+4. Exercise all relevant public/private and effective permission states. For shared risk paths run the full role and state matrix. Pairwise reduction is reserved for secondary cosmetic or device combinations after proving each critical journey on every supported platform. Keep every mandatory language, surface, theme and translation direction. Document selected pairs and exclusions.
 5. Validate UI, API and storage separately. Browser journeys follow [UI-only rules](tests/playwright/AGENTS.md). Service and data tests inspect response bodies, durable objects and events independently outside those browser scripts. Compare using synthetic correlations.
 6. Investigate beyond scripted cases. Time-box a 45-minute session per charter in the [fixture handbook](docs/qa/fixtures.md). Save reproduction steps, observations, unresolved questions and promoted regression IDs. An exploratory session adds evidence without replacing a named control.
 7. Apply equivalent risk checks to every new language, provider, device class, supported trade and market. Use approved native-language reviewers for consequential terms, accessibility and policy labels. Record unsupported cohorts explicitly.

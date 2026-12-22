@@ -2,6 +2,19 @@
 
 [Master plan](../../TEST_PLAN.md) · [Fixture guardrails](fixtures.md) · [Execution](execution.md) · [Dated local results](local-results.md)
 
+## Language readiness
+
+Run these checks from the root after installing the locked workspace dependencies. The scanner uses the web workspace's TypeScript parser. The QA suite includes the [source inventory](../language/inventory.md), [purpose reconciliation](../privacy/language-access.md) and [review evidence checks](../language/terminology.md). No live identity, member record, document or approval is needed.
+
+```sh
+python3 -B scripts/language_inventory.py --check
+python3 -B scripts/notice_languages.py
+python3 -B scripts/language_review.py
+python3 -B -m unittest discover -s tests/qa -p 'test_*.py'
+```
+
+Keep candidate exports and review materials out of CI. Follow the [language cases](cases/languages.md) for independent decisions, the complete signed-client matrix and translation qualification. Record these results separately from the [local checks](local-results.md#language-readiness).
+
 ## API validation and uncertain actions
 
 For TC-REL-004-A compare the [server replay](../../api-java/src/test/java/com/illamhelp/api/jobs/JobRecoveryHttpTest.java) with the [shared journal](../../packages/shared-types/test/member-commands.test.ts), [web client](../../web/src/lib/api.test.ts) and [mobile client](../../mobile/src/api.test.ts). A real server denial after commit and a simulated client denial test different boundaries. Run both. For the [browser exercise](../../tests/playwright/web/job-recovery.spec.ts), set `PW_DISPOSABLE_SIGNUP=true` only with a disposable loopback realm and API. Use the [recovery matrix](../../tests/playwright/README.md#recovery-matrix) against the production builds with retries off. The UI goes offline before sending, then the member checks their list and retries. It cannot establish whether the server would have committed a lost reply.

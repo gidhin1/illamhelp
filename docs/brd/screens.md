@@ -4,7 +4,7 @@
 
 The inventory covers **22 member web pages, five staff web pages, both missing-page handlers and 12 signed-in native destinations**. The additional rows cover entry states, navigation, overlays, forms and callbacks that can fail independently. A route is relative to its own application origin. Braced values identify a specific record. The browser and native apps share business rules even where their controls differ.
 
-Each row links to the implementation. **Built** identifies existing controls. **Partial** indicates a dependency, limitation or surface gap. The last column states the acceptance criteria a reviewer must exercise. Release sign-off requires separate device and browser results.
+Each row links to the implementation. **Built** identifies existing controls. **Partial** indicates a dependency, limitation or surface gap. The last column states the acceptance criteria a reviewer must exercise. Release sign-off requires separate device and browser results in [all eleven languages](languages.md), in both themes. Include hosted handoffs and permission prompts. Existing controls still require language qualification.
 
 ## Member web, public and session entry
 

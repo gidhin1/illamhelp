@@ -1,6 +1,6 @@
 # IllamHelp business requirements document
 
-**India • Pre-production • 17 December 2026 • Review base [5255bca](https://github.com/gidhin1/illamhelp/commit/5255bcaf5855b8df164aabe9fabedc4513206f23) plus [local validation and recovery checks](docs/qa/local-results.md)**
+**India • Pre-production • 22 December 2026 • Review base [b46ea7b](https://github.com/gidhin1/illamhelp/commit/b46ea7bb623eada8f141a86e9206c1114d549779) plus [local validation and recovery checks](docs/qa/local-results.md)**
 
 **Decision requested.** Approve the scope and assign owners for a controlled launch. Hold public release until the [release gates](docs/brd/acceptance.md) pass. This is a requirements baseline for review. Product, legal, privacy, security, operations and engineering approvals are outstanding.
 
@@ -8,10 +8,11 @@ A household should be able to find someone for a specific job, decide whom to tr
 
 ## What needs attention first
 
-The product implements the main hiring journey. Public use depends on resolving several gaps that affect the safety of that journey.
+The product implements the main hiring journey. Public use depends on resolving gaps in safety and language access.
 
 | Risk at the reviewed baseline | Required outcome | Trace |
 |---|---|---|
+| Most screens and messages still rely on English. | Require all eleven interface languages on the same release candidate. Verify all 110 directions for reader-requested translation of permitted member text. Review the separate notice language requirements before collection. | [Language access](docs/brd/languages.md) |
 | A poster can select a worker without a current verification check. | Enforce the approved eligibility rules at selection and start. Paging now reaches candidates beyond the first 100. Confirm the full decision process on signed devices. | [APP-003 and APP-008](docs/brd/marketplace.md#applications-and-assignments) |
 | A staff badge override can return the subject's full profile. A verification upload can enter ordinary review without the expected document safety checks. | Restrict evidence by purpose, check its safety and currency, separate privileged decisions and minimize the returned data. | [Private verification](docs/brd/trust-operations.md#private-verification-and-profile-badges) |
 | Free-form location, coordinates, public identity and optional telemetry can disclose more than the member expects. Account cleanup removes audit records that policy asks to preserve. | Approve and enforce a field-by-field disclosure and retention schedule, including after blocking, deletion and restore. | [Information lifecycle](docs/brd/governance.md#information-lifecycle) and [personal data and processor register](docs/privacy/README.md) |
@@ -31,6 +32,7 @@ This document and the linked annexes form one specification. Business owners can
 | [Interfaces and data dictionary](docs/brd/contracts.md) | Request and response boundaries, RPCs, events, records, relationships and stored states |
 | [Service quality and engineering](docs/brd/service-quality.md) | Experience, inclusion, compatibility, capacity, resilience, reliability, operations, security engineering and delivery |
 | [Information governance and standards](docs/brd/governance.md) | Data classes, decision rights, retention, India applicability checks, platform obligations, standards and assurance |
+| [Language access at launch](docs/brd/languages.md) | Mandatory English and ten Indian languages, source coverage, notices and independent review |
 | [Acceptance, traceability and rollout](docs/brd/acceptance.md) | Business outcomes mapped to tests and gaps, negative cases, release evidence, ownership and transition |
 
 ### Reading status and priority
@@ -138,6 +140,8 @@ This table sets the intended minimum permissions. A cell describes only the name
 
 **Staff review and file safety.** Require clean bytes and a traceable, metadata-free review copy for publication. Keep identity evidence private. Require full staff queue counts, searchable history beyond the first 100 results, and recoverable processing batches of at most 20. See [trust operations](docs/brd/trust-operations.md) and [local verification](docs/qa/local-results.md). Separate role assignments, detector qualification and response coverage remain launch requirements.
 
+**Language access.** English, Hindi, Bengali, Marathi, Telugu, Tamil, Gujarati, Urdu, Kannada, Odia and Malayalam are required for launch across member and staff clients, hosted identity, help and support. Members choose whether to translate eligible text and retain access to the original. Discussions and personal recommendations require their own activation decisions. When enabled, qualify their language coverage, including recommendation reasons and approved voice transcripts. Never generate replacement voices.
+
 **Conditional release.** Enable Google, Facebook, Apple, optional analytics, alternative search, Recommended ranking and automated content decisions only when each affected gate passes. A scanner may already make defined technical decisions. Unqualified policy automation cannot publish or reject. Staff-operated moderation and a working verification process remain necessary.
 
 **Future business capabilities.** The table captures product intent and conditions for reconsideration. No commercial obligation or delivery date follows from this list.
@@ -150,7 +154,7 @@ This table sets the intended minimum permissions. A cell describes only the name
 | FUT-004 | Reviews and reputation | Define eligible completed states and who reviews whom. Enforce one eligible review per rule, prevent self-review and retaliation, support correction and appeal, and recalculate aggregates after removal. Existing rating fields alone cannot establish a review process. |
 | FUT-005 | Structured disputes and compensation | Keep a staffed baseline complaint channel. Before adding adjudication define evidence, response deadlines, independent appeal, finality, payout implications and handling of unresolved bookings. |
 | FUT-006 | Editorial publishing, campaigns and referrals | Define authorship, review, expiry, audience, sponsorship disclosure and opt-out. No unreviewed campaign may affect matching or imply an endorsement. |
-| FUT-007 | Additional languages, voice, learned ranking and advanced automation | Approve supported languages and scripts, representative evaluation, cost and quality thresholds. Test mixed scripts, corrections, fairness, safe failure and manual override. |
+| FUT-007 | Languages beyond the eleven required at launch, voice, learned ranking and advanced automation | Approve supported languages and scripts, representative evaluation, cost and quality thresholds. Test mixed scripts, corrections, fairness, safe failure and manual override. |
 | FUT-008 | Insurance, dynamic pricing, expansion outside India or partner tenancy | Each needs a separate jurisdiction, liability, access and commercial review. Prove tenant separation and export/deletion handling before adding enterprise operators. |
 
 ## Open decisions and assumptions
@@ -160,10 +164,10 @@ The following owners are roles to assign. No decision, staffing level, buyer, sp
 | ID | Owner and timing | Decision required | Interim boundary |
 |---|---|---|---|
 | DEC-001 | Sponsor and counsel, before real data | Operating entity, ownership of source and assets, registered address, grievance officer, state coverage and legal notices | Replace draft details and verify working channels before inviting members. |
-| DEC-002 | Product and operations, before pilot | First markets, services, language support, age and eligibility, high-risk trade checks, provider supply, route for cancellations and unresponsive parties | Publish a limited approved service catalogue and escalation coverage. Avoid a child-accessible launch without an approved safeguard model. |
+| DEC-002 | Product and operations, before pilot | First markets, services, staffing for all eleven languages, age and eligibility, high-risk trade checks, provider supply, route for cancellations and unresponsive parties | Publish a limited approved service catalogue and escalation coverage. Avoid a child-accessible launch without an approved safeguard model. |
 | DEC-003 | Trust lead and counsel, before assignment | Required documents per trade, who can inspect them, evidence age, re-verification, withdrawal of approval and active-job consequences | Enforce the existing verified-provider rule at assignment. Resolve any ambiguity about earlier application eligibility explicitly. |
 | DEC-004 | Privacy and product, before discovery | Allowed public name, location precision at each relationship state, listing duration, contact request expiry and media access between blocked participants on an assigned job | Preserve participant access to the job. Apply the current policy restriction on new media links between the blocked parties until resolved. Withhold precise address and coordinates by default. |
-| DEC-005 | Privacy and legal, before collection | Purposes, processor locations, analytics consent, retention per class, exceptions, legal holds and deletion evidence | Keep optional collection off until governed. Resolve audit-versus-deletion behavior before claiming immutable retention. |
+| DEC-005 | Privacy and legal, before collection | Purposes, accessible notice languages and delivery, processor locations, analytics consent, retention per class, exceptions, legal holds and deletion evidence | Keep optional collection off until governed. Resolve audit-versus-deletion behavior before claiming immutable retention. |
 | DEC-006 | Product and engineering, before external sign-in | Supported providers, verified email policy across entry points, account-link proof, lost access and provider revocation | Retain password access. Require equivalent account assurance and safe recovery on every enabled path. |
 | DEC-007 | Operations, before accepting uploads | Review coverage, queues, escalation deadlines, staffing, decision quality, abuse handling and appeals | Staff decisions under current policy. Keep content private if required safety evidence is missing. |
 | DEC-008 | Product and platform, before load qualification | Launch peak mix, geography, retention volume, realistic devices, service budgets, tolerated downtime and loss, financial cap | Local performance figures establish reproducibility only. Approve capacity and recovery objectives before promotion. |

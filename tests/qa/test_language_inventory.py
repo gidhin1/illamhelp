@@ -1,0 +1,76 @@
+"""English reference checks use application sources and synthetic fixtures only."""
+from pathlib import Path
+import plistlib
+import tempfile
+import unittest
+
+from scripts import language_inventory as inventory
+
+
+class LanguageInventoryTest(unittest.TestCase):
+    def test_screen_inventory(self):  # TC-LNG-001-A
+        screens = inventory.screens()
+        self.assertEqual(set(screens), {f"SCR-{i:03}" for i in range(1, 75)})
+        sources, records = inventory.scan()
+        catalogue = inventory.catalogue(screens, sources, records)
+        messages = catalogue["messages"]
+        self.assertEqual(len(messages), len({m["id"] for m in messages}))
+        self.assertTrue(all(m["owner"] and m["trigger"] and m["capture"] for m in messages))
+        self.assertTrue(all(m["disposition"] == "exclude" for m in messages if m["context"] == "protocol"))
+        for unknown in ("web/src/app/forgotten/page.tsx", "mobile/src/screens/OtherScreen.tsx",
+                        "admin/src/app/forgotten/page.tsx"):
+            with self.assertRaisesRegex(ValueError, "Unmapped"):
+                inventory.check(screens, sources | {unknown}, records)
+        events = [r.kind for r in records if r.kind.startswith("inbox/")]
+        self.assertIn("inbox/job_application_cancelled", events)
+        self.assertEqual(2, sum(r.text in {"Job reopened", "Assignment revoked"}
+                                for r in records if r.kind == "inbox/job_assignment_revoked"))
+        with self.assertRaisesRegex(ValueError, "producer"):
+            inventory.check(screens, sources, [r for r in records if r.kind != "inbox/job_payment_done"])
+        sample = records[0]._replace(text="Changed source")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            inventory.check(screens, sources, [sample, *records[1:]])
+
+    def test_message_context(self):  # TC-LNG-001-B
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Example.tsx"
+            path.write_text('const label = <Text accessibilityLabel="Return home">'
+                            '{`Welcome to IllamHelp, ${name}`}</Text>;', encoding="utf-8")
+            label, body = inventory.client_records([str(path)])
+        self.assertEqual(label.kind, "accessibilityLabel")
+        self.assertEqual(body.text, "Welcome to IllamHelp, {0}")
+        self.assertEqual(inventory.protected(body.text), ["IllamHelp", "{0}"])
+        self.assertEqual(inventory.protected("Type DELETE to confirm"), ["DELETE"])
+        counts = inventory.words([("high", body.text), ("critical", body.text),
+                                  ("standard", "Save now"), ("standard", "Save now")])
+        self.assertEqual(counts, {"critical": 2, "high": 0, "standard": 2})
+        self.assertEqual(inventory.words([("critical", "IllamHelp {0} DELETE")])["critical"], 0)
+
+    def test_extract_only_generated_permission_fields_when_present(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(inventory.generated_prompts(root), {"ios": None, "android": None})
+            ios = root / "mobile/ios/IllamHelp/Info.plist"
+            android = root / "mobile/android/app/src/main/AndroidManifest.xml"
+            for path in (ios, android):
+                path.parent.mkdir(parents=True)
+            ios.write_bytes(plistlib.dumps({"NSCameraUsageDescription": "Use the camera", "other": "ignore"}))
+            android.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+                               '<uses-permission android:name="android.permission.CAMERA"/>'
+                               '<application android:name="ignore"/></manifest>', encoding="utf-8")
+            self.assertEqual(inventory.generated_prompts(root),
+                             {"ios": {"NSCameraUsageDescription": "Use the camera"},
+                              "android": ["android.permission.CAMERA"]})
+
+    def test_permission_scan_is_bounded_and_literal_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "AndroidManifest.xml"
+            root = '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+            literal = '<uses-permission android:name="android.permission.CAMERA"/>'
+            manifest.write_text(root + "<!--" + literal + "-->" + literal + "</manifest>")
+            self.assertEqual(inventory.android_permissions(manifest), ["android.permission.CAMERA"])
+            for extra in ["<!DOCTYPE manifest>", '<uses-permission android:name="&unknown;"/>',
+                          '<uses-permission android:name="${appId}.READ"/>', " " * (512 * 1024)]:
+                manifest.write_text(root + extra + "</manifest>")
+                with self.assertRaises(ValueError):
+                    inventory.android_permissions(manifest)
