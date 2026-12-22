@@ -25,6 +25,19 @@ For TC-QAQ-003-B run [the packaged rehearsal](../../tests/overload/rehearse.py) 
 
 For each [operation](mutation-recovery.md), record the original intended action, observed state after recovery and count of durable effects without private request or response data. Distinguish disconnection before sending from a lost reply after commit. Test role removal or sign-out before reconciliation. Record missing variants as open.
 
+## Interrupted account cleanup
+
+Use the fresh, disposable [workspace fixture](../../scripts/with-workspace-fixtures.sh). It provides PostgreSQL, scoped object storage, NATS and OpenSearch. Do not aim this exercise at an existing account or bucket.
+
+```sh
+bash scripts/with-workspace-fixtures.sh mvn -o -ntp -B -f api-java/pom.xml \
+  -Dtest=AccountDeletionServiceTest,AccountDeletionCleanupTest,DeletionCheckpointIntegrationTest,DeletionUploadWindowIntegrationTest,VersionErasureTest,StorageServiceTest,DirectUploadContractTest,JobsSearchServiceTest,OutboxRelayIntegrationTest test
+```
+
+- **TC-ACC-005-A** · Pause one [worker](../../api-java/src/test/java/com/illamhelp/api/auth/DeletionCheckpointIntegrationTest.java) inside storage. Refuse a second claim before expiry. Expire the fixture lease, let a second worker encounter an outage, then release the first. Require the one-minute retry schedule, unchanged checkpoint and a single confirmed identity removal. A current token alone cannot complete either sweep out of order.
+- **TC-ACC-005-B** · During a [paused issuer lookup](../../api-java/src/test/java/com/illamhelp/api/auth/DeletionUploadWindowIntegrationTest.java), reserve an upload, then finish the HTTP deletion. Require a queue timestamp after reservation, denied profile access and the exact 16-minute deadline. Use the signed ticket after the first pass and make only that queue entry due. Confirm the second pass removes the late upload, preserves a neighbouring key and clears the subject ID. The token decoder and issuer are simulated. The database and object store are real. The fixture advances the schedule without waiting 16 minutes.
+- **TC-REL-004-A and TC-REL-007-A** · Use [controlled storage replies](../../api-java/src/test/java/com/illamhelp/api/storage/VersionErasureTest.java) and [search receipts](../../api-java/src/test/java/com/illamhelp/api/jobs/JobsSearchServiceTest.java) to exercise incomplete acknowledgements. Compare with [scoped version removal](../../api-java/src/test/java/com/illamhelp/api/storage/DirectUploadContractTest.java) and [live projection replay](../../api-java/src/test/java/com/illamhelp/api/events/OutboxRelayIntegrationTest.java). Confirm deployed search credentials can read metadata on each concrete target before rollout.
+
 ## Workload isolation
 
 Use the [application chart](../../infra/kubernetes.md#workload-boundaries) for TC-OPS-006-A and the deployment portion of TC-OPS-007-B. `make k8s-template` and the existing CI Helm job run the [rendered workload checks](../../tests/helm/check_workloads.py) with Python and Helm. The script uses Helm’s parser, excludes Secret data from its result and needs no running cluster. It compares app and infrastructure selectors, ports, both directions, optional sign-in, search and scanning, TLS mounts, restricted pod settings and required and optional keys.

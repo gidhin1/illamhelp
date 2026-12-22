@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -139,18 +140,41 @@ public class StorageService {
   public boolean eraseVersionPage(String bucket, String key) {
     try (S3Client client = client()) {
       var page = client.listObjectVersions(r -> r.bucket(bucket).prefix(key).maxKeys(32));
+      if (page.isTruncated() == null || (page.isTruncated() && page.versions().isEmpty() && page.deleteMarkers().isEmpty())) {
+        throw new IllegalStateException("Storage returned an incomplete version listing");
+      }
       var objects = new ArrayList<ObjectIdentifier>();
-      page.versions().stream().filter(v -> key.equals(v.key())).forEach(v -> objects.add(
-          ObjectIdentifier.builder().key(key).versionId(v.versionId()).build()));
-      page.deleteMarkers().stream().filter(v -> key.equals(v.key())).forEach(v -> objects.add(
-          ObjectIdentifier.builder().key(key).versionId(v.versionId()).build()));
+      boolean quarantine = bucket.equals(properties.minioQuarantineBucket());
+      for (var version : page.versions()) {
+        if (key.equals(version.key())) objects.add(eraseTarget(key, version.versionId(), quarantine));
+      }
+      for (var marker : page.deleteMarkers()) {
+        if (key.equals(marker.key())) objects.add(eraseTarget(key, marker.versionId(), false));
+      }
+      // The exact key sorts before longer keys that share its prefix.
       if (objects.isEmpty()) return true;
-      var removed = client.deleteObjects(r -> r.bucket(bucket).delete(d -> d.objects(objects)));
-      if (!removed.errors().isEmpty()) throw new IllegalStateException("Storage could not erase all requested versions");
-      return !Boolean.TRUE.equals(page.isTruncated()) || objects.size() < 32;
+      var removed = client.deleteObjects(r -> r.bucket(bucket).delete(d -> d.objects(objects).quiet(false)));
+      var confirmed = new HashSet<String>();
+      for (var item : removed.deleted()) {
+        if (key.equals(item.key())) confirmed.add(item.versionId());
+      }
+      if (!removed.errors().isEmpty() || objects.stream().anyMatch(item -> !confirmed.contains(item.versionId()))) {
+        throw new IllegalStateException("Storage did not confirm erasure of every requested version");
+      }
+      // A page may end before maxKeys. Re-list from the beginning after removing this batch.
+      return !page.isTruncated();
     } catch (NoSuchBucketException alreadyDeleted) {
       return true;
     }
+  }
+
+  private static ObjectIdentifier eraseTarget(String key, String version, boolean allowUnversioned) {
+    // A key-only DELETE in a versioned bucket can add a marker and leave the bytes intact.
+    // Only quarantine allows an absent ID. The literal S3 version "null" is an identifier.
+    if (version == null ? !allowUnversioned : version.isBlank()) {
+      throw new IllegalStateException("Storage omitted the version to erase");
+    }
+    return ObjectIdentifier.builder().key(key).versionId(version).build();
   }
 
   @FunctionalInterface

@@ -1,5 +1,19 @@
 # Local verification record
 
+## Interrupted account cleanup
+
+**22 December 2026 · ACC-005, REL-004 and REL-007** · [Reproduction](automation.md#interrupted-account-cleanup) · [Operating procedure](../IDENTITY.md#account-deletion)
+
+The initial checks reproduced an enqueue timestamp before a concurrent upload reservation, premature completion with no targets, and incorrect success after a short truncated listing or a duplicate version acknowledgement. Search tests also reproduced unconfirmed writes and replay without checking the current revision.
+
+After correction, 42 tests across nine suites passed without skips on fresh local services.
+
+- An HTTP deletion paused at the simulated issuer while a member reserved an upload. The database recorded enqueue after that reservation. The owner lost profile access. The worker set the second pass exactly 16 minutes from enqueue. A signed PUT then succeeded. An early worker left it intact. After advancing the fixture deadline, the next pass removed the upload, preserved an adjacent key and cleared the raw subject.
+- A second worker could not take a live lease. After expiry it took over, hit a controlled outage and scheduled a one-minute retry. A late response from the first worker could not move the checkpoint. Both passes finished with a single issuer removal. The 35-target fixture also resumed at the last confirmed key.
+- Controlled S3 replies exercised a short truncated listing and a missing acknowledgement. Two further regressions reproduced a key-only delete for absent and blank version IDs. All five storage response cases passed after the fix, including an explicit `null` version string. The scoped object store also passed the real two-page version and delete-marker test. Controlled search replies rejected wrong targets, revisions, redirects and incomplete results. The live OpenSearch and JetStream test passed duplicate delivery, deletion, shadow rebuild and rollback.
+
+The timing exercise moved only test deadlines. It did not wait 16 minutes or test an upload still streaming after the final sweep. Deployed identity and storage behaviour, linked-provider cleanup, search permissions and signed-device recovery remain open.
+
 ## List query budgets
 
 **22 December 2026 · NFR-007 and TC-NFR-007-A** · [Reproduction](automation.md#list-query-budgets) · [Earlier browser runs](#discover-and-worker-lists)
