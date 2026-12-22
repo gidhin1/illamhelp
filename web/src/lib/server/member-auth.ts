@@ -199,7 +199,11 @@ export async function finishLogin(config: Config, request: NextRequest) {
     await store.set(sessionKey(sessionId), JSON.stringify(session), {
       expiration: { type: "PXAT", value: session.expires }
     });
-    if (oldId) await store.del(sessionKey(oldId));
+    if (oldId) {
+      // A delayed write can acknowledge a replacement that has already expired.
+      if (session.expires <= Date.now()) throw new Error("Sign-in expired.");
+      await store.del(sessionKey(oldId));
+    }
     // Cookie lifetimes use whole seconds. Only the absolute Redis deadline
     // authorizes access, and no cookies should be issued past that deadline.
     const maxAge = Math.ceil((session.expires - Date.now()) / 1000);

@@ -146,7 +146,7 @@ corepack pnpm --filter @illamhelp/web build
 python3 -B tests/overload/web_cache.py
 ```
 
-For TC-SES-006-A, TC-SES-007-A and TC-REL-004-A, six reads share one exchange. The controlled issuer pauses while the second replica signs out or the refresh lease disappears. Neither server can use the retired login. Verify the second login independently. Run the live issuer checks separately.
+Run Python with assertions enabled. The two-process test refuses optimized execution because it would skip the checks. For TC-SES-006-A, TC-SES-007-A and TC-REL-004-A, six reads share one exchange. The controlled issuer pauses while the second replica signs out or the refresh lease disappears. Neither server can use the retired login. Verify the second login independently. Run the live issuer checks separately.
 
 For the issuer portion of TC-SES-002-B and TC-REL-004-A, use a packaged API, Java 21, Node, Python and local Docker. The [staff fixture](../../tests/overload/staff_renewal.py) runs the existing Keycloak bootstrap and MFA scripts in a temporary directory. It creates a separate loopback realm, database and Redis instance. The [role check](../../tests/overload/staff_renewal.mjs) runs only for the temporary account, after verifying its receipt and the labelled container. The wrapper removes its fixtures on exit.
 

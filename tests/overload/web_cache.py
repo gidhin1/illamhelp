@@ -138,6 +138,8 @@ def check_renewal(redis, upstream, ports, independent, scenario):  # TC-SES-006-
 
 
 def main():
+    if not __debug__:
+        raise SystemExit("Run without -O or PYTHONOPTIMIZE so all session checks execute.")
     build = WEB / ".next/static"
     asset = next(build.rglob("*.js")).relative_to(build).as_posix()
     with contextlib.ExitStack() as cleanup:

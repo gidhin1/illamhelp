@@ -15,6 +15,7 @@ vi.mock("redis", () => ({
     on: vi.fn(),
     connect: vi.fn().mockResolvedValue(undefined),
     set: async (key: string, value: string) => fixtures.store.set(key, value),
+    del: async (key: string) => Number(fixtures.store.delete(key)),
     get: async (key: string) => fixtures.store.get(key),
     eval: async (_script: string, options: { keys: string[]; arguments: string[] }) => {
       const [key] = options.keys;
@@ -74,9 +75,9 @@ async function googleFlow() {
   return {
     location,
     cookie,
-    callback: (callbackState = state) => new NextRequest(
+    callback: (callbackState = state, previous?: string) => new NextRequest(
       `${origin}/auth/oidc/callback?code=fixture-code&state=${callbackState}`,
-      { headers: { Cookie: `${cookie?.name}=${cookie?.value}` } }
+      { headers: { Cookie: `${cookie?.name}=${cookie?.value}` + (previous ? "; illamhelp_member_session=" + previous : "") } }
     )
   };
 }
@@ -118,6 +119,46 @@ describe("hosted member sign-in", () => {
       expect(provider.mock.calls[2][0]).toMatch(/\/logout$/);
       expect(provider.mock.calls[2][1].body.get("refresh_token")).toBe("retire");
     } finally { clock.mockRestore(); }
+  });
+
+  it("TC-SES-007-A preserves the previous login if a replacement expires during storage", async () => {
+    const { location, callback } = await googleFlow();
+    const previous = "p".repeat(43);
+    const previousKey = "illamhelp:web:session:" + previous;
+    fixtures.store.set(previousKey, "active");
+    const provider = mockProvider(location.searchParams.get("nonce"));
+    provider.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    const write = vi.spyOn(fixtures.store, "set").mockImplementationOnce((_key, value) => {
+      // The absolute Redis deadline has passed before SET returns.
+      clock.mockReturnValue(JSON.parse(value).expires);
+      return fixtures.store;
+    });
+    try {
+      const response = await finishLogin(config(), callback(undefined, previous));
+      expect(write).toHaveBeenCalledOnce();
+      expect(fixtures.store.get(previousKey)).toBe("active");
+      expect(response.headers.get("location")).toBe(origin + "/auth/login?signin=retry");
+      expect(response.cookies.has("illamhelp_member_session")).toBe(false);
+      expect(response.cookies.has(WEB_SESSION_MARKER)).toBe(false);
+      expect(provider.mock.calls[2][1].body.get("refresh_token")).toBe("refresh-secret");
+    } finally {
+      write.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it("TC-SES-007-A retires the previous login after storing a valid replacement", async () => {
+    const { location, callback } = await googleFlow();
+    const previous = "p".repeat(43);
+    const previousKey = "illamhelp:web:session:" + previous;
+    fixtures.store.set(previousKey, "active");
+    mockProvider(location.searchParams.get("nonce"));
+    const response = await finishLogin(config(), callback(undefined, previous));
+    const id = response.cookies.get("illamhelp_member_session")!.value;
+    expect(id).not.toBe(previous);
+    expect(fixtures.store.has(previousKey)).toBe(false);
+    expect(fixtures.store.has("illamhelp:web:session:" + id)).toBe(true);
   });
 
   it("TC-SES-007-A a stale logout cannot revoke or erase a replacement login", async () => {
