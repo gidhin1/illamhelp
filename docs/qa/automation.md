@@ -138,10 +138,10 @@ For TC-SES-007-A run the [member](../../web/src/lib/api.test.ts), [hosted sign-i
 
 ### Renewal and sign-out races
 
-Run the [hosted deadline tests](../../web/src/lib/server/session-renewal.test.ts) and [callback tests](../../web/src/lib/server/member-auth.test.ts) with a fresh Redis instance. Then run the [two-process rehearsal](../../tests/overload/web_cache.py) against the production web build. These are the same fixture and production checks used in CI. Run from the repository root with dependencies installed and local Docker available.
+Run the [hosted deadline tests](../../web/src/lib/server/session-renewal.test.ts), [callback tests](../../web/src/lib/server/member-auth.test.ts) and [retirement tests](../../web/src/lib/server/login-replacement.test.ts) with a fresh Redis instance. Then run the [two-process rehearsal](../../tests/overload/web_cache.py) against the production web build. These are the same fixture and production checks used in CI. Run from the repository root with dependencies installed and local Docker available.
 
 ```sh
-bash scripts/with-workspace-fixtures.sh corepack pnpm --dir web exec vitest run src/lib/server/session-renewal.test.ts src/lib/server/member-auth.test.ts
+bash scripts/with-workspace-fixtures.sh corepack pnpm --dir web exec vitest run src/lib/server/session-renewal.test.ts src/lib/server/member-auth.test.ts src/lib/server/login-replacement.test.ts
 corepack pnpm --filter @illamhelp/web build
 python3 -B tests/overload/web_cache.py
 ```

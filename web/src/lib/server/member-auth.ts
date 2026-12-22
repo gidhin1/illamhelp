@@ -169,6 +169,16 @@ async function verifyIdentity(config: Config, idToken: unknown, nonce: string) {
   return payload.sub;
 }
 
+// A delayed retirement command can reach Redis after the replacement expires.
+// Check the deadline where the deletion runs. The keys can be in different slots.
+const retirePreviousLogin = `
+  local now = redis.call('TIME')
+  local millis = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+  if millis >= tonumber(ARGV[1]) then return 0 end
+  redis.call('DEL', KEYS[1])
+  return 1
+`;
+
 export async function finishLogin(config: Config, request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const id = cookieId(request, FLOW_COOKIE);
@@ -202,7 +212,10 @@ export async function finishLogin(config: Config, request: NextRequest) {
     if (oldId) {
       // A delayed write can acknowledge a replacement that has already expired.
       if (session.expires <= Date.now()) throw new Error("Sign-in expired.");
-      await store.del(sessionKey(oldId));
+      const onTime = await store.eval(retirePreviousLogin, {
+        keys: [sessionKey(oldId)], arguments: [String(session.expires)]
+      });
+      if (onTime !== 1) throw new Error("Sign-in expired.");
     }
     // Cookie lifetimes use whole seconds. Only the absolute Redis deadline
     // authorizes access, and no cookies should be issued past that deadline.

@@ -15,10 +15,14 @@ vi.mock("redis", () => ({
     on: vi.fn(),
     connect: vi.fn().mockResolvedValue(undefined),
     set: async (key: string, value: string) => fixtures.store.set(key, value),
-    del: async (key: string) => Number(fixtures.store.delete(key)),
     get: async (key: string) => fixtures.store.get(key),
-    eval: async (_script: string, options: { keys: string[]; arguments: string[] }) => {
+    eval: async (script: string, options: { keys: string[]; arguments: string[] }) => {
       const [key] = options.keys;
+      if (script.includes("redis.call('TIME')")) {
+        if (Date.now() >= Number(options.arguments[0])) return 0;
+        fixtures.store.delete(key);
+        return 1;
+      }
       const value = fixtures.store.get(key);
       if (!value) return null;
       const session = JSON.parse(value);
