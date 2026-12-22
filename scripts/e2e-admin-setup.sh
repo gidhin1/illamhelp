@@ -7,6 +7,11 @@ STATE_DIR="${ROOT_DIR}/.cache"
 STATE_FILE="${E2E_ADMIN_STATE_FILE:-${STATE_DIR}/e2e-admin-state.env}"
 CONTAINER_NAME="${KEYCLOAK_CONTAINER_NAME:-illamhelp-keycloak}"
 
+if [[ "${1:-}" == "--run" && ( "$#" -lt 2 || "${ILLAMHELP_STAFF_FIXTURE_ID:-}" != "$CONTAINER_NAME" ) ]]; then
+  echo "Expected a staff fixture and a test command." >&2
+  exit 1
+fi
+
 mkdir -p "${STATE_DIR}"
 
 read_env_value() {
@@ -112,15 +117,21 @@ kc set-password \
 
 kc add-roles -r "${KEYCLOAK_REALM}" --uusername "${username}" --cclientid "${KEYCLOAK_CLIENT_ID}" --rolename "admin" >/dev/null
 
-upsert_env_value "E2E_ADMIN_OTP_SECRET" "${E2E_ADMIN_OTP_SECRET}" "${ENV_FILE}"
-upsert_env_value "E2E_ADMIN_USERNAME" "${username}" "${ENV_FILE}"
-upsert_env_value "E2E_ADMIN_PASSWORD" "${password}" "${ENV_FILE}"
-
 umask 077
 cat >"${STATE_FILE}" <<EOF
 E2E_ADMIN_CREATED_USERNAME=${username}
 E2E_ADMIN_CREATED_REALM=${KEYCLOAK_REALM}
 EOF
+
+if [[ "${1:-}" == "--run" ]]; then
+  shift
+  export E2E_ADMIN_USERNAME="$username" E2E_ADMIN_PASSWORD="$password"
+  exec "$@"
+fi
+
+upsert_env_value "E2E_ADMIN_OTP_SECRET" "${E2E_ADMIN_OTP_SECRET}" "${ENV_FILE}"
+upsert_env_value "E2E_ADMIN_USERNAME" "${username}" "${ENV_FILE}"
+upsert_env_value "E2E_ADMIN_PASSWORD" "${password}" "${ENV_FILE}"
 
 echo "E2E admin account prepared: ${username}"
 echo "Updated env file: ${ENV_FILE}"

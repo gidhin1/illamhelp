@@ -4,6 +4,17 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${ROOT_DIR}/.env"
 CONTAINER_NAME="illamhelp-keycloak"
+# Only a fresh, auto-removed fixture may redirect the development bootstrap.
+# Never take an arbitrary environment's container name as a provisioning target.
+if [[ -n "${ILLAMHELP_STAFF_FIXTURE_ID:-}" ]]; then
+  if [[ ! "$ILLAMHELP_STAFF_FIXTURE_ID" =~ ^[0-9a-f]{64}$ ]] ||
+     [[ "$(docker inspect --type container -f '{{.HostConfig.AutoRemove}} {{index .Config.Labels "illamhelp.fixture"}}' "$ILLAMHELP_STAFF_FIXTURE_ID")" != "true staff-renewal" ]]; then
+    echo "Expected a disposable staff renewal container." >&2
+    exit 1
+  fi
+  CONTAINER_NAME="$ILLAMHELP_STAFF_FIXTURE_ID"
+  : "${KEYCLOAK_SERVICE_SECRET:?The disposable fixture requires an in-memory identity secret}"
+fi
 
 read_env_value() {
   local key="$1"
@@ -192,5 +203,7 @@ echo "Keycloak dev bootstrap complete (realms: master, ${KEYCLOAK_REALM}; sslReq
 docker exec -i "${CONTAINER_NAME}" /bin/bash -s -- "${KEYCLOAK_REALM}" < "${ROOT_DIR}/charts/illamhelp-local-infra/files/configure-staff.sh"
 
 export KEYCLOAK_SERVICE_SECRET
-KEYCLOAK_SERVICE_SECRET="$(read_env_value KEYCLOAK_SERVICE_SECRET "$ENV_FILE")"
+if [[ -z "${ILLAMHELP_STAFF_FIXTURE_ID:-}" ]]; then
+  KEYCLOAK_SERVICE_SECRET="$(read_env_value KEYCLOAK_SERVICE_SECRET "$ENV_FILE")"
+fi
 docker exec -i -e KEYCLOAK_SERVICE_SECRET "$CONTAINER_NAME" /bin/bash -s -- "$KEYCLOAK_REALM" "$KEYCLOAK_CLIENT_ID" < "$ROOT_DIR/charts/illamhelp-local-infra/files/configure-identity-service.sh"

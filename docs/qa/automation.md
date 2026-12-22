@@ -138,6 +138,24 @@ For TC-SES-007-A run the [member](../../web/src/lib/api.test.ts), [hosted sign-i
 
 ### Renewal and sign-out races
 
+Run the [hosted deadline tests](../../web/src/lib/server/session-renewal.test.ts), [callback tests](../../web/src/lib/server/member-auth.test.ts) and [retirement tests](../../web/src/lib/server/login-replacement.test.ts) with a fresh Redis instance. Then run the [two-process rehearsal](../../tests/overload/web_cache.py) against the production web build. These are the same fixture and production checks used in CI. Run from the repository root with dependencies installed and local Docker available.
+
+```sh
+bash scripts/with-workspace-fixtures.sh corepack pnpm --dir web exec vitest run src/lib/server/session-renewal.test.ts src/lib/server/member-auth.test.ts src/lib/server/login-replacement.test.ts
+corepack pnpm --filter @illamhelp/web build
+python3 -B tests/overload/web_cache.py
+```
+
+Run Python with assertions enabled. The two-process test refuses optimized execution because it would skip the checks. For TC-SES-006-A, TC-SES-007-A and TC-REL-004-A, six reads share one exchange. The controlled issuer pauses while the second replica signs out or the refresh lease disappears. Neither server can use the retired login. Verify the second login independently. Run the live issuer checks separately.
+
+For the issuer portion of TC-SES-002-B and TC-REL-004-A, use a packaged API, Java 21, Node, Python and local Docker. The [staff fixture](../../tests/overload/staff_renewal.py) runs the existing Keycloak bootstrap and MFA scripts in a temporary directory. It creates a separate loopback realm, database and Redis instance. The [role check](../../tests/overload/staff_renewal.mjs) runs only for the temporary account, after verifying its receipt and the labelled container. The disposable wrapper passes the service secret to the bootstrap and API only. The staff test receives its generated login and OTP seed in its process environment. It checks that the temporary project has no dotenv file. The wrapper removes its fixtures on exit.
+
+```sh
+python3 -B tests/overload/staff_renewal.py api-java/target/api-*.jar
+```
+
+Require MFA login and successful rotation before withdrawing the direct admin role. Require 403, an empty issuer session list and 401 on replay. Neither denial may include credentials. The separate database role and in-flight decision checks still apply to existing bearers.
+
 Run [AuthRecoveryHttpTest](../../api-java/src/test/java/com/illamhelp/api/AuthRecoveryHttpTest.java) with the real loopback issuer and PostgreSQL fixtures described [above](#api-validation-and-uncertain-actions). Include `AuthTests`, `AdmissionHttpTest`, `AccountDeletionServiceTest` and `DeletionCheckpointIntegrationTest`. Pause before exchange and after the issuer has rotated the grant. Lose the successful logout reply. Require both grants to fail while an independent login for the same member still renews. The deletion test uses real HTTP and PostgreSQL with a controlled issuer fault.
 
 Use the same disposable stack, direct member registration and the existing temporary staff MFA setup for the [member](../../tests/playwright/web/session-recovery.spec.ts) and [staff](../../tests/playwright/admin/admin-e2e.spec.ts) browser cases. Set the four loopback origins to match the running test servers. Confirm all targets belong to the disposable stack. Keep console output private. Never capture traces, video, credentials or response bodies.

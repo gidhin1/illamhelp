@@ -195,7 +195,12 @@ def named_assertions(cases):
     for directory in ("packages/shared-types/test", "packages/media-client/test", "web/src", "admin/src", "mobile/src"):
         files = (file for file in (ROOT / directory).rglob("*.test.ts*")
                  if file.suffix in {".ts", ".tsx"} and file != tests)
-        collect("component", files, r"""\s*(?:it|test)(?:\.each\(\[[^\]]*\]\))?\(["'`](.+?)["'`],\s*""")
+        collect("component", files, r"""\s*(?:it|test)(?:\.skipIf\([^)]*\))?(?:\.each\(\[[^\]]*\]\))?\(["'`](.+?)["'`],\s*""")
+    # Opt-in integration checks declare their cases on the actual scenario.
+    collect("replica", (ROOT / "tests/overload").glob("*.py"),
+            r"def check_\w+\(.*\):  # (TC-[A-Z0-9-]+(?: TC-[A-Z0-9-]+)*)$")
+    collect("issuer", (ROOT / "tests/overload").glob("*.mjs"),
+            r"async function check\w+\(.*\) \{ // (TC-[A-Z0-9-]+(?: TC-[A-Z0-9-]+)*)$")
     collect("JUnit", (ROOT / "api-java/src/test").rglob("*Test.java"),
             r'\s*@DisplayName\("([^"]+)"\)')
     collect("QA", (ROOT / "tests/qa").glob("test_*.py"),

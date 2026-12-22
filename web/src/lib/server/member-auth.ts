@@ -146,11 +146,7 @@ function parseSession(token: Record<string, unknown>, previous?: Session): Sessi
   const lifetime = typeof refresh_expires_in === "number" && refresh_expires_in > 0
     ? Math.min(refresh_expires_in, SESSION_LIFETIME) : SESSION_LIFETIME;
   return { marker: previous?.marker ?? randomId(), accessToken: access_token, refreshToken: refresh_token,
-    accessExpires: now + expires_in * 1000, expires: Math.min(previous?.expires ?? Infinity, now + lifetime * 1000) };
-}
-
-function ttl(session: Session) {
-  return Math.max(1, Math.ceil((session.expires - Date.now()) / 1000));
+    accessExpires: now + expires_in * 1000, expires: Math.min(previous?.expires ?? Infinity, now + Math.floor(lifetime * 1000)) };
 }
 
 const jwks = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
@@ -172,6 +168,16 @@ async function verifyIdentity(config: Config, idToken: unknown, nonce: string) {
   }
   return payload.sub;
 }
+
+// A delayed retirement command can reach Redis after the replacement expires.
+// Check the deadline where the deletion runs. The keys can be in different slots.
+const retirePreviousLogin = `
+  local now = redis.call('TIME')
+  local millis = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+  if millis >= tonumber(ARGV[1]) then return 0 end
+  redis.call('DEL', KEYS[1])
+  return 1
+`;
 
 export async function finishLogin(config: Config, request: NextRequest) {
   const params = request.nextUrl.searchParams;
@@ -196,15 +202,30 @@ export async function finishLogin(config: Config, request: NextRequest) {
     if (!status.ok) throw new Error("Member session denied.");
     const { complete } = await status.json();
     if (typeof complete !== "boolean") throw new Error("Invalid onboarding response.");
+    // Verification and onboarding may have outlasted the issuer's grant.
+    if (session.expires <= Date.now()) throw new Error("Sign-in expired.");
     const sessionId = randomId();
     const oldId = cookieId(request, SESSION_COOKIE);
-    if (oldId) await store.del(sessionKey(oldId));
-    await store.set(sessionKey(sessionId), JSON.stringify(session), { EX: ttl(session) });
+    await store.set(sessionKey(sessionId), JSON.stringify(session), {
+      expiration: { type: "PXAT", value: session.expires }
+    });
+    if (oldId) {
+      // A delayed write can acknowledge a replacement that has already expired.
+      if (session.expires <= Date.now()) throw new Error("Sign-in expired.");
+      const onTime = await store.eval(retirePreviousLogin, {
+        keys: [sessionKey(oldId)], arguments: [String(session.expires)]
+      });
+      if (onTime !== 1) throw new Error("Sign-in expired.");
+    }
+    // Cookie lifetimes use whole seconds. Only the absolute Redis deadline
+    // authorizes access, and no cookies should be issued past that deadline.
+    const maxAge = Math.ceil((session.expires - Date.now()) / 1000);
+    if (maxAge <= 0) throw new Error("Sign-in expired.");
     const response = redirect(config, returnTo === "/delete-account" ? returnTo : complete ? "/jobs/discover" : "/auth/onboarding");
-    response.cookies.set(SESSION_COOKIE, sessionId, cookieOptions(config, ttl(session)));
+    response.cookies.set(SESSION_COOKIE, sessionId, cookieOptions(config, maxAge));
     // A separate, non-credential marker lets tabs distinguish a new login from
     // an in-place server-side token refresh without reading the session ID.
-    response.cookies.set(WEB_SESSION_MARKER, session.marker, { ...cookieOptions(config, ttl(session)), httpOnly: false });
+    response.cookies.set(WEB_SESSION_MARKER, session.marker, { ...cookieOptions(config, maxAge), httpOnly: false });
     response.cookies.set(FLOW_COOKIE, "", cookieOptions(config, 0));
     response.cookies.set("illamhelp_access_token", "", { path: "/", maxAge: 0 });
     response.cookies.set("illamhelp_refresh_token", "", { path: "/", maxAge: 0 });
@@ -282,7 +303,7 @@ const settleRefresh = `
   if ARGV[4] == '0' then
     redis.call('SET', KEYS[1], ARGV[3], 'KEEPTTL')
   else
-    redis.call('SET', KEYS[1], ARGV[3], 'EX', ARGV[4])
+    redis.call('SET', KEYS[1], ARGV[3], 'PXAT', ARGV[4])
   end
   return 1
 `;
@@ -306,13 +327,17 @@ export async function sessionAccessToken(config: Config, request: NextRequest) {
   const { key, marker } = login;
   // Use the session key as the hash tag so both Lua keys share a Redis slot.
   const lock = `{${key}}:refresh`;
-  for (let attempt = 0; attempt < 60; attempt += 1) {
+  let published = false;
+  for (let attempt = 0; ; attempt += 1) {
     const value = await store.get(key);
     if (!value) return null;
     const session = JSON.parse(value) as Session;
     if (marker !== session.marker) return null;
-    if (session.expires <= Date.now()) return null;
-    if (!session.renewing && session.accessExpires > Date.now() + 1000) return session.accessToken;
+    const now = Date.now();
+    if (session.expires <= now) return null;
+    if (!session.renewing && session.accessExpires > now + (published ? 0 : 1000)) return session.accessToken;
+    // Never spend another grant in this request after a successful rotation.
+    if (published || attempt >= 60) throw new Error("Member session refresh is busy.");
     const owner = randomId();
     const reserved = session.renewing ? "" : JSON.stringify({ ...session, renewing: owner });
     const claim = await store.eval(claimRefresh, { keys: [key, lock], arguments: [value, owner, reserved] });
@@ -340,10 +365,18 @@ export async function sessionAccessToken(config: Config, request: NextRequest) {
           throw error;
         }
       }
+      // A late token cannot extend the original login. Retire only this
+      // reservation, using the same ownership check as an incomplete reply.
+      if (updated && updated.expires <= Date.now()) updated = undefined;
       const settled = await store.eval(settleRefresh, {
-        keys: [key, lock], arguments: [reserved, owner, updated ? JSON.stringify(updated) : "", updated ? String(ttl(updated)) : "0"]
+        keys: [key, lock], arguments: [reserved, owner, updated ? JSON.stringify(updated) : "", updated ? String(updated.expires) : "0"]
       });
-      if (settled === 1 && updated) return updated.accessToken;
+      if (settled === 1 && updated) {
+        // Re-read after releasing the lock. Logout or expiry can win while
+        // Redis is acknowledging the write, even if publication succeeded.
+        published = true;
+        continue;
+      }
       if (settled === 0) {
         const latest = await store.get(key);
         // Never retry the previous grant or revoke a winner's issuer session.
@@ -363,7 +396,6 @@ export async function sessionAccessToken(config: Config, request: NextRequest) {
       await store.eval(releaseRefresh, { keys: [lock], arguments: [owner] });
     }
   }
-  throw new Error("Member session refresh is busy.");
 }
 
 export function apiFetch(path: string, accessToken: string, init?: RequestInit) {
