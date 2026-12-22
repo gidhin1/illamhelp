@@ -201,7 +201,9 @@ def named_assertions(cases):
             r"def check_\w+\(.*\):  # (TC-[A-Z0-9-]+(?: TC-[A-Z0-9-]+)*)$")
     collect("issuer", (ROOT / "tests/overload").glob("*.mjs"),
             r"async function check\w+\(.*\) \{ // (TC-[A-Z0-9-]+(?: TC-[A-Z0-9-]+)*)$")
-    collect("JUnit", (ROOT / "api-java/src/test").rglob("*Test.java"),
+    java_tests = (source for source in (ROOT / "api-java/src/test").rglob("*.java")
+                  if source.name.endswith(("Test.java", "Tests.java")))
+    collect("JUnit", java_tests,
             r'\s*@DisplayName\("([^"]+)"\)')
     collect("QA", (ROOT / "tests/qa").glob("test_*.py"),
             r'\s*def test_\w+\(self\):  # (TC-[A-Z0-9-]+)$')

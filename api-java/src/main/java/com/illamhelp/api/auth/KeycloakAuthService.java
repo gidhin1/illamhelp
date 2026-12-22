@@ -2,6 +2,7 @@ package com.illamhelp.api.auth;
 
 import com.illamhelp.api.auth.AuthController.RegisterRequest;
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.CurrentUser;
 import com.illamhelp.api.config.AppProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -41,12 +42,20 @@ public class KeycloakAuthService {
     Map<String, String> fields = new java.util.HashMap<>(Map.of("grant_type", "password", "username", username, "password", password));
     if (staff) fields.put("otp", otp);
     Map<String, Object> token = token(fields, staff);
-    JsonNode payload = decodePayload(token.get("access_token"));
-    String subject = payload.path("sub").asText();
-    List<String> roles = normalizeAppRoles(extractAppRoles(payload));
-    requireSessionRole(staff, roles);
-    String publicUsername = authUserService.signInUsername(subject, roles, payload.path("preferred_username").asText(username));
-    return session(token, subject, publicUsername, roles);
+    if (token == null) throw new ApiException(HttpStatus.BAD_GATEWAY, "Sign-in service unavailable");
+    try {
+      JsonNode payload = decodePayload(token.get("access_token"));
+      String subject = payload.path("sub").asText();
+      List<String> roles = normalizeAppRoles(extractAppRoles(payload));
+      requireSessionRole(staff, roles);
+      String publicUsername = authUserService.signInUsername(subject, roles, payload.path("preferred_username").asText(username));
+      return session(token, subject, publicUsername, roles);
+    } catch (RuntimeException failure) {
+      if (staff && token.get("refresh_token") instanceof String grant && !grant.isBlank()) {
+        retireRejectedGrant(grant, true);
+      }
+      throw failure;
+    }
   }
 
   public AuthSession register(RegisterRequest request) {
@@ -95,15 +104,19 @@ public class KeycloakAuthService {
       String username = authUserService.getUsernameByUserId(userId).orElseThrow(KeycloakAuthService::refreshUnconfirmed);
       return session(token, userId, username, roles);
     } catch (RuntimeException failure) {
-      // No client can use this replacement. Retire only its issuer session,
-      // without letting a cleanup outage turn an access denial into a retry.
-      try {
-        logout(next, staff);
-      } catch (ApiException unconfirmed) {
-        // The issuer may remain unavailable. Never log or persist the credential.
-      }
+      retireRejectedGrant(next, staff);
       if (failure instanceof ApiException denied && denied.status().is4xxClientError()) throw denied;
       throw refreshUnconfirmed();
+    }
+  }
+
+  private void retireRejectedGrant(String refreshToken, boolean staff) {
+    // Retire only the refused grant's issuer session. An outage must not
+    // replace the original denial or expose the credential.
+    try {
+      logout(refreshToken, staff);
+    } catch (ApiException unconfirmed) {
+      // Best effort. Never log or persist the credential.
     }
   }
 
@@ -113,8 +126,9 @@ public class KeycloakAuthService {
   }
 
   private void requireSessionRole(boolean staffClient, List<String> roles) {
-    boolean staffRole = roles.contains("admin") || roles.contains("support");
-    if (staffClient != staffRole) {
+    boolean staffRole = CurrentUser.staffRole(roles) != null;
+    if (staffClient && !staffRole) throw AuthUserService.staffAccessUnavailable();
+    if (!staffClient && staffRole) {
       throw new ApiException(HttpStatus.FORBIDDEN, "Use your account’s sign-in page.");
     }
   }

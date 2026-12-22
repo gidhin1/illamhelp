@@ -128,6 +128,7 @@ export interface MediaClientOptions {
   baseUrl?: string;
   fetchImpl?: typeof fetch;
   captureExpiry?: (accessToken: string) => () => void;
+  captureDenial?: (accessToken: string) => () => void;
 }
 
 const textEncoder = new TextEncoder();
@@ -142,10 +143,12 @@ export function createMediaClient(options: MediaClientOptions = {}) {
 
   async function call(path: string, payload: Uint8Array, accessToken: string, signal?: RequestInit["signal"]): Promise<Uint8Array> {
     const expire = options.captureExpiry?.(accessToken);
+    const deny = options.captureDenial?.(accessToken);
     try {
       return await grpcWebFetch(fetchImpl ?? fetch, `${baseUrl}/${path}`, payload, accessToken, signal);
     } catch (error) {
       if (error instanceof GrpcWebError && error.statusCode === 401) expire?.();
+      if (error instanceof GrpcWebError && error.statusCode === 403) deny?.();
       throw error;
     }
   }

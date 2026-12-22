@@ -1,6 +1,7 @@
 package com.illamhelp.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -10,8 +11,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.illamhelp.api.auth.AuthController;
+import com.illamhelp.api.auth.AuthUserService;
 import com.illamhelp.api.auth.KeycloakAuthService;
 import com.illamhelp.api.auth.LegalPolicyVersions;
+import com.illamhelp.api.common.ApiException;
 import com.illamhelp.api.config.AppProperties;
 import java.time.Instant;
 import java.util.List;
@@ -21,12 +24,14 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -36,6 +41,80 @@ class AuthRecoveryHttpTest extends MemberHttpContract {
   @Autowired JwtDecoder tokens;
   @MockitoSpyBean KeycloakAuthService identities;
   @Autowired AppProperties config;
+  @Autowired AuthUserService users;
+
+  @DisplayName("TC-SES-002-B Only initial staff provisioning can assign a role at sign-in")
+  @ParameterizedTest @ValueSource(strings = {"admin", "support"})
+  void staffSignInPreservesTheLocalRoleAndHandle(String role) {
+    UUID id = UUID.randomUUID();
+    String name = "operator_" + id.toString().substring(0, 12);
+    try {
+      assertThat(users.signInUsername(id.toString(), List.of(role), name)).isEqualTo(name);
+      assertThat(users.signInUsername(id.toString(), List.of(role), "changed")).isEqualTo(name);
+      String other = role.equals("admin") ? "support" : "admin";
+      assertThatThrownBy(() -> users.signInUsername(id.toString(), List.of(other), name))
+          .isInstanceOfSatisfying(ApiException.class, failure -> assertThat(failure.status()).isEqualTo(HttpStatus.FORBIDDEN));
+      assertThat(database.queryForObject("SELECT role::text FROM users WHERE id=? AND username=?",
+          String.class, id, name)).isEqualTo(role);
+      assertThat(users.signInUsername(id.toString(), List.of(role), name)).isEqualTo(name);
+    } finally {
+      database.update("DELETE FROM users WHERE id=?", id);
+    }
+  }
+
+  @Test
+  @DisplayName("TC-SES-002-B A staff sign-in cannot claim a member by subject or handle")
+  void existingMemberKeepsTheirIdentity() {
+    UUID id = UUID.randomUUID();
+    UUID stranger = UUID.randomUUID();
+    String name = "member_" + id.toString().substring(0, 12);
+    try {
+      member(id, name, "Fixture");
+      for (UUID subject : List.of(id, stranger)) {
+        assertThatThrownBy(() -> users.signInUsername(subject.toString(), List.of("admin"), name))
+            .isInstanceOfSatisfying(ApiException.class, failure -> assertThat(failure.status()).isEqualTo(HttpStatus.FORBIDDEN));
+      }
+      assertThat(users.signInUsername(id.toString(), List.of("both"), name)).isEqualTo(name);
+      assertThat(database.queryForObject("SELECT count(*) FROM users WHERE id=?", Integer.class, stranger)).isZero();
+    } finally {
+      database.update("DELETE FROM users WHERE id IN (?,?)", id, stranger);
+    }
+  }
+
+  @Test
+  @DisplayName("TC-SES-002-B Concurrent staff login waits for role withdrawal and cannot reverse it")
+  void concurrentStaffWithdrawal(@Autowired DataSource source) throws Exception {
+    UUID id = UUID.randomUUID();
+    String name = "operator_" + id.toString().substring(0, 12);
+    database.update("INSERT INTO users(id, username, role) VALUES (?, ?, 'admin')", id, name);
+    try (var pool = Executors.newSingleThreadExecutor(); var writer = source.getConnection()) {
+      writer.setAutoCommit(false);
+      int blocker;
+      try (var change = writer.prepareStatement("UPDATE users SET role='both' WHERE id=? RETURNING pg_backend_pid()")) {
+        change.setObject(1, id);
+        try (var rows = change.executeQuery()) {
+          assertThat(rows.next()).isTrue();
+          blocker = rows.getInt(1);
+        }
+      }
+      var login = pool.submit(() -> users.signInUsername(id.toString(), List.of("admin"), name));
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      boolean waiting = false;
+      while (!login.isDone() && System.nanoTime() < deadline) {
+        waiting = Boolean.TRUE.equals(database.queryForObject(
+            "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))", Boolean.class, blocker));
+        if (waiting) break;
+        Thread.sleep(20);
+      }
+      writer.commit();
+      assertThat(waiting).isTrue();
+      assertThatThrownBy(() -> login.get(5, TimeUnit.SECONDS)).cause()
+          .isInstanceOfSatisfying(ApiException.class, failure -> assertThat(failure.status()).isEqualTo(HttpStatus.FORBIDDEN));
+      assertThat(database.queryForObject("SELECT role::text FROM users WHERE id=?", String.class, id)).isEqualTo("both");
+    } finally {
+      database.update("DELETE FROM users WHERE id=?", id);
+    }
+  }
 
   @Test
   @DisplayName("TC-INT-004-A Session endpoints reject missing, blank and malformed credentials before exchange")

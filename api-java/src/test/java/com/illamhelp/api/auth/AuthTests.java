@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -82,16 +83,16 @@ class AuthTests {
   }
 
   @Test
-  void synchronizesUsersWithApplicationRoleAndNormalizedUsername() {
+  void firstStaffSignInNormalizesThePublicUsername() {
     UserRepository repository = mock(UserRepository.class);
     AuthUserService service = new AuthUserService(repository);
-    String id = UUID.randomUUID().toString();
-
-    service.signInUsername(id, List.of("admin"), " Member.One ");
-    service.signInUsername(id, List.of("support"), "invalid name!");
-
-    verify(repository).upsertFromToken(id, "admin", "member.one");
-    verify(repository).upsertFromToken(id, "support", "member_" + id.replace("-", "").substring(0, 10));
+    UUID admin = UUID.randomUUID();
+    UUID support = UUID.randomUUID();
+    String fallback = "member_" + support.toString().replace("-", "").substring(0, 10);
+    when(repository.createStaffIfAbsent(admin, "admin", "member.one")).thenReturn(1);
+    when(repository.createStaffIfAbsent(support, "support", fallback)).thenReturn(1);
+    assertThat(service.signInUsername(admin.toString(), List.of("admin"), " Member.One ")).isEqualTo("member.one");
+    assertThat(service.signInUsername(support.toString(), List.of("support"), "invalid name!")).isEqualTo(fallback);
   }
 
   @Test
@@ -318,6 +319,59 @@ class AuthTests {
     }
     verifyNoInteractions(users);
     issuer.verify();
+  }
+
+  @Test
+  @DisplayName("TC-SES-002-B Fresh MFA after issuer role withdrawal denies access and retires the new grant")
+  void freshStaffLoginWithoutIssuerRoleGivesGuidanceAndRetiresTheGrant() {
+    String base = "http://localhost:8080/realms/illamhelp/protocol/openid-connect/";
+    var builder = RestClient.builder();
+    var issuer = MockRestServiceServer.bindTo(builder).build();
+    var users = mock(AuthUserService.class);
+    var service = new KeycloakAuthService(properties(), users, builder, new ObjectMapper());
+    var payload = Base64.getUrlEncoder().withoutPadding().encodeToString(
+        "{\"sub\":\"operator\"}".getBytes(StandardCharsets.UTF_8));
+    issuer.expect(requestTo(base + "token")).andExpect(content().formDataContains(
+        Map.of("client_id", MemberOnboarding.STAFF_CLIENT, "otp", "123456")))
+        .andRespond(withSuccess("""
+            {"access_token":"header.%s.signature","refresh_token":"refused","expires_in":120}
+            """.formatted(payload), MediaType.APPLICATION_JSON));
+    issuer.expect(requestTo(base + "logout")).andExpect(content().formDataContains(
+        Map.of("refresh_token", "refused", "client_id", MemberOnboarding.STAFF_CLIENT)))
+        .andRespond(withStatus(HttpStatus.NO_CONTENT));
+    assertThatThrownBy(() -> service.login("staff", "secret", "123456"))
+        .isInstanceOfSatisfying(ApiException.class, failure -> {
+          assertThat(failure.status()).isEqualTo(HttpStatus.FORBIDDEN);
+          assertThat(failure.code()).isEqualTo("STAFF_ACCESS_UNAVAILABLE");
+        });
+    verifyNoInteractions(users);
+    issuer.verify();
+  }
+
+  @Test
+  void failedStaffLoginRetiresOnlyTheNewGrantAndPreservesDenial() {
+    String base = "http://localhost:8080/realms/illamhelp/protocol/openid-connect/";
+    for (var response : List.of(HttpStatus.NO_CONTENT, HttpStatus.SERVICE_UNAVAILABLE)) {
+      var builder = RestClient.builder();
+      var issuer = MockRestServiceServer.bindTo(builder).build();
+      var users = mock(AuthUserService.class);
+      var service = new KeycloakAuthService(properties(), users, builder, new ObjectMapper());
+      var payload = Base64.getUrlEncoder().withoutPadding().encodeToString("""
+          {"sub":"operator","resource_access":{"illamhelp-api":{"roles":["admin"]}}}
+          """.getBytes(StandardCharsets.UTF_8));
+      issuer.expect(requestTo(base + "token")).andExpect(content().formDataContains(
+          Map.of("client_id", MemberOnboarding.STAFF_CLIENT, "otp", "123456")))
+          .andRespond(withSuccess("""
+              {"access_token":"header.%s.signature","refresh_token":"new-login","expires_in":120}
+              """.formatted(payload), MediaType.APPLICATION_JSON));
+      issuer.expect(requestTo(base + "logout")).andExpect(content().formDataContains(
+          Map.of("refresh_token", "new-login", "client_id", MemberOnboarding.STAFF_CLIENT)))
+          .andRespond(withStatus(response));
+      var denial = new ApiException(HttpStatus.FORBIDDEN, "Staff access changed");
+      when(users.signInUsername("operator", List.of("admin"), "staff")).thenThrow(denial);
+      assertThatThrownBy(() -> service.login("staff", "secret", "123456")).isSameAs(denial);
+      issuer.verify();
+    }
   }
 
   @Test

@@ -2,7 +2,8 @@
 import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, authMe, logoutStaff, refreshStaff, staffExpiry, type AuthenticatedUser, type AuthSessionResponse } from "@/lib/api";
+import { ApiRequestError, authMe, listModerationQueue, listVerifications, logoutStaff, refreshStaff, staffExpiry, type AuthenticatedUser, type AuthSessionResponse } from "@/lib/api";
+import { rpcResponse } from "../../../../packages/media-client/test/fixture";
 import { SessionProvider, useSession } from "./SessionProvider";
 import { RequireAdminSession } from "./RequireAdminSession";
 import { currentSession, endSession, readSession, saveSession, STAFF_SESSION_KEY } from "./session-storage";
@@ -70,6 +71,65 @@ describe("staff account boundaries", () => {
     sessionStorage.clear();
     vi.resetAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it.each([401, 403])("TC-SES-002-B handles a dashboard request started on first access (status %i)", async status => {
+    const rejected = vi.fn();
+    function Dashboard() {
+      const { accessToken } = useSession();
+      useEffect(() => {
+        if (accessToken) void listModerationQueue(accessToken).catch(rejected);
+      }, [accessToken]);
+      return <div>Private queue</div>;
+    }
+    saveSession(loginA);
+    vi.mocked(authMe).mockResolvedValue(staffA);
+    vi.stubGlobal("fetch", vi.fn(async () => rpcResponse([], status === 401 ? "16" : "7")));
+    await act(async () => {
+      root.render(<SessionProvider><RequireAdminSession><Dashboard /></RequireAdminSession></SessionProvider>);
+    });
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ statusCode: status }));
+    expect(host.textContent).not.toContain("Private queue");
+    expect(host.textContent).toContain(status === 401 ? "Sign in required" : "Retry access check");
+    expect(logoutStaff).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
+  });
+
+  it("TC-SES-002-B explains staff role withdrawal during renewal without exposing private details", async () => {
+    await mountReview();
+    saveSession({ ...loginA, expiresIn: 1 }, session.loginId!);
+    vi.mocked(refreshStaff).mockRejectedValueOnce(new ApiRequestError("private assignment", 403, "STAFF_ACCESS_UNAVAILABLE"));
+    await act(async () => { await session.refreshUser(); });
+    expect(readSession()).toBeNull();
+    expect(host.textContent).not.toMatch(/private draft|private assignment|reviewer-a/);
+    expect(host.textContent).toContain("Contact your administrator to check your staff access.");
+    expect(logoutStaff).toHaveBeenCalledExactlyOnceWith("refresh-a");
+  });
+
+  it.each([true, false])("TC-SES-002-B hides an open review on denial until access is checked (revoked = %s)", async revoked => {
+    await mountReview();
+    const pending = deferred<AuthenticatedUser>();
+    vi.mocked(authMe).mockReturnValueOnce(pending.promise);
+    await act(async () => { void session.refreshUser(); });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 403 })));
+    await act(async () => {
+      await expect(listVerifications({}, loginA.accessToken)).rejects.toMatchObject({ statusCode: 403 });
+    });
+    await act(async () => { pending.resolve(staffA); });
+    expect(host.textContent).not.toMatch(/private draft|reviewer-a/);
+    expect(host.textContent).toContain("Staff access unavailable");
+    expect(logoutStaff).not.toHaveBeenCalled();
+    if (revoked) vi.mocked(authMe).mockRejectedValueOnce(new ApiRequestError("Denied", 403));
+    const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Retry access check")!;
+    await act(async () => { retry.click(); });
+    expect(host.textContent).not.toContain("private draft");
+    if (revoked) {
+      expect(readSession()).toBeNull();
+      expect(host.textContent).toContain("Sign in required");
+      expect(logoutStaff).toHaveBeenCalledExactlyOnceWith("refresh-a");
+    } else {
+      expect(host.textContent).toContain("reviewer-a");
+      expect(logoutStaff).not.toHaveBeenCalled();
+    }
   });
 
   it("TC-SCR-039-A clears evidence before a history snapshot and checks access before restoring", async () => {

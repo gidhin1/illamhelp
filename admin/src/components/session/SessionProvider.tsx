@@ -11,12 +11,14 @@ import {
   type ReactNode
 } from "react";
 import { flushSync } from "react-dom";
+import { formatUiError } from "@illamhelp/shared-types";
 
 import {
   AuthSessionResponse,
   AuthenticatedUser,
   ApiRequestError,
   authMe,
+  staffAccessDenied,
   staffExpiry
 } from "@/lib/api";
 
@@ -91,7 +93,9 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
         }
         endSession();
       }
-      clearView(false, "Couldn’t verify staff access. Sign in again.");
+      const fallback = "Couldn’t verify staff access. Sign in again.";
+      clearView(false, requestError instanceof ApiRequestError && requestError.code === "STAFF_ACCESS_UNAVAILABLE"
+        ? formatUiError(requestError, fallback) : fallback);
     }
   }, [clearView]);
 
@@ -147,10 +151,27 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
       return;
     }
 
+    // Child effects can start requests as soon as a login or rotation commits.
+    // Keep their handlers subscribed while the token-dependent timer changes.
     const unsubscribe = staffExpiry.subscribe(() => readSession()?.accessToken ?? null, () => {
       clearView(false, "Your session expired. Sign in again.");
       endSession();
     }, () => readSession()?.loginId ?? null);
+    const unsubscribeDenial = staffAccessDenied.subscribe(() => readSession()?.accessToken ?? null, () => {
+      // Unmount evidence immediately and invalidate reads started before this
+      // denial. A retry checks identity without replaying the staff action.
+      const active = readSession();
+      if (active && !suspended.current) {
+        clearView(false, "Access was denied. Check your staff access before continuing.", active.loginId);
+      }
+    }, () => readSession()?.loginId ?? null);
+    return () => {
+      unsubscribe();
+      unsubscribeDenial();
+    };
+  }, [clearView]);
+
+  useEffect(() => {
     const expires = readSession()?.expires;
     const recheck = () => {
       if (readSession()?.loginId !== view.loginId) clearView(true);
@@ -182,7 +203,6 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
     window.addEventListener("pageshow", onPageShow);
     return () => {
       clearTimeout(timer);
-      unsubscribe();
       window.removeEventListener("focus", recheck);
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("pagehide", onPageHide);
