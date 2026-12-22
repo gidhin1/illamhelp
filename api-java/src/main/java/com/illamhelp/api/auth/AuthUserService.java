@@ -40,7 +40,11 @@ public class AuthUserService {
       String username = normalizePublicUserId(publicUserId, userId);
       if (userRepository.createStaffIfAbsent(subject, role, username) == 1) return username;
     }
-    throw new ApiException(HttpStatus.FORBIDDEN, "Staff access is unavailable. Contact your administrator.",
+    throw staffAccessUnavailable();
+  }
+
+  static ApiException staffAccessUnavailable() {
+    return new ApiException(HttpStatus.FORBIDDEN, "Staff access is unavailable. Contact your administrator.",
         "STAFF_ACCESS_UNAVAILABLE");
   }
 
@@ -50,6 +54,7 @@ public class AuthUserService {
     boolean active = staffRole == null
         ? userRepository.activeMember(subject, LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY)
         : userRepository.activeStaff(subject, staffRole);
+    if (!active && staffRole != null) throw staffAccessUnavailable();
     if (!active) throw new ApiException(HttpStatus.FORBIDDEN, "This account cannot renew its session.");
   }
 

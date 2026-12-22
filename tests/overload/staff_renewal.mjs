@@ -229,21 +229,21 @@ async function checkStaffRenewal() { // TC-SES-002-B TC-REL-004-A
     requireCheck(roles().length === 0);
   }
   stage = "denied staff renewal";
-  await renew(active.refreshToken, 403);
+  const deniedRenewal = await renew(active.refreshToken, 403);
+  requireCheck(deniedRenewal.code === "STAFF_ACCESS_UNAVAILABLE");
   stage = "retirement of the rejected replacement";
   requireCheck(sessions().length === 0);
   stage = "denied replay";
   await renew(active.refreshToken, 401);
-  if (verifyPending) {
-    stage = "denied fresh MFA login";
-    if (Date.now() < nextCode + 500) await sleep(nextCode + 500 - Date.now());
-    const refused = await signIn(403);
-    requireCheck(refused.code === "STAFF_ACCESS_UNAVAILABLE");
-    requireCheck(sessions().length === 0);
-    verifyPending();
-  } else if (env.STAFF_MEASURE_BEARER === "true") {
+  if (env.STAFF_MEASURE_BEARER === "true") {
     await measureBearer(active, withdrawnAt);
   }
+  stage = "denied fresh MFA login";
+  if (Date.now() < nextCode + 500) await sleep(nextCode + 500 - Date.now());
+  const refused = await signIn(403);
+  requireCheck(refused.code === "STAFF_ACCESS_UNAVAILABLE");
+  requireCheck(sessions().length === 0);
+  verifyPending?.();
 }
 
 checkStaffRenewal().catch(() => {

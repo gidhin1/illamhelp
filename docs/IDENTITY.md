@@ -55,7 +55,7 @@ Set `ANDROID_APP_LINK_SHA256_CERT_FINGERPRINTS` on member web to comma-separated
 
 ### Withdrawing staff access
 
-The first successful staff login may create an account for a new issuer subject. On later sign-ins the assigned application role must match the issuer role. A fresh authenticator code cannot reinstate an old assignment, rename another member or promote an existing member. If the roles differ, the API returns 403 without credentials and attempts to retire that specific grant. A cleanup outage still requires confirmation at the issuer.
+The first successful staff login may create an account for a new issuer subject. On later sign-ins the assigned application role must match the issuer role. A fresh authenticator code cannot reinstate an old assignment, rename another member or promote an existing member. If a required role is missing or the roles differ, sign-in and renewal return 403 with `STAFF_ACCESS_UNAVAILABLE` and no credentials. The API attempts to retire only the rejected grant. A cleanup outage still requires confirmation at the issuer.
 
 For an urgent withdrawal, remove the application entitlement and withdraw the issuer role and sessions. Keep the application identity record. Deleting the record could allow first-time provisioning again. Verify that an existing bearer cannot read the queue or submit a decision, that renewal fails and that fresh MFA cannot restore access. An issuer change alone may leave an issued bearer valid through expiry and clock tolerance. Check outstanding private media links separately.
 

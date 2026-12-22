@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -316,6 +317,33 @@ class AuthTests {
         assertThat(failure.getMessage()).doesNotContain("private", "partial");
       });
     }
+    verifyNoInteractions(users);
+    issuer.verify();
+  }
+
+  @Test
+  @DisplayName("TC-SES-002-B Fresh MFA after issuer role withdrawal denies access and retires the new grant")
+  void freshStaffLoginWithoutIssuerRoleGivesGuidanceAndRetiresTheGrant() {
+    String base = "http://localhost:8080/realms/illamhelp/protocol/openid-connect/";
+    var builder = RestClient.builder();
+    var issuer = MockRestServiceServer.bindTo(builder).build();
+    var users = mock(AuthUserService.class);
+    var service = new KeycloakAuthService(properties(), users, builder, new ObjectMapper());
+    var payload = Base64.getUrlEncoder().withoutPadding().encodeToString(
+        "{\"sub\":\"operator\"}".getBytes(StandardCharsets.UTF_8));
+    issuer.expect(requestTo(base + "token")).andExpect(content().formDataContains(
+        Map.of("client_id", MemberOnboarding.STAFF_CLIENT, "otp", "123456")))
+        .andRespond(withSuccess("""
+            {"access_token":"header.%s.signature","refresh_token":"refused","expires_in":120}
+            """.formatted(payload), MediaType.APPLICATION_JSON));
+    issuer.expect(requestTo(base + "logout")).andExpect(content().formDataContains(
+        Map.of("refresh_token", "refused", "client_id", MemberOnboarding.STAFF_CLIENT)))
+        .andRespond(withStatus(HttpStatus.NO_CONTENT));
+    assertThatThrownBy(() -> service.login("staff", "secret", "123456"))
+        .isInstanceOfSatisfying(ApiException.class, failure -> {
+          assertThat(failure.status()).isEqualTo(HttpStatus.FORBIDDEN);
+          assertThat(failure.code()).isEqualTo("STAFF_ACCESS_UNAVAILABLE");
+        });
     verifyNoInteractions(users);
     issuer.verify();
   }

@@ -154,7 +154,7 @@ For the application and issuer portions of TC-SES-002-B and TC-REL-004-A, use a 
 python3 -B tests/overload/staff_renewal.py api-java/target/api-*.jar
 ```
 
-Require MFA and successful renewal on both accounts. First, verify an authorised decision against a control. Remove the application role before reviewing a different pending request. Require 403 on the decision, read, renewal and fresh MFA sign-in. Check that the pending request, badge, audit and notices are unchanged. On a separate identity remove only the Keycloak role. Both renewal denials must leave an empty issuer session list and return 401 on replay. Neither denial may include credentials.
+Require MFA and successful renewal on both accounts. First, verify an authorised decision against a control. Remove the application role before reviewing a different pending request. Require 403 on the decision, read, renewal and fresh MFA sign-in. Check that the pending request, badge, audit and notices are unchanged. On a separate identity remove only the Keycloak role. For each account, require 403 and `STAFF_ACCESS_UNAVAILABLE` on renewal and on a new login with a fresh MFA code. Check for an empty issuer session list after each denial. Replay must return 401. No denial may include credentials.
 
 Append `--measure-bearer` to shorten the access token lifetime to 30 seconds in the disposable realm and time protected reads after issuer withdrawal. Record the interval between the last permitted read and the first denial. The test applies to the fixture’s issuer settings and clock tolerance. Run [admin session tests](../../admin/src/components/session/SessionProvider.test.tsx) and [transport checks](../../admin/src/lib/api.test.ts) for role loss, late responses, recovery and explicit sign-out.
 

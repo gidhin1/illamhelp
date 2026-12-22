@@ -2,6 +2,7 @@ package com.illamhelp.api.auth;
 
 import com.illamhelp.api.auth.AuthController.RegisterRequest;
 import com.illamhelp.api.common.ApiException;
+import com.illamhelp.api.common.CurrentUser;
 import com.illamhelp.api.config.AppProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -125,8 +126,9 @@ public class KeycloakAuthService {
   }
 
   private void requireSessionRole(boolean staffClient, List<String> roles) {
-    boolean staffRole = roles.contains("admin") || roles.contains("support");
-    if (staffClient != staffRole) {
+    boolean staffRole = CurrentUser.staffRole(roles) != null;
+    if (staffClient && !staffRole) throw AuthUserService.staffAccessUnavailable();
+    if (!staffClient && staffRole) {
       throw new ApiException(HttpStatus.FORBIDDEN, "Use your account’s sign-in page.");
     }
   }
