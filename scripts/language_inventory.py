@@ -153,7 +153,20 @@ def shared_records():
 
 
 def setup_screens(context):
-    """Narrow shared profile setup messages to the controls that can display them."""
+    """Narrow shared registration and setup messages to their actual consumers."""
+    if context == "identity.verificationError":
+        return ("SCR-006", "SCR-049")
+    if context.startswith("nativeWelcome."):
+        if context in {"nativeWelcome.home", "nativeWelcome.work", "nativeWelcome.description", "nativeWelcome.privacy"}:
+            return ("SCR-049", "SCR-050")
+        return ("SCR-050",)
+    if context.startswith(("registration.", "registrationRecovery.")):
+        if context in {"registration.newTab", "registration.help", "registrationRecovery.webDetails",
+                       "registrationRecovery.reload"}:
+            return ("SCR-007",)
+        if context == "registrationRecovery.nativeDetails":
+            return ("SCR-050",)
+        return ("SCR-007", "SCR-050")
     if not context.startswith(("onboarding.", "onboardingRecovery.")):
         return ()
     if context == "onboarding.expired":

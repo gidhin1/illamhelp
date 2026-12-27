@@ -1,6 +1,7 @@
 "use client";
 
-import { browserCommandStorage, memberCommands } from "@illamhelp/shared-types";
+import { browserCommandStorage, confirmedMember, isSessionValue, memberCommands, validDirectGrant } from "@illamhelp/shared-types";
+import { identity } from "@illamhelp/shared-types/messages/identity";
 import { flushSync } from "react-dom";
 import { usePathname } from "next/navigation";
 import { clearListReturn, leaveListJourney } from "@/lib/list-return";
@@ -34,12 +35,11 @@ import {
   announceSessionChange,
   clearAccessToken,
   clearRefreshToken,
+  installDirectLogin,
   readAccessToken,
   remainingTokenSeconds,
   sameDirectLogin,
-  readRefreshToken,
-  writeAccessToken,
-  writeRefreshToken
+  readRefreshToken
 } from "./session-storage";
 
 interface SessionContextValue {
@@ -55,6 +55,7 @@ interface SessionContextValue {
 }
 
 const SessionContext = createContext<SessionContextValue | undefined>(undefined);
+const verificationError = identity.verificationError;
 
 function browserSession() {
   const token = readAccessToken();
@@ -144,6 +145,20 @@ export function SessionProvider({
     }, Math.max((expiresInSeconds - 60) * 1000, 10_000));
   }, [rejectDenied]);
 
+  const activate = useCallback((me: AuthenticatedUser, token: string, reconcile: () => Promise<void>) => {
+    observed.current = token;
+    active.current = { userId: me.userId, token, signal: loginSignal() };
+    memberCommands.bind(me.userId, browserCommandStorage);
+    setAccessToken(token);
+    setUser(me);
+    setError(null);
+    setLoading(false);
+    if (!hostedMarkerFor(token) && readRefreshToken()) {
+      const remaining = remainingTokenSeconds(token);
+      if (remaining !== null) scheduleRefresh(remaining, reconcile);
+    }
+  }, [scheduleRefresh]);
+
   const refreshUser = useCallback(async function refreshUser(): Promise<void> {
     let token = browserSession();
     const marker = hostedMarkerFor(token);
@@ -163,6 +178,7 @@ export function SessionProvider({
     try {
       if (!token) return;
       let me: AuthenticatedUser;
+      let expected = sameLogin ? previous.userId : undefined;
       if (marker) {
         const response = await fetch("/api/member/auth/me", {
           cache: "no-store", headers: { [CONFIRMED_LOGIN_HEADER]: marker }
@@ -175,34 +191,24 @@ export function SessionProvider({
         } catch (cause) {
           const refresh = readRefreshToken();
           if (!current() || !refresh || !(cause instanceof ApiRequestError) || cause.statusCode !== 401) throw cause;
-          const session = await renewSession(refresh, sameLogin ? previous.userId : undefined, rejectDenied);
+          const session = await renewSession(refresh, expected, rejectDenied);
           if (!session || check !== generation.current) return;
           token = session.accessToken;
+          expected = session.userId;
           if (!current()) return;
           me = await authMe(token);
         }
       }
       if (!current()) return;
-      if (sameLogin && previous.userId !== me.userId) discard();
-      active.current = { userId: me.userId, token, signal };
-      memberCommands.bind(me.userId, browserCommandStorage);
-      setAccessToken(token);
-      setUser(me);
-      setError(null);
-      setLoading(false);
-      if (!marker && readRefreshToken()) {
-        const remaining = remainingTokenSeconds(token);
-        if (remaining !== null) scheduleRefresh(remaining, refreshUser);
-      }
+      if (!confirmedMember(me, expected)) throw new ApiRequestError("Sign in again.", 401);
+      activate(me, token, refreshUser);
     } catch (cause) {
       if (!current()) return;
       if (!marker && token && rejectDenied(cause, token)) return;
       // A hosted login can be valid but awaiting profile setup. Leave its
       // login marker intact for onboarding and account deletion.
       if (active.current) discard();
-      if (!marker) {
-        setError("We couldn’t verify your sign-in. Try again.");
-      }
+      if (!marker) setError(verificationError);
     } finally {
       // Another tab can replace the cookies before its storage signal is
       // delivered. Recheck that login instead of stranding the old screen.
@@ -211,7 +217,7 @@ export function SessionProvider({
         else void refreshUser();
       }
     }
-  }, [discard, rejectDenied, scheduleRefresh]);
+  }, [activate, discard, rejectDenied]);
 
   useEffect(() => {
     void refreshUser();
@@ -253,36 +259,48 @@ export function SessionProvider({
   const applyAuthSession = useCallback(async (request: () => Promise<AuthSessionResponse>): Promise<boolean> => {
     const attempt = ++loginAttempt.current;
     const initial = browserSession();
+    const initialRefresh = readRefreshToken();
     const signal = loginSignal();
+    const current = () => attempt === loginAttempt.current && initial === browserSession()
+      && initialRefresh === readRefreshToken() && signal === loginSignal();
     const session = await request();
-    if (attempt !== loginAttempt.current || initial !== browserSession() || signal !== loginSignal()) {
-      if (session.refreshToken && session.refreshToken !== readRefreshToken()) {
+    const abandon = () => {
+      const installed = readAccessToken();
+      if (isSessionValue(session?.refreshToken) && session.refreshToken !== readRefreshToken()
+          && !(installed && (installed === session.accessToken || sameDirectLogin(installed, session.accessToken)))) {
         void logoutSession(session.refreshToken).catch(() => undefined);
       }
       return false;
+    };
+    if (!current()) return abandon();
+    // Nothing from a new sign-in belongs in shared cookies or commands
+    // until the API has confirmed the identity for this exact credential.
+    let me: AuthenticatedUser;
+    try {
+      if (!validDirectGrant(session) || hostedMarkerFor(session.accessToken)) throw new Error();
+      me = await authMe(session.accessToken);
+      if (!confirmedMember(me, session.userId, session.publicUserId)) throw new Error();
+    } catch {
+      if (current()) setError(verificationError);
+      return abandon();
     }
+    if (!current()) return abandon();
     const previousHosted = hostedSessionMarker();
+    if (!installDirectLogin(session.accessToken, session.refreshToken ?? null, signal)) {
+      if (current()) setError(verificationError);
+      else void refreshUser();
+      return abandon();
+    }
     if (previousHosted) {
       clearHostedMarker(previousHosted);
       void fetch("/api/member/logout", { method: "POST", keepalive: true,
         headers: { [CONFIRMED_LOGIN_HEADER]: previousHosted } }).catch(() => {});
     }
     discard();
-    writeAccessToken(session.accessToken);
-    observed.current = session.accessToken;
-    if (session.refreshToken) writeRefreshToken(session.refreshToken);
-    else clearRefreshToken();
-    setLoading(true);
-    await refreshUser();
-    // Notify other tabs only once the new login has been verified. WebKit
-    // can deliver a storage event before a sibling process sees cookie writes.
-    if (active.current?.token === session.accessToken && browserSession() === session.accessToken) {
-      announceSessionChange();
-      active.current.signal = loginSignal();
-      return true;
-    }
-    return false;
-  }, [discard, refreshUser]);
+    announceSessionChange();
+    activate(me, session.accessToken, refreshUser);
+    return true;
+  }, [activate, discard, refreshUser]);
 
   const endLogin = useCallback((expected: string | null, preserveReceipt = false) => {
     if (!expected || browserSession() !== expected) {
@@ -314,6 +332,7 @@ export function SessionProvider({
     // (including a deletion receipt) remain bound to their original token.
     const current = readAccessToken();
     const owner = active.current;
+    if (!accessToken) ++loginAttempt.current;
     if (owner && owner.signal !== loginSignal()) return void refreshUser();
     const rotated = accessToken && current && current !== accessToken && owner?.token === accessToken
       && sameDirectLogin(accessToken, current);

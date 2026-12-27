@@ -14,7 +14,7 @@ test("mobile registration validates a short user id in the UI", async ({ page })
   await page.getByLabel("Member ID").fill("ab");
   await page.getByRole("button", { name: "Create account" }).click();
 
-  await expect(page.getByRole("alert")).toContainText("Enter a member ID with at least 3 characters.");
+  await expect(page.getByRole("alert")).toContainText("For your member ID, use 3–64 characters");
   await expect(page.getByLabel("Member ID")).toHaveValue("ab");
 });
 
@@ -81,6 +81,28 @@ test("mobile verification requires an uploaded private document before submissio
   await expect(page.getByRole("button", { name: "Add private document" })).toBeEnabled();
   await expect(page.getByText("Upload a private document to enable submission.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Submit verification request" })).toBeDisabled();
+});
+
+test("mobile registration clears each password and acceptance on a tab change", async ({ page }) => {
+  await openRegister(page);
+  await page.getByLabel("First name").fill("Registration draft");
+  await page.getByLabel("Password").fill("Registration draft");
+  const agreement = page.getByTestId("auth-register-legal-acceptance");
+  await agreement.click();
+  await expect(agreement).toBeChecked();
+  const signIn = page.getByRole("tab", { name: "Sign in" });
+  await signIn.click();
+  const username = page.getByTestId("auth-login-username");
+  const password = page.getByTestId("auth-login-password");
+  await username.fill("example.member");
+  await password.fill("Login draft");
+  await page.getByRole("tab", { name: "Create account" }).click();
+  await expect(page.getByLabel("First name")).toHaveValue("Registration draft");
+  await expect(page.getByLabel("Password")).toHaveValue("");
+  await expect(agreement).not.toBeChecked();
+  await signIn.click();
+  await expect(username).toHaveValue("example.member");
+  await expect(password).toHaveValue("");
 });
 
 test("mobile registration keeps draft and consent when closing a policy", async ({ page }) => {

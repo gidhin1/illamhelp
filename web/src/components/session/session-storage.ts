@@ -64,6 +64,36 @@ export function clearRefreshToken(): void {
   document.cookie = `${REFRESH_TOKEN_KEY}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
 }
 
+// Cookies can be refused individually without raising an error. Keep access
+// absent while changing the grant so another tab never sees a mixed pair.
+export function installDirectLogin(access: string, refresh: string | null, signal: string | null): boolean {
+  const previousAccess = readAccessToken();
+  const previousRefresh = readRefreshToken();
+  if (loginSignal() !== signal) return false;
+  const unclaimed = () => loginSignal() === signal && readAccessToken() === null;
+  const replaceRefresh = (value: string | null) => value ? writeRefreshToken(value) : clearRefreshToken();
+  try {
+    if (previousAccess) clearAccessToken();
+    if (!unclaimed() || readRefreshToken() !== previousRefresh) return false;
+    if (refresh !== previousRefresh) replaceRefresh(refresh);
+    if (unclaimed() && readRefreshToken() === refresh) {
+      writeAccessToken(access);
+      if (loginSignal() === signal && readAccessToken() === access && readRefreshToken() === refresh) return true;
+    }
+  } catch {
+    // Some storage restrictions throw instead of silently ignoring a write.
+  }
+  // Restore only our own partial write. Never overwrite another tab's login
+  // or put the previous access token back beside the candidate's grant.
+  try {
+    if (unclaimed() && refresh !== previousRefresh && readRefreshToken() === refresh) replaceRefresh(previousRefresh);
+    if (previousAccess && unclaimed() && readRefreshToken() === previousRefresh) writeAccessToken(previousAccess);
+  } catch {
+    // Access stays absent if the old pair can no longer be restored.
+  }
+  return false;
+}
+
 // These local hints never grant access. Only the API authenticates a token.
 function tokenHints(token: string): { exp?: unknown; iss?: unknown; sub?: unknown; sid?: unknown } | null {
   try {
@@ -98,8 +128,8 @@ function browserDirectLogin(): string | null | undefined {
   return token === null ? null : directLoginKey(token);
 }
 
-// A sibling tab writes the cookie before checking /auth/me and announcing
-// its login. Return only a continuity check, never the cookie or its claims.
+// A sibling tab can publish its verified cookie before its change signal
+// arrives. Return only a continuity check, never the cookie or its claims.
 export function captureDirectLogin(): (() => boolean) | undefined {
   const before = browserDirectLogin();
   if (before !== undefined) return () => before === browserDirectLogin();

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { useState } from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { memberCommands } from "@illamhelp/shared-types";
 import { CONFIRMED_LOGIN_HEADER, WEB_SESSION_MARKER } from "@/lib/member-session";
 import type { AuthSessionResponse } from "@/lib/api";
 import { SessionProvider, useSession } from "./SessionProvider";
@@ -15,7 +16,12 @@ vi.mock("@/lib/analytics", () => ({ resetAnalytics: vi.fn() }));
 
 const first = "a".repeat(43);
 const second = "b".repeat(43);
-const member = (userId: string) => Response.json({ userId, publicUserId: userId, roles: [] });
+const identity = (userId: string) => ({ userId, publicUserId: userId, tokenSubject: userId, roles: [], userType: "both" });
+const member = (userId: string) => Response.json(identity(userId));
+const direct = (userId: string): AuthSessionResponse => ({
+  userId, publicUserId: userId, username: userId, roles: [], userType: "both",
+  accessToken: userId + "-access", refreshToken: userId + "-refresh", expiresIn: 300, tokenType: "Bearer"
+});
 
 function delayedResponse() {
   let resolve!: (value: Response) => void;
@@ -54,11 +60,225 @@ function hosted(marker: string) {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  memberCommands.clear();
   localStorage.clear();
   clearAccessToken();
   clearRefreshToken();
   document.cookie = WEB_SESSION_MARKER + "=; Max-Age=0; path=/";
   vi.unstubAllGlobals();
+});
+
+it("TC-LNG-004-E waits for the matching member before publishing a direct sign-in", async () => {
+  const confirmation = delayedResponse();
+  const fetcher = vi.fn().mockReturnValueOnce(confirmation.promise);
+  vi.stubGlobal("fetch", fetcher);
+  const bind = vi.spyOn(memberCommands, "bind");
+  const { result } = renderHook(useSession, { wrapper: SessionProvider });
+  const candidate = direct("First");
+  const accepted = result.current.applyAuthSession(async () => candidate);
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  expect(fetcher.mock.calls[0][0]).toMatch(/\/auth\/me$/);
+  expect(fetcher.mock.calls[0][1].headers.get("Authorization")).toBe("Bearer " + candidate.accessToken);
+  expect(readAccessToken()).toBeNull();
+  expect(readRefreshToken()).toBeNull();
+  expect(result.current.user).toBeNull();
+  expect(bind).not.toHaveBeenCalled();
+  expect(localStorage.getItem(SESSION_CHANGE)).toBeNull();
+  await act(async () => {
+    confirmation.resolve(member("First"));
+    expect(await accepted).toBe(true);
+  });
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(result.current.user?.userId).toBe("First");
+  expect(readAccessToken()).toBe(candidate.accessToken);
+  expect(readRefreshToken()).toBe(candidate.refreshToken);
+  expect(bind).toHaveBeenCalledExactlyOnceWith("First", expect.anything());
+  expect(localStorage.getItem(SESSION_CHANGE)).toBeTruthy();
+});
+
+it.each([
+  ["member mismatch", member("Other")],
+  ["subject mismatch", Response.json({ ...identity("First"), tokenSubject: "Other" })],
+  ["public ID mismatch", Response.json({ ...identity("First"), publicUserId: "Other" })],
+  ["missing identity", Response.json({})],
+  ["denial", new Response(null, { status: 401 })],
+  ["outage", Response.json({ message: "private" }, { status: 503 })]
+] as const)("TC-LNG-004-E refuses an unconfirmed sign-in without disturbing the existing login (%s)", async (_, response) => {
+  hosted(first);
+  localStorage.setItem(SESSION_CHANGE, "previous");
+  const fetcher = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async url =>
+    url.endsWith("/auth/me") ? response : Response.json({ success: true })
+  ).mockResolvedValueOnce(member("Previous"));
+  vi.stubGlobal("fetch", fetcher);
+  const bind = vi.spyOn(memberCommands, "bind");
+  const { result } = renderHook(useSession, { wrapper: SessionProvider });
+  await vi.waitFor(() => expect(result.current.user?.userId).toBe("Previous"));
+  await act(async () => {
+    expect(await result.current.applyAuthSession(async () => direct("First"))).toBe(false);
+  });
+  expect(result.current.error).toBe("We couldn’t verify your sign-in. Try again.");
+  expect(result.current.user?.userId).toBe("Previous");
+  expect(document.cookie).toContain(first);
+  expect(readAccessToken()).toBeNull();
+  expect(readRefreshToken()).toBeNull();
+  expect(localStorage.getItem(SESSION_CHANGE)).toBe("previous");
+  expect(bind).toHaveBeenCalledExactlyOnceWith("Previous", expect.anything());
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(fetcher.mock.calls[2][0]).toMatch(/\/auth\/logout$/);
+  expect(JSON.parse(String(fetcher.mock.calls[2][1].body))).toEqual({ refreshToken: "First-refresh" });
+});
+
+it.each([
+  { userId: "" }, { publicUserId: " " }, { accessToken: "" }, { accessToken: "web-session:" + first }
+])("TC-LNG-004-E refuses an incomplete or hosted direct grant before looking up a member", async change => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ success: true }));
+  vi.stubGlobal("fetch", fetcher);
+  const { result } = renderHook(useSession, { wrapper: SessionProvider });
+  await act(async () => {
+    expect(await result.current.applyAuthSession(async () => ({ ...direct("First"), ...change }))).toBe(false);
+  });
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fetcher.mock.calls[0][0]).toMatch(/\/auth\/logout$/);
+  expect(result.current.user).toBeNull();
+  expect(readAccessToken()).toBeNull();
+  expect(readRefreshToken()).toBeNull();
+  expect(localStorage.getItem(SESSION_CHANGE)).toBeNull();
+});
+
+function refuseCookie(key: string, mode: string) {
+  const set = Object.getOwnPropertyDescriptor(Document.prototype, "cookie")!.set!;
+  vi.spyOn(Document.prototype, "cookie", "set").mockImplementation(value => {
+    if (!value.startsWith("illamhelp_" + key + "_token=")) return set.call(document, value);
+    if (mode === "throws") throw new DOMException("Private storage failure", "SecurityError");
+  });
+}
+
+it.each([
+  ["visitor", "access", "ignored"], ["visitor", "refresh", "ignored"],
+  ["direct", "access", "ignored"], ["direct", "refresh", "ignored"],
+  ["hosted", "access", "ignored"], ["hosted", "refresh", "ignored"],
+  ["visitor", "access", "throws"], ["direct", "refresh", "throws"]
+] as const)("TC-SES-005-B keeps the %s form and login when the %s cookie is refused (%s)", async (previous, refused, mode) => {
+  const fetcher = vi.fn();
+  if (previous === "direct") {
+    writeAccessToken("Previous-access");
+    writeRefreshToken("Previous-refresh");
+  } else if (previous === "hosted") {
+    hosted(first);
+  }
+  if (previous !== "visitor") fetcher.mockResolvedValueOnce(member("Previous"));
+  fetcher.mockResolvedValueOnce(member("Candidate")).mockResolvedValueOnce(Response.json({ success: true }));
+  vi.stubGlobal("fetch", fetcher);
+  const bind = vi.spyOn(memberCommands, "bind");
+  localStorage.setItem(SESSION_CHANGE, "initial");
+  const { result } = renderHook(() => ({ ...useSession(), form: useState(() => ({}))[0] }), { wrapper: SessionProvider });
+  await vi.waitFor(() => expect(result.current.loading).toBe(false));
+  const before = result.current;
+  refuseCookie(refused, mode);
+  await act(async () => {
+    expect(await result.current.applyAuthSession(async () => direct("Candidate"))).toBe(false);
+  });
+  expect(result.current.user).toBe(before.user);
+  expect(result.current.accessToken).toBe(before.accessToken);
+  expect(result.current.form).toBe(before.form);
+  expect(result.current.error).toBe("We couldn’t verify your sign-in. Try again.");
+  expect(readAccessToken()).toBe(previous === "direct" ? "Previous-access" : null);
+  expect(readRefreshToken()).toBe(previous === "direct" ? "Previous-refresh" : null);
+  expect(document.cookie.includes(first)).toBe(previous === "hosted");
+  expect(localStorage.getItem(SESSION_CHANGE)).toBe("initial");
+  expect(bind.mock.calls.map(([id]) => id)).toEqual(previous === "visitor" ? [] : ["Previous"]);
+  expect(fetcher).toHaveBeenCalledTimes(previous === "visitor" ? 2 : 3);
+  expect(fetcher.mock.calls.at(-1)?.[0]).toMatch(/\/auth\/logout$/);
+  expect(JSON.parse(fetcher.mock.calls.at(-1)?.[1].body)).toEqual({ refreshToken: "Candidate-refresh" });
+});
+
+it.each([true, false])("TC-SES-005-B a grant without refresh requires the old grant removed (refused %s)", async refused => {
+  writeAccessToken("Previous-access");
+  writeRefreshToken("Previous-refresh");
+  const fetcher = vi.fn().mockResolvedValueOnce(member("Previous")).mockResolvedValueOnce(member("Candidate"));
+  vi.stubGlobal("fetch", fetcher);
+  const { result } = renderHook(useSession, { wrapper: SessionProvider });
+  await vi.waitFor(() => expect(result.current.user?.userId).toBe("Previous"));
+  if (refused) refuseCookie("refresh", "ignored");
+  await act(async () => {
+    const accepted = await result.current.applyAuthSession(async () => ({ ...direct("Candidate"), refreshToken: undefined }));
+    expect(accepted).toBe(!refused);
+  });
+  expect(result.current.user?.userId).toBe(refused ? "Previous" : "Candidate");
+  expect(readAccessToken()).toBe(refused ? "Previous-access" : "Candidate-access");
+  expect(readRefreshToken()).toBe(refused ? "Previous-refresh" : null);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it.each(["logout", "new sign-in", "other tab"] as const)(
+  "TC-SES-005-B ignores a late direct identity check after %s", async action => {
+    const pending = delayedResponse();
+    const fetcher = vi.fn().mockReturnValueOnce(pending.promise);
+    vi.stubGlobal("fetch", fetcher);
+    const bind = vi.spyOn(memberCommands, "bind");
+    const { result } = renderHook(useSession, { wrapper: SessionProvider });
+    const accepted = result.current.applyAuthSession(async () => direct("First"));
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+    if (action === "logout") {
+      act(() => result.current.signOut());
+    } else if (action === "new sign-in") {
+      fetcher.mockResolvedValueOnce(member("Second"));
+      await act(async () => {
+        expect(await result.current.applyAuthSession(async () => direct("Second"))).toBe(true);
+      });
+    } else {
+      // The winning tab's cookie can arrive before its storage event.
+      writeAccessToken("Second-access");
+      writeRefreshToken("Second-refresh");
+      localStorage.setItem(SESSION_CHANGE, "winner");
+    }
+    const signal = localStorage.getItem(SESSION_CHANGE);
+    fetcher.mockResolvedValueOnce(Response.json({ success: true }));
+    await act(async () => {
+      pending.resolve(member("First"));
+      expect(await accepted).toBe(false);
+    });
+    expect(fetcher.mock.calls.at(-1)?.[0]).toMatch(/\/auth\/logout$/);
+    expect(JSON.parse(fetcher.mock.calls.at(-1)?.[1].body)).toEqual({ refreshToken: "First-refresh" });
+    expect(localStorage.getItem(SESSION_CHANGE)).toBe(signal);
+    expect(readAccessToken()).toBe(action === "logout" ? null : "Second-access");
+    expect(readRefreshToken()).toBe(action === "logout" ? null : "Second-refresh");
+    expect(bind.mock.calls.map(([id]) => id)).toEqual(action === "new sign-in" ? ["Second"] : []);
+    expect(result.current.error).toBeNull();
+  }
+);
+
+it("TC-SES-005-B never revokes a sibling's rotation of the same issuer login", async () => {
+  const pending = delayedResponse();
+  const fetcher = vi.fn().mockReturnValueOnce(pending.promise);
+  vi.stubGlobal("fetch", fetcher);
+  const { result } = renderHook(useSession, { wrapper: SessionProvider });
+  const accepted = result.current.applyAuthSession(async () => ({ ...direct("First"), accessToken: directToken("session") }));
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  writeAccessToken(directToken("session", "First", "issuer", 2));
+  writeRefreshToken("rotated");
+  await act(async () => {
+    pending.resolve(member("First"));
+    expect(await accepted).toBe(false);
+  });
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(readRefreshToken()).toBe("rotated");
+  expect(result.current.user).toBeNull();
+});
+
+it("TC-SES-005-B clears a restored direct login if its identity changes on recheck", async () => {
+  writeAccessToken("initial");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(member("First")).mockResolvedValueOnce(member("Other")));
+  const bind = vi.spyOn(memberCommands, "bind");
+  renderAccount();
+  await screen.findByText("First");
+  enterDraft();
+  changeSignal();
+  await screen.findByText("Visitor");
+  expect(readAccessToken()).toBeNull();
+  expect(screen.queryByDisplayValue("private")).toBeNull();
+  expect(bind).toHaveBeenCalledExactlyOnceWith("First", expect.anything());
 });
 
 it("TC-SES-005-B removes the old view before checking a new login and ignores a superseded response", async () => {

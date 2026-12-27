@@ -168,7 +168,9 @@ class RegistrationRecoveryHttpTest extends MemberHttpContract {
       } finally {
         resume.countDown();
       }
-      assertThat(pending.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(409);
+      var result = pending.get(5, TimeUnit.SECONDS);
+      assertThat(result.statusCode()).isEqualTo(409);
+      assertThat(result.body()).contains("REGISTRATION_UNCONFIRMED").doesNotContain(request.email(), request.password());
     }
     assertThat(database.queryForObject("SELECT first_name FROM profiles WHERE user_id=?", String.class, id))
         .isEqualTo("Recovered");

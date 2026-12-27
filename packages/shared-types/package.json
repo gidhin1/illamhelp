@@ -6,6 +6,7 @@
   "types": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./registration": "./src/registration.ts",
     "./messages/*": "./src/messages/*.ts"
   },
   "scripts": {
@@ -19,6 +20,7 @@
   },
   "typesVersions": {
     "*": {
+      "registration": ["src/registration.ts"],
       "messages/*": [
         "src/messages/*"
       ]

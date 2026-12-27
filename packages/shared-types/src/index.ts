@@ -1,5 +1,6 @@
 export * from "./job-inventory";
 export * from "./legal-ui";
+export * from "./member-session";
 
 export * from "./alerts-ui";
 export * from "./unread-count";

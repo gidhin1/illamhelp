@@ -1,5 +1,12 @@
+import { identity } from "@illamhelp/shared-types/messages/identity";
 import { nativeIdentity } from "@illamhelp/shared-types/messages/nativeIdentity";
-import { browserCommandStorage, CURRENT_LEGAL_VERSIONS, memberCommands, type CommandStorage } from "@illamhelp/shared-types";
+import { registration } from "@illamhelp/shared-types/messages/registration";
+import { readRegistration, registrationRecovery } from "@illamhelp/shared-types/messages/registrationRecovery";
+import { registrationFailure, registrationProblem } from "@illamhelp/shared-types/registration";
+import {
+  browserCommandStorage, confirmedMember, CURRENT_LEGAL_VERSIONS, isSessionValue,
+  memberCommands, validDirectGrant, type CommandStorage
+} from "@illamhelp/shared-types";
 import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 import type { JSX } from "react";
@@ -56,6 +63,8 @@ const initialRegisterForm: RegisterFormState = {
   password: "",
   legalAccepted: false
 };
+
+class MemberConfirmationError extends Error {}
 
 function mapSessionUser(session: AuthSessionResponse): AuthenticatedUser {
   return {
@@ -122,8 +131,20 @@ function AppContent(): JSX.Element {
   const [authBusy, setAuthBusy] = useState(false);
   const authInFlight = useRef(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [loginForm, setLoginForm] = useState<LoginFormState>(initialLoginForm);
-  const [registerForm, setRegisterForm] = useState<RegisterFormState>(initialRegisterForm);
+  const [loginForm, updateLoginForm] = useState<LoginFormState>(initialLoginForm);
+  const activeLogin = useRef(initialLoginForm);
+  const setLoginForm = useCallback((next: LoginFormState) => {
+    activeLogin.current = next;
+    updateLoginForm(next);
+  }, []);
+  const [registerForm, updateRegisterForm] = useState<RegisterFormState>(initialRegisterForm);
+  // A handler retained across a tab switch or a failed attempt cannot reuse an earlier acceptance.
+  const activeDraft = useRef(initialRegisterForm);
+  const setRegisterForm = useCallback((next: RegisterFormState) => {
+    activeDraft.current = next;
+    updateRegisterForm(next);
+    setAuthError(null);
+  }, []);
 
   // A second tap can arrive before the disabled button has rendered.
   const beginAuth = useCallback(() => {
@@ -141,7 +162,7 @@ function AppContent(): JSX.Element {
     setLoginForm(initialLoginForm);
     setRegisterForm(initialRegisterForm);
     setAuthMode("login");
-  }, []);
+  }, [setLoginForm, setRegisterForm]);
 
   const [focusedJobId, setFocusedJobId] = useState<string | null>(null);
   const acceptInitialLink = useRef(true);
@@ -194,12 +215,20 @@ function AppContent(): JSX.Element {
     credentials: AuthSessionResponse, source: "direct" | "hosted" = "direct", setup?: SessionBinding
   ): Promise<void> => {
     const receivedAt = Date.now();
-    const user = source === "hosted" ? mapSessionUser(credentials) : await authMe(credentials.accessToken);
-    if (!credentials.userId || user.userId !== credentials.userId) {
-      if (source !== "hosted" && credentials.refreshToken) {
-        void logoutSession(credentials.refreshToken).catch(() => undefined);
+    let user: AuthenticatedUser;
+    if (source === "hosted") {
+      if (!credentials.userId) throw new ApiRequestError(identity.verificationError, 401);
+      user = mapSessionUser(credentials);
+    } else {
+      try {
+        if (!validDirectGrant(credentials)) throw new Error();
+        user = await authMe(credentials.accessToken);
+        if (!confirmedMember(user, credentials.userId, credentials.publicUserId)) throw new Error();
+      } catch {
+        // A new account may have an issued session even when confirmation fails.
+        if (isSessionValue(credentials?.refreshToken)) void logoutSession(credentials.refreshToken).catch(() => undefined);
+        throw new MemberConfirmationError();
       }
-      throw new ApiRequestError("Couldn’t confirm your account. Sign in again.", 401);
     }
     if (source === "hosted") {
       await saveHostedRefresh(credentials.refreshToken);
@@ -301,7 +330,7 @@ function AppContent(): JSX.Element {
     } catch (error) {
       void revokeHostedSession(tokens?.refreshToken);
       setAuthError(error instanceof ApiRequestError
-        ? asError(error, "Couldn’t sign in. Try again.") : "Couldn’t finish sign-in. Try again.");
+        ? asError(error, identity.signInError) : "Couldn’t finish sign-in. Try again.");
     } finally {
       endAuth();
     }
@@ -341,6 +370,7 @@ function AppContent(): JSX.Element {
   }, [applySession, beginAuth, endAuth, hostedSetup, signOut]);
 
   const onLogin = useCallback(async (): Promise<void> => {
+    if (authMode !== "login" || loginForm !== activeLogin.current || authInFlight.current) return;
     Keyboard.dismiss();
     if (!loginForm.username.trim()) {
       setAuthError(nativeIdentity.missingUser);
@@ -355,29 +385,35 @@ function AppContent(): JSX.Element {
       const session = await login(loginForm);
       await applySession(session);
     } catch (requestError) {
-      setAuthError(asError(requestError, "Couldn’t sign in. Try again."));
+      setAuthError(requestError instanceof MemberConfirmationError
+        ? identity.verificationError : asError(requestError, identity.signInError));
     } finally {
       endAuth();
     }
-  }, [applySession, beginAuth, endAuth, loginForm]);
+  }, [applySession, authMode, beginAuth, endAuth, loginForm]);
 
   const onRegister = useCallback(async (): Promise<void> => {
     Keyboard.dismiss();
-    if (!beginAuth()) return;
+    if (authMode !== "register" || registerForm !== activeDraft.current || !beginAuth()) return;
+    const copy = readRegistration(registration);
+    let created = false;
     try {
-      const normalizedUserId = registerForm.username.trim().toLowerCase();
+      if (!copy) {
+        setRegisterForm(initialRegisterForm);
+        setAuthError(registrationRecovery.nativeDetails);
+        return;
+      }
       trackEvent("signup_started", {
         surface: "mobile",
         source: "register_form"
       });
-      if (normalizedUserId.length < 3) {
-        throw new Error("Enter a member ID with at least 3 characters.");
-      }
-      if (!registerForm.legalAccepted) {
-        throw new Error("Accept the current Terms and Privacy Policy to create an account.");
+      const problem = registrationProblem(registerForm);
+      if (problem) {
+        setAuthError(copy[problem]);
+        return;
       }
       const session = await register({
-        username: normalizedUserId,
+        username: registerForm.username.trim().toLowerCase(),
         email: registerForm.email.trim(),
         password: registerForm.password,
         firstName: registerForm.firstName.trim(),
@@ -388,13 +424,17 @@ function AppContent(): JSX.Element {
         acceptedLegalAt: new Date().toISOString(),
         acceptanceSource: "mobile"
       });
+      created = true;
       await applySession(session);
     } catch (requestError) {
-      setAuthError(asError(requestError, "We couldn’t confirm account setup. Try signing in before you register again."));
+      const problem = !created && requestError instanceof ApiRequestError
+        ? registrationFailure(requestError.status, requestError.code) : "unconfirmed";
+      setRegisterForm({ ...registerForm, password: "", legalAccepted: false });
+      setAuthError(copy?.[problem] ?? registrationRecovery.nativeDetails);
     } finally {
       endAuth();
     }
-  }, [applySession, beginAuth, endAuth, registerForm]);
+  }, [applySession, authMode, beginAuth, endAuth, registerForm, setRegisterForm]);
 
   if (hostedSetup) {
     return (
@@ -432,13 +472,19 @@ function AppContent(): JSX.Element {
       mode={authMode}
       setMode={(next) => {
         if (authInFlight.current || next === authMode) return;
+        if (authMode === "register") setRegisterForm({ ...registerForm, password: "", legalAccepted: false });
+        else setLoginForm({ ...loginForm, password: "" });
         setAuthError(null);
         setAuthMode(next);
       }}
       loginForm={loginForm}
-      setLoginForm={setLoginForm}
+      setLoginForm={(next) => {
+        if (!authInFlight.current) setLoginForm(next);
+      }}
       registerForm={registerForm}
-      setRegisterForm={setRegisterForm}
+      setRegisterForm={(next) => {
+        if (!authInFlight.current) setRegisterForm(next);
+      }}
       busy={authBusy}
       error={authError}
       onLogin={onLogin}

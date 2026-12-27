@@ -122,7 +122,7 @@ export async function registerAuditMember(page: Page, origin: string): Promise<E
     analyticsChoiceHandled.add(page.context());
   }
   await firstName.fill(user.firstName);
-  await main.getByLabel("Last name", { exact: true }).fill(user.lastName);
+  await main.getByLabel("Last name (optional)", { exact: true }).fill(user.lastName);
   await main.getByLabel("Email", { exact: true }).fill(user.email);
   await main.getByLabel("Member ID", { exact: true }).fill(user.username);
   await main.getByLabel("Password", { exact: true }).fill(user.password);

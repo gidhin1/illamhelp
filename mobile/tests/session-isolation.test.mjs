@@ -5,6 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../App";
 import { CURRENT_LEGAL_VERSIONS } from "@illamhelp/shared-types";
 import { onboarding } from "@illamhelp/shared-types/messages/onboarding";
+import { registration } from "@illamhelp/shared-types/messages/registration";
+import { registrationRecovery } from "@illamhelp/shared-types/messages/registrationRecovery";
+import { trackEvent } from "../src/analytics";
 import { ApiRequestError, authMe, completeMemberOnboarding, login, logoutSession, memberOnboarding, refreshSession, register } from "../src/api";
 import { nativeSession, restoreHostedSession, revokeHostedSession, saveHostedRefresh, startHostedAuth } from "../src/hosted-auth";
 
@@ -52,7 +55,13 @@ vi.mock("../src/api", () => ({
 
 const auth = () => host.auth.mock.lastCall[0];
 const member = () => host.signedIn.mock.lastCall[0];
-const credentials = id => ({ userId: id, accessToken: id, refreshToken: id + "-refresh", expiresIn: 3600 });
+const identity = id => ({ userId: id, publicUserId: "public-" + id, tokenSubject: id });
+const credentials = id => ({ userId: id, publicUserId: "public-" + id, accessToken: id, refreshToken: id + "-refresh", expiresIn: 3600 });
+const draft = {
+  firstName: "Test", lastName: "", email: "test@example.test", username: "second", phone: "",
+  password: "Example7Value", legalAccepted: true
+};
+const original = { ...registration };
 const job = "eaa127d1-c2ad-41fb-b57f-a729473c101a";
 let root;
 let deliverInitialUrl;
@@ -66,23 +75,25 @@ beforeEach(async () => {
   host.initialUrl.mockReturnValue(new Promise(resolve => { deliverInitialUrl = resolve; }));
   login.mockImplementation(async form => credentials(form.username));
   register.mockImplementation(async form => credentials(form.username));
-  authMe.mockImplementation(async userId => ({ userId }));
+  authMe.mockImplementation(async userId => identity(userId));
   logoutSession.mockResolvedValue(undefined);
   root = createRoot(globalThis.document.body);
   await act(async () => root.render(h(App)));
   await act(async () => {
     auth().setLoginForm({ username: "first", password: "draft" });
-    auth().setRegisterForm({ ...auth().registerForm, username: "second", legalAccepted: true, password: "other" });
+    auth().setRegisterForm({ ...draft });
   });
 });
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  Object.assign(registration, original);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 it.each(["onLogin", "onRegister"])("TC-SES-005-B clears both form drafts and acceptance after %s", async action => {
+  if (action === "onRegister") await act(async () => auth().setMode("register"));
   await act(() => auth()[action]());
   await act(async () => { member().signOut(); });
   expect(auth().loginForm).toEqual({ username: "", password: "" });
@@ -121,15 +132,17 @@ it("TC-SES-005-B accepts an initial job link for the first login and clears it o
 });
 
 it("TC-SES-007-A admits one entry action before busy controls have rendered", async () => {
-  await act(async () => { await Promise.all([auth().onLogin(), auth().onRegister()]); });
+  await act(async () => { await Promise.all([auth().onLogin(), auth().onLogin(), auth().onRegister()]); });
+  expect(login).toHaveBeenCalledOnce();
   expect(register).not.toHaveBeenCalled();
   expect(member().user.userId).toBe("first");
 });
 
 it("TC-SES-007-A rejects a session when the authenticated member differs from the login reply", async () => {
-  authMe.mockResolvedValueOnce({ userId: "wrong-member" });
+  authMe.mockResolvedValueOnce(identity("wrong-member"));
   await act(() => auth().onLogin());
   expect(host.signedIn).not.toHaveBeenCalled();
+  expect(auth().error).toBe("We couldn’t verify your sign-in. Try again.");
   expect(logoutSession).toHaveBeenCalledExactlyOnceWith("first-refresh");
   expect(auth().busy).toBe(false);
   await act(() => auth().onLogin());
@@ -144,9 +157,130 @@ async function afterRefusedAndroidRestore() {
   await act(async () => root.render(h(App, { key: "android" })));
   expect(auth().error).toContain("restore");
   await act(async () => {
-    auth().setRegisterForm({ ...auth().registerForm, username: "second", legalAccepted: true });
+    auth().setMode("register");
+    auth().setRegisterForm({ ...draft });
   });
 }
+
+it("TC-LNG-004-E submits one normalized registration with the current mobile receipts", async () => {
+  await act(async () => {
+    auth().setMode("register");
+    auth().setRegisterForm({ ...draft, username: "  SECOND ", firstName: " Test ", email: " test@example.test " });
+  });
+  const start = Date.now();
+  await act(async () => { await Promise.all([auth().onRegister(), auth().onRegister()]); });
+  const { acceptedLegalAt } = register.mock.calls[0][0];
+  expect(Date.parse(acceptedLegalAt)).toBeGreaterThanOrEqual(start);
+  expect(Date.parse(acceptedLegalAt)).toBeLessThanOrEqual(Date.now());
+  expect(register).toHaveBeenCalledExactlyOnceWith({
+    firstName: "Test", lastName: undefined, username: "second", email: draft.email,
+    password: draft.password, phone: undefined, acceptanceSource: "mobile", acceptedLegalAt,
+    acceptedTermsVersion: CURRENT_LEGAL_VERSIONS.terms, acceptedPrivacyPolicyVersion: CURRENT_LEGAL_VERSIONS.privacyPolicy
+  });
+  expect(trackEvent).toHaveBeenCalledExactlyOnceWith("signup_started", { surface: "mobile", source: "register_form" });
+  expect(member().user.userId).toBe("second");
+});
+
+it.each([
+  ["empty", null],
+  ["incomplete", { userId: "second" }],
+  ["different subject", { ...identity("second"), tokenSubject: "another" }],
+  ["different public ID", { ...identity("second"), publicUserId: "another" }]
+])("TC-LNG-004-E discards the new grant after an %s identity reply", async (_label, reply) => {
+  await act(async () => auth().setMode("register"));
+  authMe.mockResolvedValueOnce(reply);
+  await act(() => auth().onRegister());
+  expect(logoutSession).toHaveBeenCalledExactlyOnceWith("second-refresh");
+  expect(auth().error).toBe(original.unconfirmed);
+  expect(auth().registerForm).toEqual({ ...draft, password: "", legalAccepted: false });
+  expect(host.signedIn).not.toHaveBeenCalled();
+});
+
+it("TC-LNG-004-E rejects an incomplete registration grant before requesting the member", async () => {
+  await act(async () => auth().setMode("register"));
+  register.mockResolvedValueOnce({ ...credentials("second"), publicUserId: " " });
+  await act(() => auth().onRegister());
+  expect(authMe).not.toHaveBeenCalled();
+  expect(logoutSession).toHaveBeenCalledExactlyOnceWith("second-refresh");
+  expect(auth().error).toBe(original.unconfirmed);
+  expect(host.signedIn).not.toHaveBeenCalled();
+});
+
+it("TC-LNG-004-E treats a failure after creating the account as unconfirmed", async () => {
+  await act(async () => auth().setMode("register"));
+  authMe.mockRejectedValueOnce(new ApiRequestError("private-marker", 409));
+  await act(() => auth().onRegister());
+  expect(register).toHaveBeenCalledOnce();
+  expect(logoutSession).toHaveBeenCalledExactlyOnceWith("second-refresh");
+  expect(auth().error).toBe(original.unconfirmed);
+  expect(auth().registerForm).toEqual({ ...draft, password: "", legalAccepted: false });
+  expect(host.signedIn).not.toHaveBeenCalled();
+});
+
+it("TC-LNG-004-E refuses changed consent at the request boundary and invalidates old callbacks", async () => {
+  await act(async () => auth().setMode("register"));
+  const submit = auth().onRegister;
+  registration.accept = "private-marker";
+  await act(submit);
+  expect(auth().error).toBe(registrationRecovery.nativeDetails);
+  expect(auth().registerForm.legalAccepted).toBe(false);
+  expect(auth().registerForm.password).toBe("");
+  Object.assign(registration, original);
+  await act(submit);
+  expect(register).not.toHaveBeenCalled();
+  expect(trackEvent).not.toHaveBeenCalled();
+});
+
+it("TC-LNG-004-E clears both passwords on tab changes and invalidates earlier submissions", async () => {
+  const previousLogin = auth().onLogin;
+  await act(async () => auth().setMode("register"));
+  const submit = auth().onRegister;
+  await act(previousLogin);
+  await act(() => auth().onLogin());
+  await act(async () => auth().setMode("login"));
+  await act(submit);
+  await act(previousLogin);
+  expect(login).not.toHaveBeenCalled();
+  expect(auth().loginForm).toEqual({ username: "first", password: "" });
+  expect(register).not.toHaveBeenCalled();
+  expect(auth().registerForm).toEqual({ ...draft, password: "", legalAccepted: false });
+  await act(async () => auth().setLoginForm({ username: "first", password: "retyped" }));
+  await act(() => auth().onLogin());
+  expect(login).toHaveBeenCalledExactlyOnceWith({ username: "first", password: "retyped" });
+  expect(member().user.userId).toBe("first");
+});
+
+it.each([
+  [{ username: "ab" }, "memberIdError"], [{ password: "lowercase" }, "passwordError"],
+  [{ legalAccepted: false }, "acceptError"]
+])("TC-LNG-004-E validates direct registration before a request (%s)", async (change, key) => {
+  await act(async () => {
+    auth().setMode("register");
+    auth().setRegisterForm({ ...draft, ...change });
+  });
+  await act(() => auth().onRegister());
+  expect(auth().error).toBe(original[key]);
+  expect(register).not.toHaveBeenCalled();
+  expect(auth().busy).toBe(false);
+});
+
+it.each([
+  [400, undefined, "checkDetails"], [409, undefined, "conflict"], [429, undefined, "rateLimited"],
+  [409, "REGISTRATION_UNCONFIRMED", "unconfirmed"], [503, undefined, "unconfirmed"]
+])("TC-LNG-004-E keeps issuer details private and requires new consent after %i", async (status, code, key) => {
+  await act(async () => auth().setMode("register"));
+  register.mockRejectedValueOnce(new ApiRequestError("private-marker", status, code));
+  const submit = auth().onRegister;
+  await act(submit);
+  expect(auth().error).toBe(original[key]);
+  expect(auth().registerForm).toEqual({ ...draft, password: "", legalAccepted: false });
+  await act(submit);
+  await act(async () => auth().setRegisterForm({ ...auth().registerForm, password: draft.password }));
+  await act(() => auth().onRegister());
+  expect(auth().error).toBe(original.acceptError);
+  expect(register).toHaveBeenCalledOnce();
+  expect(host.signedIn).not.toHaveBeenCalled();
+});
 
 it.each(["registration", "onboarding"])(
   "TC-SES-007-A clears the earlier Android login before showing %s for a new account", async path => {
@@ -210,7 +344,7 @@ it.each(["first", "second"])("TC-SES-006-B logout during renewal isolates a fres
   expect(logoutSession).toHaveBeenCalledExactlyOnceWith("first-refresh");
   const replacement = { ...credentials(id), accessToken: "replacement", refreshToken: "replacement-refresh" };
   login.mockResolvedValueOnce(replacement);
-  authMe.mockResolvedValueOnce({ userId: id });
+  authMe.mockResolvedValueOnce(identity(id));
   await act(async () => auth().setLoginForm({ username: id, password: "new" }));
   await act(() => auth().onLogin());
   await act(async () => { finish(rotated); });

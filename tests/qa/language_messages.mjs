@@ -57,7 +57,13 @@ function contract() {
     delete incomplete.onboarding[key];
     assert.throws(() => compile(incomplete, incomplete, "en-IN"), /missing setup consent/);
   }
-  for (const name of ["onboarding", "onboardingRecovery", "deletion", "deletionRecovery"]) {
+  for (const key of ["terms", "privacy", "accept", "title", "creating", "memberIdHint", "passwordHint"]) {
+    const incomplete = structuredClone(english);
+    delete incomplete.registration[key];
+    assert.throws(() => compile(incomplete, incomplete, "en-IN"), /missing registration instructions/);
+  }
+  for (const name of ["onboarding", "onboardingRecovery", "deletion", "deletionRecovery",
+    "registration", "registrationRecovery"]) {
     const unpaired = structuredClone(english);
     delete unpaired[name];
     assert.throws(() => compile(unpaired, unpaired, "en-IN"), /incomplete/);
@@ -193,7 +199,8 @@ function integers() {
 
 function sensitive() {
   for (const [name, reader, changed] of [
-    ["deletion", "readDeletion", "webBookings"], ["onboarding", "readOnboarding", "accept"]
+    ["deletion", "readDeletion", "webBookings"], ["onboarding", "readOnboarding", "accept"],
+    ["registration", "readRegistration", "accept"]
   ]) exercise(generated, get => {
     const read = get(name + "Recovery")[reader];
     const current = get(name)[name];
@@ -225,6 +232,7 @@ function stress() {
     exercise(compile(english, fixture, "en-IN"), get => {
       assert.deepEqual(get("deletionRecovery").readDeletion(get("deletion").deletion), fixture.deletion);
       assert.deepEqual(get("onboardingRecovery").readOnboarding(get("onboarding").onboarding), fixture.onboarding);
+      assert.deepEqual(get("registrationRecovery").readRegistration(get("registration").registration), fixture.registration);
       for (const namespace of Object.keys(english)) {
         assert.deepEqual(Object.keys(get(namespace)[namespace]), Object.keys(english[namespace]));
         for (const value of Object.values(get(namespace)[namespace])) {

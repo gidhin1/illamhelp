@@ -1,182 +1,189 @@
 "use client";
 
-import { formatUiError } from "@illamhelp/shared-types";
-import { CheckboxInput } from "@illamhelp/ui-web";
-import { LinkButton } from "@/components/ui/LinkButton";
-
-import { FormEvent, useEffect, useState } from "react";
+import { CURRENT_LEGAL_VERSIONS } from "@illamhelp/shared-types";
+import { registration } from "@illamhelp/shared-types/messages/registration";
+import { readRegistration, registrationRecovery } from "@illamhelp/shared-types/messages/registrationRecovery";
+import { registrationFailure, registrationProblem } from "@illamhelp/shared-types/registration";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-
-import { CURRENT_LEGAL_VERSIONS } from "@illamhelp/shared-types";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { PageShell } from "@/components/PageShell";
+import { AnalyticsConsentBanner } from "@/components/analytics/AnalyticsConsentBanner";
 import { useSession } from "@/components/session/SessionProvider";
-import {
-  Banner,
-  Button,
-  Card,
-  Field,
-  SectionHeader,
-  TextInput
-} from "@/components/ui/primitives";
-import { register } from "@/lib/api";
+import { LinkButton } from "@/components/ui/LinkButton";
+import { Banner, Button, Card, CheckboxInput, Field, SectionHeader, TextInput } from "@/components/ui/primitives";
+import { ApiRequestError, register } from "@/lib/api";
 import { trackEvent } from "@/lib/analytics";
 import { FacebookSignInLink } from "../../../auth/FacebookSignInLink";
 import { GoogleSignInLink } from "../../../auth/GoogleSignInLink";
+import styles from "./registration.module.css";
 
-export default function RegisterForm({ google, facebook }: { google: boolean; facebook: boolean }): JSX.Element {
+type Providers = { google: boolean; facebook: boolean };
+type Problem = NonNullable<ReturnType<typeof registrationProblem>>;
+const focusTarget = {
+  firstNameError: "firstName", lastNameError: "lastName", emailError: "email", phoneError: "phone",
+  memberIdError: "username", passwordError: "password", acceptError: "legalAccepted"
+} satisfies Record<Problem, string>;
+
+export default function RegisterForm({ google, facebook }: Providers): JSX.Element {
+  const [blocked, setBlocked] = useState(false);
+  const copy = blocked ? null : readRegistration(registration);
+  // Never recover a previous draft or its consent by swapping the resource back.
+  if (!copy && !blocked) setBlocked(true);
+
+  return (
+    <PageShell>
+      <section className={styles.shell}>
+        <SectionHeader title={copy?.title ?? registrationRecovery.title} subtitle={copy?.subtitle} />
+        <Card variant="action" className={styles.panel}>
+          {copy ? (
+            <>
+              {(google || facebook) && (
+                <div className={styles.providers}>
+                  {google && <GoogleSignInLink />}
+                  {facebook && <FacebookSignInLink />}
+                </div>
+              )}
+              <RegistrationFields copy={copy} block={() => setBlocked(true)} />
+            </>
+          ) : (
+            <>
+              <Banner tone="error">{registrationRecovery.webDetails}</Banner>
+              <div className={styles.actions}>
+                <Button type="button" onClick={() => window.location.reload()}>{registrationRecovery.reload}</Button>
+                <LinkButton href="/auth/login" variant="ghost">{registrationRecovery.signIn}</LinkButton>
+              </div>
+            </>
+          )}
+        </Card>
+        {copy && (
+          <div className={styles.help}>
+            <span id="new-tab">{copy.newTab}</span>
+            <div className={styles.links}>
+              <Link href="/faq" target="_blank" rel="noopener" aria-describedby="new-tab">{copy.faq}</Link>
+              <Link href="/help" target="_blank" rel="noopener" aria-describedby="new-tab">{copy.help}</Link>
+            </div>
+          </div>
+        )}
+        <AnalyticsConsentBanner inline />
+      </section>
+    </PageShell>
+  );
+}
+
+function RegistrationFields({ copy, block }: { copy: typeof registration; block: () => void }): JSX.Element {
   const router = useRouter();
   const { applyAuthSession, error: sessionError } = useSession();
-
-  const [username, setUsername] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [legalAccepted, setLegalAccepted] = useState(false);
-
+  const pending = useRef(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [accepted, setAccepted] = useState(false);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [failure, setFailure] = useState<ReturnType<typeof registrationFailure> | null>(null);
 
   useEffect(() => {
-    trackEvent("signup_started", {
-      surface: "web",
-      source: "register_page"
-    });
+    trackEvent("signup_started", { surface: "web", source: "register_page" });
   }, []);
 
-  const onSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setLoading(true);
-    setError(null);
+    if (pending.current) return;
+    if (!readRegistration(registration)) return block();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const field = (key: string) => String(data.get(key) ?? "").trim();
+    const draft = {
+      firstName: field("firstName"), lastName: field("lastName"), email: field("email"),
+      username: field("username"), phone: field("phone"), password: String(data.get("password") ?? ""),
+      legalAccepted: accepted && data.has("legalAccepted")
+    };
+    const issue = registrationProblem(draft);
+    setProblem(issue);
+    setFailure(null);
+    if (issue) {
+      const input = form.elements.namedItem(focusTarget[issue]);
+      if (input instanceof HTMLInputElement) input.focus();
+      return;
+    }
 
+    pending.current = true;
+    setLoading(true);
     try {
-      const normalizedUserId = username.trim();
-      if (normalizedUserId.length < 3) {
-        throw new Error("Enter a member ID with at least 3 characters.");
-      }
-      if (!legalAccepted) {
-        throw new Error("Accept the current Terms and Privacy Policy to create an account.");
-      }
       const signedIn = await applyAuthSession(() => register({
-        username: normalizedUserId,
-        email,
-        password,
-        firstName,
-        lastName: lastName || undefined,
-        phone: phone || undefined,
+        username: draft.username.toLowerCase(),
+        email: draft.email,
+        password: draft.password,
+        firstName: draft.firstName,
+        lastName: draft.lastName || undefined,
+        phone: draft.phone || undefined,
         acceptedTermsVersion: CURRENT_LEGAL_VERSIONS.terms,
         acceptedPrivacyPolicyVersion: CURRENT_LEGAL_VERSIONS.privacyPolicy,
         acceptedLegalAt: new Date().toISOString(),
         acceptanceSource: "web"
       }));
-      if (signedIn) router.push("/jobs/discover");
-    } catch (requestError) {
-      setError(formatUiError(requestError, "We couldn’t confirm account setup. Try signing in before you register again."));
-    } finally {
-      setLoading(false);
+      if (signedIn) {
+        router.push("/jobs/discover");
+        return;
+      }
+      setFailure("unconfirmed");
+    } catch (error) {
+      setFailure(error instanceof ApiRequestError
+        ? registrationFailure(error.statusCode, error.code)
+        : registrationFailure());
     }
-  };
+    pending.current = false;
+    setLoading(false);
+    setAccepted(false);
+    const secret = form.elements.namedItem("password");
+    if (secret instanceof HTMLInputElement) secret.value = "";
+  }
 
+  const error = (key: Problem) => problem === key ? copy[key] : undefined;
   return (
-    <PageShell>
-      <section className="section">
-        <div className="container" style={{ maxWidth: "760px" }}>
-          <SectionHeader
-            eyebrow="Authentication"
-            title="Create account"
-            subtitle="Post jobs or offer your services."
-          />
-          <Card variant="action" className="stack">
-            {google ? <GoogleSignInLink /> : null}
-            {facebook ? <FacebookSignInLink /> : null}
-            {error || sessionError ? <Banner tone="error">{error ?? sessionError}</Banner> : null}
-            <form className="grid two" onSubmit={onSubmit}>
-              <Field label="First name">
-                <TextInput
-                  value={firstName}
-                  onChange={(event) => setFirstName(event.target.value)}
-                  placeholder="Anita"
-                  required
-                  autoComplete="given-name"
-                />
-              </Field>
-              <Field label="Last name">
-                <TextInput
-                  value={lastName}
-                  onChange={(event) => setLastName(event.target.value)}
-                  placeholder="K"
-                  autoComplete="family-name"
-                />
-              </Field>
-              <Field label="Email">
-                <TextInput
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="anita@example.com"
-                  type="email"
-                  required
-                  autoComplete="email"
-                />
-              </Field>
-              <Field label="Member ID" hint="Other members can use this ID to find you.">
-                <TextInput
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  placeholder="anita_worker_01"
-                  required
-                  autoComplete="username"
-                />
-              </Field>
-              <Field label="Phone (optional)">
-                <TextInput
-                  value={phone}
-                  onChange={(event) => setPhone(event.target.value)}
-                  placeholder="+91 98765 43210"
-                  autoComplete="tel"
-                />
-              </Field>
-              <Field label="Password" hint="Minimum 8 characters">
-                <TextInput
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="Create a password"
-                  type="password"
-                  required
-                  minLength={8}
-                  autoComplete="new-password"
-                />
-              </Field>
-              <label className="legal-acceptance-field">
-                <CheckboxInput
-                  type="checkbox"
-                  checked={legalAccepted}
-                  onChange={(event) => setLegalAccepted(event.target.checked)}
-                  required
-                />
-                <span>
-                  I agree to the current <Link href="/terms" target="_blank" rel="noopener">Terms and Conditions</Link> and <Link href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</Link>.
-                </span>
-              </label>
-              <div className="stack" style={{ alignContent: "end" }}>
-                <Button type="submit" disabled={loading}>
-                  {loading ? "Creating..." : "Create account"}
-                </Button>
-                <LinkButton href="/auth/login" variant="ghost">Sign in instead</LinkButton>
-              </div>
-            </form>
-          </Card>
-          <p className="field-hint">Help and policy links open in a new tab.</p>
-          <div className="legal-link-row auth-legal-row">
-            <Link href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</Link>
-            <Link href="/terms" target="_blank" rel="noopener">Terms</Link>
-            <Link href="/faq" target="_blank" rel="noopener">FAQ</Link>
-            <Link href="/help" target="_blank" rel="noopener">Help</Link>
-          </div>
+    <form method="post" className={styles.form} onSubmit={onSubmit} noValidate>
+      <div className={styles.fields} onChange={() => setProblem(null)}>
+        <Field label={copy.firstName} error={error("firstNameError")}>
+          <TextInput name="firstName" autoComplete="given-name" required disabled={loading} />
+        </Field>
+        <Field label={copy.lastName} error={error("lastNameError")}>
+          <TextInput name="lastName" autoComplete="family-name" disabled={loading} />
+        </Field>
+        <Field label={copy.email} error={error("emailError")}>
+          <TextInput name="email" type="email" autoComplete="email" required disabled={loading} />
+        </Field>
+        <Field label={copy.phone} error={error("phoneError")}>
+          <TextInput name="phone" type="tel" autoComplete="tel" disabled={loading} />
+        </Field>
+        <Field label={copy.memberId} hint={copy.memberIdHint} error={error("memberIdError")}>
+          <TextInput name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required disabled={loading} />
+        </Field>
+        <Field label={copy.password} hint={copy.passwordHint} error={error("passwordError")}>
+          <TextInput name="password" type="password" minLength={8} autoComplete="new-password" required disabled={loading} />
+        </Field>
+      </div>
+      <div className={styles.policy}>
+        <div id="policy-links" className={styles.links}>
+          <Link href="/terms" target="_blank" rel="noopener" aria-describedby="new-tab">{copy.terms}</Link>
+          <Link href="/privacy-policy" target="_blank" rel="noopener" aria-describedby="new-tab">{copy.privacy}</Link>
         </div>
-      </section>
-    </PageShell>
+        <label className={styles.acceptance}>
+          <CheckboxInput
+            name="legalAccepted" checked={accepted} autoComplete="off" disabled={loading} required
+            aria-describedby={problem === "acceptError" ? "policy-links acceptance-error" : "policy-links"}
+            onChange={event => {
+              setAccepted(event.target.checked);
+              if (problem === "acceptError") setProblem(null);
+            }}
+          />
+          <span>{copy.accept}</span>
+        </label>
+        {problem === "acceptError" && <span className="field-error" role="alert" id="acceptance-error">{copy.acceptError}</span>}
+      </div>
+      {(failure || sessionError) && <Banner tone="error">{copy[failure ?? "unconfirmed"]}</Banner>}
+      <div className={styles.actions}>
+        <Button type="submit" disabled={loading || !accepted}>{loading ? copy.creating : copy.title}</Button>
+        <LinkButton href="/auth/login" variant="ghost">{copy.signInInstead}</LinkButton>
+      </div>
+    </form>
   );
 }

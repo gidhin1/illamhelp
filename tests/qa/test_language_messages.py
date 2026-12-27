@@ -38,12 +38,14 @@ class MessageBuildTest(unittest.TestCase):
                  "web/src/app/auth/FacebookSignInLink.tsx", "admin/src/app/auth/login/page.tsx",
                  "mobile/src/AccountDeletionCard.tsx", "web/src/app/(mui)/delete-account/page.tsx",
                  "mobile/src/screens/MemberOnboardingScreen.tsx",
+                 "web/src/app/(mui)/auth/register/RegisterForm.tsx", "packages/shared-types/src/registration.ts",
                  "mobile/src/screens/HostedAuthButtons.tsx", "mobile/src/screens/NotificationsScreen.tsx",
                  "web/src/app/(mui)/notifications/page.tsx", "web/src/lib/use-alerts.ts",
                  "web/src/lib/use-alerts-inbox.ts", "packages/shared-types/src/unread-count.ts"]
         remaining = {r.file for r in inventory.client_records(paths) if r.kind != "protocol"}
         self.assertFalse(remaining, f"Review new inline messages in {sorted(remaining)}")
-        for path in ["packages/shared-types/src/alerts-ui.ts", "web/src/app/auth/onboarding/page.tsx"]:
+        for path in ["packages/shared-types/src/alerts-ui.ts", "web/src/app/auth/onboarding/page.tsx",
+                     "mobile/src/screens/AuthScreen.tsx"]:
             labels = inventory.client_records([path])
             self.assertEqual([label.text for label in labels if label.kind != "protocol"], ["IllamHelp"])
         # These entry points run on sign-in. Loading the inbox copy here also ships it there.
@@ -86,6 +88,7 @@ class MessageBuildTest(unittest.TestCase):
             issuer = root / ISSUER
             for name in [target / "deletion.ts", target / "deletionRecovery.ts",
                          target / "onboarding.ts", target / "onboardingRecovery.ts",
+                         target / "registration.ts", target / "registrationRecovery.ts", target / "nativeWelcome.ts",
                          issuer / "messages_en.properties", root / LOGIN / "theme.properties",
                          root / LOGIN / "login.ftl", target / "unknown.ts",
                          issuer / "messages_fr.properties", src.with_name("hi_IN.json")]:

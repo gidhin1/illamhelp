@@ -1,10 +1,13 @@
 import { nativeIdentity } from "@illamhelp/shared-types/messages/nativeIdentity";
 import { identity } from "@illamhelp/shared-types/messages/identity";
+import { nativeWelcome } from "@illamhelp/shared-types/messages/nativeWelcome";
+import { registration } from "@illamhelp/shared-types/messages/registration";
+import { readRegistration, registrationRecovery } from "@illamhelp/shared-types/messages/registrationRecovery";
 import type { JSX } from "react";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Checkbox } from "react-native-paper";
+import { PolicyAgreement } from "../PolicyAgreement";
 import { House, LockKeyhole } from "lucide-react-native";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { AnalyticsConsentBanner } from "../AnalyticsConsentBanner";
 import { HostedAuthButtons } from "./HostedAuthButtons";
@@ -82,8 +85,8 @@ function createLocalStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
       lineHeight: 20
     },
     legal: {
-      color: colors.muted,
-      fontSize: 13,
+      color: colors.ink,
+      fontSize: 14,
       lineHeight: 20
     },
     legalAgreement: {
@@ -91,22 +94,13 @@ function createLocalStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
       marginLeft: 8
     },
     legalCheckbox: {
+      minHeight: 44,
       paddingHorizontal: 0
-    },
-    legalAcceptance: {
-      flexDirection: "row",
-      alignItems: "flex-start",
-      gap: 10,
-      borderRadius: 12,
-      padding: 12,
-      borderWidth: 1,
-      borderColor: colors.line,
-      backgroundColor: colors.surfaceAlt
     },
     legalLinkRow: {
       flexDirection: "row",
       flexWrap: "wrap",
-      gap: 8
+      gap: 4
     },
     modalBackdrop: {
       flex: 1,
@@ -130,6 +124,7 @@ function createLocalStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
       marginBottom: 14
     },
     modalTitle: {
+      flexShrink: 1,
       color: colors.ink,
       fontSize: 20,
       fontWeight: "800"
@@ -167,6 +162,29 @@ export function AuthScreen({
   const localStyles = useMemo(() => createLocalStyles(theme.colors), [theme.colors]);
   const legalScroll = useRef<ScrollView>(null);
   const [legalModalTab, setLegalModalTab] = useState<LegalHelpTab | null>(null);
+  const [blocked, setBlocked] = useState(false);
+  const copy = mode === "register" && !blocked ? readRegistration(registration) : null;
+  const unavailable = mode === "register" && !copy;
+
+  // Never reuse a confirmation after losing the instructions. Reopen from sign-in to review again.
+  useEffect(() => {
+    if (mode === "login") {
+      setBlocked(false);
+      setLegalModalTab(null);
+    } else if (unavailable) {
+      setBlocked(true);
+      setLegalModalTab(null);
+      if (!busy && (registerForm.legalAccepted || registerForm.password)) {
+        setRegisterForm({ ...registerForm, legalAccepted: false, password: "" });
+      }
+    }
+  }, [busy, mode, registerForm, setRegisterForm, unavailable]);
+
+  function submitRegistration(): void {
+    if (busy) return;
+    if (!readRegistration(registration)) return setBlocked(true);
+    void onRegister();
+  }
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -185,10 +203,10 @@ export function AuthScreen({
             <Text style={localStyles.brandName}>IllamHelp</Text>
           </View>
           <Text style={localStyles.display} accessibilityRole="header">
-            Find help at home.{"\n"}
-            <Text style={localStyles.displayAccent}>Find work nearby.</Text>
+            {nativeWelcome.home}{"\n"}
+            <Text style={localStyles.displayAccent}>{nativeWelcome.work}</Text>
           </Text>
-          <Text style={localStyles.body}>Post a household job or apply for work anywhere in India.</Text>
+          <Text style={localStyles.body}>{nativeWelcome.description}</Text>
         </View>
 
         <View style={styles.modeSwitch}>
@@ -225,7 +243,7 @@ export function AuthScreen({
           </Pressable>
         </View>
 
-        {error ? <Banner tone="error" message={error} testID="auth-error-banner" /> : null}
+        {mode === "login" && error ? <Banner tone="error" message={error} testID="auth-error-banner" /> : null}
 
         {mode === "login" ? (
           <SectionCard
@@ -240,7 +258,6 @@ export function AuthScreen({
                   label={identity.username}
                   value={loginForm.username}
                   onChangeText={(value) => setLoginForm({ ...loginForm, username: value })}
-                  placeholder="anita_worker_01"
                   autoComplete="username"
                   textContentType="username"
                   testID="auth-login-username"
@@ -266,107 +283,72 @@ export function AuthScreen({
               </>
             )}
           </SectionCard>
+        ) : !copy ? (
+          <SectionCard key="registration-recovery" title={registrationRecovery.title}>
+            <Banner tone="error" message={registrationRecovery.nativeDetails} testID="auth-error-banner" />
+            <AppButton label={registrationRecovery.signIn} onPress={() => setMode("login")} disabled={busy}
+              testID="auth-register-recovery-sign-in" />
+          </SectionCard>
         ) : (
-          <SectionCard
-            key="register"
-            title={identity.create}
-            subtitle="Post jobs or offer your services."
-            motion="rise"
-          >
+          <SectionCard key="register" title={copy.title} subtitle={copy.subtitle} motion="rise">
             {onHosted ? <HostedAuthButtons busy={busy} password={false} onStart={onHosted} /> : null}
-            <InputField
-              label="First name"
-              value={registerForm.firstName}
+            <InputField label={copy.firstName} value={registerForm.firstName} editable={!busy}
               onChangeText={(value) => setRegisterForm({ ...registerForm, firstName: value })}
-              placeholder="Anita"
-              autoCapitalize="words"
-              testID="auth-register-first-name"
-            />
-            <InputField
-              label="Last name (optional)"
-              value={registerForm.lastName}
+              autoCapitalize="words" autoComplete="given-name" maxLength={80} testID="auth-register-first-name" />
+            <InputField label={copy.lastName} value={registerForm.lastName} editable={!busy}
               onChangeText={(value) => setRegisterForm({ ...registerForm, lastName: value })}
-              placeholder="K"
-              autoCapitalize="words"
-              testID="auth-register-last-name"
-            />
-            <InputField
-              label="Email"
-              value={registerForm.email}
+              autoCapitalize="words" autoComplete="family-name" maxLength={80} testID="auth-register-last-name" />
+            <InputField label={copy.email} value={registerForm.email} editable={!busy}
               onChangeText={(value) => setRegisterForm({ ...registerForm, email: value })}
-              placeholder="anita@example.com"
-              autoComplete="email"
-              textContentType="emailAddress"
-              testID="auth-register-email"
-            />
-            <InputField
-              label="Member ID"
-              value={registerForm.username}
-              onChangeText={(value) => setRegisterForm({ ...registerForm, username: value })}
-              placeholder="anita_worker_01"
-              autoComplete="username"
-              textContentType="username"
-              testID="auth-register-username"
-            />
-            <InputField
-              label="Phone (optional)"
-              value={registerForm.phone}
-              onChangeText={(value) => setRegisterForm({ ...registerForm, phone: value })}
-              placeholder="+919876543210"
-              autoComplete="tel"
-              textContentType="telephoneNumber"
-              testID="auth-register-phone"
-            />
-            <InputField
-              label={identity.password}
-              value={registerForm.password}
-              onChangeText={(value) => setRegisterForm({ ...registerForm, password: value })}
-              placeholder="Create a password"
-              secureTextEntry
-              autoComplete="new-password"
-              textContentType="newPassword"
-              testID="auth-register-password"
-            />
-            <View style={localStyles.legalAcceptance}>
-              <View style={{ flex: 1, gap: 8 }}>
-                <Checkbox.Item
-                  mode="android"
-                  label="I agree to the current Terms and Conditions and Privacy Policy."
-                  status={registerForm.legalAccepted ? "checked" : "unchecked"}
-                  onPress={() => setRegisterForm({ ...registerForm, legalAccepted: !registerForm.legalAccepted })}
-                  accessibilityLabel="Accept current Terms and Privacy Policy"
-                  testID="auth-register-legal-acceptance"
-                  position="leading"
-                  style={localStyles.legalCheckbox}
-                  labelStyle={[localStyles.legal, localStyles.legalAgreement]}
-                />
-                <View style={localStyles.legalLinkRow}>
-                  <AppButton label={identity.terms} variant="ghost" onPress={() => setLegalModalTab("terms")} accessibilityLabel="Open Terms and Conditions" testID="auth-open-terms" />
-                  <AppButton label={identity.privacy} variant="ghost" onPress={() => setLegalModalTab("privacy")} accessibilityLabel="Open Privacy Policy" testID="auth-open-privacy-policy" />
-                  <AppButton label={identity.faq} variant="ghost" onPress={() => setLegalModalTab("faq")} accessibilityLabel="Open FAQ" testID="auth-open-faq" />
-                </View>
-              </View>
+              autoComplete="email" textContentType="emailAddress" maxLength={120} testID="auth-register-email" />
+            <View style={styles.stackSmall}>
+              <InputField label={copy.memberId} value={registerForm.username} editable={!busy}
+                onChangeText={(value) => setRegisterForm({ ...registerForm, username: value })}
+                autoComplete="username" textContentType="username" maxLength={64} testID="auth-register-username" />
+              <Text style={styles.cardBodyMuted}>{copy.memberIdHint}</Text>
             </View>
-            <AppButton
-              label={busy ? "Creating..." : identity.create}
-              onPress={() => {
-                void onRegister();
-              }}
-              disabled={busy}
-              testID="auth-register-submit"
-            />
+            <InputField label={copy.phone} value={registerForm.phone} editable={!busy}
+              onChangeText={(value) => setRegisterForm({ ...registerForm, phone: value })}
+              autoComplete="tel" textContentType="telephoneNumber" maxLength={20} testID="auth-register-phone" />
+            <View style={styles.stackSmall}>
+              <InputField label={copy.password} value={registerForm.password} editable={!busy}
+                onChangeText={(value) => setRegisterForm({ ...registerForm, password: value })}
+                secureTextEntry autoComplete="new-password" textContentType="newPassword"
+                testID="auth-register-password" />
+              <Text style={styles.cardBodyMuted}>{copy.passwordHint}</Text>
+            </View>
+            <View style={localStyles.legalLinkRow}>
+              <AppButton label={copy.terms} variant="ghost" disabled={busy} onPress={() => setLegalModalTab("terms")}
+                accessibilityLabel={nativeWelcome.openTerms} testID="auth-open-terms" />
+              <AppButton label={copy.privacy} variant="ghost" disabled={busy} onPress={() => setLegalModalTab("privacy")}
+                accessibilityLabel={nativeWelcome.openPrivacy} testID="auth-open-privacy-policy" />
+              <AppButton label={copy.faq} variant="ghost" disabled={busy} onPress={() => setLegalModalTab("faq")}
+                accessibilityLabel={nativeWelcome.openFaq} testID="auth-open-faq" />
+            </View>
+            <PolicyAgreement mode="android" label={copy.accept} status={registerForm.legalAccepted ? "checked" : "unchecked"}
+              onPress={() => setRegisterForm({ ...registerForm, legalAccepted: !registerForm.legalAccepted })}
+              disabled={busy} accessibilityLabel={copy.accept} testID="auth-register-legal-acceptance"
+              position="leading" style={localStyles.legalCheckbox}
+              labelStyle={[localStyles.legal, localStyles.legalAgreement]} />
+            {error ? <Banner tone="error" message={error} testID="auth-error-banner" /> : null}
+            <AppButton label={busy ? copy.creating : copy.title} onPress={submitRegistration}
+              disabled={busy} testID="auth-register-submit" />
+            {error === copy.conflict || error === copy.unconfirmed ? (
+              <AppButton label={copy.signInInstead} variant="ghost" onPress={() => setMode("login")}
+                disabled={busy} testID="auth-register-sign-in" />
+            ) : null}
           </SectionCard>
         )}
 
         <View style={localStyles.privacy}>
           <LockKeyhole size={16} color={theme.colors.brandText} accessible={false} importantForAccessibility="no" />
           <Text style={localStyles.privacyText}>
-            Your contact details stay private until you choose to share them with a connection.
+            {nativeWelcome.privacy}
           </Text>
         </View>
         <AnalyticsConsentBanner inline />
         <Modal
-          visible={legalModalTab !== null}
+          visible={!!copy && legalModalTab !== null}
           transparent
           animationType="slide"
           onRequestClose={() => setLegalModalTab(null)}
@@ -374,8 +356,9 @@ export function AuthScreen({
           <SafeAreaView style={localStyles.modalBackdrop}>
             <View style={localStyles.modalPanel}>
               <View style={localStyles.modalHeader}>
-                <Text style={localStyles.modalTitle}>Registration help</Text>
-                <AppButton label="Close" variant="ghost" onPress={() => setLegalModalTab(null)} />
+                <Text style={localStyles.modalTitle}>{nativeWelcome.registrationHelp}</Text>
+                <AppButton label={nativeWelcome.close} variant="ghost" onPress={() => setLegalModalTab(null)}
+                  testID="auth-register-help-close" />
               </View>
               <ScrollView ref={legalScroll} contentContainerStyle={{ paddingBottom: 24 }}
                 keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets>

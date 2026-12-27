@@ -2,7 +2,7 @@ import { onboardingRecovery } from "@illamhelp/shared-types/messages/onboardingR
 import type { JSX } from "react";
 import { useRef, useState } from "react";
 import { Modal, ScrollView, Text, View } from "react-native";
-import { Checkbox } from "react-native-paper";
+import { PolicyAgreement } from "../PolicyAgreement";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { OnboardingProfile, OnboardingStatus } from "../api";
 import { AppButton, Banner, InputField, SectionCard } from "../components";
@@ -86,7 +86,7 @@ function SetupForm({ busy, error, status, onSubmit, onCancel, copy, block }: Set
         <AppButton label={copy.readTerms} variant="ghost" onPress={() => setLegalTab("terms")} />
         <AppButton label={copy.readPrivacy} variant="ghost" onPress={() => setLegalTab("privacy")} />
       </View>
-      <Checkbox.Item mode="android" label={copy.accept} status={accepted ? "checked" : "unchecked"} disabled={busy}
+      <PolicyAgreement mode="android" label={copy.accept} status={accepted ? "checked" : "unchecked"} disabled={busy}
         position="leading" onPress={() => setAccepted(value => !value)}
         labelStyle={{ textAlign: "left" }} style={{ minHeight: 44, paddingHorizontal: 0 }}
         testID="setup-accept" />
