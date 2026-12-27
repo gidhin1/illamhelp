@@ -17,7 +17,7 @@ admin/src/lib/api.ts,SCR-039 SCR-040 SCR-041,Staff tools,critical,3,d25fb5be0003
 admin/src/lib/review.ts,SCR-042 SCR-043 SCR-044 SCR-045 SCR-046 SCR-047,Staff tools,critical,1,4e2b0aed31342552e3ca7cf75738e6b7582d24e1c494030b1eb638418826a728
 admin/src/lib/staff-queue.ts,SCR-042 SCR-043 SCR-044 SCR-045 SCR-046 SCR-047,Staff tools,critical,1,2a68eac6fe067860513e5cea6fd5ae9be4f6b3f765313655a982b60621f2c212
 api-java/src/main/java/com/illamhelp/api/audit/AdminOversightController.java,SCR-047,API audit,critical,3,952fb3f088b14338fe279a313e5d706458ad00db366665e611bb53487325de83
-api-java/src/main/java/com/illamhelp/api/auth/AccountDeletionService.java,SCR-034 SCR-068,API auth,critical,6,e1f1f195cbcd9a763da5fc852062e4b1abf978f1683d8459e2d9a366690eaa27
+api-java/src/main/java/com/illamhelp/api/auth/AccountDeletionService.java,SCR-034 SCR-068,API auth,critical,6,47a9e7aa6d121086b4beebbca15ae25f8587a1d4f3e3bba2318aa3bafdea22c4
 api-java/src/main/java/com/illamhelp/api/auth/AuthUserService.java,SCR-003 SCR-006 SCR-007 SCR-008 SCR-009 SCR-033 SCR-039 SCR-040 SCR-049 SCR-050 SCR-051 SCR-067,API auth,critical,4,a222e1357d03ccbfce5e27ed5c2996973328d6dbe640a19575575fff7debe6ed
 api-java/src/main/java/com/illamhelp/api/auth/KeycloakAuthService.java,SCR-003 SCR-006 SCR-007 SCR-008 SCR-009 SCR-033 SCR-039 SCR-040 SCR-049 SCR-050 SCR-051 SCR-067,API auth,critical,18,9ca22fa37b50e16b591c17cbd7af7eb5276c90a1339b9f6f3e2594d65a9887bb
 api-java/src/main/java/com/illamhelp/api/auth/MemberOnboarding.java,SCR-008 SCR-051,API auth,critical,9,3d062b3681017cf034055e9f518bafa89111a3a1a79c2245be352ce36418c3be
@@ -57,7 +57,7 @@ api-java/src/main/java/com/illamhelp/api/profiles/VerificationEvidence.java,SCR-
 api-java/src/main/java/com/illamhelp/api/profiles/VerificationService.java,SCR-031 SCR-032 SCR-044 SCR-045 SCR-046 SCR-065 SCR-066,API profiles,critical,13,5ca415518cd6367db4355c85023b231618d1ec2b408a668652cc93f8e87d766b
 mobile/App.tsx,SCR-049 SCR-050 SCR-051 SCR-052 SCR-053 SCR-067,Native apps,critical,15,4c4e74b33d79f8b94ac00c97ab1e0e3c0689aa5417bc07db71531f49925495b5
 mobile/app.json,SCR-049 SCR-052,Native apps,critical,1,5baa4955100d4456c7e8b807ce6fe2760477abdeb626fb52f60f0a9db4851e50
-mobile/src/AccountDeletionCard.tsx,SCR-068,Native apps,critical,11,aff3ceb205438b9eb3649fdfdffccb284fcb55dd9616c8a733c4ca7e54b490fb
+mobile/src/AccountDeletionCard.tsx,SCR-068,Native apps,critical,0,1182ed0c7ac9cb2252ae110ce8999e930d26caaaa55e5052ce0421699c7246b6
 mobile/src/AnalyticsConsentBanner.tsx,SCR-070,Privacy and content,critical,8,3af20c4bb4203678c8d9c4767b77be1b0a93463ac753719abada5a4d4af378a5
 mobile/src/HelpSafety.tsx,SCR-055 SCR-056 SCR-069,Trust and safety,critical,15,527193babf03bf8bdb81f6e6f902468055c4846fbda5d52314ceea94854caa3b
 mobile/src/MediaPreviewList.tsx,SCR-056 SCR-061 SCR-064 SCR-072,Native apps,critical,32,d48da613ea65daa6a73be0f8ac317462b0a95f746482ee78089eb8a700581fa9
@@ -102,6 +102,8 @@ packages/shared-types/src/media-review.ts,SCR-022 SCR-029 SCR-042 SCR-043 SCR-04
 packages/shared-types/src/member-commands.ts,SCR-014 SCR-016 SCR-019 SCR-020 SCR-021 SCR-025 SCR-058 SCR-061 SCR-062 SCR-063,Shared clients,critical,5,8b070e5b3f41e7d124f06f6cac3ee4174208a94bc513b0d4b500c1c2974607f8
 packages/shared-types/src/messages/alertBadge.ts,SCR-001 SCR-002 SCR-032 SCR-052 SCR-053 SCR-066,Shared clients,critical,4,f3932cbc480fa24ed0d96cae653a86cad27e61d49ca1390252b115e4edc94e8c
 packages/shared-types/src/messages/alerts.ts,SCR-001 SCR-002 SCR-032 SCR-066,Shared clients,critical,38,e406c65a15e393b0eb6281cf447ca3c8955c7221c501123fbf2e6d88ee4f2664
+packages/shared-types/src/messages/deletion.ts,SCR-034 SCR-068,Shared clients,critical,21,031ef10c70ddd2b9e595610adc57329399f08b57306737dcc079108c15dfb25d
+packages/shared-types/src/messages/deletionRecovery.ts,SCR-034 SCR-068,Shared clients,critical,4,4846c0a8291d5315b0ee59eb8dfd60250d17a90911cb0db906390f920cab141b
 packages/shared-types/src/messages/format.ts,SCR-001 SCR-002 SCR-032 SCR-052 SCR-053 SCR-066,Shared clients,critical,1,2c7aa3d55ac64a80f84daff970a60597a9afbddce5a7cbb5916f3f244a10d468
 packages/shared-types/src/messages/identity.ts,SCR-006 SCR-007 SCR-009 SCR-040 SCR-049 SCR-050,Shared clients,critical,19,0584cd77ff7c36fda7a94b8ceceff65f2ca4d287f4a26234ed7f9b4344570fd0
 packages/shared-types/src/messages/issuer.ts,SCR-009 SCR-040 SCR-049,Identity,critical,1,73f8efa82df09d9a089d6889d46185b0ffbbcf8a2390e490d4bd8dad0cd58cf6
@@ -110,7 +112,7 @@ packages/shared-types/src/messages/staff.ts,SCR-040,Shared clients,critical,4,e5
 packages/shared-types/src/people.ts,SCR-023 SCR-024 SCR-030 SCR-055 SCR-056,Shared clients,critical,4,452b82985dd8a5e66ac427cb2fa48c579d1054ab7a56ece92b7c0278da18804d
 packages/shared-types/src/profile-edit.ts,SCR-028 SCR-064,Shared clients,critical,5,85240698745d8a333da15b744fbf3209f05c0f208266cdf86db689550c2d6b10
 packages/shared-types/src/safety.ts,SCR-023 SCR-030 SCR-035 SCR-055 SCR-056 SCR-069,Trust and safety,critical,31,ad2ea2d6742e21ceb9fed7598ec5a802787370dfe38227cae475f48d9b2a05fe
-packages/shared-types/src/settings-ui.ts,SCR-033 SCR-034 SCR-067 SCR-068,Shared clients,critical,4,92c7e47ce2f4f6a269632f2c2f12fd988989a486a4af3d919adf074e2bd0f860
+packages/shared-types/src/settings-ui.ts,SCR-033 SCR-034 SCR-067 SCR-068,Shared clients,critical,4,60b630b26bc5ad1ede20db8f6ab34aa609b79a61d9b5226c6ea92a2c9c2d22d7
 packages/shared-types/src/ui-errors.ts,SCR-003 SCR-006 SCR-007 SCR-013 SCR-019 SCR-021 SCR-023 SCR-025 SCR-028 SCR-031 SCR-033 SCR-039 SCR-040 SCR-046 SCR-049 SCR-052 SCR-055 SCR-057 SCR-061 SCR-063 SCR-064 SCR-065 SCR-067 SCR-071,Shared clients,critical,83,b9a09a7eb7e4ee94b09e7ef647c73e6350c6947ae66f7270ccc4529045eb9616
 packages/shared-types/src/verification-ui.ts,SCR-031 SCR-044 SCR-045 SCR-046 SCR-065,Shared clients,critical,17,dd69be842c3516b2b683f3dd764c9a2ac51d04a9b5b8cb3039c0696acb7d2071
 packages/ui-web/src/DataTable.tsx,SCR-020 SCR-024 SCR-027 SCR-032 SCR-042 SCR-044 SCR-047 SCR-073,Shared clients,critical,4,14c9b60a1fe43089be74ece52bc02f3065b0a430705adaa9e47e1d5bcf3c97e3
@@ -119,7 +121,7 @@ web/src/app/(mui)/auth/register/RegisterForm.tsx,SCR-007,Member web,critical,31,
 web/src/app/(mui)/auth/register/page.tsx,SCR-007,Member web,critical,0,2961fb2792b2316edb8e7ea6a3cb3b895739c05349853538d12275b08ea70946
 web/src/app/(mui)/connections/page.tsx,SCR-023 SCR-024,Member web,high,69,6981c09411e9a13148e75657b3de181225976e92fb6ee2b33faa071f39219fce
 web/src/app/(mui)/consent/page.tsx,SCR-025 SCR-026 SCR-027,Member web,critical,135,feaec711cfd3c29020ac5a7b71e0175d4d5067252a17027beef9cf4536df5f23
-web/src/app/(mui)/delete-account/page.tsx,SCR-034,Member web,critical,13,e6699d63dda24dbb38ce35a505360b8ad149951e8113e0877e3f980b19a7a2a3
+web/src/app/(mui)/delete-account/page.tsx,SCR-034,Member web,critical,0,880994dfeae25fffcbe6f933afaa78b3f7d948a2af6e2ce4e956c004e7e64f8c
 web/src/app/(mui)/faq/page.tsx,SCR-036,Member web,standard,0,ec77539514e100822fc6766cd4bf9d734e5acaa87525c9a523fcb933d943f746
 web/src/app/(mui)/help/page.tsx,SCR-035,Member web,critical,2,783f86134c873b5268e22626fd7ba55603768fc7c6b262a2ae47581633ac549c
 web/src/app/(mui)/jobs/JobsWorkspace.tsx,SCR-012 SCR-013 SCR-014 SCR-015 SCR-016 SCR-017 SCR-018,Member web,critical,93,5533c5deb7ff0ec316fef3a8c5172856c766dc525b99313c932cb96c7b1a7da8

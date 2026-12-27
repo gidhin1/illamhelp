@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { deletion } from "@illamhelp/shared-types/messages/deletion";
 import type { ReactNode } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -7,6 +8,7 @@ import { hostedSession, WEB_SESSION_MARKER } from "@/lib/member-session";
 import { clearAccessToken, SESSION_CHANGE, writeAccessToken } from "@/components/session/session-storage";
 import DeleteAccountPage from "./page";
 
+const currentDeletion = { ...deletion };
 const hostedHandle = hostedSession("a".repeat(43));
 
 const session = vi.hoisted(() => ({ finish: vi.fn(), marker: "a".repeat(43), direct: "" }));
@@ -20,6 +22,8 @@ vi.mock("@/components/session/SessionProvider", () => ({
 
 afterEach(() => {
   cleanup();
+  Object.assign(deletion, currentDeletion);
+  vi.restoreAllMocks();
   session.direct = "";
   clearAccessToken();
   localStorage.clear();
@@ -101,4 +105,52 @@ it.each(["unchanged", "replaced", "signed out"])("TC-SES-005-B handles a delayed
     expect(screen.queryByText(/Account deletion requested/)).toBeNull();
     expect(session.finish).not.toHaveBeenCalled();
   }
+});
+
+it.each(["absent", "blank", "stale"] as const)(
+  "TC-LNG-004-E hides the deletion form when its confirmation is %s", state => {
+    const send = vi.fn();
+    vi.stubGlobal("fetch", send);
+    if (state === "absent") Reflect.deleteProperty(deletion, "confirm");
+    else Object.assign(deletion, { confirm: state === "blank" ? " " : "private-marker" });
+    render(<DeleteAccountPage />);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByText(/private-marker/)).toBeNull();
+    expect(screen.getByText(/Account deletion unavailable/)).toBeDefined();
+    expect(screen.getByRole("button", { name: "Reload page" })).toBeDefined();
+    expect(send).not.toHaveBeenCalled();
+    expect(session.finish).not.toHaveBeenCalled();
+  }
+);
+
+it("TC-LNG-004-E discards a typed confirmation if the deletion terms change before submitting", async () => {
+  document.cookie = WEB_SESSION_MARKER + "=" + session.marker;
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ accepted: true }));
+  vi.stubGlobal("fetch", send);
+  const warn = vi.spyOn(console, "warn");
+  const error = vi.spyOn(console, "error");
+  const page = render(<DeleteAccountPage />);
+  fireEvent.change(screen.getByLabelText("Type DELETE to confirm"), { target: { value: "DELETE" } });
+  const submit = screen.getByRole("button", { name: "Permanently delete account" });
+  Object.assign(deletion, { webSummary: "private-marker" });
+  fireEvent.click(submit);
+  expect(screen.getByText(/Account deletion unavailable/)).toBeDefined();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByText(/private-marker/)).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+  expect(session.finish).not.toHaveBeenCalled();
+  expect(JSON.stringify([warn.mock.calls, error.mock.calls])).not.toContain("private-marker");
+
+  Object.assign(deletion, currentDeletion);
+  page.rerender(<DeleteAccountPage />);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  page.unmount();
+  render(<DeleteAccountPage />);
+  const field = screen.getByLabelText<HTMLInputElement>("Type DELETE to confirm");
+  expect(field.value).toBe("");
+  fireEvent.change(field, { target: { value: "DELETE" } });
+  fireEvent.click(screen.getByRole("button", { name: "Permanently delete account" }));
+  await screen.findByText(/Account deletion requested/);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(session.finish).toHaveBeenCalledExactlyOnceWith(hostedHandle);
 });

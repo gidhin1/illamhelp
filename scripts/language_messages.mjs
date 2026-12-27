@@ -20,10 +20,18 @@ const key = value => /^[a-z][A-Za-z0-9]*$/.test(value) && !["constructor", "prot
 const slot = /\{([a-z][A-Za-z0-9]*)\}/g;
 
 function slots(text) {
-  if (typeof text !== "string" || !text.trim() || text.trim() !== text ||
+  // Joiners can be meaningful inside Indian scripts but cannot be the entire label.
+  if (typeof text !== "string" || !text.replace(/\p{Default_Ignorable_Code_Point}/gu, "").trim() ||
+      text.trim() !== text ||
       /[<>\\\p{Cc}\u202A-\u202E\u2066-\u2069]|\$\{|&(?:#\d+|lt|gt);|%(?:\d+\$)?[sd@]|\[\[|\]\]/u.test(text) ||
       /[{}]/.test(text.replace(slot, ""))) invalid("unsafe or empty text");
   return Array.from(text.matchAll(slot), match => match[1]);
+}
+
+// These names and commands are literal even when a translation reorders the sentence.
+const protectedWords = new Set(["IllamHelp", "Google", "Facebook", "DELETE"]);
+function literals(text) {
+  return (text.match(/[\p{L}\p{M}\p{N}_]+/gu) ?? []).filter(word => protectedWords.has(word));
 }
 
 function categories(locale) {
@@ -46,12 +54,14 @@ export function validate(reference, target, locale) {
       if (!key(id)) invalid("key syntax");
       const translated = values[id];
       const plural = object(original);
-      const args = slots(plural ? original.other : original);
+      const referenceMessage = plural ? original.other : original;
+      const args = slots(referenceMessage);
       if (plural && (!object(translated) || !same(Object.keys(translated), forms) || !args.includes("count"))) {
         invalid("incomplete plural");
       }
       for (const message of plural ? Object.values(translated) : [translated]) {
         if (!same(args, slots(message))) invalid("placeholder mismatch");
+        if (!same(literals(referenceMessage), literals(message))) invalid("protected wording changed");
         if (locale !== "en-IN" && (plural ? Object.values(original) : [original]).includes(message)) {
           invalid("untranslated source");
         }
@@ -90,11 +100,38 @@ function moduleSource(name, entries, locale) {
   return banner + imports + "export const " + name + " = {\n" + fields.join(",\n") + "\n} as const;\n";
 }
 
+// Keep this check in the recovery module, independent of the active resource.
+// Plain string equality works offline on Hermes and web. This binds
+// controls to the packaged wording. Human approval is a separate release check.
+function deletionGuard(entries) {
+  // The exact command must remain a standalone token in every script.
+  if (typeof entries.confirm !== "string" ||
+      literals(entries.confirm).filter(word => word === "DELETE").length !== 1) invalid("missing confirmation");
+  const checks = [];
+  for (const [id, value] of Object.entries(entries)) {
+    if (typeof value !== "string" || slots(value).length) invalid("sensitive text");
+    checks.push("    copy." + id + " === " + JSON.stringify(value));
+  }
+  return [
+    "",
+    'type DeletionText = typeof import("./deletion").deletion;',
+    "export function readDeletion(resource: DeletionText | undefined): DeletionText | null {",
+    "  if (!resource || typeof resource !== \"object\") return null;",
+    "  const copy = { ...resource };",
+    "  return Object.keys(copy).length === " + checks.length + " &&",
+    checks.join(" &&\n") + " ? copy : null;",
+    "}",
+    ""
+  ].join("\n");
+}
+
 export function compile(reference, target, locale) {
   validate(reference, target, locale);
+  if (!!target.deletion !== !!target.deletionRecovery) invalid("incomplete deletion resources");
   const files = new Map();
   for (const [name, entries] of Object.entries(target)) {
-    files.set(output + "/" + name + ".ts", moduleSource(name, entries, locale));
+    const check = name === "deletionRecovery" ? deletionGuard(target.deletion) : "";
+    files.set(output + "/" + name + ".ts", moduleSource(name, entries, locale) + check);
   }
   const properties = Object.entries(issuerKeys).map(([remote, [group, id]]) => {
     const value = target[group][id];
@@ -110,7 +147,8 @@ export function digest(reference) {
 }
 
 export function checkLocale(reference, translation, tag) {
-  if (!object(translation) || translation.locale !== tag || translation.source !== digest(reference)) {
+  if (!object(translation) || !same(Object.keys(translation), ["locale", "source", "messages"]) ||
+      translation.locale !== tag || translation.source !== digest(reference)) {
     invalid("stale source or locale");
   }
   if (/[⟦⟧]/u.test(JSON.stringify(translation.messages))) invalid("synthetic resource");
@@ -129,17 +167,26 @@ export function load(path) {
   return data;
 }
 
-function main(mode) {
-  if (!["--write", "--check", "--complete"].includes(mode)) invalid("unknown mode");
+function main([mode = "--check", ...args]) {
+  if (!["--write", "--check", "--complete", "--fingerprint", "--expect"].includes(mode)) invalid("unknown mode");
+  if (mode === "--expect" ? args.length !== 1 || !/^[a-f0-9]{64}$/.test(args[0]) : args.length !== 0) {
+    invalid("invalid arguments");
+  }
   const reference = load(source + "/en-IN.json");
+  if (/[⟦⟧]/u.test(JSON.stringify(reference))) invalid("synthetic resource");
   const modules = compile(reference, reference, "en-IN");
   for (const direction of ["long", "rtl"]) compile(reference, pseudo(reference, direction), "en-IN");
-  const available = readdirSync(resolve(root, source));
+  // Bind the validated inputs and delivery files to a separately retained review.
+  // Client and issuer packaging still require their own verification.
+  const inputs = [[source + "/en-IN.json", reference], [output + "/format.ts", read(output + "/format.ts")]];
+  const available = readdirSync(resolve(root, source)).sort();
   for (const file of available) {
     if (file === "en-IN.json") continue;
     const tag = file.replace(/\.json$/, "");
     if (tag + ".json" !== file || !locales.includes(tag)) invalid("invalid tag");
-    checkLocale(reference, load(source + "/" + file), tag);
+    const translation = load(source + "/" + file);
+    checkLocale(reference, translation, tag);
+    inputs.push([source + "/" + file, translation]);
   }
   if (mode === "--complete" && available.length !== locales.length) invalid("missing launch languages");
   for (const folder of [output, issuer]) {
@@ -152,6 +199,9 @@ function main(mode) {
     if (mode === "--write") writeFileSync(resolve(root, file), contents);
     else if (read(file) !== contents) invalid("generated resource drift");
   }
+  const fingerprint = digest([...inputs, ...modules]);
+  if (mode === "--fingerprint") return console.log(fingerprint);
+  if (mode === "--expect" && fingerprint !== args[0]) invalid("reviewed resources differ");
   console.log("Checked %d namespaces and %d of %d source catalogues. No release approval.",
     Object.keys(reference).length, available.length, locales.length);
 }
@@ -160,7 +210,7 @@ function main(mode) {
 if (typeof import.meta.main !== "boolean") throw new Error("Message checks require Node.js 24.2 or newer.");
 if (import.meta.main) {
   try {
-    main(process.argv[2] ?? "--check");
+    main(process.argv.slice(2));
   } catch (e) {
     console.error(e.message?.startsWith("Message catalogue rejected:") ? e.message : "Message build failed. Check source and generated files.");
     process.exitCode = 1;

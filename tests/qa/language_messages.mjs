@@ -24,6 +24,10 @@ function contract() {
   const messages = { identity: { signIn: "साइन इन करें", username: "उपयोगकर्ता नाम", password: "पासवर्ड",
     reset: "रीसेट करें", create: "खाता बनाएँ" }, issuer: { languageMenu: "भाषाएँ" } };
   const hi = checkLocale(sample, { locale: "hi-IN", source: digest(sample), messages }, "hi-IN");
+  assert.throws(() => checkLocale(sample, { locale: "hi-IN", source: digest(sample), messages,
+    unreviewed: "extra" }, "hi-IN"), /rejected/);
+  validate({ demo: { brand: "Use Google with IllamHelp" } },
+    { demo: { brand: "IllamHelp पर Google का उपयोग करें" } }, "hi-IN");
   assert.match(hi.get("infra/keycloak/themes/illamhelp/login/messages/messages_hi.properties"), /languages=भाषाएँ/);
   for (const name of ["format", "interpolate", "cardinal", "alertbadge"]) {
     const broken = { ...english, [name]: { label: "Sample" } };
@@ -33,13 +37,20 @@ function contract() {
   assert.throws(() => validate(english, english, "en_US"), /locale/);
   assert.throws(() => validate(english, english, "ur-IN"), /untranslated/);
   for (const change of [
+    m => delete m.deletionRecovery, m => m.deletion.confirm = "Type delete to confirm",
+    m => m.deletion.confirm = "Use DELETE or DELETE", m => m.deletion.confirm = "Type XDELETE",
+    m => m.deletion.confirm = "हटाएँDELETE", m => m.deletion.confirm = "DELETEنا",
+    m => m.identity.google = "Sign in with a provider", m => m.identity.facebook = "Continue with Google",
+    m => m.identity.choose = "Choose how to sign in to Illamhelp.",
+    m => m.deletion.webTitle = "IllamHelp IllamHelp",
     m => delete m.staff, m => delete m.identity.password, m => m.identity.unused = "extra",
     m => m.alerts.unread = "{name}", m => m.alerts.unread = "{count} {count}",
     m => m.alerts.unread = "{count} {extra}", m => delete m.alertBadge.description.one,
     m => m.alertBadge.description.few = "{count}", m => m.identity.password = "<b>example</b>",
     m => m.identity.password = "Unclosed {example", m => m.identity.password = "%s",
     m => m.identity.password = "%1$s", m => m.identity.password = "Value %2$d", m => m.identity.password = "%@",
-    m => m.identity.password = " ", m => m.identity.password = "name\u202E"
+    m => m.identity.password = " ", m => m.identity.password = "name\u202E",
+    m => m.deletion.webSummary = "\u200b\u200d", m => m.identity.signIn = "\u2060"
   ]) {
     const broken = structuredClone(english);
     change(broken);
@@ -105,10 +116,37 @@ function format() {
   });
 }
 
+function deletion() {
+  exercise(generated, get => {
+    const { readDeletion } = get("deletionRecovery");
+    const { deletion } = get("deletion");
+    assert.deepEqual(readDeletion(deletion), english.deletion);
+    for (const missing of [null, undefined, "", true, [], {}, { ...deletion, extra: "test" }]) {
+      assert.equal(readDeletion(missing), null);
+    }
+    for (const key of Object.keys(deletion)) {
+      const incomplete = { ...deletion };
+      delete incomplete[key];
+      assert.equal(readDeletion(incomplete), null);
+      for (const value of [null, " ", "private-marker", ["private-marker"]]) {
+        assert.equal(readDeletion({ ...deletion, [key]: value }), null);
+      }
+    }
+    // A stale, otherwise valid resource from another build must also be rejected.
+    const old = structuredClone(english);
+    old.deletion.webBookings = "Previous terms.";
+    exercise(compile(old, old, "en-IN"), prior => {
+      assert.equal(readDeletion(prior("deletion").deletion), null);
+    });
+    assert.deepEqual(readDeletion(deletion), english.deletion);
+  });
+}
+
 function stress() {
   for (const direction of ["long", "rtl"]) {
     const fixture = pseudo(english, direction);
     exercise(compile(english, fixture, "en-IN"), get => {
+      assert.deepEqual(get("deletionRecovery").readDeletion(get("deletion").deletion), fixture.deletion);
       for (const namespace of Object.keys(english)) {
         assert.deepEqual(Object.keys(get(namespace)[namespace]), Object.keys(english[namespace]));
         for (const value of Object.values(get(namespace)[namespace])) {
@@ -121,4 +159,4 @@ function stress() {
   }
 }
 
-({ contract, format, pseudo: stress })[process.argv[2]]();
+({ contract, format, deletion, pseudo: stress })[process.argv[2]]();

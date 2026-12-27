@@ -61,7 +61,7 @@ class DesignTest(unittest.TestCase):
                 ("LNG-001", "GAT-009", "test_language_inventory.py", "AB"),
                 ("LNG-002", "GAT-008", "test_notice_languages.py", "AB"),
                 ("LNG-003", "GAT-009", "test_language_review.py", "ABC"),
-                ("LNG-004", "GAT-010", "test_language_messages.py", "ABC")]:
+                ("LNG-004", "GAT-010", "test_language_messages.py", "ABCE")]:
             self.assertTrue(self.requirements[gate].cells[1].startswith("P0"))
             for key, row in self.cases.items():
                 if key.startswith(f"TC-{requirement}-"):

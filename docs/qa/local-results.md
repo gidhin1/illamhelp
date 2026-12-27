@@ -2,11 +2,25 @@
 
 ## Language readiness
 
+### Account deletion and message integrity
+
+**27 December 2026 · LNG-001 and LNG-004** · [Message contract](../language/messages.md) · [Cases](cases/languages.md) · [Reproduce](automation.md#language-readiness)
+
+The eight English modules include separate deletion and recovery wording. The refreshed inventory covers 74 screens and 172 source files, 2,697 candidate occurrences, 1,772 distinct strings, 284 protocol exclusions and 65 templates. The provisional 9,094 words comprise 8,447 critical, 179 high and 468 standard. The 18 language cases include 11 with local automated mappings. Seven still need human, system or qualification evidence.
+
+| Check | Local result | Limits |
+|---|---|---|
+| Member web | 24 Chromium scenarios passed at 320, 390 and 1,440 pixels in both themes. Guest and synthetic member views rendered. Changing or removing required wording after confirmation blocked submission, removed controls and required a fresh confirmation after reload. No write requests occurred. The five-run login median was 566,187 decoded JavaScript bytes against a 632,005-byte budget. | Intercepted responses. No live account deletion or issuer session. |
+| Android and iPhone | 24 observations across the visible Pixel 10 emulator and iPhone 17e simulator covered six states per theme on each. Missing and stale text blocked the action. Restoring the resource required a fresh review. The harness recorded zero deletion calls. | Isolated card with simulated requests. iOS used an unsigned simulator Release shell. Physical phones and normal signed storage remain open. |
+| Compiler | The symlinked entry point ran checks. The suite rejected altered module and issuer files, invalid envelopes, changed protected words and pseudo-localised release inputs without exposing the test marker. | A separately retained test digest rejected changed but internally consistent files and a changed formatter. Restoring the original files passed. Real review records and packaged releases still need independent verification. |
+
+TC-LNG-004-E covers local component safety. TC-LNG-004-D remains open for release evidence. The all-language check still rejects the ten missing catalogues. Independent English review and launch approval remain outstanding.
+
 ### English source review and message pilot
 
 **22 December 2026 · LNG-001 and LNG-004** · [Message contract](../language/messages.md) · [Reproduce](automation.md#language-readiness)
 
-This review covers part of the English reference. It used signed-out sessions and synthetic signed-in inbox responses. The 17 language designs now include ten cases with local automated mappings. Seven still need human, system or qualification evidence.
+This review covers part of the English reference. It used signed-out sessions and synthetic signed-in inbox responses. At that point the 17 language designs included ten cases with local automated mappings. Seven still needed human, system or qualification evidence.
 
 | Surface | Observations | Limits |
 |---|---|---|
