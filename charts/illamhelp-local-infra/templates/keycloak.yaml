@@ -17,6 +17,8 @@ spec:
       app.kubernetes.io/component: keycloak
   template:
     metadata:
+      annotations:
+        checksum/keycloak-theme: {{ include "illamhelp-local-infra.keycloakTheme" . | sha256sum | quote }}
       labels:
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/component: keycloak
@@ -27,8 +29,16 @@ spec:
         {{- if .Values.keycloak.persistence.enabled }}
         fsGroup: 1000
         {{- end }}
-      {{- if .Values.keycloak.persistence.enabled }}
       volumes:
+        - name: keycloak-theme
+          configMap:
+            name: {{ include "illamhelp-local-infra.fullname" . }}-keycloak-theme
+            items:
+              - key: theme.properties
+                path: theme.properties
+              - key: messages_en.properties
+                path: messages/messages_en.properties
+      {{- if .Values.keycloak.persistence.enabled }}
         - name: keycloak-data
           persistentVolumeClaim:
             claimName: {{ include "illamhelp-local-infra.fullname" . }}-keycloak-data
@@ -39,8 +49,11 @@ spec:
             allowPrivilegeEscalation: false
           image: {{ .Values.images.keycloak | quote }}
           args: ["start-dev", "--http-port=8080"]
-          {{- if .Values.keycloak.persistence.enabled }}
           volumeMounts:
+            - name: keycloak-theme
+              mountPath: /opt/keycloak/themes/illamhelp/login
+              readOnly: true
+          {{- if .Values.keycloak.persistence.enabled }}
             - name: keycloak-data
               mountPath: /opt/keycloak/data
           {{- end }}

@@ -13,6 +13,12 @@ Keep **username or email and password** available to members on every platform. 
 
 Current direct password exchanges, including staff authentication, use a password grant. Before release, replace it with authorization code and PKCE while retaining password access. Resolve the registration and onboarding differences below. See [membership requirements](brd/membership.md), [identity controls](brd/governance.md) and [staff provisioning](../charts/illamhelp-local-infra/files/configure-staff.sh).
 
+## Hosted login wording
+
+The [shared message compiler](language/messages.md) writes the [English login resources](../charts/illamhelp-local-infra/files/keycloak/themes/illamhelp/login) used by both Compose and Helm. The theme inherits the pinned provider’s login templates. It supplies the username, password, sign-in, registration, recovery and language-menu labels. It leaves client redirects, grants, enabled languages, registration and password recovery policies unchanged. Direct app forms and issuer-hosted pages have separate rendering checks.
+
+Use the existing bootstrap and deployment process. Compose mounts each file read-only. The infrastructure chart includes the same files in a ConfigMap and changes the pod template checksum when the contents change. Check persistence before recreating a development instance. An ephemeral realm can lose its data on replacement. Never copy overrides into a live container. After provisioning, verify what the configured clients display, including any client or realm overrides.
+
 ## Configure the existing deployment
 
 Use [Compose for source development](../infra/README.md) and the [existing kind and Helm process](../infra/kubernetes.md) for isolated verification. Configure each environment separately. The local identity server and private test inbox do not establish hosted readiness. Keep secrets in the existing provisioning system and exclude authorization codes, callback query strings, tokens and personal details from logs and analytics.

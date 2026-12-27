@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from render import render
+from render import ROOT, render
 
 
 APP = "members"
@@ -205,6 +205,46 @@ class WorkloadTest(unittest.TestCase):
                     for key in keys
                 }, role)
             self.assertFalse(expected)
+
+    def test_issuer_login_resources_match_compose_and_chart(self):  # TC-LNG-004-A
+        base = ROOT / "charts/illamhelp-local-infra/files/keycloak/themes/illamhelp/login"
+        destination = "/opt/keycloak/themes/illamhelp/login"
+        files = {"theme.properties": "theme.properties", "messages_en.properties": "messages/messages_en.properties"}
+        # Read only the Compose model. No Docker daemon, populated environment or live realm is needed.
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", "/dev/null", "-f", "infra/docker-compose.yml",
+             "config", "--no-interpolate", "--format", "json"],
+            cwd=ROOT, check=True, capture_output=True, timeout=30,
+        )
+        service = json.loads(result.stdout)["services"]["keycloak"]
+        mounted = [v for v in service["volumes"] if v["target"].startswith("/opt/keycloak/themes/")]
+        self.assertEqual(len(mounted), len(files))
+        for rel in files.values():
+            volume, = (v for v in mounted if v["target"] == f"{destination}/{rel}")
+            self.assertEqual(volume["type"], "bind")
+            self.assertEqual((ROOT / "infra" / volume["source"]).resolve(), base / rel)
+            self.assertIs(volume["read_only"], True)
+            self.assertIs(volume["bind"]["create_host_path"], False)
+
+        for enabled in ("false", "true"):
+            docs = render("illamhelp-local-infra", INFRA, "--set", "keycloak.persistence.enabled=" + enabled)
+            pod, = (p for p in pods(docs) if p["metadata"]["labels"][ROLE] == "keycloak")
+            self.assertRegex(pod["metadata"]["annotations"]["checksum/keycloak-theme"], r"^[0-9a-f]{64}$")
+            spec = pod["spec"]
+            mounts = spec["containers"][0]["volumeMounts"]
+            mount, = (m for m in mounts if m["mountPath"] == destination)
+            self.assertIs(mount["readOnly"], True)
+            self.assertEqual(any(m["mountPath"] == "/opt/keycloak/data" for m in mounts), enabled == "true")
+            volume, = (v for v in spec["volumes"] if v["name"] == mount["name"])
+            resource = volume["configMap"]
+            self.assertEqual({i["key"]: i["path"] for i in resource["items"]}, files)
+            config, = (d for d in manifests(docs, "ConfigMap") if d["metadata"]["name"] == resource["name"])
+            self.assertEqual(set(config["data"]), set(files))
+            for key, rel in files.items():
+                self.assertTrue(config["data"][key].encode() == (base / rel).read_bytes(), key)
+            job, = (j for j in manifests(docs, "Job") if j["metadata"]["labels"][ROLE] == "keycloak-bootstrap")
+            setup = job["spec"]["template"]["spec"]["containers"][0]["args"][0]
+            self.assertIn("-s loginTheme=illamhelp", setup)
 
     def test_bootstrap_validates_member_settings_before_connecting(self):
         resources = render("illamhelp-local-infra", INFRA, "--set", "keycloak.memberWebSecretName=member-login")
