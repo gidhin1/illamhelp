@@ -156,7 +156,9 @@ function main(mode) {
     Object.keys(reference).length, available.length, locales.length);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// A caller can reach the same file through a different absolute path (e.g. macOS /tmp).
+if (typeof import.meta.main !== "boolean") throw new Error("Message checks require Node.js 24.2 or newer.");
+if (import.meta.main) {
   try {
     main(process.argv[2] ?? "--check");
   } catch (e) {

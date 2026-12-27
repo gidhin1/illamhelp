@@ -1,6 +1,7 @@
 """LNG-004. Build checks run inside the existing QA job and publish no resources."""
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 import unittest
 
 from scripts import language_inventory as inventory
@@ -37,3 +38,14 @@ class MessageBuildTest(unittest.TestCase):
 
     def test_built_pseudolocales(self):  # TC-LNG-004-C
         self.run_case("pseudo")
+
+    def test_check_cannot_silently_skip_a_symlinked_entry_point(self):
+        with TemporaryDirectory() as folder:
+            entry = Path(folder) / "messages.mjs"
+            entry.symlink_to(ROOT / "scripts/language_messages.mjs")
+            valid = subprocess.run(["node", entry, "--check"], capture_output=True, text=True, timeout=20)
+            self.assertEqual(valid.returncode, 0, valid.stderr)
+            self.assertIn("No release approval.", valid.stdout)
+            invalid = subprocess.run(["node", entry, "--invalid"], capture_output=True, text=True, timeout=20)
+            self.assertEqual(invalid.returncode, 1)
+            self.assertIn("unknown mode", invalid.stderr)
