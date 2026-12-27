@@ -114,10 +114,15 @@ function moduleSource(name, entries, locale) {
 // Keep this check in the recovery module, independent of the active resource.
 // Plain string equality works offline on Hermes and web. This binds
 // controls to the packaged wording. Human approval is a separate release check.
-function deletionGuard(entries) {
+function resourceGuard(name, entries) {
+  const type = name[0].toUpperCase() + name.slice(1);
   // The exact command must remain a standalone token in every script.
-  if (typeof entries.confirm !== "string" ||
-      literals(entries.confirm).filter(word => word === "DELETE").length !== 1) invalid("missing confirmation");
+  if (name === "deletion" && (typeof entries.confirm !== "string" ||
+      literals(entries.confirm).filter(word => word === "DELETE").length !== 1)) invalid("missing confirmation");
+  if (name === "onboarding" &&
+      ["readTerms", "readPrivacy", "accept", "finish"].some(id => typeof entries[id] !== "string")) {
+    invalid("missing setup consent");
+  }
   const checks = [];
   for (const [id, value] of Object.entries(entries)) {
     if (typeof value !== "string" || slots(value).length) invalid("sensitive text");
@@ -125,8 +130,8 @@ function deletionGuard(entries) {
   }
   return [
     "",
-    'type DeletionText = typeof import("./deletion").deletion;',
-    "export function readDeletion(resource: DeletionText | undefined): DeletionText | null {",
+    `type ${type}Text = typeof import("./${name}").${name};`,
+    `export function read${type}(resource: ${type}Text | undefined): ${type}Text | null {`,
     "  if (!resource || typeof resource !== \"object\") return null;",
     "  const copy = { ...resource };",
     "  return Object.keys(copy).length === " + checks.length + " &&",
@@ -138,10 +143,15 @@ function deletionGuard(entries) {
 
 export function compile(reference, target, locale) {
   validate(reference, target, locale);
-  if (!!target.deletion !== !!target.deletionRecovery) invalid("incomplete deletion resources");
+  const guards = new Map();
+  for (const name of ["deletion", "onboarding"]) {
+    const recovery = name + "Recovery";
+    if (!!target[name] !== !!target[recovery]) invalid("incomplete " + name + " resources");
+    if (target[name]) guards.set(recovery, resourceGuard(name, target[name]));
+  }
   const files = new Map();
   for (const [name, entries] of Object.entries(target)) {
-    const check = name === "deletionRecovery" ? deletionGuard(target.deletion) : "";
+    const check = guards.get(name) ?? "";
     files.set(output + "/" + name + ".ts", moduleSource(name, entries, locale) + check);
   }
   const properties = Object.entries(issuerKeys).map(([remote, [group, id]]) => {

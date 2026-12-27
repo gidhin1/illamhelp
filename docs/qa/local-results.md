@@ -2,6 +2,21 @@
 
 ## Language readiness
 
+### Hosted member return and profile setup
+
+**27 December 2026 · LNG-001 and LNG-004** · [Local checks](automation.md#language-readiness) · [Case designs](cases/languages.md) · [Setup contract](../language/messages.md#hosted-profile-setup)
+
+TC-LNG-004-A and TC-LNG-004-E now cover the transition from hosted sign-in to profile setup. The English reference includes 23 setup and seven recovery messages. Across 74 screen requirements and 14 channels, the scan counted 174 sources, 2,689 review candidates, 1,774 distinct candidates, 285 exclusions and 65 templates. The provisional word count is 9,138. Independent English review remains open.
+
+| Check | Local observation |
+|---|---|
+| Hosted member web | Chromium and WebKit made 12 password login returns through a disposable issuer and the packaged API. Eight setup visits checked interrupted sign-in, both themes at 320 and 1440 CSS pixels, separate policy links and unchecked acceptance. Seven visits signed out and one completed setup. Both engines also returned to authenticated Discover and opened deletion review. No deletion was submitted. |
+| Session isolation | A test reproduced a stale setup tab attempting to sign out a replacement login. The fix keeps the original account binding. The regression now checks that no logout request is sent. Setup no longer presents guest sign-in or account creation links. |
+| Android and iPhone | Twenty direct sign-in observations and twenty isolated setup observations passed on visible Pixel 10 and iPhone 17e simulators in light and dark. Setup covered normal, missing, stale, mismatched policy and restored states. The unchecked agreement is now visible on iPhone. The final hint keeps each character range together on both profiles. No native hosted login or live account creation was attempted. |
+| Service and client checks | The API suite reported 480 tests with eight skipped and no failures or errors. All 674 client, 213 QA, five media, four capacity and eleven workload tests passed. Both charts, lint, type checks, the privacy register and traceability passed. The local issuer rehearsal also checked staff MFA, revocation from both role sources and replay denial. |
+
+The eleven-language completeness check still fails because ten catalogues are missing. The local probes establish no independent translation approval, physical device, deployed provider, email, signed release or production HTTPS result. Keep TC-LNG-004-D open.
+
 ### Hosted sign-in labels
 
 **27 December 2026 · LNG-004** · [Identity setup](../IDENTITY.md#hosted-login-wording) · [Local checks](automation.md#language-readiness) · [Cases](cases/languages.md)

@@ -265,6 +265,44 @@ class WorkloadTest(unittest.TestCase):
             result = subprocess.run(["/bin/bash", "-c", guard], env=settings, capture_output=True, timeout=5)
             self.assertEqual(result.returncode == 0, success, sorted(settings))
 
+    def test_member_provisioning_uses_exact_callbacks(self):
+        resources = render("illamhelp-local-infra", INFRA, "--set", "keycloak.memberWebSecretName=member-login")
+        job, = (j for j in manifests(resources, "Job") if j["metadata"]["labels"][ROLE] == "keycloak-bootstrap")
+        setup = job["spec"]["template"]["spec"]["containers"][0]["args"][0]
+        script = (ROOT / "charts/illamhelp-local-infra/files/configure-member-clients.sh").read_text()
+        self.assertEqual(setup.count(script.rstrip().replace("\n", "\n  ")), 1)
+
+        # Feed the same script through stdin with an in-memory stand-in for the authenticated CLI.
+        stub = r"""
+        capture_client() {
+          case "$1:$2" in
+            get:*|create:clients/fixture/protocol-mappers/models) ;;
+            create:clients) printf '%s\n' "$@" >&2; echo fixture ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+        self.assertIn("kc=/opt/keycloak/bin/kcadm.sh", script)
+        android = "https://app.example.test/auth/android/callback"
+        settings = {"WEB_AUTH_ORIGIN": "https://member.example.test/", "WEB_AUTH_CLIENT_SECRET": "fixture",
+                    "ANDROID_AUTH_REDIRECT_URI": android}
+        result = subprocess.run(["/bin/bash", "-s"], env=settings, text=True, check=True, timeout=5,
+                                input=stub + script.replace("kc=/opt/keycloak/bin/kcadm.sh", "kc=capture_client"),
+                                capture_output=True)
+        web, native = result.stderr.split("create\nclients\n")[1:]
+        for client, role, callback, public in [
+            (web, "web", "https://member.example.test/auth/oidc/callback", False),
+            (native, "android", android, True),
+        ]:
+            args = client.splitlines()
+            self.assertIn("clientId=illamhelp-member-" + role, args)
+            self.assertIn("publicClient=" + str(public).lower(), args)
+            self.assertIn("standardFlowEnabled=true", args)
+            self.assertIn("directAccessGrantsEnabled=false", args)
+            self.assertEqual([a for a in args if a.startswith("redirectUris=")], [f'redirectUris=["{callback}"]'])
+            self.assertIn('attributes={"pkce.code.challenge.method":"S256"}', args)
+            self.assertEqual([a for a in args if a.startswith("secret=")], [] if public else ["secret=fixture"])
+
     def test_default_and_invalid_configurations(self):
         self.assertFalse(manifests(app(), "NetworkPolicy"))
         for flag in ("networkPolicy.enabled=tru", "networkPolicy.enabld=true",

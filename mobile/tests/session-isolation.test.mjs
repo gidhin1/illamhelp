@@ -3,8 +3,10 @@ import { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../App";
-import { ApiRequestError, authMe, login, logoutSession, memberOnboarding, refreshSession, register } from "../src/api";
-import { restoreHostedSession, revokeHostedSession, saveHostedRefresh, startHostedAuth } from "../src/hosted-auth";
+import { CURRENT_LEGAL_VERSIONS } from "@illamhelp/shared-types";
+import { onboarding } from "@illamhelp/shared-types/messages/onboarding";
+import { ApiRequestError, authMe, completeMemberOnboarding, login, logoutSession, memberOnboarding, refreshSession, register } from "../src/api";
+import { nativeSession, restoreHostedSession, revokeHostedSession, saveHostedRefresh, startHostedAuth } from "../src/hosted-auth";
 
 // Render the real session owner. Host stubs expose the same screen callbacks
 // that the native controls call, including callbacks retained after logout.
@@ -38,14 +40,14 @@ vi.mock("../src/AnalyticsConsentBanner", () => ({ AnalyticsConsentBanner: () => 
 vi.mock("../src/analytics", () => ({ resetAnalytics: vi.fn(), trackEvent: vi.fn(), identifyAnalyticsUser: vi.fn() }));
 vi.mock("../src/hosted-auth", () => ({
   get hostedAndroidAuth() { return host.platform.OS === "android" ? {} : null; },
-  restoreHostedSession: vi.fn(), revokeHostedSession: vi.fn(), saveHostedRefresh: vi.fn(), startHostedAuth: vi.fn()
+  nativeSession: vi.fn(), restoreHostedSession: vi.fn(), revokeHostedSession: vi.fn(), saveHostedRefresh: vi.fn(), startHostedAuth: vi.fn()
 }));
 vi.mock("../src/api", () => ({
   ApiRequestError: class extends Error {
     constructor(message, status, code) { super(message); this.status = status; this.code = code; }
   },
   authMe: vi.fn(), login: vi.fn(), register: vi.fn(), logoutSession: vi.fn(), refreshSession: vi.fn(),
-  memberOnboarding: vi.fn()
+  completeMemberOnboarding: vi.fn(), memberOnboarding: vi.fn()
 }));
 
 const auth = () => host.auth.mock.lastCall[0];
@@ -248,4 +250,66 @@ it.each([
   expect(refreshSession).toHaveBeenCalledOnce();
   expect(logoutSession).toHaveBeenCalledExactlyOnceWith("first-refresh");
   expect(auth().error).toContain("Sign in again");
+});
+
+const setupStatus = {
+  complete: false, termsVersion: CURRENT_LEGAL_VERSIONS.terms, privacyPolicyVersion: CURRENT_LEGAL_VERSIONS.privacyPolicy
+};
+const profile = { firstName: "Synthetic", username: "example" };
+const setup = () => host.setup.mock.lastCall[0];
+async function startSetup(status = setupStatus) {
+  await afterRefusedAndroidRestore();
+  saveHostedRefresh.mockResolvedValue(undefined);
+  memberOnboarding.mockResolvedValueOnce(status);
+  await act(() => auth().onHosted("google"));
+  expect(setup().accessToken).toBe("second");
+}
+
+it.each([
+  {}, { ...setupStatus, complete: "false" }, { ...setupStatus, termsVersion: "" },
+  { ...setupStatus, privacyPolicyVersion: "stale" }, { ...setupStatus, complete: true, termsVersion: "old" }
+])("TC-LNG-004-E refuses incomplete or wrong policy data before any native setup request", async status => {
+  await startSetup(status);
+  await act(() => setup().onSubmit(profile));
+  expect(completeMemberOnboarding).not.toHaveBeenCalled();
+  expect(nativeSession).not.toHaveBeenCalled();
+  expect(host.signedIn).not.toHaveBeenCalled();
+});
+
+it.each([
+  undefined, { complete: true }, setupStatus, { ...setupStatus, complete: true, privacyPolicyVersion: "" },
+  { ...setupStatus, complete: 1 }, { ...setupStatus, complete: true, termsVersion: "old" }
+])("TC-LNG-004-E checks the response receipt before creating a native session", async receipt => {
+  await startSetup();
+  completeMemberOnboarding.mockResolvedValueOnce(receipt);
+  await act(() => setup().onSubmit(profile));
+  expect(setup().error).toBe(onboarding.checkDetails);
+  expect(nativeSession).not.toHaveBeenCalled();
+  expect(host.signedIn).not.toHaveBeenCalled();
+});
+
+it.each([
+  [400, null, "checkDetails"], [401, null, "expired"], [403, "EMAIL_VERIFICATION_REQUIRED", "verifyEmail"],
+  [403, "OTHER_DENIAL", "accessDenied"], [403, undefined, "accessDenied"], [409, null, "usernameTaken"],
+  [500, "EMAIL_VERIFICATION_REQUIRED", "saveError"], [0, undefined, "saveError"]
+])("TC-LNG-004-E maps native setup failures (%i, %s) to safe %s wording", async (status, code, key) => {
+  await startSetup();
+  completeMemberOnboarding.mockRejectedValueOnce(
+    status ? new ApiRequestError("private-marker", status, code) : new Error("private-marker"));
+  await act(() => setup().onSubmit(profile));
+  expect((status === 401 ? auth() : setup()).error).toBe(onboarding[key]);
+  if (status === 401) expect(revokeHostedSession).toHaveBeenCalledExactlyOnceWith("second-refresh");
+  expect(nativeSession).not.toHaveBeenCalled();
+  expect(host.signedIn).not.toHaveBeenCalled();
+});
+
+it("TC-LNG-004-E permits a single native setup with a current response receipt", async () => {
+  await startSetup();
+  completeMemberOnboarding.mockResolvedValueOnce({ ...setupStatus, complete: true });
+  nativeSession.mockResolvedValueOnce(credentials("second"));
+  const submit = setup().onSubmit;
+  await act(async () => { await Promise.all([submit(profile), submit(profile)]); });
+  expect(completeMemberOnboarding).toHaveBeenCalledExactlyOnceWith("second", profile, setupStatus);
+  expect(nativeSession).toHaveBeenCalledOnce();
+  expect(member().user.userId).toBe("second");
 });

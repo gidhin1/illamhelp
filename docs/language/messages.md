@@ -1,4 +1,4 @@
-# Shared messages for sign-in, alerts and account deletion
+# Shared messages for sign-in, profile setup, alerts and account deletion
 
 [Language requirements](../brd/languages.md) · [English reference](inventory.md) · [Independent review](terminology.md) · [Test designs](../qa/cases/languages.md)
 
@@ -14,6 +14,8 @@ Edit [en-IN.json](../../packages/shared-types/messages/en-IN.json) once. Use com
 | staff | Staff sign-in | Staff account guidance and one-time code entry |
 | nativeIdentity | Android and iPhone | Sign-in instructions and missing credential feedback |
 | issuer | Hosted login theme | Accessible name for the language menu |
+| onboarding | Hosted member profile setup on web, Android and iPhone | Public profile fields, policy links, acceptance, progress and errors |
+| onboardingRecovery | Member web, Android and iPhone | Recovery when setup text cannot be checked, sign-out and account deletion access |
 | alertBadge | Member navigation and unread status | Spoken alert counts, count unavailable |
 | alerts | Member inbox on web and native | Filters, read actions, destinations, errors and empty results |
 | deletion | Member web, Android and iPhone | Effects, confirmation, cancellation and request status |
@@ -55,6 +57,12 @@ Use a controlled workstation. Restrict access to the named reviewers for that la
 5. To check the retained file against the current inputs, use the previously recorded digest. Run `node scripts/language_messages.mjs --verify-review hi-IN "$REVIEW_DIGEST" < "$PRIVATE_CATALOGUE"` or `node scripts/language_messages.mjs --verify-review en-IN "$REVIEW_DIGEST"` for English. Any byte change requires investigation. Repeating an export preserves identical evidence and refuses to replace a damaged file. Verification never creates evidence. Remove working copies under the agreed retention policy.
 
 These files let reviewers inspect generated wording before packaging. They confer no language approval and cannot prove what a deployed client or issuer renders. Continue the [independent review](terminology.md) and test the actual packages separately.
+
+## Hosted profile setup
+
+The [member web form](../../web/src/app/auth/onboarding/page.tsx) and [native setup screen](../../mobile/src/screens/MemberOnboardingScreen.tsx) use the same complete messages. Keep both policy links, the acknowledgement and the finish action distinct. Compare all setup messages with the check in the separately generated recovery module before displaying the form and before sending it. If the wording changes, discard acceptance and stop submission. A member can still leave the session or review account deletion.
+
+Check the Terms and Privacy identifiers returned by the service against the policies available on the client. A mismatch blocks completion. Retrying requires current instructions and an explicit choice. In each language, have a reviewer follow both links and verify the meaning of the checkbox, the public username hint, validation errors and the sign-out and recovery paths. Apply the same independent package checks as for deletion.
 
 ## Account deletion
 

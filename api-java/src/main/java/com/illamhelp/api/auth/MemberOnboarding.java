@@ -102,9 +102,12 @@ public class MemberOnboarding {
       rejectStaff(member.getRole());
       if (!profiles.existsByUserId(id)) {
         String email = token.getClaimAsString("email");
-        if (!Boolean.TRUE.equals(token.getClaimAsBoolean("email_verified"))
-            || email == null || email.isBlank() || email.length() > 120) {
-          throw new ApiException(HttpStatus.FORBIDDEN, "Verify your email before creating your profile.");
+        if (email == null || email.isBlank() || email.length() > 120) {
+          throw new ApiException(HttpStatus.FORBIDDEN, "We couldn’t use this account’s email. Sign out and check your account.");
+        }
+        if (!Boolean.TRUE.equals(token.getClaimAsBoolean("email_verified"))) {
+          throw new ApiException(HttpStatus.FORBIDDEN, "Verify your email before creating your profile.",
+              "EMAIL_VERIFICATION_REQUIRED");
         }
         profileService.upsertFromRegistration(id.toString(), request.firstName(), request.lastName(), email, null);
       }

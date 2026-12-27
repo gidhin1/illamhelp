@@ -73,11 +73,28 @@ class MemberOnboardingTest {
   void rejectsUnverifiedEmailAndKeepsCompletedProfilesIntactOnRetry() {
     when(users.lockMember(memberId)).thenReturn(Optional.of(new UserEntity()));
     var unverified = token("illamhelp-member-ios", "Bearer").claim("email_verified", false).build();
-    assertThatThrownBy(() -> onboarding.complete(unverified, request)).isInstanceOf(ApiException.class)
-        .hasMessageContaining("Verify your email");
+    assertThatThrownBy(() -> onboarding.complete(unverified, request))
+        .hasMessageContaining("Verify your email")
+        .isInstanceOfSatisfying(ApiException.class, error ->
+            assertThat(error.code()).isEqualTo("EMAIL_VERIFICATION_REQUIRED"));
     when(profiles.existsByUserId(memberId)).thenReturn(true);
     when(policies.hasCurrentAcceptance(memberId)).thenReturn(true);
     assertThat(onboarding.complete(unverified, request).complete()).isTrue();
+    verifyNoInteractions(profileService);
+  }
+
+  @Test
+  void unusableEmailDoesNotPromptForVerificationOrWriteProfile() {
+    when(users.lockMember(memberId)).thenReturn(Optional.of(new UserEntity()));
+    for (String email : List.of(" ", "a".repeat(121))) {
+      var token = token("illamhelp-member-web", "Bearer").claim("email", email)
+          .claim("email_verified", false).build();
+      assertThatThrownBy(() -> onboarding.complete(token, request))
+          .isInstanceOfSatisfying(ApiException.class, error -> {
+            assertThat(error.status().value()).isEqualTo(403);
+            assertThat(error.code()).isNull();
+          });
+    }
     verifyNoInteractions(profileService);
   }
 
