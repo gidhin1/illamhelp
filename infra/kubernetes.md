@@ -45,6 +45,12 @@ Port forwarding stays in the foreground. Use `make k8s-logs` in another terminal
 - `illamhelp`: local-only infrastructure, including PostgreSQL, Redis, Silo (S3-compatible storage), NATS, Keycloak, OPA, and ClamAV. OpenSearch is disabled by default in chart values because it is memory-heavy.
 - `illamhelp-app`: API, scanner, cleanup, web, admin, Envoy gRPC-Web, services and ingress.
 
+### Optional OpenSearch
+
+Before enabling `opensearch.enabled` on kind, run `make k8s-search-load` for the chosen cluster. This builds the [same image as Compose](docker/opensearch.Dockerfile) and loads it into kind. The local chart requires the preloaded image. The normal build leaves optional search disabled. Full Compose startup builds it automatically.
+
+The build needs the pinned OpenSearch base and a checksum-verified Kafka client from Maven Central. It keeps the security plugin and upstream user. When changing the recipe, update the local tag in Compose and the infrastructure chart using the first 16 hexadecimal characters of the Dockerfile SHA-256. Rebuild, scan both architectures and repeat the authenticated startup test. Remove the client replacement once the upstream image ships a fixed library and passes the same scans. The local build does not publish an image.
+
 Default ingress hosts are:
 
 - `web.illamhelp.local`

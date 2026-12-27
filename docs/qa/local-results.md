@@ -155,6 +155,12 @@ These are local checks. Signature freshness, live update delivery, production ca
 
 ## Image inventory and release controls
 
+**27 December 2026 · OpenSearch** · [Build and loading instructions](../../infra/kubernetes.md#optional-opensearch)
+
+The routine scan failed on two fixable critical findings in the Kafka client bundled with OpenSearch. Trivy 0.76.2 reproduced both on the unmodified 3.10.0 and 3.10.1 AMD64 images. The local 3.10.1 build replaces the client with the checksum-pinned 4.3.2 jar. The same routine filter found zero fixable critical findings in the patched AMD64 and arm64 images. The existing exception applies only to PostgreSQL.
+
+The Compose build, nine rendered workload tests and an isolated arm64 OpenSearch startup test passed. Authenticated health succeeded and an anonymous request returned HTTP 401. Test doubles verified that either a build failure or a scan finding blocks CI and remaining images are still checked. Publication, a live cluster upgrade and production approval were outside this run.
+
 **21 December 2026 · STD-007 and QAQ-003–005** · [Reproduction](automation.md#image-inventory-and-release-checks) · [Private publication rules](../../infra/kubernetes.md#ci-images)
 
 **The routine infrastructure scan passed. The stricter publication rehearsal correctly refused all eleven images.** Trivy 0.76.2 evaluated the pinned Linux AMD64 images without exceptions for the release check. The inventory contained 430 high and two critical package findings across the images, counting repeated findings separately. These counts describe this scan only.

@@ -61,7 +61,7 @@ KNOWN_CONTAINERS := \
 .PHONY: ci-local install-hooks validate-push
 .PHONY: e2e-admin-setup e2e-admin-cleanup
 .PHONY: clean clean-build
-.PHONY: k8s-create k8s-build-load k8s-up k8s-down k8s-logs k8s-status k8s-template k8s-port-forward k8s-smoke
+.PHONY: k8s-create k8s-build-load k8s-search-load k8s-up k8s-down k8s-logs k8s-status k8s-template k8s-port-forward k8s-smoke
 
 init-env:
 	@if [[ -f "$(ENV_FILE)" ]]; then \
@@ -293,6 +293,12 @@ k8s-build-load:
 		--build-arg NEXT_PUBLIC_WEB_APP_URL="$(K8S_PUBLIC_WEB_URL)" \
 		-t "$(K8S_ADMIN_IMAGE)" .
 	kind load docker-image --name "$(KIND_CLUSTER)" "$(K8S_API_IMAGE)" "$(K8S_WEB_IMAGE)" "$(K8S_ADMIN_IMAGE)"
+
+# Only needed before enabling opensearch.enabled in the local infrastructure chart.
+k8s-search-load:
+	@command -v kind >/dev/null 2>&1 || { echo "'kind' is required for k8s-search-load."; exit 1; }
+	@kind get clusters | grep -Fxq -- "$(KIND_CLUSTER)" || { echo "Run make k8s-create first."; exit 1; }
+	@image="$$(bash scripts/build-search-image.sh)" && kind load docker-image --name "$(KIND_CLUSTER)" "$$image"
 
 k8s-template:
 	@command -v helm >/dev/null 2>&1 || { echo "'helm' is required for k8s-template."; exit 1; }

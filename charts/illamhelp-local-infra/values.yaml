@@ -8,7 +8,8 @@ images:
   keycloak: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
   opa: openpolicyagent/opa@sha256:564adcf7657817d3d8cab1ef6ae2612744209ddbe5e1b9773626fb2602c04db5
   clamav: clamav/clamav-debian:stable@sha256:cae7b04f62d66416f2355847b4b300df1d6c18244a15cc6ec1733665eafac9a4
-  opensearch: opensearchproject/opensearch:3.10.0@sha256:02d6d6e40c820ae08233b60540aa5d3d9364d64e2dc724e38d6c8c794879b2a0
+  # Run make k8s-search-load before enabling OpenSearch in kind.
+  opensearch: illamhelp/opensearch:local-d32a8c78df5120f3
 
 # kind's default dynamic storage class.
 storageClassName: standard

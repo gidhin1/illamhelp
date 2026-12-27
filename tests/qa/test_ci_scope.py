@@ -19,6 +19,17 @@ CI = (ROOT / ".github/workflows/ci.yml").read_text()
 IMAGES = (ROOT / ".github/workflows/images.yml").read_text()
 
 
+def mock_search_build(root):
+    docker = root / "docker"
+    docker.write_text("""#!/bin/bash
+set -eu
+[[ "$*" == "build --platform linux/amd64 --tag illamhelp/opensearch:local-"*"-scan -" ]] || exit 2
+grep -q '^FROM opensearchproject/opensearch:' || exit 3
+[[ "${FAIL-}" != build ]]
+""")
+    docker.chmod(0o700)
+
+
 def fixture_repository(root):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
@@ -264,6 +275,13 @@ class ScopeTest(unittest.TestCase):
             source = re.sub(r"repository:\s+(\S+)\s+tag:\s+(\S+)", r"image: \1:\2", (ROOT / path).read_text())
             references[path] = re.findall(r"[\w-]+:\s+(?:&\S+\s+)?(\S+@sha256:[a-f0-9]{64})", source)
         expected = set().union(*references.values())
+        recipe = (ROOT / "infra/docker/opensearch.Dockerfile").read_bytes()
+        search = "illamhelp/opensearch:local-" + hashlib.sha256(recipe).hexdigest()[:16]
+        self.assertRegex(recipe, rb"FROM opensearchproject/opensearch:[\d.]+@sha256:[a-f0-9]{64}\n")
+        self.assertRegex(recipe, rb"ADD --checksum=sha256:[a-f0-9]{64} ")
+        for path in (compose, infra):
+            self.assertIn(search + "\n", (ROOT / path).read_text())
+        expected.add(search + "-scan")
 
         def pin(path, repository):
             matches = [ref for ref in references[path] if ref.split("@")[0].split(":")[0] == repository]
@@ -284,15 +302,18 @@ class ScopeTest(unittest.TestCase):
             self.assertIn(f"# Image: {approved}", entries)
             self.assertIn(approved, expected)
         with tempfile.TemporaryDirectory() as folder:
+            mock_search_build(Path(folder))
             scanner = Path(folder) / "trivy"
             scanner.write_text(
                 '#!/bin/bash\necho "$*" >> "$LOG"\necho raw-report\necho raw-diagnostic >&2\n'
                 'if [[ "$*" == *"postgres:"* && "$FAIL" == "vuln" ]]; then exit 42; fi\n'
                 'if [[ "$*" == *"mailpit:"* && "$FAIL" == "error" ]]; then exit 1; fi\n'
+                'if [[ "$*" == *"illamhelp/opensearch:"* && "$FAIL" == "search" ]]; then exit 42; fi\n'
             )
             scanner.chmod(0o700)
             log = Path(folder) / "log"
             for mode, fail in [(None, "vuln"), ("false", "error"), ("false", "none"),
+                               ("false", "build"), ("false", "search"), ("true", "search"),
                                ("true", "vuln"), ("true", "error"), ("true", "none")]:
                 log.write_text("")
                 env = dict(PATH=f"{folder}:{os.environ['PATH']}", LOG=str(log), FAIL=fail)
@@ -307,9 +328,12 @@ class ScopeTest(unittest.TestCase):
                 elif fail == "error":
                     self.assertIn("scan failed", proc.stderr)
                 commands = log.read_text().splitlines()
-                self.assertEqual(len(commands), len(expected))
-                self.assertEqual({cmd.split()[-1] for cmd in commands}, expected)
+                scanned = expected - {search + "-scan"} if fail == "build" else expected
+                self.assertEqual(len(commands), len(scanned))
+                self.assertEqual({cmd.split()[-1] for cmd in commands}, scanned)
                 for cmd in commands:
+                    if cmd.endswith(search + "-scan"):
+                        self.assertIn("--image-src docker", cmd)
                     published = mode == "true"
                     filters = ("--ignore-unfixed=false --severity HIGH,CRITICAL"
                                if published else "--ignore-unfixed --severity CRITICAL")
@@ -320,6 +344,7 @@ class ScopeTest(unittest.TestCase):
     def test_routine_waiver_cannot_transfer_to_a_new_image_or_a_second_cve(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
+            mock_search_build(root)
             policy = root / "infra/trivy-image-exceptions.txt"
             policy.parent.mkdir()
             scanner = root / "trivy"

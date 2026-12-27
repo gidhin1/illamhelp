@@ -6,7 +6,7 @@ images=(
   redis@sha256:5624857f9a20b7d187dcf8d14b2aa7a5e4bf853ffb8658ceb83b6dfa74d6ab22
   docker.io/pgsty/silo@sha256:08ce1505b5eacefbad1ca07159b242b9ce045a11c2817e3bc257b25f77bbc02d
   nats@sha256:e4bf19f15fd3218814a4e3c9e0064e1334bd8aa20d5984b9f1a0afd084f8cc00
-  opensearchproject/opensearch:3.10.0@sha256:02d6d6e40c820ae08233b60540aa5d3d9364d64e2dc724e38d6c8c794879b2a0
+  local-opensearch
   quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
   openpolicyagent/opa@sha256:564adcf7657817d3d8cab1ef6ae2612744209ddbe5e1b9773626fb2602c04db5
   clamav/clamav-debian:stable@sha256:cae7b04f62d66416f2355847b4b300df1d6c18244a15cc6ec1733665eafac9a4
@@ -39,10 +39,19 @@ case "${SCAN_PUBLISH-false}" in
 esac
 failed=0
 for image in "${images[@]}"; do
+  set --
+  if [[ "$image" == local-opensearch ]]; then
+    if ! image=$(bash "$(dirname "$0")/build-search-image.sh" --scan); then
+      echo "OpenSearch build failed" >&2
+      failed=1
+      continue
+    fi
+    set -- --image-src docker
+  fi
   echo "Scanning $image"
   ignorefile=/dev/null
   if [[ "$image" == "$waived_image" ]]; then ignorefile=$policy; fi
-  if trivy image --disable-telemetry --platform linux/amd64 --scanners vuln "${filters[@]}" --exit-code 42 \
+  if trivy image --disable-telemetry --platform linux/amd64 "$@" --scanners vuln "${filters[@]}" --exit-code 42 \
       --timeout 10m --ignorefile "$ignorefile" "$image" >/dev/null 2>&1; then
     continue
   else

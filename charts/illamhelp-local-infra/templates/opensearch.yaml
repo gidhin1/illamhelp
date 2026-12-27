@@ -27,6 +27,7 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
           image: {{ .Values.images.opensearch | quote }}
+          imagePullPolicy: Never
           env:
             - name: discovery.type
               value: single-node
