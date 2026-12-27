@@ -2,6 +2,22 @@
 
 ## Language readiness
 
+### Whole alert counts and mixed text
+
+**27 December 2026 · LNG-004** · [Integer rules](../language/messages.md#whole-alert-counts) · [Reproduction](automation.md#language-readiness) · [Cases](cases/languages.md)
+
+TC-LNG-004-B used synthetic labels for all eleven locale tags. Node 24.16.0 with ICU 78.3 provided the expected forms and ungrouped digits. The compiler and runtime checks used 204 counts per tag, covering 0 through 200, 1,000,001, 1,234,567,890 and the largest safe integer. All 2,244 combinations passed for the generated badge and inbox with the global formatting APIs unavailable.
+
+| Check | Observations | Limits |
+|---|---|---|
+| Browser engines | Chromium, WebKit and Firefox each passed 55 valid and eight invalid cases. WebKit’s built-in digit formatting differed from the reference for Bengali, Marathi and Urdu in 15 cases. The shared formatter matched the reference in all 165 valid cases. | macOS Firefox timed out on launch. Firefox coverage came from an offline Linux Playwright container. These were isolated helper checks. |
+| Native engines | The Pixel 10 emulator and iPhone 17e simulator each rendered 55 comparisons per theme. All 220 matched. Invalid inputs failed safely and a mixed Malayalam and Urdu name with a supplementary character retained its direction boundaries. | Standalone Release probes. Both Hermes runtimes lacked native plural rules. No physical phone or translated-sentence qualification. |
+| Member web | Twelve English inbox scenarios passed across owner and worker roles, three widths and both themes. Five cold Chromium sign-in samples each measured 567,053 decoded JavaScript bytes, 866 above the earlier build and 64,952 below budget. Both member login variants excluded sampled deletion, staff, inbox and native-only wording. | Synthetic inbox responses. Bundle samples cannot establish that every possible unrelated string is absent. |
+
+A fresh run of TC-LNG-004-E on the parent commit passed 24 Chromium scenarios and 24 isolated native observations without any live deletion. The Pixel briefly displayed a blank background immediately after the test fixture was replaced. A cold relaunch and two warm reopens showed the normal sign-in screen. Follow up if this occurs during ordinary use.
+
+The pilot still serves English only. The ten additional languages require approved messages, full layouts, assistive checks, deployed issuer comparisons and independent acceptance. GAT-010 and TC-LNG-004-D remain open.
+
 ### Account deletion and message integrity
 
 **27 December 2026 · LNG-001 and LNG-004** · [Message contract](../language/messages.md) · [Cases](cases/languages.md) · [Reproduce](automation.md#language-readiness)
