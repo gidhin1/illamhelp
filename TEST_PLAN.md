@@ -46,7 +46,7 @@ Source and existing tests describe observed behavior. The approved policy and ow
 
 ### Language coverage for launch
 
-Challenge the [shared message contract](docs/language/messages.md) under GAT-010. Test the sign-in, alert and account deletion pilot with invalid resources, changed sources, mixed scripts and synthetic long or right-to-left text. Require separate evidence for the complete reviewed resources actually delivered by each client and identity provider. The pilot cannot qualify a language.
+Challenge the [shared message contract](docs/language/messages.md) under GAT-010. Test the sign-in, alert and account deletion pilot with invalid resources, changed sources, mixed scripts and synthetic long or right-to-left text. For every selected language compare integer counts with the build runtime, then repeat without device formatting APIs. Require separate evidence for the complete reviewed resources actually delivered by each client and identity provider. The pilot cannot qualify a language.
 
 Run the [language cases](docs/qa/cases/languages.md) against the [eleven required languages](docs/brd/languages.md) on one candidate. Apply UXQ-010 under GAT-009 for launch, GAT-012 for signed distribution and GAT-015 for later expansion. Test each applicable screen and role at both web widths and on both phones in light and dark themes. Include hosted identity, prompts, assistive technologies, email and support. Repeat for enabled capabilities. A translated screen cannot establish search, moderation, support or translation quality.
 

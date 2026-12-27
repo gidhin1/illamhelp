@@ -114,6 +114,9 @@ class MessageBuildTest(unittest.TestCase):
     def test_message_formatter(self):  # TC-LNG-004-B
         self.run_case("format")
 
+    def test_whole_counts_for_every_locale_without_device_intl(self):  # TC-LNG-004-B
+        self.run_case("integers")
+
     def test_deletion_guard(self):  # TC-LNG-004-E
         self.run_case("deletion")
 

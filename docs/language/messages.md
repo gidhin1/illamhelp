@@ -50,9 +50,25 @@ The [web page](../../web/src/app/(mui)/delete-account/page.tsx) and [native card
 
 This comparison detects missing values and mismatched resources within the tested build. A wholly stale bundle containing its own matching check still needs independent release verification against the approved resource digest. A build check cannot grant language or legal approval. Keep TC-LNG-004-D open.
 
+## Whole alert counts
+
+All eleven engineering profiles use the [shared formatter](../../packages/shared-types/src/messages/format.ts) to select a cardinal category and display an ungrouped, nonnegative safe integer. Only the English catalogue is available to members. Numeric conventions are checked against [Unicode cardinal rules](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) and the build runtime. Product and language reviewers still need to confirm usage in context.
+
+| Locale tags | Counts selecting `one` | Digits |
+|---|---|---|
+| `en-IN`, `te-IN`, `ta-IN`, `or-IN`, `ml-IN` | 1 | Latin |
+| `hi-IN`, `gu-IN`, `kn-IN` | 0 and 1 | Latin |
+| `bn-IN` | 0 and 1 | Bengali |
+| `mr-IN` | 1 | Devanagari |
+| `ur-IN` | 1 | Extended Arabic-Indic |
+
+All other valid counts select `other`. Do not reuse this logic for decimal quantities, ordinals, prices, dates, phone numbers or IDs. An unsupported tag or invalid argument stops formatting. Dynamic names retain joiners inside a name and are isolated from the surrounding text. Reject malformed Unicode, line breaks, invisible names and extra arguments without printing their values.
+
+The compiler compares source and translation after normalising compatibility characters, whitespace, case and invisible formatting for comparison only. This catches disguised copies of English. It keeps the author’s spelling in accepted resources. The comparison cannot judge meaning.
+
 ## Contract and safe failure
 
-- The English file is grouped by feature and key. Keep canonical two-space JSON with a final newline. A plural message has a branch for each cardinal category returned by the target language. Use `{count}` for a nonnegative safe integer. Choose the branch using the original number. Format the number separately without changing its value. For English integer counts only, use the singular for one and plural otherwise. This works when the native runtime lacks plural rules. Other languages require their own verified runtime support. Both inbox and navigation reject malformed counts before rendering and allow a retry.
+- The English file is grouped by feature and key. Keep canonical two-space JSON with a final newline. A plural message has a branch for each cardinal category returned by the target language. Use `{count}` for a nonnegative safe integer. Choose the branch using the original number. Format the number separately without changing its value. The formatter uses the same integer rules on the web and on devices that lack plural or number formatting APIs. Both inbox and navigation reject malformed counts before rendering and allow a retry.
 - Additional controlled inputs must bind the exact allowlisted locale, a digest of the parsed English reference and a matching `messages` object. The [compiler](../../scripts/language_messages.mjs) checks these as candidates. Keep drafts and real review evidence in restricted storage. Only reviewed publication material may enter build inputs. The compiler currently emits English delivery files only. The envelope accepts exactly `locale`, `source` and `messages`. Preserve the spelling and occurrence count of `IllamHelp`, `Google`, `Facebook` and the standalone confirmation command `DELETE` when reordering a sentence.
 - Use plain text. Do not supply raw HTML, URLs as actions or translated code. Compose interactive links in application components with their own accessible labels. The [formatter](../../packages/shared-types/src/messages/format.ts) inserts values once and isolates mixed-script names. Test in real reading order before enabling RTL.
 - Missing imports and keys fail compilation. Missing required source text prevents generation. Invalid counts, missing branches and parameters raise a fixed diagnostic without member input. Never interpret that as a successful transaction, empty count or grant. An incomplete language must remain unavailable. Check the complete selected resource and review record before enabling sensitive operations at deployment. The pilot does not implement live language switching or a runtime policy service.

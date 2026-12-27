@@ -18,12 +18,15 @@ const object = value => value && typeof value === "object" && !Array.isArray(val
 const same = (left, right) => JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 const key = value => /^[a-z][A-Za-z0-9]*$/.test(value) && !["constructor", "prototype"].includes(value);
 const slot = /\{([a-z][A-Za-z0-9]*)\}/g;
+// Compare visible content only. Keep script joiners and the original spelling in delivery files.
+const invisible = /[\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]/gu;
+const comparable = text => text.replace(invisible, "").normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 
 function slots(text) {
-  // Joiners can be meaningful inside Indian scripts but cannot be the entire label.
-  if (typeof text !== "string" || !text.replace(/\p{Default_Ignorable_Code_Point}/gu, "").trim() ||
+  // A mark without a base is not a label. Reject isolated surrogates before writing UTF-8.
+  if (typeof text !== "string" || !text.replace(invisible, "").replace(/\p{M}/gu, "").trim() ||
       text.trim() !== text ||
-      /[<>\\\p{Cc}\u202A-\u202E\u2066-\u2069]|\$\{|&(?:#\d+|lt|gt);|%(?:\d+\$)?[sd@]|\[\[|\]\]/u.test(text) ||
+      /[<>\\\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]|\$\{|&(?:#\d+|lt|gt);|%(?:\d+\$)?[sd@]|\[\[|\]\]/u.test(text) ||
       /[{}]/.test(text.replace(slot, ""))) invalid("unsafe or empty text");
   return Array.from(text.matchAll(slot), match => match[1]);
 }
@@ -31,7 +34,13 @@ function slots(text) {
 // These names and commands are literal even when a translation reorders the sentence.
 const protectedWords = new Set(["IllamHelp", "Google", "Facebook", "DELETE"]);
 function literals(text) {
-  return (text.match(/[\p{L}\p{M}\p{N}_]+/gu) ?? []).filter(word => protectedWords.has(word));
+  // A hidden character cannot split a protected word or create a false word boundary.
+  const words = text.match(/[\p{L}\p{M}\p{N}\p{Pc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]+/gu) ?? [];
+  return words.filter(word => {
+    if (protectedWords.has(word)) return true;
+    if (protectedWords.has(word.replace(invisible, ""))) invalid("protected wording changed");
+    return false;
+  });
 }
 
 function categories(locale) {
@@ -62,7 +71,8 @@ export function validate(reference, target, locale) {
       for (const message of plural ? Object.values(translated) : [translated]) {
         if (!same(args, slots(message))) invalid("placeholder mismatch");
         if (!same(literals(referenceMessage), literals(message))) invalid("protected wording changed");
-        if (locale !== "en-IN" && (plural ? Object.values(original) : [original]).includes(message)) {
+        if (locale !== "en-IN" && (plural ? Object.values(original) : [original])
+          .some(value => comparable(value) === comparable(message))) {
           invalid("untranslated source");
         }
       }

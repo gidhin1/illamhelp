@@ -29,6 +29,20 @@ function contract() {
   validate({ demo: { brand: "Use Google with IllamHelp" } },
     { demo: { brand: "IllamHelp पर Google का उपयोग करें" } }, "hi-IN");
   assert.match(hi.get("infra/keycloak/themes/illamhelp/login/messages/messages_hi.properties"), /languages=भाषाएँ/);
+  // Preserve conjunct controls, combining marks and valid supplementary characters in actual output.
+  const joined = "क्\u200Dष क्\u200Cष 📩";
+  const joinedCopy = { ...messages, identity: { ...messages.identity, signIn: joined } };
+  const files = compile(sample, joinedCopy, "hi-IN");
+  assert.ok(files.get("infra/keycloak/themes/illamhelp/login/messages/messages_hi.properties").includes("doLogIn=" + joined + "\n"));
+  assert.ok(files.get("packages/shared-types/src/messages/identity.ts").includes(JSON.stringify(joined)));
+  for (const signIn of ["Sign in\u200B", "S\u200Dign in", "Sign\u00A0 in", "ＳＩＧＮ IN", "Sign\u2800 in"]) {
+    const changed = { ...messages, identity: { ...messages.identity, signIn } };
+    assert.throws(() => compile(sample, changed, "hi-IN"), /untranslated/);
+  }
+  const plural = { demo: { count: english.alertBadge.description } };
+  assert.throws(() => validate(plural, { demo: { count: {
+    one: "{count} सूचना", other: plural.demo.count.one + "\u2060"
+  } } }, "hi-IN"), /untranslated/);
   for (const name of ["format", "interpolate", "cardinal", "alertbadge"]) {
     const broken = { ...english, [name]: { label: "Sample" } };
     assert.throws(() => compile(broken, broken, "en-IN"), /namespace/);
@@ -40,6 +54,8 @@ function contract() {
     m => delete m.deletionRecovery, m => m.deletion.confirm = "Type delete to confirm",
     m => m.deletion.confirm = "Use DELETE or DELETE", m => m.deletion.confirm = "Type XDELETE",
     m => m.deletion.confirm = "हटाएँDELETE", m => m.deletion.confirm = "DELETEنا",
+    m => m.deletion.confirm = "A\u200DDELETE", m => m.deletion.confirm = "DELETE\u200Bنا",
+    m => m.deletion.confirm = "Use DELETE or DE\u200CLETE", m => m.identity.google = "A\u2060Google",
     m => m.identity.google = "Sign in with a provider", m => m.identity.facebook = "Continue with Google",
     m => m.identity.choose = "Choose how to sign in to Illamhelp.",
     m => m.deletion.webTitle = "IllamHelp IllamHelp",
@@ -50,7 +66,10 @@ function contract() {
     m => m.identity.password = "Unclosed {example", m => m.identity.password = "%s",
     m => m.identity.password = "%1$s", m => m.identity.password = "Value %2$d", m => m.identity.password = "%@",
     m => m.identity.password = " ", m => m.identity.password = "name\u202E",
-    m => m.deletion.webSummary = "\u200b\u200d", m => m.identity.signIn = "\u2060"
+    m => m.deletion.webSummary = "\u200b\u200d", m => m.identity.signIn = "\u2060",
+    m => m.identity.signIn = "\u0301\u2800\u200C", m => m.identity.signIn = "\u0600",
+    m => m.identity.signIn = "Sign\u2028in", m => m.identity.signIn = "Sign\u2029in",
+    m => m.identity.signIn = "Sign\uD800 in", m => m.deletion.review = "\uDC00"
   ]) {
     const broken = structuredClone(english);
     change(broken);
@@ -95,25 +114,69 @@ function format() {
       assert.equal(alertBadge.description({ count }), count + (count === 1 ? " unread alert" : " unread alerts"));
     }
     const { interpolate, cardinal } = get("format");
-    const plurals = Intl.PluralRules;
-    try {
-      Intl.PluralRules = undefined;
-      assert.equal(alertBadge.description({ count: 1 }), "1 unread alert");
-      assert.equal(alertBadge.description({ count: 21 }), "21 unread alerts");
-      assert.throws(() => cardinal("ur-IN", { other: "x" }, { count: 2 }), /^Error: MESSAGE_UNAVAILABLE$/);
-    } finally {
-      Intl.PluralRules = plurals;
-    }
-    const name = "അനു علی A$&{name}";
+    const name = "അനു علی 🪷 A$&{name}";
     assert.equal(interpolate("ur-IN", "⟦{name}⟧", { name }), "⟦\u2068" + name + "\u2069⟧");
     assert.equal(interpolate("en-IN", "{count} · {name}", { name, count: 21 }), "21 · \u2068" + name + "\u2069");
     assert.equal(interpolate("en-IN", "{name}", { name: "S\u202Eam" }), "\u2068Sam\u2069");
+    assert.equal(interpolate("ml-IN", "{name}", { name: "ക്\u200Dഷ" }), "\u2068ക്\u200Dഷ\u2069");
+    const unavailable = /^Error: MESSAGE_UNAVAILABLE$/;
+    for (const value of ["\u202e", "\u200b\u200d", "\u2066 \u2069", "A\nB", "A\u2029B", "\ud800"]) {
+      assert.throws(() => interpolate("ur-IN", "{name}", { name: value }), unavailable);
+    }
+    for (const template of [null, {}, "", "   ", "{Name}", "{name", "{{name}}", "{name}}"]) {
+      assert.throws(() => interpolate("en-IN", template, { name }), unavailable);
+    }
+    assert.throws(() => interpolate("en-IN", "{name}", { name, extra: "hidden" }), unavailable);
+    assert.throws(() => interpolate("en-IN", "{name}", Object.create({ name })), unavailable);
+    for (const forms of [undefined, {}, { one: "{count}" }, { other: "x" }, { one: "one", other: "other" },
+      { one: "{count}", other: "{count}", extra: "{count}" }, Object.create({ one: "{count}", other: "{count}" })]) {
+      for (const count of [1, 2]) assert.throws(() => cardinal("en-IN", forms, { count }), unavailable);
+    }
+    assert.throws(() => alertBadge.description(Object.create({ count: 2 })), unavailable);
     for (const count of [-1, 0.5, NaN, Infinity, "1", undefined]) {
       assert.throws(() => alertBadge.description({ count }), /^Error: MESSAGE_UNAVAILABLE$/);
     }
     assert.throws(() => interpolate("en-IN", "{name}", { other: name }), /^Error: MESSAGE_UNAVAILABLE$/);
-    assert.throws(() => cardinal("en-IN", { other: "x" }, { count: 1 }), /^Error: MESSAGE_UNAVAILABLE$/);
   });
+}
+
+function integers() {
+  const samples = [...Array(201).keys(), 1_000_001, 1_234_567_890, Number.MAX_SAFE_INTEGER];
+  const forms = { one: "one {count}", other: "other {count}" };
+  const runtime = globalThis.Intl;
+  for (const locale of locales) {
+    assert.deepEqual(Intl.PluralRules.supportedLocalesOf([locale]), [locale]);
+    assert.deepEqual(Intl.NumberFormat.supportedLocalesOf([locale]), [locale]);
+    const rules = new Intl.PluralRules(locale);
+    assert.deepEqual(rules.resolvedOptions().pluralCategories.sort(), ["one", "other"]);
+    const numbers = new Intl.NumberFormat(locale, { useGrouping: false });
+    const fixture = pseudo(english, "long");
+    fixture.alertBadge.description = forms;
+    fixture.alerts.unread = "read {count}";
+    exercise(compile(english, fixture, locale), get => {
+      try {
+        globalThis.Intl = undefined;
+        const { alertBadge } = get("alertBadge");
+        const { alerts } = get("alerts");
+        const { cardinal, interpolate } = get("format");
+        for (const count of samples) {
+          const digits = numbers.format(count);
+          assert.equal(alertBadge.description({ count }), rules.select(count) + " " + digits, locale);
+          assert.equal(alerts.unread({ count }), "read " + digits, locale);
+        }
+        for (const count of [-1, 0.25, Infinity, NaN, 2 ** 53, "1", null, undefined]) {
+          assert.throws(() => alertBadge.description({ count }), /^Error: MESSAGE_UNAVAILABLE$/);
+          assert.throws(() => alerts.unread({ count }), /^Error: MESSAGE_UNAVAILABLE$/);
+        }
+        for (const bad of ["__proto__", "constructor", "en", "en-US", "mr-IN-u-nu-latn", "ar-IN", null]) {
+          assert.throws(() => cardinal(bad, forms, { count: 1 }), /^Error: MESSAGE_UNAVAILABLE$/);
+          assert.throws(() => interpolate(bad, "{count}", { count: 2 }), /^Error: MESSAGE_UNAVAILABLE$/);
+        }
+      } finally {
+        globalThis.Intl = runtime;
+      }
+    });
+  }
 }
 
 function deletion() {
@@ -159,4 +222,4 @@ function stress() {
   }
 }
 
-({ contract, format, deletion, pseudo: stress })[process.argv[2]]();
+({ contract, format, integers, deletion, pseudo: stress })[process.argv[2]]();
