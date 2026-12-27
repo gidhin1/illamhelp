@@ -9,12 +9,13 @@ import subprocess
 ROOT_DOCS = {"AGENTS.md", "BUSINESS_REQUIREMENTS.md", "DESIGN.md", "PRODUCT.md", "README.md", "TEST_PLAN.md"}
 API = ("api", "api-speech", "api-visual")
 IMAGES = (*API, "web", "admin")
-CLIENT_SOURCES = ("web/src/", "admin/src/", "mobile/src/", "web/public/", "admin/public/", "mobile/assets/")
+CLIENT_SOURCES = ("web/src/", "admin/src/", "mobile/src/", "mobile/tests/",
+                  "web/public/", "admin/public/", "mobile/assets/")
 SHARED_SOURCES = ("packages/shared-types/src/", "packages/shared-types/messages/",
                   "packages/media-client/src/", "packages/ui-tokens/src/", "packages/ui-web/src/")
-LANGUAGE_CHECKS = {"scripts/language_inventory.py", "scripts/language_messages.mjs", "scripts/language_sources.cjs",
-                   "tests/qa/test_language_inventory.py", "tests/qa/test_language_messages.py",
-                   "tests/qa/language_messages.mjs"}
+CLIENT_CHECKS = {"scripts/language_inventory.py", "scripts/language_messages.mjs", "scripts/language_sources.cjs",
+                 "tests/qa/test_language_inventory.py", "tests/qa/test_language_messages.py",
+                 "tests/qa/language_messages.mjs", "tests/qa/test_catalogue.py"}
 
 
 def is_document(path):
@@ -33,7 +34,7 @@ def docs_only(paths):
 def client_source(path):
     return not path.endswith("/package.json") and (
         path.startswith(CLIENT_SOURCES + SHARED_SOURCES) or path == "mobile/App.tsx"
-        or path in LANGUAGE_CHECKS or path.startswith("tests/playwright/")
+        or path in CLIENT_CHECKS or path.startswith("tests/playwright/")
     )
 
 
@@ -45,7 +46,7 @@ def images_for(paths):
         if path.endswith("/package.json"):
             return IMAGES
         if (is_document(path) or path.startswith(("mobile/", "tests/playwright/"))
-                or path in LANGUAGE_CHECKS):
+                or path in CLIENT_CHECKS):
             continue
         if path.startswith(SHARED_SOURCES):
             selected.update(("web", "admin"))

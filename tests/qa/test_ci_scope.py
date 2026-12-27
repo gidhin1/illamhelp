@@ -63,6 +63,9 @@ class ScopeTest(unittest.TestCase):
             (["README.md", "mobile/App.tsx"], []),
             (["packages/shared-types/src/messages/alerts.ts", "admin/src/app/page.tsx"], ["web", "admin"]),
             (["packages/shared-types/messages/en-IN.json", "scripts/language_messages.mjs"], ["web", "admin"]),
+            (["packages/shared-types/src/messages/deletion.ts", "mobile/tests/deletion-messages.test.mjs",
+              "tests/qa/test_catalogue.py", "docs/qa/traceability.csv"], ["web", "admin"]),
+            (["mobile/tests/card-growth.test.mjs", "tests/qa/test_catalogue.py"], []),
         ]:
             plan = scope.plan_for("pull_request", paths)
             self.assertEqual([i["name"] for i in json.loads(plan["images"])], expected)
@@ -70,7 +73,8 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(scope.plan_for("push", paths)["backend"], "true")
         for path in ["web/package.json", "pnpm-lock.yaml", "api-java/pom.xml", "proto/events.proto",
                      "tests/postgres/fixtures/people-search-response.json", "packages/shared-types/package.json",
-                     ".github/workflows/ci.yml", "scripts/ci_scope.py", "infra/db/schema.sql", "unknown"]:
+                     ".github/workflows/ci.yml", "scripts/ci_scope.py", "scripts/qa_catalogue.py",
+                     "mobile/tests/package.json", "infra/db/schema.sql", "unknown"]:
             plan = scope.plan_for("pull_request", ["web/src/app/page.tsx", path])
             self.assertEqual((plan["backend"], plan["api"]), ("true", "true"), path)
         self.assertEqual(scope.plan_for("pull_request", [])["backend"], "true")
