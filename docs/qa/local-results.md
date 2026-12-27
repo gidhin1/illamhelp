@@ -2,6 +2,22 @@
 
 ## Language readiness
 
+### Private language review and sign-in checks
+
+**27 December 2026 · LNG-001 and LNG-004** · [Review procedure](../language/messages.md#inspect-one-language-privately) · [Reproduction](automation.md#language-readiness) · [Cases](cases/languages.md)
+
+TC-LNG-004-A exercised the English reference and synthetic fixtures for the other ten locale tags in temporary workspaces. Each private review file matched its own digest, eight generated modules, shared formatter and six issuer labels. Repeating the export preserved the original file. A stale source, changed candidate, changed formatter, invalid encoding, damaged or missing evidence, redirected path and overly broad permissions all failed safely. The tests found no delivery edits or private marker in diagnostics. All eleven message tests passed. The complete language check still rejected the ten missing catalogues.
+
+The following checks used clean local builds from `987247a` with no live accounts. All browser and simulator layout checks used light and dark themes.
+
+| Surface | Result | Scope |
+|---|---|---|
+| Staff sign-in | Chromium and WebKit passed all 12 checks at 1440, 390 and 320 CSS pixels. The code prompt fit at 320 pixels. Six generated issuer properties matched the English source. | Empty form, accessible names, layout and sampled bundle text. No live issuer, MFA submission or speech test. |
+| Member web | Twelve inbox sessions and 165 count comparisons passed. All 24 malformed inputs were rejected. Five cold member sign-in samples each used 567,053 decoded JavaScript bytes. | Synthetic responses, Chromium inbox sessions, Chromium, WebKit and Linux Firefox count checks. Sampled staff, native, deletion and inbox text stayed out of direct and hosted sign-in scripts. |
+| Android and iPhone | The visible Pixel 10 emulator and iPhone 17e simulator passed 220 count comparisons, 40 English renderings and 32 invalid input checks. Both ordinary apps returned to sign-in. | Isolated Hermes tests. The earlier blank Pixel background did not recur on cold restoration. No physical phone or translated screen qualification. |
+
+The review file does not establish what was deployed. TC-LNG-004-D remains open for human approval, the packaged clients and the deployed identity provider.
+
 ### Whole alert counts and mixed text
 
 **27 December 2026 · LNG-004** · [Integer rules](../language/messages.md#whole-alert-counts) · [Reproduction](automation.md#language-readiness) · [Cases](cases/languages.md)

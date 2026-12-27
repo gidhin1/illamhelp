@@ -1,4 +1,5 @@
 """LNG-004. Build checks run inside the existing QA job and publish no resources."""
+from hashlib import sha256
 import json
 from pathlib import Path
 import shutil
@@ -7,8 +8,21 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from scripts import language_inventory as inventory
+from scripts.language_review import LOCALES
 
 ROOT = Path(__file__).resolve().parents[2]
+SOURCE = "packages/shared-types/messages/en-IN.json"
+MODULES = "packages/shared-types/src/messages"
+ISSUER = "infra/keycloak/themes/illamhelp/login/messages"
+SCRIPT = "scripts/language_messages.mjs"
+
+
+def copy_build(root):
+    for path in (MODULES, ISSUER):
+        shutil.copytree(ROOT / path, root / path)
+    for path in (SOURCE, SCRIPT):
+        (root / path).parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / path, root / path)
 
 
 class MessageBuildTest(unittest.TestCase):
@@ -39,15 +53,9 @@ class MessageBuildTest(unittest.TestCase):
     def test_reject_drift_in_delivery_files_without_logging_copy(self):  # TC-LNG-004-A
         with TemporaryDirectory() as folder:
             root = Path(folder)
-            for path in ("packages/shared-types/src/messages",
-                         "infra/keycloak/themes/illamhelp/login/messages"):
-                shutil.copytree(ROOT / path, root / path)
-            src = root / "packages/shared-types/messages/en-IN.json"
-            src.parent.mkdir()
-            shutil.copyfile(ROOT / "packages/shared-types/messages/en-IN.json", src)
-            script = root / "scripts/language_messages.mjs"
-            script.parent.mkdir()
-            shutil.copyfile(ROOT / "scripts/language_messages.mjs", script)
+            copy_build(root)
+            src = root / SOURCE
+            script = root / SCRIPT
             marker = "private-marker"
 
             def check(mode, fails, *args):
@@ -71,8 +79,8 @@ class MessageBuildTest(unittest.TestCase):
             check("--expect", True, marker)
             check("--expect", True, reviewed, marker)
             check("--check", True, "--expect", marker)
-            target = root / "packages/shared-types/src/messages"
-            issuer = root / "infra/keycloak/themes/illamhelp/login/messages"
+            target = root / MODULES
+            issuer = root / ISSUER
             for name in [target / "deletion.ts", target / "deletionRecovery.ts",
                          issuer / "messages_en.properties", target / "unknown.ts",
                          issuer / "messages_fr.properties", src.with_name("hi_IN.json")]:
@@ -133,3 +141,149 @@ class MessageBuildTest(unittest.TestCase):
             invalid = subprocess.run(["node", entry, "--invalid"], capture_output=True, text=True, timeout=20)
             self.assertEqual(invalid.returncode, 1)
             self.assertIn("unknown mode", invalid.stderr)
+
+
+def canonical(value):
+    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode()
+
+
+def digest(value):
+    return sha256(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+class PrivateBundleTest(unittest.TestCase):
+    """TC-LNG-004-A. Disposable compiler inputs only. No reviews or approvals."""
+    marker = "private-marker"
+
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        copy_build(self.root)
+        self.bundles = self.root / "reports/qa/private/language-coverage/bundles"
+        self.english = json.loads((self.root / SOURCE).read_bytes())
+
+        def synthetic(value):
+            if isinstance(value, dict):
+                return {k: synthetic(v) for k, v in value.items()}
+            return self.marker + " परीक्षण " + value
+
+        self.candidate = {"locale": "hi-IN", "source": digest(self.english), "messages": synthetic(self.english)}
+
+    def cli(self, *args, data=b"", fails=False):
+        result = subprocess.run(["node", SCRIPT, *args], cwd=self.root, capture_output=True,
+                                input=data, timeout=20)
+        for private in (self.marker, "परीक्षण", self.root.name, "language-coverage"):
+            self.assertFalse(private.encode() in result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1 if fails else 0)
+        if fails:
+            self.assertEqual(result.stdout, b"")
+            self.assertTrue(result.stderr)
+        elif args[0] == "--review":
+            self.assertEqual(result.stderr, b"")
+            self.assertRegex(result.stdout, rb"^[a-f0-9]{64}\n\Z")
+            return result.stdout.decode().strip()
+        else:
+            self.assertIn(b"No release approval.", result.stdout)
+
+    def test_bundle_scope_and_integrity_for_all_tags(self):
+        def public_files():
+            return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob("*")
+                    if p.is_file() and self.bundles not in p.parents}
+
+        public = public_files()
+        expected = set()
+        for tag in sorted(LOCALES):
+            with self.subTest(tag=tag):
+                data = b"" if tag == "en-IN" else canonical({**self.candidate, "locale": tag})
+                key = self.cli("--review", tag, data=data)
+                path = self.bundles / f"{tag}-{key}.json"
+                expected.add(path)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+                raw = path.read_bytes()
+                self.assertEqual(sha256(raw).hexdigest(), key)
+                bundle = json.loads(raw)
+                self.assertEqual(raw, canonical(bundle))
+                messages = self.candidate["messages"] if data else self.english
+                files = bundle.pop("files")
+                self.assertEqual(bundle, {"locale": tag, "source": digest(self.english), "target": digest(messages)})
+                issuer = f"{ISSUER}/messages_{tag.split('-')[0]}.properties"
+                formatter = f"{MODULES}/format.ts"
+                self.assertEqual(set(files), {f"{MODULES}/{name}.ts" for name in messages} | {formatter, issuer})
+                for name, text in files.items():
+                    if not data or name == formatter:
+                        self.assertEqual(text.encode(), public[name])
+                    else:
+                        self.assertIn(self.marker, text)
+                self.cli("--verify-review", tag, key, data=data)
+        self.assertEqual(set(self.bundles.iterdir()), expected)
+        self.assertEqual(public_files(), public)
+
+    def test_no_overwrite_or_repair_and_recheck_candidate_and_formatter(self):
+        data = canonical(self.candidate)
+        self.cli("--verify-review", "hi-IN", "0" * 64, data=data, fails=True)
+        self.assertFalse(self.bundles.exists())
+        key = self.cli("--review", "hi-IN", data=data)
+        path = self.bundles / f"hi-IN-{key}.json"
+        original = path.stat()
+        self.assertEqual(self.cli("--review", "hi-IN", data=data), key)
+        self.assertEqual(path.stat().st_mtime_ns, original.st_mtime_ns)
+        verify = ("--verify-review", "hi-IN", key)
+        self.cli(*verify, data=data.replace(b"private-marker", b"changed", 1), fails=True)
+        formatter = self.root / MODULES / "format.ts"
+        before = formatter.read_bytes()
+        formatter.write_bytes(before + b"// changed\n")
+        self.cli(*verify, data=data, fails=True)
+        formatter.write_bytes(before + b"// invalid byte \xff\n")
+        self.cli("--review", "hi-IN", data=data, fails=True)
+        self.assertEqual(list(self.bundles.iterdir()), [path])
+        formatter.write_bytes(before)
+        self.cli(*verify, data=data)
+        # Same length and parsed JSON. A byte comparison must still reject the edited indentation.
+        altered = path.read_bytes().replace(b"\n  ", b"\n \t", 1)
+        path.write_bytes(altered)
+        self.cli(*verify, data=data, fails=True)
+        self.cli("--review", "hi-IN", data=data, fails=True)
+        self.assertEqual(path.read_bytes(), altered)
+        path.unlink()
+        self.bundles.rmdir()
+        self.cli(*verify, data=data, fails=True)
+        self.assertFalse(self.bundles.exists())
+
+    def test_reject_invalid_input_without_echo_or_publication(self):
+        data = canonical(self.candidate)
+        for invalid in [b"", b'{"private-marker":', data.rstrip(), data.replace(b"\n", b"\r\n"),
+                        data.replace(b"private-marker", b"\xff", 1),
+                        canonical({**self.candidate, "source": "0" * 64}),
+                        canonical({**self.candidate, "locale": "bn-IN"}),
+                        canonical({**self.candidate, "messages": self.english}),
+                        data.replace(b"private-marker", "⟦private-marker⟧".encode(), 1)]:
+            self.cli("--review", "hi-IN", data=invalid, fails=True)
+        for tag in ["hi_IN", "qps-ploc", "../private-marker"]:
+            self.cli("--review", tag, data=canonical({**self.candidate, "locale": tag}), fails=True)
+        self.cli("--verify-review", "hi-IN", "../private-marker", data=data, fails=True)
+        self.assertEqual(list(self.root.rglob("*.json")), [self.root / SOURCE])
+
+    def test_refuse_redirected_output_and_ignore_private_tree_in_public_checks(self):
+        redirected = self.root / self.marker
+        redirected.mkdir(mode=0o700)
+        reports = self.root / "reports"
+        reports.symlink_to(redirected, target_is_directory=True)
+        self.cli("--review", "en-IN", fails=True)
+        self.cli("--check")
+        self.assertFalse(list(redirected.iterdir()))
+        reports.unlink()
+        key = self.cli("--review", "en-IN")
+        path = self.bundles / f"en-IN-{key}.json"
+        for entry in (path, self.bundles):
+            mode = entry.stat().st_mode & 0o777
+            entry.chmod(mode | 0o040)
+            self.cli("--verify-review", "en-IN", key, fails=True)
+            entry.chmod(mode)
+        target = path.rename(redirected / "copy.json")
+        path.symlink_to(target)
+        self.cli("--review", "en-IN", fails=True)
+        self.cli("--verify-review", "en-IN", key, fails=True)
+        self.assertTrue(path.is_symlink())
+        self.assertEqual(sha256(target.read_bytes()).hexdigest(), key)
