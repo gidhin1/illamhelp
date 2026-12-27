@@ -20,7 +20,9 @@ const key = value => /^[a-z][A-Za-z0-9]*$/.test(value) && !["constructor", "prot
 const slot = /\{([a-z][A-Za-z0-9]*)\}/g;
 
 function slots(text) {
-  if (typeof text !== "string" || !text.trim() || text.trim() !== text ||
+  // Joiners can be meaningful inside Indian scripts but cannot be the entire label.
+  if (typeof text !== "string" || !text.replace(/\p{Default_Ignorable_Code_Point}/gu, "").trim() ||
+      text.trim() !== text ||
       /[<>\\\p{Cc}\u202A-\u202E\u2066-\u2069]|\$\{|&(?:#\d+|lt|gt);|%(?:\d+\$)?[sd@]|\[\[|\]\]/u.test(text) ||
       /[{}]/.test(text.replace(slot, ""))) invalid("unsafe or empty text");
   return Array.from(text.matchAll(slot), match => match[1]);
@@ -165,18 +167,26 @@ export function load(path) {
   return data;
 }
 
-function main(mode) {
-  if (!["--write", "--check", "--complete"].includes(mode)) invalid("unknown mode");
+function main([mode = "--check", ...args]) {
+  if (!["--write", "--check", "--complete", "--fingerprint", "--expect"].includes(mode)) invalid("unknown mode");
+  if (mode === "--expect" ? args.length !== 1 || !/^[a-f0-9]{64}$/.test(args[0]) : args.length !== 0) {
+    invalid("invalid arguments");
+  }
   const reference = load(source + "/en-IN.json");
   if (/[⟦⟧]/u.test(JSON.stringify(reference))) invalid("synthetic resource");
   const modules = compile(reference, reference, "en-IN");
   for (const direction of ["long", "rtl"]) compile(reference, pseudo(reference, direction), "en-IN");
-  const available = readdirSync(resolve(root, source));
+  // Bind the validated inputs and delivery files to a separately retained review.
+  // Client and issuer packaging still require their own verification.
+  const inputs = [[source + "/en-IN.json", reference], [output + "/format.ts", read(output + "/format.ts")]];
+  const available = readdirSync(resolve(root, source)).sort();
   for (const file of available) {
     if (file === "en-IN.json") continue;
     const tag = file.replace(/\.json$/, "");
     if (tag + ".json" !== file || !locales.includes(tag)) invalid("invalid tag");
-    checkLocale(reference, load(source + "/" + file), tag);
+    const translation = load(source + "/" + file);
+    checkLocale(reference, translation, tag);
+    inputs.push([source + "/" + file, translation]);
   }
   if (mode === "--complete" && available.length !== locales.length) invalid("missing launch languages");
   for (const folder of [output, issuer]) {
@@ -189,6 +199,9 @@ function main(mode) {
     if (mode === "--write") writeFileSync(resolve(root, file), contents);
     else if (read(file) !== contents) invalid("generated resource drift");
   }
+  const fingerprint = digest([...inputs, ...modules]);
+  if (mode === "--fingerprint") return console.log(fingerprint);
+  if (mode === "--expect" && fingerprint !== args[0]) invalid("reviewed resources differ");
   console.log("Checked %d namespaces and %d of %d source catalogues. No release approval.",
     Object.keys(reference).length, available.length, locales.length);
 }
@@ -197,7 +210,7 @@ function main(mode) {
 if (typeof import.meta.main !== "boolean") throw new Error("Message checks require Node.js 24.2 or newer.");
 if (import.meta.main) {
   try {
-    main(process.argv[2] ?? "--check");
+    main(process.argv.slice(2));
   } catch (e) {
     console.error(e.message?.startsWith("Message catalogue rejected:") ? e.message : "Message build failed. Check source and generated files.");
     process.exitCode = 1;

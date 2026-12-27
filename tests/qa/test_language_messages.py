@@ -50,18 +50,27 @@ class MessageBuildTest(unittest.TestCase):
             shutil.copyfile(ROOT / "scripts/language_messages.mjs", script)
             marker = "private-marker"
 
-            def check(mode, fails):
-                result = subprocess.run(["node", script, mode], cwd=root, capture_output=True,
+            def check(mode, fails, *args):
+                result = subprocess.run(["node", script, mode, *args], cwd=root, capture_output=True,
                                         text=True, timeout=20)
                 self.assertNotIn(marker, result.stdout + result.stderr)
                 self.assertEqual(result.returncode, 1 if fails else 0)
                 if fails:
                     self.assertIn("Message catalogue rejected:", result.stderr)
+                elif mode == "--fingerprint":
+                    self.assertRegex(result.stdout, r"^[a-f0-9]{64}\n\Z")
+                    return result.stdout.strip()
                 else:
                     self.assertIn("No release approval.", result.stdout)
 
             check("--check", False)
             check("--complete", True)
+            reviewed = check("--fingerprint", False)
+            check("--expect", False, reviewed)
+            check("--expect", True)
+            check("--expect", True, marker)
+            check("--expect", True, reviewed, marker)
+            check("--check", True, "--expect", marker)
             target = root / "packages/shared-types/src/messages"
             issuer = root / "infra/keycloak/themes/illamhelp/login/messages"
             for name in [target / "deletion.ts", target / "deletionRecovery.ts",
@@ -71,6 +80,7 @@ class MessageBuildTest(unittest.TestCase):
                     prior = name.read_bytes() if name.exists() else None
                     name.write_text(marker, encoding="utf-8")
                     check("--check", True)
+                    check("--fingerprint", True)
                     if prior is None:
                         name.unlink()
                     else:
@@ -86,6 +96,20 @@ class MessageBuildTest(unittest.TestCase):
                     check("--write", True)
             src.write_text(original, encoding="utf-8")
             check("--check", False)
+            # An internally consistent build may still contain the wrong reviewed copy.
+            source = json.loads(original)
+            source["deletion"]["webSummary"] = marker
+            src.write_text(json.dumps(source, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            check("--write", False)
+            check("--check", False)
+            check("--expect", True, reviewed)
+            self.assertNotEqual(check("--fingerprint", False), reviewed)
+            src.write_text(original, encoding="utf-8")
+            check("--write", False)
+            check("--expect", False, reviewed)
+            formatter = target / "format.ts"
+            formatter.write_text("// " + marker, encoding="utf-8")
+            check("--expect", True, reviewed)
 
     def test_message_formatter(self):  # TC-LNG-004-B
         self.run_case("format")

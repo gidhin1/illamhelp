@@ -49,7 +49,8 @@ function contract() {
     m => m.alertBadge.description.few = "{count}", m => m.identity.password = "<b>example</b>",
     m => m.identity.password = "Unclosed {example", m => m.identity.password = "%s",
     m => m.identity.password = "%1$s", m => m.identity.password = "Value %2$d", m => m.identity.password = "%@",
-    m => m.identity.password = " ", m => m.identity.password = "name\u202E"
+    m => m.identity.password = " ", m => m.identity.password = "name\u202E",
+    m => m.deletion.webSummary = "\u200b\u200d", m => m.identity.signIn = "\u2060"
   ]) {
     const broken = structuredClone(english);
     change(broken);
