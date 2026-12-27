@@ -26,6 +26,12 @@ function slots(text) {
   return Array.from(text.matchAll(slot), match => match[1]);
 }
 
+// These names and commands are literal even when a translation reorders the sentence.
+const protectedWords = new Set(["IllamHelp", "Google", "Facebook", "DELETE"]);
+function literals(text) {
+  return (text.match(/[\p{L}\p{M}\p{N}_]+/gu) ?? []).filter(word => protectedWords.has(word));
+}
+
 function categories(locale) {
   if (!locales.includes(locale) || !Intl.PluralRules.supportedLocalesOf(locale).length) invalid("unsupported locale");
   return new Intl.PluralRules(locale).resolvedOptions().pluralCategories;
@@ -46,12 +52,14 @@ export function validate(reference, target, locale) {
       if (!key(id)) invalid("key syntax");
       const translated = values[id];
       const plural = object(original);
-      const args = slots(plural ? original.other : original);
+      const referenceMessage = plural ? original.other : original;
+      const args = slots(referenceMessage);
       if (plural && (!object(translated) || !same(Object.keys(translated), forms) || !args.includes("count"))) {
         invalid("incomplete plural");
       }
       for (const message of plural ? Object.values(translated) : [translated]) {
         if (!same(args, slots(message))) invalid("placeholder mismatch");
+        if (!same(literals(referenceMessage), literals(message))) invalid("protected wording changed");
         if (locale !== "en-IN" && (plural ? Object.values(original) : [original]).includes(message)) {
           invalid("untranslated source");
         }
@@ -90,11 +98,38 @@ function moduleSource(name, entries, locale) {
   return banner + imports + "export const " + name + " = {\n" + fields.join(",\n") + "\n} as const;\n";
 }
 
+// Keep this check in the recovery module, independent of the active resource.
+// Plain string equality works offline on Hermes and web. This binds
+// controls to the packaged wording. Human approval is a separate release check.
+function deletionGuard(entries) {
+  // The exact command must remain a standalone token in every script.
+  if (typeof entries.confirm !== "string" ||
+      literals(entries.confirm).filter(word => word === "DELETE").length !== 1) invalid("missing confirmation");
+  const checks = [];
+  for (const [id, value] of Object.entries(entries)) {
+    if (typeof value !== "string" || slots(value).length) invalid("sensitive text");
+    checks.push("    copy." + id + " === " + JSON.stringify(value));
+  }
+  return [
+    "",
+    'type DeletionText = typeof import("./deletion").deletion;',
+    "export function readDeletion(resource: DeletionText | undefined): DeletionText | null {",
+    "  if (!resource || typeof resource !== \"object\") return null;",
+    "  const copy = { ...resource };",
+    "  return Object.keys(copy).length === " + checks.length + " &&",
+    checks.join(" &&\n") + " ? copy : null;",
+    "}",
+    ""
+  ].join("\n");
+}
+
 export function compile(reference, target, locale) {
   validate(reference, target, locale);
+  if (!!target.deletion !== !!target.deletionRecovery) invalid("incomplete deletion resources");
   const files = new Map();
   for (const [name, entries] of Object.entries(target)) {
-    files.set(output + "/" + name + ".ts", moduleSource(name, entries, locale));
+    const check = name === "deletionRecovery" ? deletionGuard(target.deletion) : "";
+    files.set(output + "/" + name + ".ts", moduleSource(name, entries, locale) + check);
   }
   const properties = Object.entries(issuerKeys).map(([remote, [group, id]]) => {
     const value = target[group][id];
@@ -110,7 +145,8 @@ export function digest(reference) {
 }
 
 export function checkLocale(reference, translation, tag) {
-  if (!object(translation) || translation.locale !== tag || translation.source !== digest(reference)) {
+  if (!object(translation) || !same(Object.keys(translation), ["locale", "source", "messages"]) ||
+      translation.locale !== tag || translation.source !== digest(reference)) {
     invalid("stale source or locale");
   }
   if (/[⟦⟧]/u.test(JSON.stringify(translation.messages))) invalid("synthetic resource");
@@ -132,6 +168,7 @@ export function load(path) {
 function main(mode) {
   if (!["--write", "--check", "--complete"].includes(mode)) invalid("unknown mode");
   const reference = load(source + "/en-IN.json");
+  if (/[⟦⟧]/u.test(JSON.stringify(reference))) invalid("synthetic resource");
   const modules = compile(reference, reference, "en-IN");
   for (const direction of ["long", "rtl"]) compile(reference, pseudo(reference, direction), "en-IN");
   const available = readdirSync(resolve(root, source));

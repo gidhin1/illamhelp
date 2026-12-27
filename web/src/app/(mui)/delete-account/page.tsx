@@ -1,5 +1,7 @@
 "use client";
 
+import { deletion } from "@illamhelp/shared-types/messages/deletion";
+import { deletionRecovery, readDeletion } from "@illamhelp/shared-types/messages/deletionRecovery";
 import { formatUiError, mustRecheckMutation } from "@illamhelp/shared-types";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
@@ -12,6 +14,28 @@ import { requestAccountDeletion } from "@/lib/api";
 import { CONFIRMED_LOGIN_HEADER, hostedMarkerFor, hostedSession, hostedSessionMarker } from "@/lib/member-session";
 
 export default function DeleteAccountPage(): JSX.Element {
+  const [blocked, setBlocked] = useState(false);
+  const copy = blocked ? null : readDeletion(deletion);
+  return (
+    <PageShell>
+      <section className="section">
+        <div className="container stack settings-feed">
+          <SectionHeader title={copy ? copy.webTitle : deletionRecovery.title} />
+          <Card variant="action" className="stack">
+            {copy ? <DeletionForm copy={copy} block={() => setBlocked(true)} /> : (
+              <>
+                <Banner tone="error">{deletionRecovery.webDetails}</Banner>
+                <Button type="button" onClick={() => window.location.reload()}>{deletionRecovery.reload}</Button>
+              </>
+            )}
+          </Card>
+        </div>
+      </section>
+    </PageShell>
+  );
+}
+
+function DeletionForm({ copy, block }: { copy: typeof deletion; block: () => void }): JSX.Element {
   const { accessToken, hostedLogin, loading, finishAccountDeletion } = useSession();
   const [confirmation, setConfirmation] = useState<{
     text: string; token: string; marker: string | null; signal: string | null
@@ -48,12 +72,13 @@ export default function DeleteAccountPage(): JSX.Element {
   function requireReload(): void {
     setConfirmation(undefined);
     setUnconfirmed(true);
-    setError("Your sign-in changed. Reload to check which account you’re using.");
+    setError(copy.signInChanged);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (unconfirmed || !token || confirmation?.text !== "DELETE" || submitting) return;
+    if (!readDeletion(deletion)) return block();
     if (!sameLogin()) return requireReload();
     setSubmitting(true);
     setError("");
@@ -71,49 +96,40 @@ export default function DeleteAccountPage(): JSX.Element {
       if (!sameLogin()) return requireReload();
       setUnconfirmed(mustRecheckMutation(requestError));
       setConfirmation(undefined);
-      setError(formatUiError(requestError, "We couldn’t confirm deletion. Reload and check your account before sending another request."));
+      setError(formatUiError(requestError, copy.webUnconfirmed));
     } finally {
       setSubmitting(false);
     }
   }
 
+  if (accepted) return <Banner tone="success">{copy.webAccepted}</Banner>;
+
   return (
-    <PageShell>
-      <section className="section">
-        <div className="container stack settings-feed">
-          <SectionHeader title="Delete your IllamHelp account" />
-          <Card variant="action" className="stack">
-            {accepted ? <Banner tone="success">Account deletion requested. You’re signed out. Stored files may take longer to clear.</Banner> : (
-              <>
-                <p>Deleting your account permanently removes your profile, jobs you posted, uploads, and sign-in.</p>
-                <p>Finish or cancel active bookings before requesting deletion.</p>
-                {error ? <Banner tone="error">{error}</Banner> : null}
-                {unconfirmed ? (
-                  <Button type="button" onClick={() => window.location.reload()}>Reload account</Button>
-                ) : loading ? <p role="status">Checking sign-in…</p> : token ? (
-                  <form className="stack" onSubmit={submit}>
-                    <label className="field">
-                      <span className="field-label">Type DELETE to confirm</span>
-                      <input value={confirmation?.text ?? ""} disabled={submitting} onChange={(event) => {
-                        const text = event.target.value;
-                        const signal = loginSignal();
-                        setConfirmation(current => text ? { ...(current ?? { token, marker, signal }), text } : undefined);
-                      }}
-                        required maxLength={6} autoComplete="off" spellCheck={false} />
-                    </label>
-                    <div className="alert-actions">
-                      <Button type="submit" variant="secondary" disabled={submitting || confirmation?.text !== "DELETE"}>
-                        {submitting ? "Submitting…" : "Permanently delete account"}
-                      </Button>
-                      <Link className="button ghost" href={!accessToken && onboardingSession ? "/auth/onboarding" : "/settings"}>Go back</Link>
-                    </div>
-                  </form>
-                ) : <div><Link className="button" href="/auth/login?next=%2Fdelete-account">Sign in to delete your account</Link></div>}
-              </>
-            )}
-          </Card>
-        </div>
-      </section>
-    </PageShell>
+    <>
+      <p>{copy.webSummary}</p>
+      <p>{copy.webBookings}</p>
+      {error ? <Banner tone="error">{error}</Banner> : null}
+      {unconfirmed ? (
+        <Button type="button" onClick={() => window.location.reload()}>{copy.reloadAccount}</Button>
+      ) : loading ? <p role="status">{copy.checking}</p> : token ? (
+        <form className="stack" onSubmit={submit}>
+          <label className="field">
+            <span className="field-label">{copy.confirm}</span>
+            <input value={confirmation?.text ?? ""} disabled={submitting} onChange={(event) => {
+              const text = event.target.value;
+              const signal = loginSignal();
+              setConfirmation(current => text ? { ...(current ?? { token, marker, signal }), text } : undefined);
+            }}
+              required maxLength={6} autoComplete="off" spellCheck={false} />
+          </label>
+          <div className="alert-actions">
+            <Button type="submit" variant="secondary" disabled={submitting || confirmation?.text !== "DELETE"}>
+              {submitting ? copy.submitting : copy.submit}
+            </Button>
+            <Link className="button ghost" href={!accessToken && onboardingSession ? "/auth/onboarding" : "/settings"}>{copy.back}</Link>
+          </div>
+        </form>
+      ) : <div><Link className="button" href="/auth/login?next=%2Fdelete-account">{copy.webSignIn}</Link></div>}
+    </>
   );
 }

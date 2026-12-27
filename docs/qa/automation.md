@@ -14,6 +14,8 @@ node scripts/language_messages.mjs --check
 python3 -B -m unittest discover -s tests/qa -p 'test_*.py'
 ```
 
+For TC-LNG-004-E, run the [web deletion tests](../../web/src/app/(mui)/delete-account/page.test.tsx) and [native component tests](../../mobile/tests/deletion-messages.test.mjs) with the corresponding workspace suites. Both use simulated requests. Check the packaged resource, missing fields and changes between review and confirmation. Component tests alone do not qualify signed devices.
+
 Keep candidate exports and review materials out of CI. Follow the [language cases](cases/languages.md) for independent decisions, the complete signed-client matrix and translation qualification. Record these results separately from the [local checks](local-results.md#language-readiness).
 
 The [compact member checks](../../tests/playwright/web/english-source.spec.ts) exercise the 320 CSS pixel view in both themes. The [mobile check](../../tests/playwright/mobile/auth-recovery.spec.ts) exercises direct sign-in on Expo web with a new browser context and the analytics choice still open. Use the respective existing web and mobile suites. For simulator evidence repeat the same sequence with the analytics choice or recovery panel visible, then open Privacy Policy from registration. Check the bounds of the controls before submitting any information.

@@ -1,4 +1,4 @@
-# Shared messages for sign-in and alerts
+# Shared messages for sign-in, alerts and account deletion
 
 [Language requirements](../brd/languages.md) · [English reference](inventory.md) · [Independent review](terminology.md) · [Test designs](../qa/cases/languages.md)
 
@@ -16,6 +16,8 @@ Edit [en-IN.json](../../packages/shared-types/messages/en-IN.json) once. Use com
 | issuer | Hosted login theme | Accessible name for the language menu |
 | alertBadge | Member navigation and unread status | Spoken alert counts, count unavailable |
 | alerts | Member inbox on web and native | Filters, read actions, destinations, errors and empty results |
+| deletion | Member web, Android and iPhone | Effects, confirmation, cancellation and request status |
+| deletionRecovery | Member web, Android and iPhone | Separate instructions when the deletion wording cannot be verified |
 
 A message key describes meaning. Routes, test IDs, OAuth values, provider protocols, status codes and stored event types keep their original representation. The alert body from the server, issuer screens, mail, remaining registration text and other screens still need separate work. Google artwork currently contains English text and needs provider-approved localized assets. Never translate an account name or ID.
 
@@ -33,13 +35,19 @@ corepack pnpm typecheck
 
 1. Review the generated module diff and the [issuer login properties](../../infra/keycloak/themes/illamhelp/login/messages/messages_en.properties). The six properties are candidate inputs. They have not been packaged into a deployed theme. Use the existing identity deployment process when integrating them. Deployment, actual issuer rendering, browser return and transactional mail require independent checks. Do not copy files into a running realm.
 2. Reconcile the [inventory](inventory.md) and its change digests before refreshing it. Each generated feature is counted once with individual key and plural context. Keep new inline literals out of the migrated controls. Record evidence for repeated wording in each audience.
-3. The existing QA job and local hook run [the message tests](../../tests/qa/test_language_messages.py). They reject stale generated files, unsupported tags, missing or extra keys, missing plural forms, changed named values, unsafe markup and untranslated copies. The long and pseudo-RTL samples are compiled and exercised in temporary storage. They cannot establish layout, font shaping or Urdu quality.
+3. The existing QA job and local hook run [the message tests](../../tests/qa/test_language_messages.py). They reject stale generated files, unsupported tags, missing or extra keys, missing plural forms, changed named values, unsafe markup, pseudo-localisation markers and untranslated copies. They also check symlinked invocations and deliberately corrupt temporary delivery files to verify a failed exit without printing the faulty text. The long and pseudo-RTL samples are compiled and exercised in temporary storage. They cannot establish layout, font shaping or Urdu quality.
 4. Run `node scripts/language_messages.mjs --complete` to check all eleven source catalogues. It must currently fail on missing languages. Never make this pass with empty, copied or automatically generated translations. An actual release also requires current independent approvals for all messages, content outside this pilot and GAT-008, GAT-009 and GAT-010 evidence.
+
+## Account deletion
+
+The [web page](../../web/src/app/(mui)/delete-account/page.tsx) and [native card](../../mobile/src/AccountDeletionCard.tsx) require every packaged deletion phrase to match the expected English text. The compiler keeps the literal confirmation word `DELETE` intact and generates a separate check in [deletionRecovery](../../packages/shared-types/src/messages/deletionRecovery.ts). Both clients validate before rendering and immediately before a request. A missing or changed value removes the controls. Restoring the resource requires a new review and confirmation. No user text is needed to diagnose the failure.
+
+This comparison detects missing values and mismatched resources within the tested build. A wholly stale bundle containing its own matching check still needs independent release verification against the approved resource digest. A build check cannot grant language or legal approval. Keep TC-LNG-004-D open.
 
 ## Contract and safe failure
 
 - The English file is grouped by feature and key. Keep canonical two-space JSON with a final newline. A plural message has a branch for each cardinal category returned by the target language. Use `{count}` for a nonnegative safe integer. Choose the branch using the original number. Format the number separately without changing its value. For English integer counts only, use the singular for one and plural otherwise. This works when the native runtime lacks plural rules. Other languages require their own verified runtime support. Both inbox and navigation reject malformed counts before rendering and allow a retry.
-- Additional controlled inputs must bind the exact allowlisted locale, a digest of the parsed English reference and a matching `messages` object. The [compiler](../../scripts/language_messages.mjs) checks these as candidates. Keep drafts and real review evidence in restricted storage. Only reviewed publication material may enter build inputs. The compiler currently emits English delivery files only.
+- Additional controlled inputs must bind the exact allowlisted locale, a digest of the parsed English reference and a matching `messages` object. The [compiler](../../scripts/language_messages.mjs) checks these as candidates. Keep drafts and real review evidence in restricted storage. Only reviewed publication material may enter build inputs. The compiler currently emits English delivery files only. The envelope accepts exactly `locale`, `source` and `messages`. Preserve the spelling and occurrence count of `IllamHelp`, `Google`, `Facebook` and the standalone confirmation command `DELETE` when reordering a sentence.
 - Use plain text. Do not supply raw HTML, URLs as actions or translated code. Compose interactive links in application components with their own accessible labels. The [formatter](../../packages/shared-types/src/messages/format.ts) inserts values once and isolates mixed-script names. Test in real reading order before enabling RTL.
 - Missing imports and keys fail compilation. Missing required source text prevents generation. Invalid counts, missing branches and parameters raise a fixed diagnostic without member input. Never interpret that as a successful transaction, empty count or grant. An incomplete language must remain unavailable. Check the complete selected resource and review record before enabling sensitive operations at deployment. The pilot does not implement live language switching or a runtime policy service.
 - Every text, role, policy, audience or layout change requires a fresh assessment. Reopen affected language approvals, exercise negative cases and inspect compiled output. Keep private screenshots, names, tokens and review records out of CI output and Git.

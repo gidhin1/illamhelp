@@ -81,5 +81,34 @@
   },
   "issuer": {
     "languageMenu": "Languages"
+  },
+  "deletion": {
+    "webTitle": "Delete your IllamHelp account",
+    "webSummary": "Deleting your account permanently removes your profile, jobs you posted, uploads, and sign-in.",
+    "webBookings": "Finish or cancel active bookings before requesting deletion.",
+    "webSignIn": "Sign in to delete your account",
+    "checking": "Checking sign-in…",
+    "signInChanged": "Your sign-in changed. Reload to check which account you’re using.",
+    "reloadAccount": "Reload account",
+    "webAccepted": "Account deletion requested. You’re signed out. Stored files may take longer to clear.",
+    "webUnconfirmed": "We couldn’t confirm deletion. Reload and check your account before sending another request.",
+    "back": "Go back",
+    "confirm": "Type DELETE to confirm",
+    "submitting": "Submitting…",
+    "submit": "Permanently delete account",
+    "nativeTitle": "Delete your account",
+    "nativeSummary": "Permanently remove your profile, jobs you posted, uploads, and sign-in. Finish or cancel active bookings first.",
+    "review": "Review account deletion",
+    "cancel": "Cancel",
+    "signOut": "Sign out to check account",
+    "nativeAccepted": "Account deletion requested",
+    "nativeReceipt": "You’re signed out. Stored files may take longer to clear.",
+    "nativeUnconfirmed": "We couldn’t confirm deletion. Sign out and sign back in to check your account."
+  },
+  "deletionRecovery": {
+    "title": "Account deletion unavailable",
+    "webDetails": "We couldn’t load the deletion details. Reload the page to review them.",
+    "reload": "Reload page",
+    "nativeDetails": "We couldn’t load the deletion details. Reopen this screen to review them."
   }
 }
