@@ -123,6 +123,9 @@ function resourceGuard(name, entries) {
       ["readTerms", "readPrivacy", "accept", "finish"].some(id => typeof entries[id] !== "string")) {
     invalid("missing setup consent");
   }
+  if (name === "registration" &&
+      ["terms", "privacy", "accept", "title", "creating", "memberIdHint", "passwordHint"]
+        .some(id => typeof entries[id] !== "string")) invalid("missing registration instructions");
   const checks = [];
   for (const [id, value] of Object.entries(entries)) {
     if (typeof value !== "string" || slots(value).length) invalid("sensitive text");
@@ -144,7 +147,7 @@ function resourceGuard(name, entries) {
 export function compile(reference, target, locale) {
   validate(reference, target, locale);
   const guards = new Map();
-  for (const name of ["deletion", "onboarding"]) {
+  for (const name of ["deletion", "onboarding", "registration"]) {
     const recovery = name + "Recovery";
     if (!!target[name] !== !!target[recovery]) invalid("incomplete " + name + " resources");
     if (target[name]) guards.set(recovery, resourceGuard(name, target[name]));

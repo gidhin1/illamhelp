@@ -83,7 +83,9 @@ public class MemberOnboarding {
     users.lockIdentity(id);
     if (users.isDeleted(id)) throw new ApiException(HttpStatus.FORBIDDEN, "This account was deleted.");
     if (users.createMemberIfAbsent(id, request.username().toLowerCase(Locale.ROOT)) != 1) {
-      throw new ApiException(HttpStatus.CONFLICT, "Account setup changed. Sign in to check your account.");
+      // This subject already exists at the issuer. Trying another ID could create a second account.
+      throw new ApiException(HttpStatus.CONFLICT, "Account setup changed. Sign in to check your account.",
+          "REGISTRATION_UNCONFIRMED");
     }
     profileService.upsertFromRegistration(subject, request.firstName(), request.lastName(), request.email(), request.phone());
     policies.recordRegistrationAcceptance(subject, request);

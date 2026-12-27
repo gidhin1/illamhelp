@@ -103,7 +103,7 @@ describe("mobile analytics", () => {
 
       const actions = [
         () => api.register({ acceptedLegalAt: grant.updatedAt, acceptedTermsVersion: "terms", acceptedPrivacyPolicyVersion: "privacy",
-          acceptanceSource: "mobile", email: "private@example.test", firstName: "private", password: "private" }),
+          acceptanceSource: "mobile", username: "private", email: "private@example.test", firstName: "private", password: "private" }),
         () => api.login({ username: "private", password: "private" }),
         () => api.createJob({ category: "repair", title: "private", description: "private", locationText: "private", visibility: "public" }, "token"),
         () => api.applyToJob("job", {}, "token"),

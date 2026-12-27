@@ -6,6 +6,14 @@ const workspaceRoot = path.resolve(projectRoot, "..");
 
 const config = getDefaultConfig(projectRoot);
 
+// Expo inlines public settings into the bundle. A second export from this
+// checkout must not send credentials to the previous API or issuer.
+const publicSettings = Object.keys(process.env)
+  .filter(key => key.startsWith("EXPO_PUBLIC_"))
+  .sort()
+  .map(key => [key, process.env[key]]);
+config.cacheVersion = JSON.stringify([config.cacheVersion, publicSettings]);
+
 config.watchFolders = [workspaceRoot];
 config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, "node_modules"),

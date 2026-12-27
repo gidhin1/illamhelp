@@ -16,7 +16,7 @@ import {
 export function AnalyticsConsentBanner({ inline = false }: { inline?: boolean }): JSX.Element | null {
   const pathname = usePathname();
   const { user } = useSession();
-  const isInlinePage = (pathname === "/" && !user) || pathname === "/auth/onboarding";
+  const isInlinePage = (pathname === "/" && !user) || pathname === "/auth/onboarding" || pathname === "/auth/register";
   const status = useSyncExternalStore(subscribeAnalyticsConsent, analyticsPreferenceStatus, () => null);
   const [expanded, setExpanded] = useState(false);
 

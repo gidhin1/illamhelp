@@ -27,6 +27,8 @@ For [shared messages](messages.md), follow the namespace and key back to the Eng
 
 For hosted profile setup, review the identity and policy wording on [web (SCR-008)](../../web/src/app/auth/onboarding/page.tsx) and [native (SCR-051)](../../mobile/src/screens/MemberOnboardingScreen.tsx). The screen files delegate their labels to `onboarding` and `onboardingRecovery`. Review each shared phrase once against both presentations. Check web loading and reload instructions on the web form, and native validation and policy dismissal on the native form. When a native setup session expires, [the app](../../mobile/App.tsx) closes setup and shows the error on sign-in (SCR-049). The inventory includes these destinations in the change digest. API diagnostics stay excluded. Verify the client wording for each response separately.
 
+For [direct registration](messages.md#direct-registration), check SCR-007 and SCR-050 together. Include the native welcome on SCR-049, the policy modal, spoken labels, the password and ID hints, invalid fields, pending submission and a lost response. Compare both policy controls with the complete agreement sentence. Never capture entered credentials or member details.
+
 ## What to count
 
 * Count translatable words once per distinct English string after collapsing whitespace. Keep case and punctuation. Count an identical string at its highest assigned risk. Exclude detected protected values such as confirmation tokens, placeholders, brand names, URLs and numbers. A template occurrence retains numbered expression slots. Review each slot with the source expression before assigning a meaning. Count each distinct template once at its highest risk.

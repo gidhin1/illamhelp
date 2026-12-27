@@ -1,4 +1,4 @@
-# Shared messages for sign-in, profile setup, alerts and account deletion
+# Shared messages for registration, sign-in, profile setup, alerts and account deletion
 
 [Language requirements](../brd/languages.md) · [English reference](inventory.md) · [Independent review](terminology.md) · [Test designs](../qa/cases/languages.md)
 
@@ -10,9 +10,12 @@ Edit [en-IN.json](../../packages/shared-types/messages/en-IN.json) once. Use com
 
 | Namespace | Consumers | Examples |
 |---|---|---|
-| identity | Member and staff web, native sign-in and selected issuer labels | Sign in, username, password, recovery and provider labels |
+| identity | Member and staff web, native sign-in and selected issuer labels | Sign in, username, password, recovery, identity confirmation and provider labels |
 | staff | Staff sign-in | Staff account guidance and one-time code entry |
 | nativeIdentity | Android and iPhone | Sign-in instructions and missing credential feedback |
+| nativeWelcome | Android and iPhone | Signed-out welcome, privacy summary and spoken labels for registration help |
+| registration | Member web, Android and iPhone | Direct account creation fields, member ID and password rules, policies and errors |
+| registrationRecovery | Member web, Android and iPhone | Independent instructions for leaving and reopening a blocked registration |
 | issuer | Hosted login theme | Accessible name for the language menu |
 | onboarding | Hosted member profile setup on web, Android and iPhone | Public profile fields, policy links, acceptance, progress and errors |
 | onboardingRecovery | Member web, Android and iPhone | Recovery when setup text cannot be checked, sign-out and account deletion access |
@@ -21,7 +24,7 @@ Edit [en-IN.json](../../packages/shared-types/messages/en-IN.json) once. Use com
 | deletion | Member web, Android and iPhone | Effects, confirmation, cancellation and request status |
 | deletionRecovery | Member web, Android and iPhone | Separate instructions when the deletion wording cannot be verified |
 
-A message key describes meaning. Routes, test IDs, OAuth values, provider protocols, status codes and stored event types keep their original representation. The alert body from the server, issuer screens, mail, remaining registration text and other screens still need separate work. Google artwork currently contains English text and needs provider-approved localized assets. Never translate an account name or ID.
+A message key describes meaning. Routes, test IDs, OAuth values, provider protocols, status codes and stored event types keep their original representation. The alert body from the server, issuer screens, mail, policy documents and other screens still need separate work. Google artwork currently contains English text and needs provider-approved localized assets. Never translate an account name or ID.
 
 ## Editing and checks
 
@@ -57,6 +60,16 @@ Use a controlled workstation. Restrict access to the named reviewers for that la
 5. To check the retained file against the current inputs, use the previously recorded digest. Run `node scripts/language_messages.mjs --verify-review hi-IN "$REVIEW_DIGEST" < "$PRIVATE_CATALOGUE"` or `node scripts/language_messages.mjs --verify-review en-IN "$REVIEW_DIGEST"` for English. Any byte change requires investigation. Repeating an export preserves identical evidence and refuses to replace a damaged file. Verification never creates evidence. Remove working copies under the agreed retention policy.
 
 These files let reviewers inspect generated wording before packaging. They confer no language approval and cannot prove what a deployed client or issuer renders. Continue the [independent review](terminology.md) and test the actual packages separately.
+
+## Direct registration
+
+The [member web form](../../web/src/app/(mui)/auth/register/RegisterForm.tsx) and [native form](../../mobile/src/screens/AuthScreen.tsx) check the same packaged instructions before showing registration and before sending it. If a phrase is missing or changed, the form closes. The recovery module offers reload or sign-in. Restoring the instructions requires a fresh confirmation. Each policy has a separate control so opening the document cannot check the box. Opening a policy leaves the draft intact. Switching forms on mobile clears the password and invalidates the previous submit action. Leaving registration also clears acceptance. Direct and hosted forms use the same [Paper agreement](../../mobile/src/PolicyAgreement.tsx) on the phones. Its [Expo Web control](../../mobile/src/PolicyAgreement.web.tsx) exposes the equivalent checked state and label.
+
+[Field checks](../../packages/shared-types/src/registration.ts) return message keys. Review the stated ID and password limits against the [service contract](../../api-java/src/main/java/com/illamhelp/api/auth/AuthController.java). Preserve the character ranges A–Z, a–z and 0–9 in translations. Direct registration accepts a member ID up to 64 characters. Hosted profile setup has a 40-character limit. The server remains responsible for validation and recording acceptance.
+
+Check a duplicate ID separately from an interrupted registration. When the issuer may have created the account, direct the member to try signing in and to contact support if needed. Never insert response text, contact details, credentials or session identifiers into these messages.
+
+Before activating a direct login, [compare the issued and confirmed identities](../../packages/shared-types/src/member-session.ts). If confirmation fails after registration, the account could already exist. Clear the password and agreement. Offer the sign-in check without implying that the member must register again. Keep the optional analytics choice below the web form so both policies remain accessible.
 
 ## Hosted profile setup
 

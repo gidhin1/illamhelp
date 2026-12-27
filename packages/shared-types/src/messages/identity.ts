@@ -3,6 +3,7 @@ export const identity = {
   signIn: "Sign in",
   signingIn: "Signing in…",
   signInError: "Couldn’t sign in. Try again.",
+  verificationError: "We couldn’t verify your sign-in. Try again.",
   username: "Username or email",
   password: "Password",
   passwordHint: "Enter your password",

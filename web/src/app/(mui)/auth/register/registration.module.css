@@ -1,0 +1,108 @@
+.shell {
+  width: min(100% - 2rem, 46rem);
+  margin-inline: auto;
+  padding-block: clamp(1.25rem, 4vw, 3rem) var(--spacing-xl);
+  overflow-wrap: anywhere;
+}
+
+.shell :global(.analytics-consent-inline) {
+  margin-block-start: var(--spacing-lg);
+}
+
+.shell :is(input, a, button) {
+  scroll-margin-block: 5rem;
+}
+
+.shell :global(.section-header) {
+  padding: 0 0 var(--spacing-lg);
+  border: 0;
+}
+
+.shell .panel,
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-lg);
+}
+
+.shell .panel {
+  padding: clamp(1rem, 4vw, 2rem);
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: var(--spacing-lg);
+}
+
+.fields :global(.MuiFormHelperText-root) {
+  margin: 0;
+  font-size: var(--font-sm);
+  line-height: 1.5;
+}
+
+.fields :global(.MuiFormHelperText-root:not(.Mui-error)) {
+  color: var(--muted);
+}
+
+.providers,
+.links,
+.actions,
+.help {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+}
+
+.providers {
+  padding-block-end: var(--spacing-lg);
+  border-block-end: 1px solid var(--line);
+  gap: 0.75rem;
+}
+
+.policy {
+  padding-block-start: 0.5rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--brand-text);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  font-weight: 600;
+}
+
+.acceptance {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.25rem;
+  margin-inline-start: -0.5rem;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.acceptance > span:last-child {
+  padding-block: 0.625rem;
+  line-height: 1.5;
+}
+
+.actions {
+  gap: 0.5rem;
+}
+
+.help {
+  margin-block-start: 0.75rem;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: var(--font-sm);
+}
+
+@media (max-width: 36rem) {
+  .actions > * {
+    width: 100%;
+  }
+}

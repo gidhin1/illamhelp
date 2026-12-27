@@ -2,6 +2,23 @@
 
 ## Language readiness
 
+### Direct registration and session confirmation
+
+**27 December 2026 · LNG-001 and LNG-004** · [Registration contract](../language/messages.md#direct-registration) · [Local checks](automation.md#language-readiness) · [Registration and session cases](cases/membership.md)
+
+The English reference now includes 29 registration messages, five recovery messages, nine native welcome and help labels and a shared sign-in confirmation error. The inventory covers 74 screen requirements, 177 sources and 14 channels. It found 2,672 candidates, 1,778 distinct candidates, 285 exclusions and 65 templates. The provisional count is 9,277 words.
+
+| Check | Local observation |
+|---|---|
+| TC-LNG-004-A and TC-LNG-004-E | Chromium and WebKit exercised 320 and 1440 CSS pixels. Both themes showed the ID and password limits, directed focus to invalid fields and kept policy agreement separate from opening a document. A fixed analytics prompt intercepted policy links on compact WebKit. Moving it below the form restored access before an analytics decision. All four browser configurations reached signed-in Discover through direct registration against a disposable issuer. |
+| TC-IDN-009-A | A delayed direct registration after hosted setup now returns the unconfirmed outcome and keeps the completed account. An interrupted confirmation directs the member to check sign-in before retrying. A repeated Expo Web export initially kept the preceding test API destination. After including public settings in Metro’s cache key, two consecutive builds used different local APIs without a cache clear. Both registered and signed out. |
+| TC-SES-007-A | 53 web session tests covered identity confirmation, replacement logins, rotation and refused cookie writes. A mismatch cannot activate the new account. Neither an ignored write nor a thrown error may pair the new access token with a previous refresh token. Native tests rejected missing or conflicting subjects and public IDs and requested disposal of the new grant. |
+| Android and iPhone | On visible Pixel and iPhone simulators, 32 installed states provided a comparison and 42 captures checked registration in isolation. A separate run used the candidate app entry point and synthetic responses. Across 24 states in light and dark, a mismatched public ID or subject prevented sign-in. Returning to sign-in after a tab switch showed an empty password field on both phones. Replaying the earlier submit action made no request. |
+| Expo Web | All 20 browser scenarios passed, including four Expo Web cases. A new test caught an agreement that looked checked but exposed no checked state. The shared agreement control now exposes a single labelled checkbox with an explicit state on Expo Web. The phones retain the native Paper control. |
+| Service recovery | The issuer-enabled Maven run passed 477 tests. Four media tests were skipped. Registration, auth recovery and runtime identity tests all ran. The disposable staff checks passed MFA and denied replay after separate application and issuer role withdrawals. |
+
+The compiler checks 13 namespaces. Ten language catalogues and independent review remain outstanding. The registration checks provide no evidence of production delivery, social-provider callbacks or physical-device behaviour.
+
 ### Hosted member return and profile setup
 
 **27 December 2026 · LNG-001 and LNG-004** · [Local checks](automation.md#language-readiness) · [Case designs](cases/languages.md) · [Setup contract](../language/messages.md#hosted-profile-setup)

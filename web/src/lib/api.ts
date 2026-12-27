@@ -1,3 +1,4 @@
+import type { RegistrationRequest } from "@illamhelp/shared-types/registration";
 import {
   checkedJobPost, checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification, contactShareStatus,
   checkUnreadCount, memberCommands, profileEditCount, safeResponseMessage,
@@ -297,18 +298,7 @@ async function sendRequest<T>(path: string, options: RequestInit, accessToken?: 
   return (await response.json()) as T;
 }
 
-export function register(payload: {
-  username?: string;
-  email: string;
-  password: string;
-  firstName: string;
-  lastName?: string;
-  phone?: string;
-  acceptedTermsVersion: string;
-  acceptedPrivacyPolicyVersion: string;
-  acceptedLegalAt: string;
-  acceptanceSource: "web" | "mobile";
-}): Promise<AuthSessionResponse> {
+export function register(payload: RegistrationRequest<"web">): Promise<AuthSessionResponse> {
   const trackEvent = captureAnalytics();
   return apiRequest<AuthSessionResponse>("/auth/register", {
     method: "POST",

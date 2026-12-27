@@ -17,11 +17,22 @@ class LanguageInventoryTest(unittest.TestCase):
         self.assertEqual(len(messages), len({m["id"] for m in messages}))
         self.assertTrue(all(m["owner"] and m["trigger"] and m["capture"] for m in messages))
         self.assertTrue(all(m["disposition"] == "exclude" for m in messages if m["context"] == "protocol"))
-        setup = [m for m in messages if m["context"].startswith(("onboarding.", "onboardingRecovery."))]
+        setup = [m for m in messages if m["context"].startswith((
+            "onboarding.", "onboardingRecovery.", "registration.", "registrationRecovery.", "nativeWelcome.",
+            "identity.verificationError"))]
         self.assertTrue(all(m["risk"] == "critical" and m["disposition"] == "review" for m in setup))
         by_key = {m["context"]: m["screens"] for m in setup}
         self.assertEqual(len(setup), len(by_key))
         for key, expected in {
+            "identity.verificationError": ["SCR-006", "SCR-049"],
+            "registration.accept": ["SCR-007", "SCR-050"],
+            "registration.memberIdHint": ["SCR-007", "SCR-050"],
+            "registration.passwordHint": ["SCR-007", "SCR-050"],
+            "registration.newTab": ["SCR-007"],
+            "registrationRecovery.webDetails": ["SCR-007"],
+            "registrationRecovery.nativeDetails": ["SCR-050"],
+            "nativeWelcome.home": ["SCR-049", "SCR-050"],
+            "nativeWelcome.openTerms": ["SCR-050"],
             "onboarding.accept": ["SCR-008", "SCR-051"],
             "onboarding.verifyEmail": ["SCR-008", "SCR-051"],
             "onboarding.expired": ["SCR-049"],
