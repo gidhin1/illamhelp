@@ -14,6 +14,8 @@ node scripts/language_messages.mjs --check
 python3 -B -m unittest discover -s tests/qa -p 'test_*.py'
 ```
 
+For TC-LNG-004-A, use the [private comparison procedure](../language/messages.md#inspect-one-language-privately). The automated suite uses disposable copies of the compiler and synthetic catalogues. Never supply real draft translations to CI. Compare the saved files with the release packages separately under TC-LNG-004-D.
+
 For TC-LNG-004-B, run `node tests/qa/language_messages.mjs integers` and `node tests/qa/language_messages.mjs format`. The first command compiles a synthetic badge and inbox for every allowed tag. It constructs independent reference formatters with Node’s full ICU data, removes the global `Intl` object during each trial and compares 204 whole counts per locale. The second checks literal values, isolation and safe failure. Repeat representative counts on each device engine and in the browser. Keep synthetic wording out of distribution builds.
 
 For TC-LNG-004-E, run the [web deletion tests](../../web/src/app/(mui)/delete-account/page.test.tsx) and [native component tests](../../mobile/tests/deletion-messages.test.mjs) with the corresponding workspace suites. Both use simulated requests. Check the packaged resource, missing fields and changes between review and confirmation. Component tests alone do not qualify signed devices.

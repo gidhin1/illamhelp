@@ -1,6 +1,6 @@
 // Build plain-text modules. Secrets, runtime inputs and reviewed material never enter the build log.
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -166,20 +166,69 @@ export function checkLocale(reference, translation, tag) {
 }
 
 function read(path) {
-  return readFileSync(resolve(root, path), "utf8");
+  const bytes = readFileSync(resolve(root, path));
+  const text = bytes.toString("utf8");
+  if (!bytes.equals(Buffer.from(text))) invalid("invalid resource encoding");
+  return text;
 }
 
-export function load(path) {
-  const raw = read(path);
-  const data = JSON.parse(raw);
+function parseCatalogue(raw) {
+  const data = JSON.parse(raw.toString("utf8"));
   // Canonical input also rejects duplicate keys before they can silently shadow a value.
-  if (JSON.stringify(data, null, 2) + "\n" !== raw) invalid("duplicate or noncanonical JSON");
+  if (!raw.equals(Buffer.from(JSON.stringify(data, null, 2) + "\n"))) invalid("duplicate or noncanonical JSON");
   return data;
 }
 
+export function load(path) {
+  return parseCatalogue(readFileSync(resolve(root, path)));
+}
+
+// Never resolve a draft path supplied by the caller or place a review in a delivery directory.
+function reviewDirectory(create) {
+  let folder = root;
+  for (const segment of ["reports", "qa", "private", "language-coverage", "bundles"]) {
+    folder = resolve(folder, segment);
+    if (create && !lstatSync(folder, { throwIfNoEntry: false })) mkdirSync(folder, { mode: 0o700 });
+    const stat = lstatSync(folder, { throwIfNoEntry: false });
+    if (!stat?.isDirectory() || (segment === "bundles" && (stat.mode & 0o077))) invalid("unsafe or missing review directory");
+  }
+  return folder;
+}
+
+function review(reference, modules, formatter, tag, expected) {
+  if (!locales.includes(tag)) invalid("invalid tag");
+  let messages = reference;
+  let files = modules;
+  if (tag !== "en-IN") {
+    if (process.stdin.isTTY) invalid("supply a private catalogue on standard input");
+    const candidate = parseCatalogue(readFileSync(0));
+    files = checkLocale(reference, candidate, tag);
+    messages = candidate.messages;
+  }
+  const bundle = {
+    locale: tag, source: digest(reference), target: digest(messages),
+    files: { ...Object.fromEntries(files), [output + "/format.ts"]: formatter }
+  };
+  const bytes = Buffer.from(JSON.stringify(bundle, null, 2) + "\n");
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  if (expected && expected !== hash) invalid("review inputs differ");
+  const path = resolve(reviewDirectory(!expected), tag + "-" + hash + ".json");
+  if (!expected && !lstatSync(path, { throwIfNoEntry: false })) {
+    writeFileSync(path, bytes, { flag: "wx", mode: 0o600 });
+  }
+  // A second export may reuse identical evidence. Never replace or repair an earlier review.
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) || stat.size !== bytes.length ||
+      !readFileSync(path).equals(bytes)) invalid("unsafe, missing or changed review bundle");
+  console.log(expected ? "Review bundle matches. No release approval." : hash);
+}
+
 function main([mode = "--check", ...args]) {
-  if (!["--write", "--check", "--complete", "--fingerprint", "--expect"].includes(mode)) invalid("unknown mode");
-  if (mode === "--expect" ? args.length !== 1 || !/^[a-f0-9]{64}$/.test(args[0]) : args.length !== 0) {
+  const modes = new Map([["--write", 0], ["--check", 0], ["--complete", 0], ["--fingerprint", 0],
+    ["--expect", 1], ["--review", 1], ["--verify-review", 2]]);
+  if (!modes.has(mode)) invalid("unknown mode");
+  if (args.length !== modes.get(mode) ||
+      (["--expect", "--verify-review"].includes(mode) && !/^[a-f0-9]{64}$/.test(args.at(-1)))) {
     invalid("invalid arguments");
   }
   const reference = load(source + "/en-IN.json");
@@ -188,7 +237,8 @@ function main([mode = "--check", ...args]) {
   for (const direction of ["long", "rtl"]) compile(reference, pseudo(reference, direction), "en-IN");
   // Bind the validated inputs and delivery files to a separately retained review.
   // Client and issuer packaging still require their own verification.
-  const inputs = [[source + "/en-IN.json", reference], [output + "/format.ts", read(output + "/format.ts")]];
+  const formatter = read(output + "/format.ts");
+  const inputs = [[source + "/en-IN.json", reference], [output + "/format.ts", formatter]];
   const available = readdirSync(resolve(root, source)).sort();
   for (const file of available) {
     if (file === "en-IN.json") continue;
@@ -209,6 +259,7 @@ function main([mode = "--check", ...args]) {
     if (mode === "--write") writeFileSync(resolve(root, file), contents);
     else if (read(file) !== contents) invalid("generated resource drift");
   }
+  if (mode === "--review" || mode === "--verify-review") return review(reference, modules, formatter, ...args);
   const fingerprint = digest([...inputs, ...modules]);
   if (mode === "--fingerprint") return console.log(fingerprint);
   if (mode === "--expect" && fingerprint !== args[0]) invalid("reviewed resources differ");

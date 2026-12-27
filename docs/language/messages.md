@@ -44,6 +44,18 @@ After checking the source, run `node scripts/language_messages.mjs --fingerprint
 
 The digest covers the ordered file paths, parsed canonical source catalogues, formatter text, generated modules and issuer properties. Both commands validate the sources and compare the checked-in outputs before returning a result. A changed source with matching regenerated files can pass `--check` and still fail `--expect`. A match demonstrates equality to the supplied reference. It cannot establish who reviewed it, whether approvals are still valid, or what was shipped. Check signed bundles, deployed issuer resources and all eleven languages separately.
 
+## Inspect one language privately
+
+Use a controlled workstation. Restrict access to the named reviewers for that language. Keep drafts, review files, fingerprints and decisions out of Git and CI. Never use member data or paste a translation into command arguments. The review commands check the current delivery files first and leave them unchanged.
+
+1. Run `node scripts/language_messages.mjs --review en-IN`. It reads the checked-in English reference. The only successful output is the SHA-256 of the exact UTF-8 review file, including its final newline.
+2. Open `reports/qa/private/language-coverage/bundles/en-IN-<digest>.json` locally. The `source` field identifies the parsed English reference. Use that value in a restricted candidate with exactly `locale`, `source` and `messages`. Use canonical two-space UTF-8 JSON with a final newline. The source value differs from the digest of the entire review file.
+3. For another locale, provide its candidate on standard input. For example, run `node scripts/language_messages.mjs --review hi-IN < "$PRIVATE_CATALOGUE"`. Use the returned digest to locate `hi-IN-<digest>.json` in the same private directory. The compiler checks the language tag and English reference, then uses the candidate for every message.
+4. Compare the generated text in `files` with the intended meaning and the [review context](terminology.md). Each entry contains the exact text for a client module, the shared formatter or the matching issuer properties. The `target` field identifies the candidate messages. Keep the review file and a separately recorded file digest under the custodian's control. Treat all file contents as data and never run supplied code.
+5. To check the retained file against the current inputs, use the previously recorded digest. Run `node scripts/language_messages.mjs --verify-review hi-IN "$REVIEW_DIGEST" < "$PRIVATE_CATALOGUE"` or `node scripts/language_messages.mjs --verify-review en-IN "$REVIEW_DIGEST"` for English. Any byte change requires investigation. Repeating an export preserves identical evidence and refuses to replace a damaged file. Verification never creates evidence. Remove working copies under the agreed retention policy.
+
+These files let reviewers inspect generated wording before packaging. They confer no language approval and cannot prove what a deployed client or issuer renders. Continue the [independent review](terminology.md) and test the actual packages separately.
+
 ## Account deletion
 
 The [web page](../../web/src/app/(mui)/delete-account/page.tsx) and [native card](../../mobile/src/AccountDeletionCard.tsx) require every packaged deletion phrase to match the expected English text. The compiler keeps the literal confirmation word `DELETE` intact and generates a separate check in [deletionRecovery](../../packages/shared-types/src/messages/deletionRecovery.ts). Both clients validate before rendering and immediately before a request. A missing or changed value removes the controls. Restoring the resource requires a new review and confirmation. No user text is needed to diagnose the failure.
