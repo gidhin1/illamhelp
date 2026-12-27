@@ -37,13 +37,15 @@ class MessageBuildTest(unittest.TestCase):
         paths = ["web/src/app/auth/login/LoginForm.tsx", "web/src/app/auth/GoogleSignInLink.tsx",
                  "web/src/app/auth/FacebookSignInLink.tsx", "admin/src/app/auth/login/page.tsx",
                  "mobile/src/AccountDeletionCard.tsx", "web/src/app/(mui)/delete-account/page.tsx",
+                 "mobile/src/screens/MemberOnboardingScreen.tsx",
                  "mobile/src/screens/HostedAuthButtons.tsx", "mobile/src/screens/NotificationsScreen.tsx",
                  "web/src/app/(mui)/notifications/page.tsx", "web/src/lib/use-alerts.ts",
                  "web/src/lib/use-alerts-inbox.ts", "packages/shared-types/src/unread-count.ts"]
         remaining = {r.file for r in inventory.client_records(paths) if r.kind != "protocol"}
         self.assertFalse(remaining, f"Review new inline messages in {sorted(remaining)}")
-        labels = inventory.client_records(["packages/shared-types/src/alerts-ui.ts"])
-        self.assertEqual([label.text for label in labels if label.kind != "protocol"], ["IllamHelp"])
+        for path in ["packages/shared-types/src/alerts-ui.ts", "web/src/app/auth/onboarding/page.tsx"]:
+            labels = inventory.client_records([path])
+            self.assertEqual([label.text for label in labels if label.kind != "protocol"], ["IllamHelp"])
         # These entry points run on sign-in. Loading the inbox copy here also ships it there.
         for path in ["web/src/lib/use-alerts.ts", "packages/shared-types/src/unread-count.ts",
                      "web/src/components/NavBar.tsx", "web/src/lib/api.ts"]:
@@ -83,6 +85,7 @@ class MessageBuildTest(unittest.TestCase):
             target = root / MODULES
             issuer = root / ISSUER
             for name in [target / "deletion.ts", target / "deletionRecovery.ts",
+                         target / "onboarding.ts", target / "onboardingRecovery.ts",
                          issuer / "messages_en.properties", root / LOGIN / "theme.properties",
                          root / LOGIN / "login.ftl", target / "unknown.ts",
                          issuer / "messages_fr.properties", src.with_name("hi_IN.json")]:
@@ -127,8 +130,8 @@ class MessageBuildTest(unittest.TestCase):
     def test_whole_counts_for_every_locale_without_device_intl(self):  # TC-LNG-004-B
         self.run_case("integers")
 
-    def test_deletion_guard(self):  # TC-LNG-004-E
-        self.run_case("deletion")
+    def test_sensitive_guards(self):  # TC-LNG-004-E
+        self.run_case("sensitive")
 
     def test_built_pseudolocales(self):  # TC-LNG-004-C
         self.run_case("pseudo")

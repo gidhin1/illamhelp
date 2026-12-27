@@ -152,6 +152,22 @@ def shared_records():
                     yield Record(path, number, f"{context}.{form}", text)
 
 
+def setup_screens(context):
+    """Narrow shared profile setup messages to the controls that can display them."""
+    if not context.startswith(("onboarding.", "onboardingRecovery.")):
+        return ()
+    if context == "onboarding.expired":
+        # A native 401 closes setup before showing the message on sign-in.
+        return ("SCR-049",)
+    if context in {"onboarding.loading", "onboarding.loadError", "onboardingRecovery.webDetails",
+                   "onboardingRecovery.reload", "onboardingRecovery.signOutError", "onboardingRecovery.reviewDeletion"}:
+        return ("SCR-008",)
+    if context in {"onboarding.firstNameError", "onboarding.usernameError", "onboarding.acceptError",
+                   "onboarding.close", "onboardingRecovery.nativeDetails"}:
+        return ("SCR-051",)
+    return ("SCR-008", "SCR-051")
+
+
 def scan():
     files = {"mobile/App.tsx"}
     for pattern in ("web/src/**/*", "admin/src/**/*", "mobile/src/**/*", "packages/*/src/**/*"):
@@ -210,9 +226,16 @@ def check(surfaces, files, records, refresh=False):
                 raise ValueError(f"Unmapped screen anchor for {key} in {path}")
     changed = []
     for path, row in ledger.items():
-        content = [(r.kind, r.text, r.recipient) if r.recipient else (r.kind, r.text)
-                   for r in records if r.file == path]
         context = {k: surfaces[k] for k in row["screens"].split()}
+        content = []
+        for record in records:
+            if record.file != path:
+                continue
+            scope = setup_screens(record.kind)
+            if not set(scope) <= context.keys():
+                raise ValueError(f"Missing setup screen for {record.kind}")
+            entry = (record.kind, record.text, record.recipient) if record.recipient else (record.kind, record.text)
+            content.append((*entry, scope) if scope else entry)
         digest = fingerprint([path, content, context, row["owner"], row["risk"]])
         if row["digest"] != digest or row["occurrences"] != str(len(content)):
             changed.append(path)
@@ -233,7 +256,7 @@ def catalogue(surfaces, files, records, refresh=False):
     repeated = {}
     for record in records:
         row = ledger[record.file]
-        scope = row["screens"].split()
+        scope = list(setup_screens(record.kind)) or row["screens"].split()
         if record.kind.startswith("inbox/"):
             scope = list(INBOX_SCREENS)
         elif record.kind == "media outcome":

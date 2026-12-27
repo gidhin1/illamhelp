@@ -2,8 +2,10 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
+import { CURRENT_LEGAL_VERSIONS } from "@illamhelp/shared-types";
+import { onboarding } from "@illamhelp/shared-types/messages/onboarding";
+import { onboardingRecovery, readOnboarding } from "@illamhelp/shared-types/messages/onboardingRecovery";
 import { AnalyticsConsentBanner } from "@/components/analytics/AnalyticsConsentBanner";
-import { PageShell } from "@/components/PageShell";
 import { SectionHeader } from "@illamhelp/ui-web/section-header";
 import { clearHostedMarker, CONFIRMED_LOGIN_HEADER, hostedSessionMarker } from "@/lib/member-session";
 import { announceSessionChange, SESSION_CHANGE } from "@/components/session/session-storage";
@@ -12,12 +14,27 @@ import styles from "../auth-flow.module.css";
 type SetupStatus = { complete: boolean; termsVersion: string; privacyPolicyVersion: string };
 const setupPath = "/api/member/auth/member-onboarding";
 
+// Only offer acceptance for the documents linked from this build.
+function currentStatus(value: unknown): value is SetupStatus {
+  return value !== null && typeof value === "object"
+    && "complete" in value && typeof value.complete === "boolean"
+    && "termsVersion" in value && value.termsVersion === CURRENT_LEGAL_VERSIONS.terms
+    && "privacyPolicyVersion" in value && value.privacyPolicyVersion === CURRENT_LEGAL_VERSIONS.privacyPolicy;
+}
+
 export default function MemberOnboardingPage(): JSX.Element {
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [accepted, setAccepted] = useState(false);
   const [login, setLogin] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState(false);
+  const copy = blocked ? null : readOnboarding(onboarding);
+  const loadError = copy?.loadError;
+  // Restoring the bundle in this tab must never restore an old acceptance.
+  if (!blocked && !copy) setBlocked(true);
 
+  // Recovery and sign-out must stay bound to the account that opened this page.
   useEffect(() => {
     const marker = hostedSessionMarker();
     if (!marker) {
@@ -31,34 +48,46 @@ export default function MemberOnboardingPage(): JSX.Element {
     const onStorage = (event: StorageEvent) => { if (event.key === SESSION_CHANGE) check(); };
     window.addEventListener("storage", onStorage);
     window.addEventListener("focus", check);
-    const controller = new AbortController();
-    void fetch(setupPath, { cache: "no-store", signal: controller.signal,
-      headers: { [CONFIRMED_LOGIN_HEADER]: marker } }).then(async (response) => {
-      if (controller.signal.aborted || hostedSessionMarker() !== marker) return;
-      if (response.status === 401 || response.status === 404) {
-        window.location.replace("/auth/login");
-        return;
-      }
-      if (!response.ok) throw new Error();
-      const setup = await response.json() as SetupStatus;
-      if (controller.signal.aborted || hostedSessionMarker() !== marker) return;
-      if (setup.complete) window.location.replace("/jobs/discover");
-      else setStatus(setup);
-    }).catch(() => {
-      if (!controller.signal.aborted) setError("We couldn’t load your profile setup. Refresh this page to try again.");
-    });
     return () => {
-      controller.abort();
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("focus", check);
     };
   }, []);
 
+  useEffect(() => {
+    if (!login || !loadError || hostedSessionMarker() !== login) return;
+    const controller = new AbortController();
+    void fetch(setupPath, { cache: "no-store", signal: controller.signal,
+      headers: { [CONFIRMED_LOGIN_HEADER]: login } }).then(async (response) => {
+      if (controller.signal.aborted || hostedSessionMarker() !== login) return;
+      if (response.status === 401 || response.status === 404) {
+        window.location.replace("/auth/login");
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const setup: unknown = await response.json();
+      if (controller.signal.aborted || hostedSessionMarker() !== login) return;
+      if (!currentStatus(setup)) throw new Error();
+      if (setup.complete) window.location.replace("/jobs/discover");
+      else setStatus(setup);
+    }).catch(() => {
+      if (!controller.signal.aborted && hostedSessionMarker() === login) setError(loadError);
+    });
+    return () => controller.abort();
+  }, [login, loadError]);
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!status || saving || !login) return;
+    if (!copy || !status || saving || !login) return;
+    if (!readOnboarding(onboarding) || !currentStatus(status)) {
+      setBlocked(true);
+      setAccepted(false);
+      setStatus(null);
+      return;
+    }
     if (login !== hostedSessionMarker()) return window.location.replace("/auth/login?signin=retry");
     const data = new FormData(event.currentTarget);
+    if (!accepted || !data.has("acceptedPolicies") || !event.currentTarget.checkValidity()) return;
     setSaving(true);
     setError(null);
     try {
@@ -74,93 +103,102 @@ export default function MemberOnboardingPage(): JSX.Element {
         })
       });
       if (hostedSessionMarker() !== login) return;
-      if (response.status === 401) {
-        window.location.replace("/auth/login?signin=retry");
-        return;
-      }
-      if (response.status === 409) {
-        setError("That username is taken. Choose another.");
-        return;
-      }
+      if (response.status === 401) return window.location.replace("/auth/login?signin=retry");
+      if (response.status === 409) return setError(copy.usernameTaken);
       if (response.status === 403) {
-        setError("Verify your email, then sign in again to finish your profile.");
-        return;
+        const body = await response.json().catch(() => null);
+        if (hostedSessionMarker() !== login) return;
+        return setError(body?.code === "EMAIL_VERIFICATION_REQUIRED" ? copy.verifyEmail : copy.accessDenied);
       }
-      if (response.status === 400) {
-        setError("Check your details and reload the page if the policies have changed.");
-        return;
-      }
+      if (response.status === 400) return setError(copy.checkDetails);
       if (!response.ok) throw new Error();
+      const receipt: unknown = await response.json();
+      if (hostedSessionMarker() !== login) return;
+      if (!currentStatus(receipt) || !receipt.complete) throw new Error();
       window.location.replace("/jobs/discover");
     } catch {
-      setError("We couldn’t save your profile. Try again.");
+      if (hostedSessionMarker() === login) setError(copy.saveError);
     } finally {
       setSaving(false);
     }
   };
 
+  const signOut = async () => {
+    try {
+      if (!login || hostedSessionMarker() !== login) return window.location.replace("/auth/login");
+      const response = await fetch("/api/member/logout", {
+        method: "POST", headers: { [CONFIRMED_LOGIN_HEADER]: login }
+      });
+      if (hostedSessionMarker() !== login) return;
+      if (!response.ok) throw new Error();
+      clearHostedMarker(login);
+      announceSessionChange();
+      window.location.replace("/auth/login");
+    } catch {
+      if (hostedSessionMarker() === login) setError(onboardingRecovery.signOutError);
+    }
+  };
+
   return (
-    <PageShell>
-      <section className="section">
-        <div className={`container ${styles.container}`}>
-          <SectionHeader title="Set up your member profile" subtitle="Choose the name and username other members will see." />
-          <div className="card stack login-card">
-            {error ? <div className="banner error" role="alert">{error}</div> : null}
-            {!status && !error ? <p role="status">Loading profile setup…</p> : null}
-            {status ? (
-              <form className="stack" onSubmit={submit}>
-                <div className={styles.names}>
-                  <label className="field">
-                    <span className="field-label">First name</span>
-                    <input required name="firstName" autoComplete="given-name" minLength={2} maxLength={80} />
-                  </label>
-                  <label className="field">
-                    <span className="field-label">Last name (optional)</span>
-                    <input name="lastName" autoComplete="family-name" maxLength={80} />
-                  </label>
-                </div>
+    <main id="main-content" className={styles.setup}>
+      <div className={`container ${styles.container}`}>
+        <SectionHeader eyebrow="IllamHelp" title={copy?.title ?? onboardingRecovery.title} subtitle={copy?.subtitle} />
+        <div className="card stack login-card">
+          {!copy && <div className="banner error" role="alert">{onboardingRecovery.webDetails}</div>}
+          {error && (copy || error === onboardingRecovery.signOutError) && (
+            <div className="banner error" role="alert">{error}</div>
+          )}
+          {!copy || (!status && error) ? (
+            <button type="button" className="button" onClick={() => window.location.reload()}>
+              {onboardingRecovery.reload}
+            </button>
+          ) : !status ? (
+            <p role="status">{copy.loading}</p>
+          ) : (
+            <form className="stack" onSubmit={submit}>
+              <div className={styles.names}>
                 <label className="field">
-                  <span className="field-label">Public username</span>
-                  <input required name="username" autoComplete="username" autoCapitalize="none" spellCheck={false}
-                    minLength={3} maxLength={40} pattern={"[A-Za-z0-9._\\-]{3,40}"} aria-describedby="username-hint" />
-                  <span id="username-hint">Use 3–40 letters, numbers, dots, underscores or hyphens.</span>
+                  <span className="field-label">{copy.firstName}</span>
+                  <input required name="firstName" autoComplete="given-name" minLength={2} maxLength={80} />
                 </label>
-                <div>
-                  <p id="policy-links">
-                    Read the <Link href="/terms" target="_blank">Terms</Link> and <Link href="/privacy-policy" target="_blank">Privacy Policy</Link>.
-                  </p>
-                  <label className={styles.acceptance}>
-                    <input type="checkbox" required name="acceptedPolicies" aria-describedby="policy-links" />
-                    <span>I accept the Terms and Privacy Policy.</span>
-                  </label>
+                <label className="field">
+                  <span className="field-label">{copy.lastName}</span>
+                  <input name="lastName" autoComplete="family-name" maxLength={80} />
+                </label>
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="username">{copy.username}</label>
+                <input id="username" required name="username" autoComplete="username" autoCapitalize="none" spellCheck={false}
+                  minLength={3} maxLength={40} pattern={"[A-Za-z0-9._\\-]{3,40}"} aria-describedby="username-hint" />
+                <span id="username-hint" className="field-hint">{copy.usernameHint}</span>
+              </div>
+              <div>
+                <div id="policy-links" className={styles.actions}>
+                  <Link className={styles.help} href="/terms" target="_blank">{copy.readTerms}</Link>
+                  <Link className={styles.help} href="/privacy-policy" target="_blank">{copy.readPrivacy}</Link>
                 </div>
-                <div className={styles.actions}>
-                  <button className="button" type="submit" disabled={saving}>
-                    {saving ? "Saving profile…" : "Finish profile"}
-                  </button>
-                </div>
-              </form>
-            ) : null}
-            <button type="button" className={`button ghost ${styles.provider}`} onClick={async () => {
-              try {
-                if (!login || hostedSessionMarker() !== login) return window.location.replace("/auth/login");
-                const response = await fetch("/api/member/logout", {
-                  method: "POST", headers: { [CONFIRMED_LOGIN_HEADER]: login }
-                });
-                if (hostedSessionMarker() !== login) return;
-                if (!response.ok) throw new Error();
-                clearHostedMarker(login);
-                announceSessionChange();
-                window.location.replace("/auth/login");
-              } catch {
-                setError("We couldn’t sign you out. Try again.");
-              }
-            }}>Sign out</button>
-            <Link href="/delete-account" className={styles.help}>Review account deletion</Link>
+                <label className={styles.acceptance}>
+                  <input type="checkbox" required name="acceptedPolicies" aria-describedby="policy-links" autoComplete="off"
+                    checked={accepted} onChange={event => setAccepted(event.currentTarget.checked)} />
+                  <span>{copy.accept}</span>
+                </label>
+              </div>
+              <div className={styles.actions}>
+                <button className="button" type="submit" disabled={saving || !accepted}>
+                  {saving ? copy.saving : copy.finish}
+                </button>
+              </div>
+            </form>
+          )}
+          <div className={styles.exits}>
+            <button type="button" className={`button ghost ${styles.provider}`} onClick={signOut}>
+              {onboardingRecovery.signOut}
+            </button>
+            <Link href="/delete-account" className={styles.help}>{onboardingRecovery.reviewDeletion}</Link>
           </div>
-          <div className={styles.privacyChoice}><AnalyticsConsentBanner inline /></div>
         </div>
-      </section>
-    </PageShell>
+        <div className={styles.privacyChoice}><AnalyticsConsentBanner inline /></div>
+      </div>
+    </main>
   );
 }

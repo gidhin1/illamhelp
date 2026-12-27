@@ -1,3 +1,49 @@
+.setup {
+  min-height: 100svh;
+  padding: clamp(1.5rem, 6vh, 4rem) clamp(0.75rem, 4vw, 2rem);
+  overflow-wrap: anywhere;
+}
+
+.setup :global(.section-header) {
+  padding: 0 0 1.5rem;
+  border: 0;
+}
+
+.setup :global(.section-kicker) {
+  color: var(--brand-text);
+  font: 700 1.125rem var(--font-display);
+  margin-block-end: 0.625rem;
+}
+
+.setup .help {
+  text-decoration: underline;
+  max-width: 100%;
+  color: var(--brand-text);
+}
+
+.setup .container input:not([type="checkbox"]) {
+  border-color: var(--muted);
+}
+
+.setup .acceptance input:not(:checked) {
+  outline: 1px solid var(--muted);
+  border-radius: 0.1875rem;
+}
+
+.setup .acceptance input:focus-visible {
+  outline: 2px solid var(--brand-text);
+}
+
+.exits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 0.75rem;
+}
+
 .container {
   width: min(100%, 34rem);
   margin-inline: auto;

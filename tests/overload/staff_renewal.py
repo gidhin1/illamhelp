@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from issuer_login import OPTIONAL_REALM, check_login
+from member_return import check_member_return, require_production_web
 from rehearse import POSTGRES, REDIS, docker, free_port, probe, stop, wait_until
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,7 +33,9 @@ def start(cleanup, image, port, *args, secrets_env=None, command=()):
     return cid, address
 
 
-def run(jar, measure_bearer=False):
+def run(jar, measure_bearer=False, member_return=False):
+    if member_return:
+        require_production_web()
     if (not jar.is_file() or not os.environ.get("DOCKER_HOST", "unix://").startswith("unix://") or
             not docker("context", "inspect", "--format", '{{(index .Endpoints "docker").Host}}').startswith("unix://")):
         raise RuntimeError("Supply a packaged API and a local Docker context")
@@ -81,7 +84,7 @@ def run(jar, measure_bearer=False):
         password = secrets.token_hex(24)
         db, pg = start(cleanup, POSTGRES, 5432, "--label", f"illamhelp.staff-issuer={issuer}",
                        secrets_env={"POSTGRES_PASSWORD": password})
-        _, redis = start(cleanup, REDIS, 6379)
+        redis_id, redis = start(cleanup, REDIS, 6379)
         wait_until(lambda: subprocess.run(["docker", "exec", db, "pg_isready", "-h", "127.0.0.1",
                    "-U", "postgres"], stdout=subprocess.DEVNULL).returncode == 0, 35)
         port = free_port()
@@ -102,6 +105,8 @@ def run(jar, measure_bearer=False):
             return probe(port) == 200
 
         wait_until(ready, 60)
+        if member_return:
+            check_member_return(issuer, address, redis_id, redis, port)
         # Use a separate disposable MFA identity for each source of revocation.
         for source in ("application", "issuer"):
             fixture = dict(env, STAFF_ROLE_SOURCE=source)
@@ -134,5 +139,7 @@ if __name__ == "__main__":
     parser.add_argument("jar", type=Path)
     parser.add_argument("--measure-bearer", action="store_true",
                         help="Measure the time from issuer role removal until the old bearer receives 401")
+    parser.add_argument("--member-return", action="store_true",
+                        help="Check the hosted login callback with a production web build and a disposable member")
     args = parser.parse_args()
-    run(args.jar.resolve(), args.measure_bearer)
+    run(args.jar.resolve(), args.measure_bearer, args.member_return)

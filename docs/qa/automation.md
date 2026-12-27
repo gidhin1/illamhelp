@@ -18,9 +18,18 @@ For TC-LNG-004-A, use the [private comparison procedure](../language/messages.md
 
 To check delivery under TC-LNG-004-A, run `python3 -B tests/helm/check_workloads.py` with Helm and the Docker Compose plugin installed. It checks the two read-only mounts, the rendered ConfigMap bytes, realm selection and both storage settings without starting a cluster. Then run `python3 -B tests/overload/staff_renewal.py api-java/target/api-*.jar` with a freshly packaged API, local Docker, Node and Java 21. The fixture uses loopback, temporary accounts and a fresh issuer. It inspects the login form without following redirects or sending credentials. A second empty realm enables registration, reset and a language menu only for the label check. The normal realm still runs the staff MFA and revocation tests. No staging credentials are needed.
 
+To check the actual return to member web, use a clean local checkout without web dotenv files or deployed credentials. Install the workspace dependencies and the Playwright Chromium and WebKit browsers. Package the API, then run the following in that checkout.
+
+```sh
+NEXT_TELEMETRY_DISABLED=1 corepack pnpm --filter @illamhelp/web run build
+python3 -B tests/overload/staff_renewal.py api-java/target/api-*.jar --member-return
+```
+
+This opt-in [browser check](../../tests/overload/member_return.mjs) creates a temporary password account on the disposable issuer using the same client configuration as Helm. It checks interrupted login, authorization code return with PKCE, policy links, explicit acceptance, sign-out, authenticated Discover and the deletion review page. It blocks external browser calls and deletion submissions. Retain only safe outcomes. This covers neither live social providers nor production HTTPS.
+
 For TC-LNG-004-B, run `node tests/qa/language_messages.mjs integers` and `node tests/qa/language_messages.mjs format`. The first command compiles a synthetic badge and inbox for every allowed tag. It constructs independent reference formatters with Node’s full ICU data, removes the global `Intl` object during each trial and compares 204 whole counts per locale. The second checks literal values, isolation and safe failure. Repeat representative counts on each device engine and in the browser. Keep synthetic wording out of distribution builds.
 
-For TC-LNG-004-E, run the [web deletion tests](../../web/src/app/(mui)/delete-account/page.test.tsx) and [native component tests](../../mobile/tests/deletion-messages.test.mjs) with the corresponding workspace suites. Both use simulated requests. Check the packaged resource, missing fields and changes between review and confirmation. Component tests alone do not qualify signed devices.
+For TC-LNG-004-E, run the [web deletion tests](../../web/src/app/(mui)/delete-account/page.test.tsx) and [native component tests](../../mobile/tests/deletion-messages.test.mjs) with the corresponding workspace suites. Also run the [web setup tests](../../web/src/app/auth/onboarding/page.test.tsx), [native setup tests](../../mobile/tests/onboarding-messages.test.mjs) and [callback tests](../../mobile/tests/session-isolation.test.mjs). These suites use simulated requests. Check the packaged resource, missing fields and changes between review and confirmation. Component tests alone do not qualify signed devices.
 
 Keep candidate exports and review materials out of CI. Follow the [language cases](cases/languages.md) for independent decisions, the complete signed-client matrix and translation qualification. Record these results separately from the [local checks](local-results.md#language-readiness).
 

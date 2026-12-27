@@ -137,7 +137,9 @@ class RegistrationRecoveryHttpTest extends MemberHttpContract {
         .isInstanceOf(ApiException.class).extracting("code").isEqualTo("REGISTRATION_INCOMPLETE");
     hosted(false);
     assertThat(get(WEB, "/profiles/me").statusCode()).isEqualTo(403);
-    assertThat(send(WEB, SETUP, setup(), null).statusCode()).isEqualTo(403);
+    var denied = send(WEB, SETUP, setup(), null);
+    assertThat(denied.statusCode()).isEqualTo(403);
+    assertThat(denied.body()).contains("EMAIL_VERIFICATION_REQUIRED").doesNotContain(request.email());
     counts(0, 0);
     hosted(true);
     loseReply(WEB, SETUP, setup(), null, 200);

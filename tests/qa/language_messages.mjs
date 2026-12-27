@@ -52,6 +52,16 @@ function contract() {
   assert.throws(() => checkLocale(english, { locale: "ur-IN", source: "stale", messages: fixture }, "ur-IN"), /stale/);
   assert.throws(() => validate(english, english, "en_US"), /locale/);
   assert.throws(() => validate(english, english, "ur-IN"), /untranslated/);
+  for (const key of ["readTerms", "readPrivacy", "accept", "finish"]) {
+    const incomplete = structuredClone(english);
+    delete incomplete.onboarding[key];
+    assert.throws(() => compile(incomplete, incomplete, "en-IN"), /missing setup consent/);
+  }
+  for (const name of ["onboarding", "onboardingRecovery", "deletion", "deletionRecovery"]) {
+    const unpaired = structuredClone(english);
+    delete unpaired[name];
+    assert.throws(() => compile(unpaired, unpaired, "en-IN"), /incomplete/);
+  }
   for (const change of [
     m => delete m.deletionRecovery, m => m.deletion.confirm = "Type delete to confirm",
     m => m.deletion.confirm = "Use DELETE or DELETE", m => m.deletion.confirm = "Type XDELETE",
@@ -181,29 +191,31 @@ function integers() {
   }
 }
 
-function deletion() {
-  exercise(generated, get => {
-    const { readDeletion } = get("deletionRecovery");
-    const { deletion } = get("deletion");
-    assert.deepEqual(readDeletion(deletion), english.deletion);
-    for (const missing of [null, undefined, "", true, [], {}, { ...deletion, extra: "test" }]) {
-      assert.equal(readDeletion(missing), null);
+function sensitive() {
+  for (const [name, reader, changed] of [
+    ["deletion", "readDeletion", "webBookings"], ["onboarding", "readOnboarding", "accept"]
+  ]) exercise(generated, get => {
+    const read = get(name + "Recovery")[reader];
+    const current = get(name)[name];
+    assert.deepEqual(read(current), english[name]);
+    for (const missing of [null, undefined, "", true, [], {}, { ...current, extra: "test" }]) {
+      assert.equal(read(missing), null);
     }
-    for (const key of Object.keys(deletion)) {
-      const incomplete = { ...deletion };
+    for (const key of Object.keys(current)) {
+      const incomplete = { ...current };
       delete incomplete[key];
-      assert.equal(readDeletion(incomplete), null);
+      assert.equal(read(incomplete), null);
       for (const value of [null, " ", "private-marker", ["private-marker"]]) {
-        assert.equal(readDeletion({ ...deletion, [key]: value }), null);
+        assert.equal(read({ ...current, [key]: value }), null);
       }
     }
     // A stale, otherwise valid resource from another build must also be rejected.
     const old = structuredClone(english);
-    old.deletion.webBookings = "Previous terms.";
+    old[name][changed] = "Previous terms.";
     exercise(compile(old, old, "en-IN"), prior => {
-      assert.equal(readDeletion(prior("deletion").deletion), null);
+      assert.equal(read(prior(name)[name]), null);
     });
-    assert.deepEqual(readDeletion(deletion), english.deletion);
+    assert.deepEqual(read(current), english[name]);
   });
 }
 
@@ -212,6 +224,7 @@ function stress() {
     const fixture = pseudo(english, direction);
     exercise(compile(english, fixture, "en-IN"), get => {
       assert.deepEqual(get("deletionRecovery").readDeletion(get("deletion").deletion), fixture.deletion);
+      assert.deepEqual(get("onboardingRecovery").readOnboarding(get("onboarding").onboarding), fixture.onboarding);
       for (const namespace of Object.keys(english)) {
         assert.deepEqual(Object.keys(get(namespace)[namespace]), Object.keys(english[namespace]));
         for (const value of Object.values(get(namespace)[namespace])) {
@@ -224,4 +237,4 @@ function stress() {
   }
 }
 
-({ contract, format, integers, deletion, pseudo: stress })[process.argv[2]]();
+({ contract, format, integers, sensitive, pseudo: stress })[process.argv[2]]();

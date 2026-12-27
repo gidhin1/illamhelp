@@ -17,6 +17,22 @@ class LanguageInventoryTest(unittest.TestCase):
         self.assertEqual(len(messages), len({m["id"] for m in messages}))
         self.assertTrue(all(m["owner"] and m["trigger"] and m["capture"] for m in messages))
         self.assertTrue(all(m["disposition"] == "exclude" for m in messages if m["context"] == "protocol"))
+        setup = [m for m in messages if m["context"].startswith(("onboarding.", "onboardingRecovery."))]
+        self.assertTrue(all(m["risk"] == "critical" and m["disposition"] == "review" for m in setup))
+        by_key = {m["context"]: m["screens"] for m in setup}
+        self.assertEqual(len(setup), len(by_key))
+        for key, expected in {
+            "onboarding.accept": ["SCR-008", "SCR-051"],
+            "onboarding.verifyEmail": ["SCR-008", "SCR-051"],
+            "onboarding.expired": ["SCR-049"],
+            "onboarding.acceptError": ["SCR-051"],
+            "onboardingRecovery.nativeDetails": ["SCR-051"],
+            "onboardingRecovery.webDetails": ["SCR-008"],
+            "onboardingRecovery.reviewDeletion": ["SCR-008"],
+        }.items():
+            self.assertEqual(by_key[key], expected, key)
+        diagnostics = [m for m in messages if m["source"].endswith("/MemberOnboarding.java")]
+        self.assertTrue(diagnostics and all(m["disposition"] == "exclude" for m in diagnostics))
         for unknown in ("web/src/app/forgotten/page.tsx", "mobile/src/screens/OtherScreen.tsx",
                         "admin/src/app/forgotten/page.tsx"):
             with self.assertRaisesRegex(ValueError, "Unmapped"):

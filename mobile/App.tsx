@@ -36,6 +36,7 @@ import {
   hostedAndroidAuth, nativeSession, createHostedRenewal, restoreHostedSession, revokeHostedSession,
   saveHostedRefresh, startHostedAuth, type HostedMethod
 } from "./src/hosted-auth";
+import { hasOnboardingReceipt, setupCopy } from "./src/onboarding";
 import { MemberOnboardingScreen } from "./src/screens/MemberOnboardingScreen";
 
 const commandStorage: CommandStorage = Platform.OS === "web" ? browserCommandStorage : {
@@ -289,7 +290,7 @@ function AppContent(): JSX.Element {
       tokens = await startHostedAuth(method);
       if (!tokens) return;
       const status = await memberOnboarding(tokens.accessToken);
-      if (status.complete) {
+      if (hasOnboardingReceipt(status, true)) {
         await applySession(await nativeSession(tokens), "hosted");
       } else {
         // Incomplete onboarding lives only in this process. A restart must
@@ -307,19 +308,32 @@ function AppContent(): JSX.Element {
   }, [applySession, beginAuth, beginLogin, endAuth]);
 
   const onCompleteSetup = useCallback(async (profile: OnboardingProfile): Promise<void> => {
-    if (!hostedSetup || !hostedSetup.binding.isCurrent() || !beginAuth()) return;
+    if (!hostedSetup?.binding.isCurrent()) return;
+    const copy = setupCopy(hostedSetup.status);
+    if (!copy || !beginAuth()) return;
     try {
-      await completeMemberOnboarding(hostedSetup.tokens.accessToken, profile, hostedSetup.status);
+      const receipt = await completeMemberOnboarding(hostedSetup.tokens.accessToken, profile, hostedSetup.status);
+      if (!hostedSetup.binding.isCurrent()) return;
+      if (!hasOnboardingReceipt(receipt, true)) {
+        setAuthError(copy.checkDetails);
+        return;
+      }
       const credentials = await nativeSession(hostedSetup.tokens);
       if (!hostedSetup.binding.isCurrent()) return;
       await applySession(credentials, "hosted", hostedSetup.binding);
     } catch (error) {
       if (!hostedSetup.binding.isCurrent()) return;
-      if (error instanceof ApiRequestError && error.status === 401) {
+      if (!(error instanceof ApiRequestError)) {
+        setAuthError(copy.saveError);
+      } else if (error.status === 401) {
         signOut();
-        setAuthError("Your session expired. Sign in again to finish your profile.");
+        setAuthError(copy.expired);
+      } else if (error.status === 403) {
+        setAuthError(error.code === "EMAIL_VERIFICATION_REQUIRED" ? copy.verifyEmail : copy.accessDenied);
+      } else if (error.status === 409) {
+        setAuthError(copy.usernameTaken);
       } else {
-        setAuthError(asError(error, "Couldn’t save your profile. Try again."));
+        setAuthError(error.status === 400 ? copy.checkDetails : copy.saveError);
       }
     } finally {
       endAuth();
@@ -383,7 +397,10 @@ function AppContent(): JSX.Element {
   }, [applySession, beginAuth, endAuth, registerForm]);
 
   if (hostedSetup) {
-    return <MemberOnboardingScreen accessToken={hostedSetup.tokens.accessToken} busy={authBusy} error={authError} onSubmit={onCompleteSetup} onCancel={signOut} />;
+    return (
+      <MemberOnboardingScreen status={hostedSetup.status} accessToken={hostedSetup.tokens.accessToken}
+        busy={authBusy} error={authError} onSubmit={onCompleteSetup} onCancel={signOut} />
+    );
   }
 
   if (restoring) {
