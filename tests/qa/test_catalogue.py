@@ -60,13 +60,16 @@ class DesignTest(unittest.TestCase):
         for requirement, gate, filename, automated in [
                 ("LNG-001", "GAT-009", "test_language_inventory.py", "AB"),
                 ("LNG-002", "GAT-008", "test_notice_languages.py", "AB"),
-                ("LNG-003", "GAT-009", "test_language_review.py", "ABC")]:
+                ("LNG-003", "GAT-009", "test_language_review.py", "ABC"),
+                ("LNG-004", "GAT-010", "test_language_messages.py", "ABC")]:
             self.assertTrue(self.requirements[gate].cells[1].startswith("P0"))
             for key, row in self.cases.items():
                 if key.startswith(f"TC-{requirement}-"):
                     self.assertEqual(row.cells[7], gate, key)
             for suffix in automated:
                 self.assertIn(f"tests/qa/{filename}#L", named[f"TC-{requirement}-{suffix}"])
+        self.assertEqual(self.cases["TC-LNG-004-D"].cells[1], "Acceptance")
+        self.assertIn("LNG-004", self.cases["TC-GAT-010-A"].cells[3])
         self.assertIn("UXQ-010", self.cases["TC-LNG-001-D"].cells[3])
         self.assertEqual(self.cases["TC-UXQ-010-P01"].cells[7], "GAT-012")
         self.assertEqual(self.cases["TC-UXQ-010-A"].cells[7], "GAT-015")

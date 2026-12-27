@@ -9,9 +9,11 @@ image() { awk -v service="$1:" '$1==service {found=1;next} found && $1=="image:"
 password=$(openssl rand -hex 24)
 broker=$(docker run --rm -d -p 127.0.0.1::4222 "$(image nats)" -js --user fixture --pass "$password")
 trap 'docker stop "$broker" >/dev/null' EXIT
-search=$(docker run --rm -d -p 127.0.0.1::9200 -e discovery.type=single-node \
+search_image=$(bash "$(dirname "$0")/build-search-image.sh")
+[[ "$search_image" == "$(image opensearch)" ]] || { echo "Unexpected search image" >&2; exit 1; }
+search=$(docker run --rm -d --pull=never -p 127.0.0.1::9200 -e discovery.type=single-node \
   -e DISABLE_SECURITY_PLUGIN=true -e DISABLE_INSTALL_DEMO_CONFIG=true \
-  -e 'OPENSEARCH_JAVA_OPTS=-Xms256m -Xmx256m' "$(image opensearch)")
+  -e 'OPENSEARCH_JAVA_OPTS=-Xms256m -Xmx256m' "$search_image")
 trap 'docker stop "$search" "$broker" >/dev/null' EXIT
 port() { docker port "$1" "$2/tcp" | cut -d: -f2; }
 export P13_NATS_URL="nats://fixture:$password@127.0.0.1:$(port "$broker" 4222)"

@@ -19,6 +19,17 @@ CI = (ROOT / ".github/workflows/ci.yml").read_text()
 IMAGES = (ROOT / ".github/workflows/images.yml").read_text()
 
 
+def mock_search_build(root):
+    docker = root / "docker"
+    docker.write_text("""#!/bin/bash
+set -eu
+[[ "$*" == "build --platform linux/amd64 --tag illamhelp/opensearch:local-"*"-scan -" ]] || exit 2
+grep -q '^FROM opensearchproject/opensearch:' || exit 3
+[[ "${FAIL-}" != build ]]
+""")
+    docker.chmod(0o700)
+
+
 def fixture_repository(root):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
@@ -56,6 +67,36 @@ class ScopeTest(unittest.TestCase):
         for name in scope.IMAGES:
             self.assertTrue((ROOT / scope.image_spec(name)["dockerfile"]).is_file())
         self.assertEqual(scope.image_spec("api-visual")["target"], "visual")
+
+    def test_client_pull_requests_keep_redis_and_avoid_unrelated_server_builds(self):
+        for paths, expected in [
+            (["web/src/app/page.tsx"], ["web"]),
+            (["README.md", "mobile/App.tsx"], []),
+            (["packages/shared-types/src/messages/alerts.ts", "admin/src/app/page.tsx"], ["web", "admin"]),
+            (["packages/shared-types/messages/en-IN.json", "scripts/language_messages.mjs"], ["web", "admin"]),
+            (["packages/shared-types/src/messages/deletion.ts", "mobile/tests/deletion-messages.test.mjs",
+              "tests/qa/test_catalogue.py", "docs/qa/traceability.csv"], ["web", "admin"]),
+            (["mobile/tests/card-growth.test.mjs", "tests/qa/test_catalogue.py"], []),
+        ]:
+            plan = scope.plan_for("pull_request", paths)
+            self.assertEqual([i["name"] for i in json.loads(plan["images"])], expected)
+            self.assertEqual((plan["docs"], plan["backend"], plan["api"]), ("false", "false", "false"))
+            self.assertEqual(scope.plan_for("push", paths)["backend"], "true")
+        for path in ["web/package.json", "pnpm-lock.yaml", "api-java/pom.xml", "proto/events.proto",
+                     "tests/postgres/fixtures/people-search-response.json", "packages/shared-types/package.json",
+                     ".github/workflows/ci.yml", "scripts/ci_scope.py", "scripts/qa_catalogue.py",
+                     "mobile/tests/package.json", "infra/db/schema.sql", "unknown"]:
+            plan = scope.plan_for("pull_request", ["web/src/app/page.tsx", path])
+            self.assertEqual((plan["backend"], plan["api"]), ("true", "true"), path)
+        self.assertEqual(scope.plan_for("pull_request", [])["backend"], "true")
+        self.assertNotIn("mvn clean compile", CI)
+        self.assertNotIn("needs.build", CI)
+        self.assertIn("bash scripts/with-workspace-fixtures.sh --clients pnpm -r test", CI)
+        self.assertIn("bash scripts/with-workspace-fixtures.sh pnpm test", CI)
+        self.assertIn("client-images:\n    needs: scope", CI)
+        self.assertIn("needs.client-images.result", CI)
+        record = CI.split("Record shared QA journeys", 1)[1].split("run:", 1)[0]
+        self.assertIn("steps.private-export.outcome == 'success'", record)
         self.assertEqual(scope.image_spec("api-speech")["target"], "speech")
 
     def test_committed_rename_and_missing_metadata(self):
@@ -83,7 +124,8 @@ class ScopeTest(unittest.TestCase):
             pr = plan("pull_request", {"pull_request": {"base": {"sha": base}}})
             self.assertFalse(pr["docs"])
             self.assertEqual(pr["images"], [scope.image_spec("web")])
-            self.assertEqual(pr, plan("push", {"before": base}))
+            self.assertTrue(plan("push", {"before": base})["backend"])
+            self.assertEqual(pr["images"], plan("push", {"before": base})["images"])
             for event, payload in [("workflow_dispatch", {}), ("pull_request", {}),
                                    ("push", {"before": base, "forced": True}),
                                    ("push", {"before": "b" * 40})]:
@@ -183,10 +225,16 @@ class ScopeTest(unittest.TestCase):
             ("[1]", "skipped", "true", "failure", "true", False),
             ("[1]", "skipped", "true", "success", "true", True),
         ]:
-            env = dict(IMAGES=planned, IMAGE_RESULT=outcome, RELEASE_RESULT=release,
+            env = dict(IMAGES=planned, API=str(planned != "[]").lower(), CLIENT_RESULT="skipped",
+                       IMAGE_RESULT=outcome, RELEASE_RESULT=release,
                        PUBLISH=publish, CHECKS=checks)
             proc = subprocess.run(["bash", "-ec", shell], env=env)
             self.assertEqual(proc.returncode == 0, ok, env)
+        for client in ("success", "skipped", "failure", "cancelled", ""):
+            env = dict(IMAGES="[1]", API="false", CLIENT_RESULT=client, IMAGE_RESULT="skipped",
+                       RELEASE_RESULT="skipped", PUBLISH="false", CHECKS="true")
+            proc = subprocess.run(["bash", "-ec", shell], env=env)
+            self.assertEqual(proc.returncode == 0, client == "success", env)
 
     def test_registry_lookup_fails_closed_before_login(self):
         shell = textwrap.dedent(IMAGES.split("Publish image to GHCR", 1)[1].split("run: |", 1)[1])
@@ -227,6 +275,13 @@ class ScopeTest(unittest.TestCase):
             source = re.sub(r"repository:\s+(\S+)\s+tag:\s+(\S+)", r"image: \1:\2", (ROOT / path).read_text())
             references[path] = re.findall(r"[\w-]+:\s+(?:&\S+\s+)?(\S+@sha256:[a-f0-9]{64})", source)
         expected = set().union(*references.values())
+        recipe = (ROOT / "infra/docker/opensearch.Dockerfile").read_bytes()
+        search = "illamhelp/opensearch:local-" + hashlib.sha256(recipe).hexdigest()[:16]
+        self.assertRegex(recipe, rb"FROM opensearchproject/opensearch:[\d.]+@sha256:[a-f0-9]{64}\n")
+        self.assertRegex(recipe, rb"ADD --checksum=sha256:[a-f0-9]{64} ")
+        for path in (compose, infra):
+            self.assertIn(search + "\n", (ROOT / path).read_text())
+        expected.add(search + "-scan")
 
         def pin(path, repository):
             matches = [ref for ref in references[path] if ref.split("@")[0].split(":")[0] == repository]
@@ -247,15 +302,18 @@ class ScopeTest(unittest.TestCase):
             self.assertIn(f"# Image: {approved}", entries)
             self.assertIn(approved, expected)
         with tempfile.TemporaryDirectory() as folder:
+            mock_search_build(Path(folder))
             scanner = Path(folder) / "trivy"
             scanner.write_text(
                 '#!/bin/bash\necho "$*" >> "$LOG"\necho raw-report\necho raw-diagnostic >&2\n'
                 'if [[ "$*" == *"postgres:"* && "$FAIL" == "vuln" ]]; then exit 42; fi\n'
                 'if [[ "$*" == *"mailpit:"* && "$FAIL" == "error" ]]; then exit 1; fi\n'
+                'if [[ "$*" == *"illamhelp/opensearch:"* && "$FAIL" == "search" ]]; then exit 42; fi\n'
             )
             scanner.chmod(0o700)
             log = Path(folder) / "log"
             for mode, fail in [(None, "vuln"), ("false", "error"), ("false", "none"),
+                               ("false", "build"), ("false", "search"), ("true", "search"),
                                ("true", "vuln"), ("true", "error"), ("true", "none")]:
                 log.write_text("")
                 env = dict(PATH=f"{folder}:{os.environ['PATH']}", LOG=str(log), FAIL=fail)
@@ -270,9 +328,12 @@ class ScopeTest(unittest.TestCase):
                 elif fail == "error":
                     self.assertIn("scan failed", proc.stderr)
                 commands = log.read_text().splitlines()
-                self.assertEqual(len(commands), len(expected))
-                self.assertEqual({cmd.split()[-1] for cmd in commands}, expected)
+                scanned = expected - {search + "-scan"} if fail == "build" else expected
+                self.assertEqual(len(commands), len(scanned))
+                self.assertEqual({cmd.split()[-1] for cmd in commands}, scanned)
                 for cmd in commands:
+                    if cmd.endswith(search + "-scan"):
+                        self.assertIn("--image-src docker", cmd)
                     published = mode == "true"
                     filters = ("--ignore-unfixed=false --severity HIGH,CRITICAL"
                                if published else "--ignore-unfixed --severity CRITICAL")
@@ -283,6 +344,7 @@ class ScopeTest(unittest.TestCase):
     def test_routine_waiver_cannot_transfer_to_a_new_image_or_a_second_cve(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
+            mock_search_build(root)
             policy = root / "infra/trivy-image-exceptions.txt"
             policy.parent.mkdir()
             scanner = root / "trivy"

@@ -23,6 +23,15 @@ class LanguageInventoryTest(unittest.TestCase):
                 inventory.check(screens, sources | {unknown}, records)
         events = [r.kind for r in records if r.kind.startswith("inbox/")]
         self.assertIn("inbox/job_application_cancelled", events)
+        inbox = [m for m in messages if m["context"].startswith("inbox/")]
+        self.assertTrue(all(m["screens"] == ["SCR-032", "SCR-066"] for m in inbox))
+        for event, owner, worker in [("job_application_accepted", "Provider assigned", "Application accepted!"),
+                                     ("job_assignment_revoked", "Job reopened", "Assignment revoked")]:
+            recipients = {m["text"]: m["recipient"] for m in inbox if m["context"] == "inbox/" + event}
+            self.assertEqual(recipients[owner], "owner")
+            self.assertEqual(recipients[worker], "worker")
+        self.assertTrue(any(m["context"] == "media outcome" and {"SCR-032", "SCR-066"} <= set(m["screens"])
+                            for m in messages))
         self.assertEqual(2, sum(r.text in {"Job reopened", "Assignment revoked"}
                                 for r in records if r.kind == "inbox/job_assignment_revoked"))
         with self.assertRaisesRegex(ValueError, "producer"):
@@ -45,6 +54,30 @@ class LanguageInventoryTest(unittest.TestCase):
                                   ("standard", "Save now"), ("standard", "Save now")])
         self.assertEqual(counts, {"critical": 2, "high": 0, "standard": 2})
         self.assertEqual(inventory.words([("critical", "IllamHelp {0} DELETE")])["critical"], 0)
+
+    def test_shared_labels_and_protocol_exclusions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "server").mkdir()
+            examples = {
+                "Labels.tsx": '<Panel ariaLabel="Access history" titleId="dialog-id" eyebrow="Account" '
+                              'pickerLabel="Choose photos" cameraLabel="Take a photo" '
+                              'pickLabel={isPrivate ? "Add document" : "Add file"} uploadLabel="Upload" />;',
+                "Table.ts": 'const columns = [{ header: "Actor → Target" }]; '
+                            'const progress = busy ? "Uploading..." : "Below 50%";',
+                "server/member-auth.ts": 'const query = {scope: "openid email profile"}; '
+                                         'throw new Error("Internal identity failure");',
+                "ui-errors.ts": 'const fallback = "Request failed"; '
+                                'const pairs = [["Invalid credentials", "Check your details."]];',
+            }
+            for name, source in examples.items():
+                (base / name).write_text(source, encoding="utf-8")
+            records = inventory.client_records([str(base / name) for name in examples])
+        self.assertEqual({r.text for r in records if r.kind == "protocol"},
+                         {"openid email profile", "Internal identity failure", "Request failed", "Invalid credentials"})
+        self.assertEqual({r.text for r in records if r.kind != "protocol"},
+                         {"Access history", "Account", "Choose photos", "Take a photo", "Add document",
+                          "Add file", "Upload", "Actor → Target", "Uploading...", "Below 50%", "Check your details."})
 
     def test_extract_only_generated_permission_fields_when_present(self):
         with tempfile.TemporaryDirectory() as directory:

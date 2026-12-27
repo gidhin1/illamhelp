@@ -3,7 +3,8 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { hostedSession } from "./member-session";
-import { refreshAlertCount, useAlerts, useNavUnreadCount } from "./use-alerts";
+import { refreshAlertCount, useNavUnreadCount } from "./use-alerts";
+import { useAlerts } from "./use-alerts-inbox";
 
 const hostedHandle = hostedSession("a".repeat(43));
 
@@ -37,6 +38,27 @@ it("ignores a late badge reply after an account switch and distinguishes an outa
   await act(async () => { window.dispatchEvent(new Event("online")); });
   expect(result.current).toBe(0);
 });
+
+it.each([undefined, null, -1, 1.5, "0", Number.MAX_SAFE_INTEGER + 1])(
+  "recovers the badge and inbox after an invalid unread count (%s)", async unreadCount => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json({ unreadCount }))
+      .mockResolvedValueOnce(Response.json({ items: [], unreadCount }))
+      .mockResolvedValueOnce(total(0))
+      .mockResolvedValueOnce(page([], 0));
+    vi.stubGlobal("fetch", request);
+    const badge = renderHook(() => useNavUnreadCount("owner", hostedHandle, "/"));
+    await waitFor(() => expect(badge.result.current).toBeNull());
+    const inbox = renderHook(() => useAlerts("owner", hostedHandle));
+    await waitFor(() => expect(inbox.result.current.error).toMatch(/refresh/i));
+    expect(inbox.result.current.unreadCount).toBeNull();
+    await act(async () => refreshAlertCount());
+    await act(async () => inbox.result.current.load());
+    expect(badge.result.current).toBe(0);
+    expect(inbox.result.current.unreadCount).toBe(0);
+    expect(inbox.result.current.error).toBeNull();
+  }
+);
 
 it("discards an old in-flight badge read when a conflicting job action needs a fresh count", async () => {
   let oldReply!: (reply: Response) => void;

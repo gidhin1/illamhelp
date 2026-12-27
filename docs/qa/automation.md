@@ -10,10 +10,13 @@ Run these checks from the root after installing the locked workspace dependencie
 python3 -B scripts/language_inventory.py --check
 python3 -B scripts/notice_languages.py
 python3 -B scripts/language_review.py
+node scripts/language_messages.mjs --check
 python3 -B -m unittest discover -s tests/qa -p 'test_*.py'
 ```
 
 Keep candidate exports and review materials out of CI. Follow the [language cases](cases/languages.md) for independent decisions, the complete signed-client matrix and translation qualification. Record these results separately from the [local checks](local-results.md#language-readiness).
+
+The [compact member checks](../../tests/playwright/web/english-source.spec.ts) exercise the 320 CSS pixel view in both themes. The [mobile check](../../tests/playwright/mobile/auth-recovery.spec.ts) exercises direct sign-in on Expo web with a new browser context and the analytics choice still open. Use the respective existing web and mobile suites. For simulator evidence repeat the same sequence with the analytics choice or recovery panel visible, then open Privacy Policy from registration. Check the bounds of the controls before submitting any information.
 
 ## API validation and uncertain actions
 
@@ -44,7 +47,7 @@ Use the [application chart](../../infra/kubernetes.md#workload-boundaries) for T
 
 Run `python3 -B -m unittest discover -s tests/qa -p test_k8s_local_secret.py` for [synthetic provisioning](../../tests/qa/test_k8s_local_secret.py). Check missing, duplicate and malformed entries, UTF-8 and reserved characters, administrator reuse, projected key sets and the exact arguments sent to the test double. Never use a real environment file as a fixture.
 
-Run `python3 -B tests/helm/check_service_startup.py -v` with Docker Compose, Helm and the pinned Redis, NATS, OpenSearch, ClamAV and curl images already cached. The [offline service tests](../../tests/helm/check_service_startup.py) compare Compose and Helm, then run isolated containers without published ports or image pulls. They verify readiness, credential handling, anonymous denial, authenticated access, NATS reload and OpenSearch health without an application login. They also run the HTTP smoke hook against three loopback listeners and start ClamAV with an empty volume, two initialization passes, a protocol ping, [a full upload boundary and signature age check](../SEARCH_MODERATION.md), a concurrent database reload and a clean synthetic scan at the chart’s 3 GiB limit with swap disabled. The rendered checks exercise preservation of updated databases. Run this separately from the chart rendering job.
+Run `python3 -B tests/helm/check_service_startup.py -v` with Docker Compose, Helm and the pinned Redis, NATS, ClamAV and curl images already cached. The OpenSearch test first builds the local image from its pinned upstream base and checksum-verified Kafka client. This build may need network access. The [service tests](../../tests/helm/check_service_startup.py) compare Compose and Helm, then run isolated containers without published ports or image pulls. They verify readiness, credential handling, anonymous denial, authenticated access, NATS reload and OpenSearch health without an application login. They also run the HTTP smoke hook against three loopback listeners and start ClamAV with an empty volume, two initialization passes, a protocol ping, [a full upload boundary and signature age check](../SEARCH_MODERATION.md), a concurrent database reload and a clean synthetic scan at the chart’s 3 GiB limit with swap disabled. The rendered checks exercise preservation of updated databases. Run this separately from the chart rendering job.
 
 ### Disposable connection exercise
 
@@ -366,9 +369,17 @@ The same validation rules apply to public and private runs of `gidhin1/illamhelp
 
 Before making the repository public, review existing Actions logs and unexpired artifacts for sensitive information. Upload guards affect future runs. Keep private material out of logs in either mode.
 
-The [scope selector](../../scripts/ci_scope.py) compares both sides of renames. Its allowlisted document changes retain the QA suites and security checks. The Java contract fixture `docs/qa/interface-shapes.md` requires full verification. All code changes retain cross-client testing and the API rebuild. A mobile-only change has no deployable container. Member and staff web changes select their own images. Java, database and protocol changes require all three API images. Mixed changes take the union. Unknown inputs, missing bases, shared packages, build tooling and manual runs select all five images.
+The [scope selector](../../scripts/ci_scope.py) compares the checked-out result with its actual base, including both sides of renames. It never accepts a commit label as proof that a hook ran. Security scans, Helm and QA checks remain mandatory. Maven verification already compiles the API from a clean checkout. Only private runs repeat the shared journeys to create a sanitized report.
 
-The [eleven infrastructure scans](../../scripts/scan-infra-images.sh) share a single runner and attempt every pinned image. A failing scan blocks dependent jobs. Verification runs cannot publish images. See [private releases](../../infra/kubernetes.md). Local `make ci-local` uses act with a simulated PR and no diff base, so it selects full checks. If a public action download requires authentication, supply only a dedicated read-only `ACT_GITHUB_TOKEN`. The local runner no longer reads your GitHub CLI token.
+| Change | Hosted verification |
+|---|---|
+| Allowlisted documents alone | QA and security checks. The Java contract fixture `docs/qa/interface-shapes.md` requires full checks. |
+| Client-only pull request | Frozen install, lint, types, client tests with disposable Redis, production member build and cache isolation. Skip duplicate backend fixtures, JAR verification and backend rehearsals. Private evidence contains only observed client cases. |
+| Backend or mixed pull request, integrated code on main, manual run | Full workspace fixtures, Maven verification, clean rebuild, profile recovery, overload and cache checks. The pre-push hook continues to run the full fixture suite for all code. |
+
+Member and staff web changes select their own images. Shared client sources select both. Mobile sources, mobile tests, the listed language checks and the catalogue unit test have no container. Changes to the catalogue generator itself require full checks. Client matrices without an API package start alongside tests. An API matrix waits for a tested JAR. Java, database and protocol changes require all three API images. Mixed changes take the union. Unknown inputs, missing bases, package manifests, workflow changes and manual runs select all five images. The final check requires the chosen matrix to pass and the unused matrix to stay skipped.
+
+The [eleven infrastructure scans](../../scripts/scan-infra-images.sh) share a single runner. Ten use registry digests. For OpenSearch, [build the deployed recipe](../../scripts/build-search-image.sh) with `--scan` and require the resulting AMD64 image from the local Docker daemon. Build failures block the run and the scanner still attempts the other images. A failing scan blocks dependent jobs. Verification runs cannot publish images. See [private releases](../../infra/kubernetes.md). Local `make ci-local` uses act with a simulated PR and no diff base, so it selects full checks. If a public action download requires authentication, supply only a dedicated read-only `ACT_GITHUB_TOKEN`. The local runner no longer reads your GitHub CLI token.
 
 ### Image inventory and release checks
 
@@ -399,16 +410,16 @@ For a local rehearsal keep the two steps’ files under a private directory outs
 
 ## Integration and delivery
 
-Private CI builds its summary from Surefire XML and an explicit shared journey run with retries disabled. Follow the [workspace guide](workspace.md) for local history, interpretation and publication. Tests that lack a unique case ID contribute runner counts only. Native and browser reports require a separate run on the specified platform.
+Private CI uses an explicit shared journey run with retries disabled and adds Surefire XML for runs that test Java. Follow the [workspace guide](workspace.md) for local history, interpretation and publication. Tests that lack a unique case ID contribute runner counts only. Native and browser reports require a separate run on the specified platform.
 
 Use the [CI workflow](../../.github/workflows/ci.yml) as the exact runnable source for ephemeral container images, invocation order and required environment. Use sized and isolated runners with disposable volumes. Do not aim CI fixture scripts at any persistent database. [Storage](../../scripts/with-media-storage-fixture.sh) and [outbox fixtures](../../scripts/with-outbox-fixtures.sh) provision separate resources around workspace verification. The latter uses the dedicated PostgreSQL test container and real broker and search processes.
 
 | Current job | Evidence | Review before promotion |
 |---|---|---|
-| quality | Frozen pnpm install, age and patch tests, offline API rebuild comparison, lint, typecheck, catalogue validation, three Python suites, PostgreSQL search and concurrency, Redis, workspace and Maven verify with storage and broker fixtures, API overload and member cache rehearsals | Inspect all conditional skips, including missing environment variables. [JaCoCo](../../api-java/pom.xml) thresholds apply to the configured bundle and exclusions. A pass at 80% lines and 50% branches leaves individual critical paths to verify. |
+| quality | Frozen install, catalogue and three Python suites. Code adds lint, type checks, client tests, Redis and member cache isolation. Full runs also cover Maven verification, offline rebuild, PostgreSQL, storage, broker, profile rotation and API overload | Inspect all conditional skips, including missing environment variables. [JaCoCo](../../api-java/pom.xml) thresholds apply to the configured bundle and exclusions. A pass at 80% lines and 50% branches leaves individual critical paths to verify. |
 | gitleaks, trivy, trivy-images, semgrep | History, filesystem, pinned images and static analysis | Reconcile severity, ignored unfixed findings, [image exceptions](../../infra/trivy-image-exceptions.txt) and project rules. Require disposition and independent review of launch blockers. |
-| build, helm | Java compile, chart lint and rendering, workload routes and credential projection, alternate dependencies, budgets and rejected over-allocation | Verify actual promoted origins, TLS, ingress, security, probes, rollback and resource counts in the identified environment. |
-| app-images, release | API, speech, visual, member and staff images, offline model checks, image scan and manual private release | Check that the JAR in all three API images matches the SHA-256 from the quality job. Record each image digest. Confirm speech assets and the 15-second AMD64 smoke constraint independently from quality and full video duration. |
+| helm | Chart lint and rendering, workload routes and credential projection, alternate dependencies, budgets and rejected over-allocation | Verify actual promoted origins, TLS, ingress, security, probes, rollback and resource counts in the identified environment. |
+| client-images, app-images, release | Member and staff images can build alongside client tests. Matrices that include the API wait for verification. Selected images receive scans and applicable offline model checks. Publication requires a manual private release. | Check that the JAR in all three API images matches the SHA-256 from the quality job. Record each image digest. Confirm speech assets and the 15-second AMD64 smoke constraint independently from quality and full video duration. |
 
 The quality job runs the catalogue checker and its integrity tests. The jobs have separate scope from full Playwright sweeps, signed phone validation and human qualification. Do not mark those passed from a green workflow. Preserve existing [deployment definitions](../../charts/) and promotion controls.
 

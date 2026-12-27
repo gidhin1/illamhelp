@@ -17,8 +17,9 @@ LEDGER = ROOT / "docs/language/english-baseline.csv"
 CHANNELS = ROOT / "docs/language/channels.csv"
 FIELDS = ["source", "screens", "owner", "risk", "occurrences", "digest"]
 RISKS = ("standard", "high", "critical")
+INBOX_SCREENS = ("SCR-032", "SCR-066")
 PROTECTED = re.compile(
-    r"https?://[^\s<>]+|[\w.+-]+@[\w.-]+|\$\([A-Z_]+\)|\{\d+\}|[₹%]|\b\w+_\w+\b|"
+    r"https?://[^\s<>]+|[\w.+-]+@[\w.-]+|\$\([A-Z_]+\)|\{(?:\d+|[a-z][A-Za-z0-9]*)\}|[₹%]|\b\w+_\w+\b|"
     r"\b(?:IllamHelp|DELETE|INR|OTP|PIN|MFA|ID|"
     r"JPEG|PNG|WebP|MP4|PDF|MB|GB|Android|Google|Facebook|iPhone|Apple|iOS|\d+(?:[.,]\d+)*)\b"
 )
@@ -29,6 +30,7 @@ class Record(NamedTuple):
     line: int
     kind: str
     text: str
+    recipient: str | None = None
 
 
 def protected(text):
@@ -81,6 +83,19 @@ def event_types():
     return set(re.findall(r"'([^']+)'", enum))
 
 
+def inbox_recipient(event, call):
+    # One event code can produce opposite member perspectives. Never infer the
+    # recipient from the wording, which is exactly what the review may change.
+    if event not in {"job_application_accepted", "job_assignment_revoked"}:
+        return None
+    argument = call.split('"' + event + '"', 1)[0].rstrip(", \n\t")
+    if argument in {"seekerUserId", "actorUserId"}:
+        return "owner"
+    if '"provider_user_id"' in argument or '"assigned_provider_user_id"' in argument:
+        return "worker"
+    raise ValueError(f"Review recipient mapping for {event}")
+
+
 def java_records(path, source, types):
     for match in JAVA.finditer(source):
         literal = match.group()
@@ -116,7 +131,25 @@ def java_records(path, source, types):
         # The rejected media body is supplied separately by MediaService.
         for i, label in enumerate(labels):
             line = source.count("\n", 0, call.start(1) + label.start()) + 1
-            yield Record(path, line, "inbox/" + events[i % len(events)], label.group()[1:-1])
+            event = events[i % len(events)]
+            yield Record(path, line, "inbox/" + event, label.group()[1:-1], inbox_recipient(event, call[1]))
+
+
+def shared_records():
+    # Use the compiler-checked source once. Every emitted feature gets a separate
+    # scope and owner in the ledger, including plural variants and screen readers.
+    source = ROOT / "packages/shared-types/messages/en-IN.json"
+    for namespace, entries in json.loads(source.read_text(encoding="utf-8")).items():
+        path = f"packages/shared-types/src/messages/{namespace}.ts"
+        lines = (ROOT / path).read_text(encoding="utf-8").splitlines()
+        for key, value in entries.items():
+            number = next(i for i, line in enumerate(lines, 1) if line.startswith(f"  {key}:"))
+            context = f"{namespace}.{key}"
+            if isinstance(value, str):
+                yield Record(path, number, context, value)
+            else:
+                for form, text in value.items():
+                    yield Record(path, number, f"{context}.{form}", text)
 
 
 def scan():
@@ -125,7 +158,8 @@ def scan():
         for path in ROOT.glob(pattern):
             if path.suffix in {".ts", ".tsx", ".js", ".jsx"} and not re.search(r"__tests__|\.(test|spec|d)\.", str(path)):
                 files.add(path.relative_to(ROOT).as_posix())
-    records = client_records(files)
+    shared = list(shared_records())
+    records = client_records(files - {r.file for r in shared}) + shared
     manifest = "mobile/app.json"
     records.append(Record(manifest, 1, "launcher", json.loads((ROOT / manifest).read_text())["expo"]["name"]))
     types = event_types()
@@ -176,7 +210,8 @@ def check(surfaces, files, records, refresh=False):
                 raise ValueError(f"Unmapped screen anchor for {key} in {path}")
     changed = []
     for path, row in ledger.items():
-        content = [(r.kind, r.text) for r in records if r.file == path]
+        content = [(r.kind, r.text, r.recipient) if r.recipient else (r.kind, r.text)
+                   for r in records if r.file == path]
         context = {k: surfaces[k] for k in row["screens"].split()}
         digest = fingerprint([path, content, context, row["owner"], row["risk"]])
         if row["digest"] != digest or row["occurrences"] != str(len(content)):
@@ -198,12 +233,17 @@ def catalogue(surfaces, files, records, refresh=False):
     repeated = {}
     for record in records:
         row = ledger[record.file]
+        scope = row["screens"].split()
+        if record.kind.startswith("inbox/"):
+            scope = list(INBOX_SCREENS)
+        elif record.kind == "media outcome":
+            scope = sorted(set(scope).union(INBOX_SCREENS))
         key = fingerprint([record.file, record.kind, record.text])[:20]
         repeated[key] = repeated.get(key, 0) + 1
         reference = f"en-{key}-{repeated[key]}"
         messages.append(dict(id=reference, source=record.file, line=record.line, context=record.kind,
                              text=record.text, protected=protected(record.text), risk=row["risk"], owner=row["owner"],
-                             screens=row["screens"].split(), trigger=row["digest"], capture=f"{reference}.png",
+                             screens=scope, recipient=record.recipient, trigger=row["digest"], capture=f"{reference}.png",
                              disposition="exclude" if record.kind == "protocol" else "review"))
     candidates = [m for m in messages if m["disposition"] == "review"]
     entries = [(m["risk"], m["text"]) for m in candidates]
@@ -211,7 +251,7 @@ def catalogue(surfaces, files, records, refresh=False):
     unique = distinct(entries)
     templates = dict.fromkeys(RISKS, 0)
     for text, risk in unique.items():
-        if re.search(r"\{\d+\}", text):
+        if re.search(r"\{(?:\d+|[a-z][A-Za-z0-9]*)\}", text):
             templates[risk] += 1
     summary = dict(screens=len(surfaces), sources=len(ledger), channels=len(channels), candidates=len(candidates),
                    distinct=len(unique), excluded=len(messages)-len(candidates),

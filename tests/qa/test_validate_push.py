@@ -79,3 +79,19 @@ esac
         checks = self.validate(code=23)
         self.assertIn("docker stop fresh-cache fresh-db", checks)
         self.assertNotIn("check_api_rebuild.py", checks)
+
+    def test_client_only_fixture_propagates_failure_and_cleans_up_redis(self):
+        env = dict(HOME=str(self.root), PATH=f"{self.root}/bin:{os.environ['PATH']}")
+        for code in (0, 23):
+            with self.subTest(code=code):
+                self.log.write_text("")
+                result = subprocess.run([
+                    "bash", "scripts/with-workspace-fixtures.sh", "--clients", "bash", "-c",
+                    '[[ "$REDIS_URL" == redis://127.0.0.1:5001 ]] || exit 42; exit "$1"', "client", str(code)
+                ], cwd=self.root, env=env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, code, result.stderr)
+                checks = self.log.read_text()
+                self.assertEqual(checks.count("docker run "), 1)
+                self.assertIn("docker exec fresh-cache redis-cli ping", checks)
+                self.assertNotIn("5432", checks)
+                self.assertEqual(checks.splitlines()[-1], "docker stop fresh-cache")

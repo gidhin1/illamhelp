@@ -1,4 +1,4 @@
-"""TC-OPS-006-A / TC-OPS-007-A. Exercise cached infrastructure images in disposable networkless containers."""
+"""TC-OPS-006-A / TC-OPS-007-A. Exercise local infrastructure images in disposable networkless containers."""
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -11,11 +11,14 @@ import unittest
 from render import ROOT, render
 
 
-def docker(*args, env=None, stdin=b""):
+def docker_environment():
     # Ignore application variables and never load the project's .env.
-    client = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT") if k in os.environ}
+    return {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT") if k in os.environ}
+
+
+def docker(*args, env=None, stdin=b""):
     result = subprocess.run(
-        ["docker", *args], cwd=ROOT, env={**client, **(env or {})},
+        ["docker", *args], cwd=ROOT, env={**docker_environment(), **(env or {})},
         capture_output=True, input=stdin, timeout=20,
     )
     if result.returncode:
@@ -178,15 +181,23 @@ class ServiceStartup(unittest.TestCase):
         spec = next(obj for obj in self.infra if obj["kind"] == "StatefulSet"
                     and obj["metadata"]["name"] == "fixture-opensearch")["spec"]["template"]["spec"]
         container, = spec["containers"]
-        self.assertEqual(container["image"], compose["image"])
-        self.assertRegex(container["image"], r"@sha256:[a-f0-9]{64}$")
+        self.assertEqual(compose["pull_policy"], "build")
+        self.assertEqual(compose["build"]["dockerfile"], "opensearch.Dockerfile")
+        self.assertEqual(container["imagePullPolicy"], "Never")
+        image = subprocess.check_output(
+            ["bash", "scripts/build-search-image.sh"], cwd=ROOT, env=docker_environment(),
+            text=True, timeout=600,
+        ).strip()
+        self.assertRegex(image, r"^illamhelp/opensearch:local-[a-f0-9]{16}$")
+        self.assertEqual(container["image"], image)
+        self.assertEqual(compose["image"], image)
         probe = compose["healthcheck"]["test"][1].replace("$$", "$")
         self.assertTrue(password not in probe)
         self.assertEqual(["sh", "-ec", probe], container["readinessProbe"]["exec"]["command"])
         self.assertEqual({e["name"] for e in container["env"]}, set(compose["environment"]))
         cid = docker("run", "--pull=never", "--detach", "--network=none",
                      *(arg for name in compose["environment"] for arg in ("--env", name)),
-                     container["image"], env=compose["environment"]).decode().strip()
+                     image, env=compose["environment"]).decode().strip()
         self.addCleanup(docker, "rm", "-f", "-v", cid)
         for _ in range(90):
             if docker("exec", cid, "sh", "-c", f"({probe}) && echo ready || true").strip() == b"ready":

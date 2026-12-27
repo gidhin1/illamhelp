@@ -4,7 +4,7 @@
 
 The baseline is the [business requirements](BUSINESS_REQUIREMENTS.md) and nine annexes in this checkout, including the [personal data register and collection checks](docs/privacy/README.md). The objective is to establish whether an eligible person can find work, hire, share private information, obtain help and leave safely on every supported client. A second objective is to prove that staff can operate, contain failures and recover the service at the agreed cost and load.
 
-**Release assessment remains on hold.** The catalogue maps 696 test designs to 452 BRD identifiers, including 384 detailed rows, nine outcomes, twelve decisions, eight future opportunities, sixteen gates and 23 integrated scenarios. One row can have several execution variants. A mapped requirement establishes design coverage. It does not prove that the software meets it. See the [dated run record](docs/qa/local-results.md) for the limited checks actually performed.
+**Release assessment remains on hold.** The catalogue maps 700 test designs to 453 BRD identifiers, including 385 detailed rows, nine outcomes, twelve decisions, eight future opportunities, sixteen gates and 23 integrated scenarios. One row can have several execution variants. A mapped requirement establishes design coverage. It does not prove that the software meets it. See the [dated run record](docs/qa/local-results.md) for the limited checks actually performed.
 
 ## Start here
 
@@ -33,7 +33,7 @@ Each case gives setup, data, procedure, observable outcome, stage, technique, ap
 | [Engineering](docs/qa/cases/engineering.md) | 21 | Executable client regressions, fresh schema, integrity, failure, generated data and lifecycle exercises |
 | [Quality](docs/qa/cases/service-quality.md) | 83 | UX, accessibility, load, resource use, availability, recovery, release and supply chain |
 | [Governance](docs/qa/cases/governance.md) | 58 | Indian applicability, privacy, standards, safety and accountability |
-| [Language access](docs/qa/cases/languages.md) | 13 | Source coverage, independent review, notice access, eleven launch languages and 110 translation directions |
+| [Language access](docs/qa/cases/languages.md) | 17 | Source coverage, message contracts, independent review, notice access, eleven launch languages and 110 translation directions |
 | [Acceptance](docs/qa/cases/acceptance.md) | 39 | 23 integrated business rehearsals and 16 independent release evidence challenges |
 
 ## Scope and authority
@@ -45,6 +45,8 @@ For changes since [PR #39](https://github.com/gidhin1/illamhelp/pull/39), compar
 Source and existing tests describe observed behavior. The approved policy and owner decisions define the required result. Preserve discrepancies as defects. Where a decision is open, test the existing safe boundary and record the decision-dependent expectation as blocked. Keep optional providers, analytics, ranking modes, alternate search and policy automation behind their own activation evidence. For future scope verify absence of unsupported actions and claims. Payment processing, member-written ratings and reviews, chat and insurance are outside current scope. Staff review of media and verification requests remains in scope.
 
 ### Language coverage for launch
+
+Challenge the [shared message contract](docs/language/messages.md) under GAT-010. Test the sign-in and alert pilot with invalid resources, changed sources, mixed scripts and synthetic long or right-to-left text. Require separate evidence for the complete reviewed resources actually delivered by each client and identity provider. The pilot cannot qualify a language.
 
 Run the [language cases](docs/qa/cases/languages.md) against the [eleven required languages](docs/brd/languages.md) on one candidate. Apply UXQ-010 under GAT-009 for launch, GAT-012 for signed distribution and GAT-015 for later expansion. Test each applicable screen and role at both web widths and on both phones in light and dark themes. Include hosted identity, prompts, assistive technologies, email and support. Repeat for enabled capabilities. A translated screen cannot establish search, moderation, support or translation quality.
 

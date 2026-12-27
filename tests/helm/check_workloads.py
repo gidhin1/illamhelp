@@ -107,6 +107,17 @@ class WorkloadTest(unittest.TestCase):
                     self.assertFalse(optional & (API_KEYS | SEARCH_KEYS | LOGIN_KEYS))
             self.assertFalse(remaining)
 
+    def test_opensearch_is_optional_and_local_only(self):
+        def search_pods(*flags):
+            return [pod for pod in pods(render("illamhelp-local-infra", INFRA, *flags))
+                    if pod["metadata"]["labels"].get(ROLE) == "opensearch"]
+
+        self.assertFalse(search_pods())
+        search, = search_pods("--set", "opensearch.enabled=true")
+        container, = search["spec"]["containers"]
+        self.assertEqual(container["imagePullPolicy"], "Never")
+        self.assertRegex(container["image"], r"^illamhelp/opensearch:local-[a-f0-9]{16}$")
+
     def test_clamav_seeds_only_missing_databases(self):
         docs = render("illamhelp-local-infra", INFRA)
         spec, = [pod["spec"] for pod in pods(docs) if pod["metadata"]["labels"][ROLE] == "clamav"]

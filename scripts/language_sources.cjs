@@ -1,28 +1,33 @@
 // Read application source as data. Do not import components or evaluate template expressions.
 const fs = require("node:fs");
 const ts = require(require.resolve("typescript", { paths: [__dirname + "/../web"] }));
-const visible = /^(?:aria-(?:label|description|valuetext|roledescription)|accessibility(?:Label|Hint)|alt|title|subtitle|label|placeholder|description|hint|helperText|message|text|caption|detail|summary|question|answer|heading|actionLabel|emptyText|error|body|buttonText|tooltip)$/i;
+const visible = /^(?:aria-(?:label|description|valuetext|roledescription)|accessibility(?:Label|Hint)|alt|title|subtitle|(?:aria|pick|picker|camera|upload|action)?label|placeholder|description|hint|helperText|message|text|caption|detail|summary|question|answer|heading|header|eyebrow|emptyText|error|body|buttonText|tooltip)$/i;
 
 function purpose(node) {
   if (ts.isJsxText(node)) return "rendered";
   if (ts.isExpressionStatement(node.parent) || ts.isTypeNode(node.parent)) return null;
   let child = node;
+  const file = node.getSourceFile().fileName;
   for (let p = node.parent; p; child = p, p = p.parent) {
     // The left side is an exact protocol match, never a translation target.
     if (ts.isArrayLiteralExpression(p) && ts.isArrayLiteralExpression(p.parent)
-        && p.getSourceFile().fileName.endsWith("/ui-errors.ts")) {
+        && file.endsWith("/ui-errors.ts")) {
       return p.elements[0] === child ? "protocol" : "feedback";
     }
+    if (ts.isVariableDeclaration(p) && file.endsWith("/ui-errors.ts") && p.name.getText() === "fallback") return "protocol";
     if (ts.isJsxExpression(p) && !ts.isJsxAttribute(p.parent)) return "rendered";
     if (ts.isJsxAttribute(p) || ts.isPropertyAssignment(p)) {
       if (p.name === child) return null;
       const key = p.name.getText().replace(/["']/g, "");
+      if (key === "scope" && file.endsWith("/server/member-auth.ts")) return "protocol";
       if (visible.test(key)) return key;
       if (ts.isJsxAttribute(p) || /^(?:href|route|id|icon|style|color|fontFamily|testID|className|key|type|code|role)$/.test(key)) return null;
       break;
     }
     if (ts.isCallExpression(p) || ts.isNewExpression(p)) {
       const call = p.expression.getText().split(".").pop();
+      // Only the callback route's response and retry page reach the browser.
+      if (file.endsWith("/server/member-auth.ts") && (call === "Error" || call === "super")) return "protocol";
       if (/^(?:Error|.*Error|alert|confirm|setHint|setNotice|setMessage|setFeedback|Response)$/.test(call)) return "feedback";
       if (/^(?:fetch|replace|join|split|log|warn|error|addEventListener|test|match|includes|startsWith|endsWith|querySelectorAll)$/.test(call)) return null;
     }
@@ -58,7 +63,7 @@ function scan(file, source) {
 function candidate(text) {
   if (/max-age=|^Unexpected mobile render failure$/.test(text)) return false;
   if (/redis\.call\(|^\s*\(\(\) =>|^<!doctype|\b(?:solid|rgba|linear-gradient)\b|^\d+(?:px|vh|rem)|^(?:Authorization|Bearer\b|Content-Type|Accept$)|^a\[href\]/i.test(text)) return false;
-  return /(?:^\p{Lu}\p{Ll}+[.!?…]?$|[\p{L}.,!?]\s+[\p{L}{(]|^\{\d+\}\s+\p{L})/u.test(text);
+  return /(?:^\p{Lu}\p{Ll}+(?:[.!?…]|\.\.\.)?$|[\p{L}.,!?]\s+[\p{L}{(]|^\{\d+\}\s+\p{L}|^\p{Lu}\p{Ll}+\s+\d+%$|^IllamHelp$)/u.test(text);
 }
 
 for (const file of process.argv.slice(2)) scan(file, fs.readFileSync(file, "utf8"));

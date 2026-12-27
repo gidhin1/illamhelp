@@ -1,5 +1,6 @@
 "use client";
 
+import { alertBadge } from "@illamhelp/shared-types/messages/alertBadge";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -112,7 +113,7 @@ function ThemeButtons(): JSX.Element {
 
 function UnreadBadge({ count, drawer = false }: { count: UnreadCount; drawer?: boolean }) {
   if (count === undefined || count === 0) return null;
-  const description = count === null ? "Unread count unavailable. Open Alerts to refresh." : `${count} unread alerts`;
+  const description = count === null ? alertBadge.unknownHint : alertBadge.description({ count });
   return (
     <span className="badge" data-testid={drawer ? "drawer-alerts-badge" : "nav-notifications-unread-badge"}
       role="img" title={description} aria-label={description}
@@ -182,7 +183,7 @@ export function NavBar({ unreadCount }: { unreadCount?: UnreadCount } = {}): JSX
   const currentTitle = useMemo(() => {
     const match = [...MOBILE_NAVIGATION, ...DRAWER_NAV.flatMap((item) => item.children ?? [])].find((item) => isActivePath(pathname, item.webHref));
     const legalPage = Object.values(legalPages).find((page) => page.href === pathname);
-    return match?.mobileTitle ?? legalPage?.label ?? "IllamHelp";
+    return match?.mobileTitle ?? legalPage?.label;
   }, [pathname]);
 
   return (
@@ -201,8 +202,8 @@ export function NavBar({ unreadCount }: { unreadCount?: UnreadCount } = {}): JSX
           <NavIcon name="menu" />
         </button>
         <div className="mobile-shell-header-copy">
-          <span className="mobile-shell-title">{currentTitle}</span>
-          <span className="mobile-shell-subtitle">IllamHelp</span>
+          <span className="mobile-shell-title">{currentTitle ?? "IllamHelp"}</span>
+          {currentTitle ? <span className="mobile-shell-subtitle">IllamHelp</span> : null}
         </div>
         {user ? (
           <Link prefetch={prefetch} href="/profile" className="mobile-shell-avatar" aria-label="Open profile">

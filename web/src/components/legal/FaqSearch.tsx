@@ -14,7 +14,7 @@ export function FaqSearch(): JSX.Element {
     <div className="stack">
       <Card variant="action" className="stack">
         <Field label="Search questions">
-          <TextInput type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="e.g. verification documents" />
+          <TextInput type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="e.g. verification" />
         </Field>
         {query.trim() ? (
           <div className="legal-search-actions">

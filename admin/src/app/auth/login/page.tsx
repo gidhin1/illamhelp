@@ -1,5 +1,7 @@
 "use client";
 
+import { identity } from "@illamhelp/shared-types/messages/identity";
+import { staff } from "@illamhelp/shared-types/messages/staff";
 import { formatUiError } from "@illamhelp/shared-types";
 
 import { useRouter } from "next/navigation";
@@ -47,7 +49,7 @@ export default function AdminLoginPage(): React.JSX.Element {
       // Still receive an abandoned exchange so the provider can revoke its credential.
       if (await applyAuthSession(() => login({ username, password, otp }), attempt.signal)) router.replace("/");
     } catch (requestError) {
-      if (!attempt.signal.aborted) setError(formatUiError(requestError, "Couldn’t sign in. Try again."));
+      if (!attempt.signal.aborted) setError(formatUiError(requestError, identity.signInError));
     } finally {
       pending.current = null;
       if (!attempt.signal.aborted) setSubmitting(false);
@@ -59,13 +61,13 @@ export default function AdminLoginPage(): React.JSX.Element {
       <section className="section">
         <div className="container" style={{ maxWidth: "640px" }}>
           <SectionHeader
-            eyebrow="Admin"
-            title="Sign in"
-            subtitle="Sign in with your admin or support account."
+            eyebrow={staff.area}
+            title={identity.signIn}
+            subtitle={staff.instructions}
           />
           <Card className="stack">
             <form onSubmit={onSubmit} className="stack">
-              <Field label="Username or email">
+              <Field label={identity.username}>
                 <TextInput
                   required
                   autoComplete="username"
@@ -73,7 +75,7 @@ export default function AdminLoginPage(): React.JSX.Element {
                   onChange={(event) => setUsername(event.target.value)}
                 />
               </Field>
-              <Field label="Password">
+              <Field label={identity.password}>
                 <TextInput
                   required
                   type="password"
@@ -82,12 +84,12 @@ export default function AdminLoginPage(): React.JSX.Element {
                   onChange={(event) => setPassword(event.target.value)}
                 />
               </Field>
-              <Field label="Authenticator code">
+              <Field label={staff.authenticator}>
                 <TextInput required autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}"
-                  maxLength={6} placeholder="6-digit code" value={otp} onChange={event => setOtp(event.target.value)} />
+                  maxLength={6} placeholder={staff.codeHint} value={otp} onChange={event => setOtp(event.target.value)} />
               </Field>
               <Button type="submit" disabled={submitting}>
-                {submitting ? "Signing in..." : "Sign in"}
+                {submitting ? identity.signingIn : identity.signIn}
               </Button>
             </form>
             {error ? <Banner tone="error">{error}</Banner> : null}

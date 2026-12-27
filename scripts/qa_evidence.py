@@ -273,13 +273,17 @@ def ci(root, *, project=catalogue.ROOT, output=OUTPUT):
             or repo.get("visibility", "private") != "private" or repo.get("fork", False) is not False
             or ("pull_request" in event and source.get("full_name") != gh.REPO)):
         raise ValueError("Only same-repository private CI may collect QA results")
+    include_api = os.environ.get("QA_INCLUDE_API", "true")
+    if include_api not in {"true", "false"} or (include_api == "false" and
+            (os.environ.get("GITHUB_EVENT_NAME") != "pull_request" or "pull_request" not in event)):
+        raise ValueError("Only a client pull request may omit API evidence")
     run_id = "ci-" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
     build = os.environ["GITHUB_SHA"]
     _ci_identity(run_id, build)
     runs.start(root, run_id, build, "github", "Cross-platform", "ci")
     xml = sorted((project / "api-java/target/surefire-reports").glob("TEST-*.xml"))
     shared = output / "shared.json"
-    if xml:
+    if include_api == "true" and xml:
         collect(root, run_id, "junit", xml)
     if shared.is_file():
         collect(root, run_id, "vitest", [shared])
@@ -290,7 +294,7 @@ def ci(root, *, project=catalogue.ROOT, output=OUTPUT):
                 utc=meta["created"], stats=stats)
     _check_ci(info, {r["Case"] for r in meta["rows"]}, meta["catalogue"])
     write(output / "ci-summary.json", json.dumps(info, sort_keys=True))
-    if not xml or not shared.is_file():
+    if (include_api == "true" and not xml) or not shared.is_file():
         raise ValueError("Missing private Vitest or Surefire report. Partial results retained.")
     if stats["failed"] or stats["blocked"]:
         raise ValueError("Automation reported a failure or interruption. Review the private cycle.")

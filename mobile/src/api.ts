@@ -1,6 +1,6 @@
 import {
   checkedJobPost, checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification,
-  contactShareStatus, memberCommands, profileEditCount, safeResponseMessage,
+  checkUnreadCount, contactShareStatus, memberCommands, profileEditCount, safeResponseMessage,
   type SafetyReportInput, type SafetyReportPage, type SafetyReportReceipt,
   type ProfileContactKey, type ProfilePatch, type ProfileSharingPage
 } from "@illamhelp/shared-types";
@@ -1098,13 +1098,6 @@ export function listNotifications(
   const path = queryString ? `/notifications?${queryString}` : "/notifications";
   return apiRequest<NotificationListResponse>(path, { signal: signal as RequestInit["signal"] }, accessToken)
     .then(checkUnreadCount);
-}
-
-function checkUnreadCount<T extends { unreadCount: number }>(response: T): T {
-  if (!Number.isSafeInteger(response?.unreadCount) || response.unreadCount < 0) {
-    throw new Error("Unread count unavailable.");
-  }
-  return response;
 }
 
 export function getUnreadNotificationCount(

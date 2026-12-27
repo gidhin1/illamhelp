@@ -1,3 +1,5 @@
+import { nativeIdentity } from "@illamhelp/shared-types/messages/nativeIdentity";
+import { identity } from "@illamhelp/shared-types/messages/identity";
 import type { JSX } from "react";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Checkbox } from "react-native-paper";
@@ -192,23 +194,25 @@ export function AuthScreen({
         <View style={styles.modeSwitch}>
           <Pressable
             style={[styles.modeButton, mode === "login" ? styles.modeButtonSelected : null]}
+            disabled={busy}
             onPress={() => setMode("login")}
             testID="auth-mode-login"
             accessibilityRole="tab"
-            accessibilityLabel="Sign in"
-            accessibilityState={{ selected: mode === "login" }}
+            accessibilityLabel={identity.signIn}
+            accessibilityState={{ disabled: busy, selected: mode === "login" }}
           >
             <Text style={[styles.modeButtonLabel, mode === "login" ? styles.modeButtonLabelSelected : null]}>
-              Sign in
+              {identity.signIn}
             </Text>
           </Pressable>
           <Pressable
             style={[styles.modeButton, mode === "register" ? styles.modeButtonSelected : null]}
+            disabled={busy}
             onPress={() => setMode("register")}
             testID="auth-mode-register"
             accessibilityRole="tab"
-            accessibilityLabel="Create account"
-            accessibilityState={{ selected: mode === "register" }}
+            accessibilityLabel={identity.create}
+            accessibilityState={{ disabled: busy, selected: mode === "register" }}
           >
             <Text
               style={[
@@ -216,7 +220,7 @@ export function AuthScreen({
                 mode === "register" ? styles.modeButtonLabelSelected : null
               ]}
             >
-              Create account
+              {identity.create}
             </Text>
           </Pressable>
         </View>
@@ -226,14 +230,14 @@ export function AuthScreen({
         {mode === "login" ? (
           <SectionCard
             key="login"
-            title="Sign in"
-            subtitle={onHosted ? undefined : "Sign in with your username or email and password."}
+            title={identity.signIn}
+            subtitle={onHosted ? undefined : nativeIdentity.instructions}
             motion="rise"
           >
             {onHosted ? <HostedAuthButtons busy={busy} password onStart={onHosted} /> : (
               <>
                 <InputField
-                  label="Username or email"
+                  label={identity.username}
                   value={loginForm.username}
                   onChangeText={(value) => setLoginForm({ ...loginForm, username: value })}
                   placeholder="anita_worker_01"
@@ -242,17 +246,17 @@ export function AuthScreen({
                   testID="auth-login-username"
                 />
                 <InputField
-                  label="Password"
+                  label={identity.password}
                   value={loginForm.password}
                   onChangeText={(value) => setLoginForm({ ...loginForm, password: value })}
-                  placeholder="Enter your password"
+                  placeholder={identity.passwordHint}
                   secureTextEntry
                   autoComplete="current-password"
                   textContentType="password"
                   testID="auth-login-password"
                 />
                 <AppButton
-                  label={busy ? "Signing in..." : "Sign in"}
+                  label={busy ? identity.signingIn : identity.signIn}
                   onPress={() => {
                     void onLogin();
                   }}
@@ -265,7 +269,7 @@ export function AuthScreen({
         ) : (
           <SectionCard
             key="register"
-            title="Create account"
+            title={identity.create}
             subtitle="Post jobs or offer your services."
             motion="rise"
           >
@@ -314,7 +318,7 @@ export function AuthScreen({
               testID="auth-register-phone"
             />
             <InputField
-              label="Password"
+              label={identity.password}
               value={registerForm.password}
               onChangeText={(value) => setRegisterForm({ ...registerForm, password: value })}
               placeholder="Create a password"
@@ -337,14 +341,14 @@ export function AuthScreen({
                   labelStyle={[localStyles.legal, localStyles.legalAgreement]}
                 />
                 <View style={localStyles.legalLinkRow}>
-                  <AppButton label="Terms" variant="ghost" onPress={() => setLegalModalTab("terms")} accessibilityLabel="Open Terms and Conditions" testID="auth-open-terms" />
-                  <AppButton label="Privacy Policy" variant="ghost" onPress={() => setLegalModalTab("privacy")} accessibilityLabel="Open Privacy Policy" testID="auth-open-privacy-policy" />
-                  <AppButton label="FAQ" variant="ghost" onPress={() => setLegalModalTab("faq")} accessibilityLabel="Open FAQ" testID="auth-open-faq" />
+                  <AppButton label={identity.terms} variant="ghost" onPress={() => setLegalModalTab("terms")} accessibilityLabel="Open Terms and Conditions" testID="auth-open-terms" />
+                  <AppButton label={identity.privacy} variant="ghost" onPress={() => setLegalModalTab("privacy")} accessibilityLabel="Open Privacy Policy" testID="auth-open-privacy-policy" />
+                  <AppButton label={identity.faq} variant="ghost" onPress={() => setLegalModalTab("faq")} accessibilityLabel="Open FAQ" testID="auth-open-faq" />
                 </View>
               </View>
             </View>
             <AppButton
-              label={busy ? "Creating..." : "Create account"}
+              label={busy ? "Creating..." : identity.create}
               onPress={() => {
                 void onRegister();
               }}
@@ -360,7 +364,7 @@ export function AuthScreen({
             Your contact details stay private until you choose to share them with a connection.
           </Text>
         </View>
-        {onHosted ? <AnalyticsConsentBanner inline /> : null}
+        <AnalyticsConsentBanner inline />
         <Modal
           visible={legalModalTab !== null}
           transparent

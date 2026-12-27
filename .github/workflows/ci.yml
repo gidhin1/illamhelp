@@ -37,6 +37,7 @@ jobs:
     outputs:
       trivy: ${{ env.TRIVY_VERSION }}
       docs: ${{ steps.scope.outputs.docs }}
+      backend: ${{ steps.scope.outputs.backend }}
       images: ${{ steps.scope.outputs.images }}
       api: ${{ steps.scope.outputs.api }}
     steps:
@@ -58,7 +59,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up JDK 21
-        if: needs.scope.outputs.docs == 'false'
+        if: needs.scope.outputs.backend == 'true'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '21'
@@ -66,7 +67,7 @@ jobs:
           problem-matcher: true
           cache: maven
       - name: Ensure Maven is available
-        if: needs.scope.outputs.docs == 'false'
+        if: needs.scope.outputs.backend == 'true'
         run: bash scripts/ci-setup-maven.sh
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -90,13 +91,21 @@ jobs:
         run: |
           python3 -m unittest discover -s tests/media -p 'test_*.py'
           python3 -m unittest discover -s tests/capacity -p 'test_*.py'
-      - name: Test workspace and PostgreSQL contracts
+      - name: Verify the selected workspace contracts
         if: needs.scope.outputs.docs == 'false'
         id: workspace-tests
-        run: bash scripts/with-workspace-fixtures.sh pnpm test
+        env:
+          BACKEND: ${{ needs.scope.outputs.backend }}
+        run: |
+          if [[ "$BACKEND" == true ]]; then
+            bash scripts/with-workspace-fixtures.sh pnpm test
+          else
+            test "$BACKEND" = false
+            bash scripts/with-workspace-fixtures.sh --clients pnpm -r test
+          fi
 
       - name: Compare the tested API with a clean offline rebuild
-        if: needs.scope.outputs.docs == 'false'
+        if: needs.scope.outputs.backend == 'true'
         id: api-package
         timeout-minutes: 5
         run: |
@@ -110,17 +119,8 @@ jobs:
           python3 -B tests/qa/check_api_rebuild.py --tested-jar api-java/target/*.jar --github-output "$GITHUB_OUTPUT"
 
       - name: Rehearse encrypted profile recovery and rotation with the packaged API
-        if: needs.scope.outputs.docs == 'false'
+        if: needs.scope.outputs.backend == 'true'
         run: node tests/postgres/profile_rotation.mjs
-
-      - name: Record shared QA journeys without retries
-        if: >-
-          needs.scope.result == 'success' && !cancelled() &&
-          (steps.workspace-tests.outcome == 'success' || steps.workspace-tests.outcome == 'failure')
-        run: |
-          umask 077
-          mkdir -p reports/qa/private
-          corepack pnpm exec vitest run packages/shared-types/test/qa-journeys.test.ts --retry=0 --reporter=json --outputFile=reports/qa/private/shared.json
 
       # A rerun may carry an older visibility in its event. Confirm live access
       # before exporting anything. Local act uses its isolated artifact server.
@@ -139,9 +139,18 @@ jobs:
             .visibility == "private" and .fork == false
           ' >/dev/null
 
+      - name: Record shared QA journeys without retries
+        if: "!cancelled() && steps.private-export.outcome == 'success'"
+        run: |
+          umask 077
+          mkdir -p reports/qa/private
+          corepack pnpm exec vitest run packages/shared-types/test/qa-journeys.test.ts --retry=0 --reporter=json --outputFile=reports/qa/private/shared.json
+
       - name: Summarize private Vitest and Surefire results
         id: qa-summary
         if: "!cancelled() && steps.private-export.outcome == 'success'"
+        env:
+          QA_INCLUDE_API: ${{ needs.scope.outputs.backend }}
         run: |
           umask 077
           python3 -B scripts/qa.py ci
@@ -157,11 +166,15 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Test replica overload recovery and member cache isolation
+      - name: Test replica overload recovery
+        if: needs.scope.outputs.backend == 'true'
+        timeout-minutes: 10
+        run: python3 -B tests/overload/rehearse.py api-java/target/*.jar
+
+      - name: Test member cache isolation
         if: needs.scope.outputs.docs == 'false'
         timeout-minutes: 10
         run: |
-          python3 -B tests/overload/rehearse.py api-java/target/*.jar
           pnpm --filter @illamhelp/web build
           python3 -B tests/overload/web_cache.py
 
@@ -283,27 +296,6 @@ jobs:
           curl -fsSL --retry 3 https://semgrep.dev/c/auto -o "$rules/auto.yml"
           semgrep scan --metrics=off --disable-version-check --config "$rules/auto.yml" --error --exclude node_modules
 
-  build:
-    needs: scope
-    name: Build (Maven)
-    if: needs.scope.outputs.docs == 'false'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Set up JDK 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-          problem-matcher: true
-      - name: Ensure Maven is available
-        run: bash scripts/ci-setup-maven.sh
-      - name: Build with Maven
-        run: mvn clean compile
-        working-directory: api-java
-
   helm:
     needs: scope
     name: Helm Lint And Template
@@ -338,9 +330,19 @@ jobs:
       - name: Check workload routes and credential boundaries
         run: python3 -B tests/helm/check_workloads.py
 
+  # A web-only matrix has no JAR input and can run alongside the tests.
+  client-images:
+    needs: scope
+    if: needs.scope.outputs.api == 'false' && needs.scope.outputs.images != '[]' && !inputs.publish
+    uses: ./.github/workflows/images.yml
+    with:
+      images: ${{ needs.scope.outputs.images }}
+      api_sha256: ''
+      trivy_version: ${{ needs.scope.outputs.trivy }}
+
   app-images:
-    needs: [scope, quality, trivy, trivy-images, semgrep, gitleaks, build, helm]
-    if: needs.scope.outputs.images != '[]' && !inputs.publish
+    needs: [scope, quality, trivy, trivy-images, semgrep, gitleaks, helm]
+    if: needs.scope.outputs.api == 'true' && !inputs.publish
     uses: ./.github/workflows/images.yml
     with:
       images: ${{ needs.scope.outputs.images }}
@@ -348,7 +350,7 @@ jobs:
       trivy_version: ${{ needs.scope.outputs.trivy }}
 
   release:
-    needs: [scope, quality, trivy, trivy-images, semgrep, gitleaks, build, helm]
+    needs: [scope, quality, trivy, trivy-images, semgrep, gitleaks, helm]
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' &&
       github.event.repository.private == true && github.event.repository.visibility == 'private'
@@ -365,27 +367,40 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [scope, quality, trivy, trivy-images, semgrep, gitleaks, build, helm, app-images, release]
+    needs: [scope, quality, trivy, trivy-images, semgrep, gitleaks, helm, client-images, app-images, release]
     runs-on: ubuntu-latest
     steps:
       - name: Require every planned job
         env:
           IMAGE_RESULT: ${{ needs.app-images.result }}
+          CLIENT_RESULT: ${{ needs.client-images.result }}
+          API: ${{ needs.scope.outputs.api }}
           RELEASE_RESULT: ${{ needs.release.result }}
           IMAGES: ${{ needs.scope.outputs.images }}
           CHECKS: >-
             ${{ needs.scope.result == 'success' && needs.quality.result == 'success' &&
                 needs.trivy.result == 'success' && needs.trivy-images.result == 'success' &&
                 needs.semgrep.result == 'success' && needs.gitleaks.result == 'success' &&
-                needs.helm.result == 'success' &&
-                (needs.build.result == 'success' || (needs.scope.outputs.docs == 'true' && needs.build.result == 'skipped')) }}
+                needs.helm.result == 'success' }}
           PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
         run: |
           test "$CHECKS" = true
           if [[ "$PUBLISH" == true ]]; then
             test "$RELEASE_RESULT" = success
-          elif [[ "$IMAGES" == '[]' ]]; then
+            test "$CLIENT_RESULT" = skipped
             test "$IMAGE_RESULT" = skipped
           else
-            test "$IMAGE_RESULT" = success
+            test "$RELEASE_RESULT" = skipped
+            if [[ "$API" == true ]]; then
+              test "$IMAGE_RESULT" = success
+              test "$CLIENT_RESULT" = skipped
+            else
+              test "$API" = false
+              test "$IMAGE_RESULT" = skipped
+              if [[ "$IMAGES" == '[]' ]]; then
+                test "$CLIENT_RESULT" = skipped
+              else
+                test "$CLIENT_RESULT" = success
+              fi
+            fi
           fi

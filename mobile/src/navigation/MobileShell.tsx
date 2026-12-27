@@ -1,3 +1,4 @@
+import { alertBadge } from "@illamhelp/shared-types/messages/alertBadge";
 import type { JSX } from "react";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -602,7 +603,7 @@ export function MobileShell({
                         accessibilityRole="button"
                         accessibilityLabel={item.label}
                         accessibilityHint={item.key !== "alerts" || unreadAlertsCount === undefined ? undefined
-                          : unreadAlertsCount === null ? "Unread count unavailable" : `${unreadAlertsCount} unread`}
+                          : unreadAlertsCount === null ? alertBadge.unavailable : alertBadge.description({ count: unreadAlertsCount })}
                         accessibilityState={{ selected: active }}
                       >
                         <View style={[styles.drawerIconShell, active ? styles.drawerIconShellActive : null]}>
@@ -620,7 +621,7 @@ export function MobileShell({
                         {item.key === "alerts" && unreadAlertsCount === null ? (
                           <View style={{ flex: 1 }}>
                             <Text style={styles.drawerItemLabel}>{item.label}</Text>
-                            <Text style={styles.profileHandle} testID="alerts-badge-unavailable">Unread count unavailable</Text>
+                            <Text style={styles.profileHandle} testID="alerts-badge-unavailable">{alertBadge.unavailable}</Text>
                           </View>
                         ) : <Text style={styles.drawerItemLabel}>{item.label}</Text>}
                       </Pressable>
