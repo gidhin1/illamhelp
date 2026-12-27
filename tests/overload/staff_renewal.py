@@ -9,9 +9,11 @@ import shutil
 import subprocess
 import tempfile
 
+from issuer_login import OPTIONAL_REALM, check_login
 from rehearse import POSTGRES, REDIS, docker, free_port, probe, stop, wait_until
 
 ROOT = Path(__file__).resolve().parents[2]
+THEME = ROOT / "charts/illamhelp-local-infra/files/keycloak/themes/illamhelp/login"
 
 
 def start(cleanup, image, port, *args, secrets_env=None, command=()):
@@ -47,7 +49,12 @@ def run(jar, measure_bearer=False):
             (work / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / path, work / path)
         secret = secrets.token_hex(24)
-        issuer, address = start(cleanup, image, 8080, "-e", "KC_BOOTSTRAP_ADMIN_USERNAME=fixture-admin",
+        # Mirror the two Compose mounts. No other local templates may affect the rendered form.
+        mounts = []
+        for filename in ("theme.properties", "messages/messages_en.properties"):
+            target = f"/opt/keycloak/themes/illamhelp/login/{filename}"
+            mounts.extend(["--mount", f"type=bind,src={THEME / filename},dst={target},readonly"])
+        issuer, address = start(cleanup, image, 8080, "-e", "KC_BOOTSTRAP_ADMIN_USERNAME=fixture-admin", *mounts,
                                 secrets_env={"KC_BOOTSTRAP_ADMIN_PASSWORD": secrets.token_hex(24)},
                                 command=("start-dev",))
         env = {k: os.environ[k] for k in ("PATH", "HOME", "JAVA_HOME") if k in os.environ}
@@ -58,6 +65,19 @@ def run(jar, measure_bearer=False):
         subprocess.run(["bash", "scripts/keycloak-dev-bootstrap.sh"], cwd=work,
                        env=dict(env, KEYCLOAK_SERVICE_SECRET=secret),
                        stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, check=True, timeout=240)
+        issuer_port = int(address.split(":")[1])
+        messages = THEME / "messages/messages_en.properties"
+        check_login(issuer_port, messages)
+        # Exercise optional controls in a separate empty realm in this fixture only.
+        # A second built-in locale exposes the menu. Only English is checked.
+        subprocess.run(["docker", "exec", issuer, "/opt/keycloak/bin/kcadm.sh", "create", "realms",
+                        "-s", f"realm={OPTIONAL_REALM}", "-s", "enabled=true", "-s", "loginTheme=illamhelp",
+                        "-s", "registrationAllowed=true", "-s", "resetPasswordAllowed=true",
+                        "-s", "internationalizationEnabled=true", "-s", "defaultLocale=en",
+                        "-s", 'supportedLocales=["en","de"]', "--server", "http://localhost:8080"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, check=True, timeout=30)
+        check_login(issuer_port, messages, optional=True)
+        print("Issuer login theme and all six English labels passed across two fixture realms.")
         password = secrets.token_hex(24)
         db, pg = start(cleanup, POSTGRES, 5432, "--label", f"illamhelp.staff-issuer={issuer}",
                        secrets_env={"POSTGRES_PASSWORD": password})

@@ -7,7 +7,7 @@ service=illamhelp-identity-service
 : "${KEYCLOAK_SERVICE_SECRET:?Missing identity service secret}"
 # Store security events at the identity provider without saving request representations or credentials.
 "$kc" update "realms/$realm" -s eventsEnabled=true -s eventsExpiration=604800 \
-  -s adminEventsEnabled=true -s adminEventsDetailsEnabled=false
+  -s adminEventsEnabled=true -s adminEventsDetailsEnabled=false -s loginTheme=illamhelp
 client_id() {
   "$kc" get clients -r "$realm" -q "clientId=$1" --fields id --format csv --noquotes
 }

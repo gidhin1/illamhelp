@@ -2,6 +2,21 @@
 
 ## Language readiness
 
+### Hosted sign-in labels
+
+**27 December 2026 · LNG-004** · [Identity setup](../IDENTITY.md#hosted-login-wording) · [Local checks](automation.md#language-readiness) · [Cases](cases/languages.md)
+
+TC-LNG-004-A checked the provider's inherited login theme and six English labels from the shared catalogue. The working copy from before the packaging change was rejected. The regenerated review matched the two login files in the packaged infrastructure chart. Packaged and source renders agreed with persistence on and off. All ten Helm workload checks passed. Compose and Helm mount the same resources read-only. Removing either file blocked chart rendering and changing either one changed the pod checksum.
+
+| Check | Observation | Limits |
+|---|---|---|
+| Fresh Keycloak realms | The application realm rendered the expected username, password and sign-in controls. A separate empty realm also exposed registration, reset and the language menu. All six labels matched. | The second realm used an additional built-in locale solely to expose the English menu. No product language or registration policy changed. |
+| Hosted form in two browsers | Chromium and WebKit passed 16 cases across both realms, 1440 and 320 CSS pixels, light and dark. The form followed the preferred colour scheme. No clipped controls, overflow, broken assets or unexpected external requests appeared. | The browser probes used the built-in account client and submitted no credentials. The app's own redirect, mail and external provider flows require separate checks. |
+| Staff sessions | Two local rehearsals passed MFA, renewal, removal of the role in the application and at the issuer, and replay denial. | Separate temporary staff accounts on loopback. No existing realm or cluster was changed. |
+| Native sign-in | Both visible simulators showed the existing English form in light and dark without clipping. The unsigned iPhone build retained its analytics storage recovery message. | The app inputs were unchanged. These were installed direct sign-in screens, separate from the hosted browser checks. |
+
+TC-LNG-004-D remains open. The local checks cannot qualify deployed clients, signed packages, other languages or independent human review.
+
 ### Private language review and sign-in checks
 
 **27 December 2026 · LNG-001 and LNG-004** · [Review procedure](../language/messages.md#inspect-one-language-privately) · [Reproduction](automation.md#language-readiness) · [Cases](cases/languages.md)

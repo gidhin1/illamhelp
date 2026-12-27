@@ -9,9 +9,11 @@ const require = createRequire(import.meta.url);
 const ts = require(require.resolve("typescript", { paths: ["./web"] }));
 const english = load("packages/shared-types/messages/en-IN.json");
 const generated = compile(english, english, "en-IN");
+const login = "charts/illamhelp-local-infra/files/keycloak/themes/illamhelp/login";
 
 function contract() {
-  const issuer = generated.get("infra/keycloak/themes/illamhelp/login/messages/messages_en.properties");
+  assert.equal(generated.get(login + "/theme.properties"), "parent=keycloak.v2\n");
+  const issuer = generated.get(login + "/messages/messages_en.properties");
   assert.ok(issuer.includes("doLogIn=" + english.identity.signIn + "\n"));
   assert.ok(issuer.includes("usernameOrEmail=" + english.identity.username + "\n"));
   assert.ok(issuer.includes("languages=" + english.issuer.languageMenu + "\n"));
@@ -28,12 +30,12 @@ function contract() {
     unreviewed: "extra" }, "hi-IN"), /rejected/);
   validate({ demo: { brand: "Use Google with IllamHelp" } },
     { demo: { brand: "IllamHelp पर Google का उपयोग करें" } }, "hi-IN");
-  assert.match(hi.get("infra/keycloak/themes/illamhelp/login/messages/messages_hi.properties"), /languages=भाषाएँ/);
+  assert.match(hi.get(login + "/messages/messages_hi.properties"), /languages=भाषाएँ/);
   // Preserve conjunct controls, combining marks and valid supplementary characters in actual output.
   const joined = "क्\u200Dष क्\u200Cष 📩";
   const joinedCopy = { ...messages, identity: { ...messages.identity, signIn: joined } };
   const files = compile(sample, joinedCopy, "hi-IN");
-  assert.ok(files.get("infra/keycloak/themes/illamhelp/login/messages/messages_hi.properties").includes("doLogIn=" + joined + "\n"));
+  assert.ok(files.get(login + "/messages/messages_hi.properties").includes("doLogIn=" + joined + "\n"));
   assert.ok(files.get("packages/shared-types/src/messages/identity.ts").includes(JSON.stringify(joined)));
   for (const signIn of ["Sign in\u200B", "S\u200Dign in", "Sign\u00A0 in", "ＳＩＧＮ IN", "Sign\u2800 in"]) {
     const changed = { ...messages, identity: { ...messages.identity, signIn } };

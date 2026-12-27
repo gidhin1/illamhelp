@@ -1,0 +1,16 @@
+{{- define "illamhelp-local-infra.keycloakTheme" -}}
+{{- $login := "files/keycloak/themes/illamhelp/login/" -}}
+{{- $theme := required "Missing Keycloak login theme" (.Files.Get (print $login "theme.properties")) -}}
+{{- $messages := required "Missing Keycloak login messages" (.Files.Get (print $login "messages/messages_en.properties")) -}}
+theme.properties: {{ $theme | quote }}
+messages_en.properties: {{ $messages | quote }}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "illamhelp-local-infra.fullname" . }}-keycloak-theme
+  labels:
+    {{- include "illamhelp-local-infra.labels" . | nindent 4 }}
+    app.kubernetes.io/component: keycloak
+data:
+  {{- include "illamhelp-local-infra.keycloakTheme" . | nindent 2 }}

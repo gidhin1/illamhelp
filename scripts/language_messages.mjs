@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const source = "packages/shared-types/messages";
 const output = "packages/shared-types/src/messages";
-const issuer = "infra/keycloak/themes/illamhelp/login/messages";
+const login = "charts/illamhelp-local-infra/files/keycloak/themes/illamhelp/login";
+const issuer = login + "/messages";
 const issuerKeys = {
   doLogIn: ["identity", "signIn"], usernameOrEmail: ["identity", "username"], password: ["identity", "password"],
   doForgotPassword: ["identity", "reset"], doRegister: ["identity", "create"], languages: ["issuer", "languageMenu"]
@@ -148,6 +149,7 @@ export function compile(reference, target, locale) {
     if (slots(value).length) invalid("issuer placeholder");
     return remote + "=" + value.replaceAll("'", "''");
   });
+  files.set(login + "/theme.properties", "parent=keycloak.v2\n");
   files.set(issuer + "/messages_" + locale.split("-")[0] + ".properties", properties.join("\n") + "\n");
   return files;
 }
@@ -249,9 +251,10 @@ function main([mode = "--check", ...args]) {
     inputs.push([source + "/" + file, translation]);
   }
   if (mode === "--complete" && available.length !== locales.length) invalid("missing launch languages");
-  for (const folder of [output, issuer]) {
+  for (const folder of [output, login, issuer]) {
     for (const file of readdirSync(resolve(root, folder))) {
       if (folder === output && file === "format.ts") continue;
+      if (folder === login && file === "messages") continue;
       if (!modules.has(folder + "/" + file)) invalid("stale generated resource");
     }
   }

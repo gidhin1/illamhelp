@@ -13,12 +13,13 @@ from scripts.language_review import LOCALES
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = "packages/shared-types/messages/en-IN.json"
 MODULES = "packages/shared-types/src/messages"
-ISSUER = "infra/keycloak/themes/illamhelp/login/messages"
+LOGIN = "charts/illamhelp-local-infra/files/keycloak/themes/illamhelp/login"
+ISSUER = LOGIN + "/messages"
 SCRIPT = "scripts/language_messages.mjs"
 
 
 def copy_build(root):
-    for path in (MODULES, ISSUER):
+    for path in (MODULES, LOGIN):
         shutil.copytree(ROOT / path, root / path)
     for path in (SOURCE, SCRIPT):
         (root / path).parent.mkdir(parents=True)
@@ -82,7 +83,8 @@ class MessageBuildTest(unittest.TestCase):
             target = root / MODULES
             issuer = root / ISSUER
             for name in [target / "deletion.ts", target / "deletionRecovery.ts",
-                         issuer / "messages_en.properties", target / "unknown.ts",
+                         issuer / "messages_en.properties", root / LOGIN / "theme.properties",
+                         root / LOGIN / "login.ftl", target / "unknown.ts",
                          issuer / "messages_fr.properties", src.with_name("hi_IN.json")]:
                 with self.subTest(path=name.name):
                     prior = name.read_bytes() if name.exists() else None
@@ -186,7 +188,7 @@ class PrivateBundleTest(unittest.TestCase):
         else:
             self.assertIn(b"No release approval.", result.stdout)
 
-    def test_bundle_scope_and_integrity_for_all_tags(self):
+    def test_bundle_scope_and_integrity_for_all_tags(self):  # TC-LNG-004-A
         def public_files():
             return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob("*")
                     if p.is_file() and self.bundles not in p.parents}
@@ -210,9 +212,10 @@ class PrivateBundleTest(unittest.TestCase):
                 self.assertEqual(bundle, {"locale": tag, "source": digest(self.english), "target": digest(messages)})
                 issuer = f"{ISSUER}/messages_{tag.split('-')[0]}.properties"
                 formatter = f"{MODULES}/format.ts"
-                self.assertEqual(set(files), {f"{MODULES}/{name}.ts" for name in messages} | {formatter, issuer})
+                parent = f"{LOGIN}/theme.properties"
+                self.assertEqual(set(files), {f"{MODULES}/{name}.ts" for name in messages} | {formatter, issuer, parent})
                 for name, text in files.items():
-                    if not data or name == formatter:
+                    if not data or name in (formatter, parent):
                         self.assertEqual(text.encode(), public[name])
                     else:
                         self.assertIn(self.marker, text)
