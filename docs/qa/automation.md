@@ -369,7 +369,15 @@ The same validation rules apply to public and private runs of `gidhin1/illamhelp
 
 Before making the repository public, review existing Actions logs and unexpired artifacts for sensitive information. Upload guards affect future runs. Keep private material out of logs in either mode.
 
-The [scope selector](../../scripts/ci_scope.py) compares both sides of renames. Its allowlisted document changes retain the QA suites and security checks. The Java contract fixture `docs/qa/interface-shapes.md` requires full verification. All code changes retain cross-client testing and the API rebuild. A mobile-only change has no deployable container. Member and staff web changes select their own images. Java, database and protocol changes require all three API images. Mixed changes take the union. Unknown inputs, missing bases, shared packages, build tooling and manual runs select all five images.
+The [scope selector](../../scripts/ci_scope.py) compares the checked-out result with its actual base, including both sides of renames. It never accepts a commit label as proof that a hook ran. Security scans, Helm and QA checks remain mandatory. Maven verification already compiles the API from a clean checkout. Only private runs repeat the shared journeys to create a sanitized report.
+
+| Change | Hosted verification |
+|---|---|
+| Allowlisted documents alone | QA and security checks. The Java contract fixture `docs/qa/interface-shapes.md` requires full checks. |
+| Client-only pull request | Frozen install, lint, types, client tests with disposable Redis, production member build and cache isolation. Skip duplicate backend fixtures, JAR verification and backend rehearsals. Private evidence contains only observed client cases. |
+| Backend or mixed pull request, integrated code on main, manual run | Full workspace fixtures, Maven verification, clean rebuild, profile recovery, overload and cache checks. The pre-push hook continues to run the full fixture suite for all code. |
+
+Member and staff web changes select their own images. Shared client sources select both. Mobile-only sources and the listed language checks have no container. Client matrices without an API package start alongside tests. An API matrix waits for a tested JAR. Java, database and protocol changes require all three API images. Mixed changes take the union. Unknown inputs, missing bases, package manifests, workflow changes and manual runs select all five images. The final check requires the chosen matrix to pass and the unused matrix to stay skipped.
 
 The [eleven infrastructure scans](../../scripts/scan-infra-images.sh) share a single runner and attempt every pinned image. A failing scan blocks dependent jobs. Verification runs cannot publish images. See [private releases](../../infra/kubernetes.md). Local `make ci-local` uses act with a simulated PR and no diff base, so it selects full checks. If a public action download requires authentication, supply only a dedicated read-only `ACT_GITHUB_TOKEN`. The local runner no longer reads your GitHub CLI token.
 

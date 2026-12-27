@@ -9,6 +9,12 @@ import subprocess
 ROOT_DOCS = {"AGENTS.md", "BUSINESS_REQUIREMENTS.md", "DESIGN.md", "PRODUCT.md", "README.md", "TEST_PLAN.md"}
 API = ("api", "api-speech", "api-visual")
 IMAGES = (*API, "web", "admin")
+CLIENT_SOURCES = ("web/src/", "admin/src/", "mobile/src/", "web/public/", "admin/public/", "mobile/assets/")
+SHARED_SOURCES = ("packages/shared-types/src/", "packages/shared-types/messages/",
+                  "packages/media-client/src/", "packages/ui-tokens/src/", "packages/ui-web/src/")
+LANGUAGE_CHECKS = {"scripts/language_inventory.py", "scripts/language_messages.mjs", "scripts/language_sources.cjs",
+                   "tests/qa/test_language_inventory.py", "tests/qa/test_language_messages.py",
+                   "tests/qa/language_messages.mjs"}
 
 
 def is_document(path):
@@ -24,6 +30,13 @@ def docs_only(paths):
     return bool(paths) and all(map(is_document, paths))
 
 
+def client_source(path):
+    return not path.endswith("/package.json") and (
+        path.startswith(CLIENT_SOURCES + SHARED_SOURCES) or path == "mobile/App.tsx"
+        or path in LANGUAGE_CHECKS or path.startswith("tests/playwright/")
+    )
+
+
 def images_for(paths):
     if not paths:
         return IMAGES
@@ -31,14 +44,17 @@ def images_for(paths):
     for path in paths:
         if path.endswith("/package.json"):
             return IMAGES
-        if is_document(path) or path.startswith("mobile/"):
+        if (is_document(path) or path.startswith(("mobile/", "tests/playwright/"))
+                or path in LANGUAGE_CHECKS):
             continue
-        if path.startswith(("web/", "admin/")):
+        if path.startswith(SHARED_SOURCES):
+            selected.update(("web", "admin"))
+        elif path.startswith(("web/", "admin/")):
             selected.add(path.split("/")[0])
         elif path.startswith(("api-java/", "infra/db/", "proto/")):
             selected.update(API)
         else:
-            # Shared code, package inputs, fixtures, tooling and CI are cross-cutting.
+            # Package inputs, fixtures, unknown tooling and CI are cross-cutting.
             return IMAGES
     return tuple(name for name in IMAGES if name in selected)
 
@@ -72,15 +88,25 @@ def changed_paths(event, payload):
     return [os.fsdecode(name) for name in names.split(b"\0") if name]
 
 
-def main():
-    event = os.environ["GITHUB_EVENT_NAME"]
-    paths = changed_paths(event, json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()))
+def plan_for(event, paths):
     images = images_for(paths)
-    plan = {
-        "docs": str(docs_only(paths)).lower(),
+    docs = docs_only(paths)
+    # The hook checks the outbound tree. Only a known client PR can omit the
+    # unchanged backend here. Main and manual runs still verify the integration.
+    clients = (event == "pull_request" and paths and not docs and "api" not in images
+               and all(is_document(path) or client_source(path) for path in paths))
+    return {
+        "docs": str(docs).lower(),
+        "backend": str(not (docs or clients)).lower(),
         "api": str("api" in images).lower(),
         "images": json.dumps([image_spec(name) for name in images], separators=(",", ":")),
     }
+
+
+def main():
+    event = os.environ["GITHUB_EVENT_NAME"]
+    paths = changed_paths(event, json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()))
+    plan = plan_for(event, paths)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         for key, value in plan.items():
             print(f"{key}={value}", file=output)

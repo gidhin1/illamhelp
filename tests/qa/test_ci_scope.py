@@ -56,6 +56,32 @@ class ScopeTest(unittest.TestCase):
         for name in scope.IMAGES:
             self.assertTrue((ROOT / scope.image_spec(name)["dockerfile"]).is_file())
         self.assertEqual(scope.image_spec("api-visual")["target"], "visual")
+
+    def test_client_pull_requests_keep_redis_and_avoid_unrelated_server_builds(self):
+        for paths, expected in [
+            (["web/src/app/page.tsx"], ["web"]),
+            (["README.md", "mobile/App.tsx"], []),
+            (["packages/shared-types/src/messages/alerts.ts", "admin/src/app/page.tsx"], ["web", "admin"]),
+            (["packages/shared-types/messages/en-IN.json", "scripts/language_messages.mjs"], ["web", "admin"]),
+        ]:
+            plan = scope.plan_for("pull_request", paths)
+            self.assertEqual([i["name"] for i in json.loads(plan["images"])], expected)
+            self.assertEqual((plan["docs"], plan["backend"], plan["api"]), ("false", "false", "false"))
+            self.assertEqual(scope.plan_for("push", paths)["backend"], "true")
+        for path in ["web/package.json", "pnpm-lock.yaml", "api-java/pom.xml", "proto/events.proto",
+                     "tests/postgres/fixtures/people-search-response.json", "packages/shared-types/package.json",
+                     ".github/workflows/ci.yml", "scripts/ci_scope.py", "infra/db/schema.sql", "unknown"]:
+            plan = scope.plan_for("pull_request", ["web/src/app/page.tsx", path])
+            self.assertEqual((plan["backend"], plan["api"]), ("true", "true"), path)
+        self.assertEqual(scope.plan_for("pull_request", [])["backend"], "true")
+        self.assertNotIn("mvn clean compile", CI)
+        self.assertNotIn("needs.build", CI)
+        self.assertIn("bash scripts/with-workspace-fixtures.sh --clients pnpm -r test", CI)
+        self.assertIn("bash scripts/with-workspace-fixtures.sh pnpm test", CI)
+        self.assertIn("client-images:\n    needs: scope", CI)
+        self.assertIn("needs.client-images.result", CI)
+        record = CI.split("Record shared QA journeys", 1)[1].split("run:", 1)[0]
+        self.assertIn("steps.private-export.outcome == 'success'", record)
         self.assertEqual(scope.image_spec("api-speech")["target"], "speech")
 
     def test_committed_rename_and_missing_metadata(self):
@@ -83,7 +109,8 @@ class ScopeTest(unittest.TestCase):
             pr = plan("pull_request", {"pull_request": {"base": {"sha": base}}})
             self.assertFalse(pr["docs"])
             self.assertEqual(pr["images"], [scope.image_spec("web")])
-            self.assertEqual(pr, plan("push", {"before": base}))
+            self.assertTrue(plan("push", {"before": base})["backend"])
+            self.assertEqual(pr["images"], plan("push", {"before": base})["images"])
             for event, payload in [("workflow_dispatch", {}), ("pull_request", {}),
                                    ("push", {"before": base, "forced": True}),
                                    ("push", {"before": "b" * 40})]:
@@ -183,10 +210,16 @@ class ScopeTest(unittest.TestCase):
             ("[1]", "skipped", "true", "failure", "true", False),
             ("[1]", "skipped", "true", "success", "true", True),
         ]:
-            env = dict(IMAGES=planned, IMAGE_RESULT=outcome, RELEASE_RESULT=release,
+            env = dict(IMAGES=planned, API=str(planned != "[]").lower(), CLIENT_RESULT="skipped",
+                       IMAGE_RESULT=outcome, RELEASE_RESULT=release,
                        PUBLISH=publish, CHECKS=checks)
             proc = subprocess.run(["bash", "-ec", shell], env=env)
             self.assertEqual(proc.returncode == 0, ok, env)
+        for client in ("success", "skipped", "failure", "cancelled", ""):
+            env = dict(IMAGES="[1]", API="false", CLIENT_RESULT=client, IMAGE_RESULT="skipped",
+                       RELEASE_RESULT="skipped", PUBLISH="false", CHECKS="true")
+            proc = subprocess.run(["bash", "-ec", shell], env=env)
+            self.assertEqual(proc.returncode == 0, client == "success", env)
 
     def test_registry_lookup_fails_closed_before_login(self):
         shell = textwrap.dedent(IMAGES.split("Publish image to GHCR", 1)[1].split("run: |", 1)[1])

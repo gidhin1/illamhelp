@@ -92,6 +92,22 @@ class CIIntakeTest(unittest.TestCase):
         self.assertEqual(evidence.receive(self.root, self.path)["failed"], 1)
         self.assertEqual(runs.history(self.root, RUN), [])
 
+    def test_client_pr_reports_only_observed_journeys_and_main_requires_api(self):
+        repo = dict(private=True, full_name=evidence.gh.REPO, visibility="private", fork=False)
+        event = {"repository": repo, "pull_request": {"head": {"repo": repo}}}
+        shared = {"testResults": [{"name": PRIVATE, "assertionResults": [
+            {"title": CASE + " " + PRIVATE, "status": "passed"}]}]}
+        (self.output / "shared.json").write_text(json.dumps(shared), encoding="utf-8")
+        for name, scope in [("push", "false"), ("workflow_dispatch", "false"), ("pull_request", "")]:
+            with patch.dict(os.environ, GITHUB_EVENT_NAME=name, QA_INCLUDE_API=scope):
+                with self.assertRaisesRegex(ValueError, "API evidence"):
+                    self.export(event)
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="pull_request", QA_INCLUDE_API="false"):
+            with self.assertRaisesRegex(ValueError, "API evidence"):
+                self.export()
+            self.assertEqual(self.export(event)["total"], 1)
+        self.assertNotIn(PRIVATE, self.path.read_text())
+
     def test_hash_once_retain_source_time_and_no_duplicate_history(self):
         with patch.object(evidence, "digest", wraps=evidence.digest) as hashed:
             self.assertEqual(self.receive(self.data), self.data["stats"])
