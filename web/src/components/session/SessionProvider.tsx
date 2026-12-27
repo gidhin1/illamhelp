@@ -2,6 +2,7 @@
 
 import { browserCommandStorage, confirmedMember, isSessionValue, memberCommands, validDirectGrant } from "@illamhelp/shared-types";
 import { identity } from "@illamhelp/shared-types/messages/identity";
+import { identityRecovery, readIdentity } from "@illamhelp/shared-types/messages/identityRecovery";
 import { flushSync } from "react-dom";
 import { usePathname } from "next/navigation";
 import { clearListReturn, leaveListJourney } from "@/lib/list-return";
@@ -54,8 +55,9 @@ interface SessionContextValue {
   finishAccountDeletion: (token: string) => void;
 }
 
-const SessionContext = createContext<SessionContextValue | undefined>(undefined);
-const verificationError = identity.verificationError;
+type SessionState = SessionContextValue & { cancelLogin: () => void };
+const SessionContext = createContext<SessionState | undefined>(undefined);
+type SessionError = "verificationError" | "unconfirmed" | "expired" | "localSignOut" | "renewalError";
 
 function browserSession() {
   const token = readAccessToken();
@@ -72,14 +74,15 @@ export function SessionProvider({
   const hostedLogin = hostedMarkerFor(accessToken);
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [errorKey, setError] = useState<SessionError | null>(null);
+  const error = errorKey ? readIdentity(identity)?.[errorKey] ?? identityRecovery.webDetails : null;
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const pathname = usePathname();
-  useEffect(() => { if (pathname) leaveListJourney(pathname); }, [pathname]);
-
   const generation = useRef(0);
   const loginAttempt = useRef(0);
+  const cancelLogin = useCallback(() => { ++loginAttempt.current; }, []);
+  useEffect(() => { if (pathname) leaveListJourney(pathname); }, [pathname]);
   // Visitors may still have a registration draft or a deletion receipt.
   // An onboarding session can also have a cookie before it has a profile.
   const observed = useRef<string | null | undefined>(undefined);
@@ -89,10 +92,10 @@ export function SessionProvider({
 
   const invalidatePending = useCallback(() => {
     ++generation.current;
-    ++loginAttempt.current;
+    cancelLogin();
     if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
     refreshTimerRef.current = null;
-  }, []);
+  }, [cancelLogin]);
 
   // Discard private state before resolving another login, including page-local
   // forms, object URLs and overlays which outlive an ordinary context update.
@@ -120,7 +123,7 @@ export function SessionProvider({
     clearRefreshToken();
     announceSessionChange();
     discard();
-    setError(uncertain ? "We couldn’t confirm your sign-in. Sign in again." : "Your session expired. Sign in again.");
+    setError(uncertain ? "unconfirmed" : "expired");
     return true;
   }, [discard]);
 
@@ -208,7 +211,7 @@ export function SessionProvider({
       // A hosted login can be valid but awaiting profile setup. Leave its
       // login marker intact for onboarding and account deletion.
       if (active.current) discard();
-      if (!marker) setError(verificationError);
+      if (!marker) setError("verificationError");
     } finally {
       // Another tab can replace the cookies before its storage signal is
       // delivered. Recheck that login instead of stranding the old screen.
@@ -261,8 +264,12 @@ export function SessionProvider({
     const initial = browserSession();
     const initialRefresh = readRefreshToken();
     const signal = loginSignal();
+    // Direct registration has its own wording check. Session restoration,
+    // sign-out and already authenticated activity do not depend on this form.
+    const canSignIn = () => pathname !== "/auth/login" || !!readIdentity(identity);
     const current = () => attempt === loginAttempt.current && initial === browserSession()
-      && initialRefresh === readRefreshToken() && signal === loginSignal();
+      && initialRefresh === readRefreshToken() && signal === loginSignal() && canSignIn();
+    if (!canSignIn()) return false;
     const session = await request();
     const abandon = () => {
       const installed = readAccessToken();
@@ -281,13 +288,13 @@ export function SessionProvider({
       me = await authMe(session.accessToken);
       if (!confirmedMember(me, session.userId, session.publicUserId)) throw new Error();
     } catch {
-      if (current()) setError(verificationError);
+      if (current()) setError("verificationError");
       return abandon();
     }
     if (!current()) return abandon();
     const previousHosted = hostedSessionMarker();
     if (!installDirectLogin(session.accessToken, session.refreshToken ?? null, signal)) {
-      if (current()) setError(verificationError);
+      if (current()) setError("verificationError");
       else void refreshUser();
       return abandon();
     }
@@ -300,7 +307,7 @@ export function SessionProvider({
     announceSessionChange();
     activate(me, session.accessToken, refreshUser);
     return true;
-  }, [activate, discard, refreshUser]);
+  }, [activate, discard, pathname, refreshUser]);
 
   const endLogin = useCallback((expected: string | null, preserveReceipt = false) => {
     if (!expected || browserSession() !== expected) {
@@ -321,7 +328,7 @@ export function SessionProvider({
     const ended = generation.current;
     void revoke?.catch(() => {
       if (!preserveReceipt && generation.current === ended && !browserSession()) {
-        setError("You’re signed out here. We couldn’t confirm sign-out with the server.");
+        setError("localSignOut");
       }
     });
   }, [discard, refreshUser]);
@@ -356,15 +363,15 @@ export function SessionProvider({
         if (active.current !== owner || readRefreshToken() !== refresh || browserSession() !== owner.token) return;
         if (rejectDenied(cause, owner.token)) return;
         discard();
-        setError("We couldn’t renew your sign-in. Try again.");
+        setError("renewalError");
       });
     } else {
       endLogin(owner.token);
-      setError("Your session expired. Sign in again.");
+      setError("expired");
     }
   }), [discard, endLogin, refreshUser, rejectDenied, scheduleRefresh]);
 
-  const value = useMemo<SessionContextValue>(
+  const value = useMemo<SessionState>(
     () => ({
       accessToken,
       hostedLogin,
@@ -372,14 +379,20 @@ export function SessionProvider({
       loading,
       error,
       applyAuthSession,
+      cancelLogin,
       refreshUser,
       signOut,
       finishAccountDeletion
     }),
-    [accessToken, hostedLogin, user, loading, error, applyAuthSession, refreshUser, signOut, finishAccountDeletion]
+    [accessToken, hostedLogin, user, loading, error, applyAuthSession, cancelLogin, refreshUser, signOut, finishAccountDeletion]
   );
 
   return <SessionContext.Provider key={boundary} value={value}>{suspended ? null : children}</SessionContext.Provider>;
+}
+
+// Invalidating an unfinished form must not sign out an established account.
+export function useLoginCancellation() {
+  return useContext(SessionContext)?.cancelLogin;
 }
 
 export function useSession(): SessionContextValue {

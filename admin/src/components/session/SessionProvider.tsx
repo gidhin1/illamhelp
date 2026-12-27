@@ -11,7 +11,8 @@ import {
   type ReactNode
 } from "react";
 import { flushSync } from "react-dom";
-import { formatUiError } from "@illamhelp/shared-types";
+import { confirmedMember, isSessionValue, validDirectGrant } from "@illamhelp/shared-types";
+import { readStaffCopy, type AccessIssue } from "./staff-copy";
 
 import {
   AuthSessionResponse,
@@ -29,7 +30,7 @@ interface SessionView {
   accessToken: string | null;
   user: AuthenticatedUser | null;
   loading: boolean;
-  error: string | null;
+  error: AccessIssue | null;
 }
 
 const checkingAccess: SessionView = {
@@ -38,6 +39,7 @@ const checkingAccess: SessionView = {
 
 interface SessionContextValue extends SessionView {
   hasAdminAccess: boolean;
+  verifying: boolean;
   applyAuthSession: (request: () => Promise<AuthSessionResponse>, signal?: AbortSignal) => Promise<boolean>;
   refreshUser: () => Promise<void>;
   signOut: () => void;
@@ -46,7 +48,7 @@ interface SessionContextValue extends SessionView {
 const SessionContext = createContext<SessionContextValue | undefined>(undefined);
 
 function checkAdminAccess(user: AuthenticatedUser | null): boolean {
-  if (!user) {
+  if (!user || !Array.isArray(user.roles)) {
     return false;
   }
   return user.roles.includes("admin") || user.roles.includes("support");
@@ -54,6 +56,7 @@ function checkAdminAccess(user: AuthenticatedUser | null): boolean {
 
 export function SessionProvider({ children }: { children: ReactNode }): React.JSX.Element {
   const [view, setView] = useState(checkingAccess);
+  const [verifying, setVerifying] = useState(false);
   const check = useRef(0);
   const loginAttempt = useRef(0);
   const suspended = useRef(false);
@@ -63,9 +66,9 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
     loginAttempt.current++;
   }, []);
 
-  const clearView = useCallback((checking: boolean, message: string | null = null, loginId: string | null = null) => {
+  const clearView = useCallback((checking: boolean, issue: AccessIssue | null = null, loginId: string | null = null) => {
     check.current++;
-    setView({ ...checkingAccess, loginId, loading: checking, error: message });
+    setView({ ...checkingAccess, loginId, loading: checking, error: issue });
   }, []);
 
   const refreshUser = useCallback(async (): Promise<void> => {
@@ -73,11 +76,13 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
     const initial = readSession();
     const request = ++check.current;
     let expected = initial?.accessToken;
+    let checkingIdentity = false;
     try {
       const session = await currentSession();
       if (request !== check.current) return;
       if (!session || session.loginId !== initial?.loginId) return clearView(false);
       expected = session.accessToken;
+      checkingIdentity = true;
       const me = await authMe(session.accessToken);
       if (request !== check.current) return;
       const active = readSession();
@@ -89,13 +94,20 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
       if (active && (active.loginId !== initial?.loginId || active.accessToken !== expected)) return clearView(false);
       if (active) {
         if (!(requestError instanceof ApiRequestError) || ![400,401,403].includes(requestError.statusCode)) {
-          return clearView(false, "Try again in a moment or sign out of this tab.", active.loginId);
+          return clearView(false, "tryLater", active.loginId);
         }
         endSession();
       }
-      const fallback = "Couldn’t verify staff access. Sign in again.";
-      clearView(false, requestError instanceof ApiRequestError && requestError.code === "STAFF_ACCESS_UNAVAILABLE"
-        ? formatUiError(requestError, fallback) : fallback);
+      if (requestError instanceof ApiRequestError) {
+        if (requestError.statusCode === 403 && requestError.code === "STAFF_ACCESS_UNAVAILABLE") {
+          return clearView(false, "contactAdmin");
+        }
+        if (requestError.statusCode === 401) return clearView(false, "expired");
+        if (!checkingIdentity && requestError.statusCode === 503 && requestError.code === "REFRESH_UNCONFIRMED") {
+          return clearView(false, "unconfirmed");
+        }
+      }
+      clearView(false, checkingIdentity ? "verifyFailed" : "renewalError");
     }
   }, [clearView]);
 
@@ -111,37 +123,65 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
 
   const applyAuthSession = useCallback(
     async (request: () => Promise<AuthSessionResponse>, signal?: AbortSignal): Promise<boolean> => {
+      if (suspended.current || signal?.aborted || !readStaffCopy()) return false;
       const attempt = ++loginAttempt.current;
       const initial = readSession()?.loginId;
-      const isCurrent = () => !signal?.aborted && attempt === loginAttempt.current && initial === readSession()?.loginId;
-      let session: AuthSessionResponse;
+      const isCurrent = () => !signal?.aborted && attempt === loginAttempt.current &&
+        initial === readSession()?.loginId && !!readStaffCopy();
+      // Hide an old review and invalidate its outstanding reads. Keep its verified
+      // login intact until a replacement has independently passed the access check.
+      check.current++;
+      setVerifying(true);
+      let candidate: AuthSessionResponse | undefined;
+      const refuse = (issue: AccessIssue) => {
+        setView(previous => ({ ...previous, error: issue }));
+        return false;
+      };
       try {
-        session = await request();
+        candidate = await request();
+        if (!isCurrent()) return false;
+        if (!validDirectGrant(candidate) || !Number.isFinite(candidate.expiresIn) || candidate.expiresIn <= 0) {
+          return refuse("verifyFailed");
+        }
+        const receivedAt = Date.now();
+        let me: AuthenticatedUser;
+        try {
+          me = await authMe(candidate.accessToken);
+        } catch (error) {
+          if (!isCurrent()) return false;
+          return refuse(error instanceof ApiRequestError && error.statusCode === 403 &&
+            error.code === "STAFF_ACCESS_UNAVAILABLE" ? "contactAdmin" : "verifyFailed");
+        }
+        if (!isCurrent()) return false;
+        if (!confirmedMember(me, candidate.userId, candidate.publicUserId)) return refuse("verifyFailed");
+        if (!checkAdminAccess(me)) return refuse("contactAdmin");
+        const expiresIn = candidate.expiresIn - (Date.now() - receivedAt) / 1000;
+        if (expiresIn <= 0) return refuse("expired");
+
+        // No await between the final ownership check and committing the verified login.
+        // saveSession retires the candidate itself if storage rejects the write.
+        const verified = { ...candidate, expiresIn };
+        candidate = undefined;
+        const accepted = saveSession(verified);
+        check.current++;
+        setView({ loginId: accepted.loginId, accessToken: accepted.accessToken, user: me, error: null, loading: false });
+        return true;
       } catch (error) {
         if (!isCurrent()) return false;
         throw error;
+      } finally {
+        if (candidate && isSessionValue(candidate.refreshToken)) discardSession(candidate);
+        if (attempt === loginAttempt.current) setVerifying(false);
       }
-      if (!isCurrent()) {
-        discardSession(session);
-        return false;
-      }
-      try {
-        const accepted = saveSession(session);
-        clearView(true, null, accepted.loginId);
-      } catch (error) {
-        clearView(false);
-        throw error;
-      }
-      await refreshUser();
-      return !signal?.aborted && attempt === loginAttempt.current;
     },
-    [clearView, refreshUser]
+    []
   );
 
   const signOut = useCallback(() => {
     const active = readSession();
     if (active && active.loginId !== view.loginId) return;
     loginAttempt.current++;
+    setVerifying(false);
     clearView(false);
     endSession();
   }, [clearView, view.loginId]);
@@ -154,7 +194,7 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
     // Child effects can start requests as soon as a login or rotation commits.
     // Keep their handlers subscribed while the token-dependent timer changes.
     const unsubscribe = staffExpiry.subscribe(() => readSession()?.accessToken ?? null, () => {
-      clearView(false, "Your session expired. Sign in again.");
+      clearView(false, "expired");
       endSession();
     }, () => readSession()?.loginId ?? null);
     const unsubscribeDenial = staffAccessDenied.subscribe(() => readSession()?.accessToken ?? null, () => {
@@ -162,7 +202,7 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
       // denial. A retry checks identity without replaying the staff action.
       const active = readSession();
       if (active && !suspended.current) {
-        clearView(false, "Access was denied. Check your staff access before continuing.", active.loginId);
+        clearView(false, "denied", active.loginId);
       }
     }, () => readSession()?.loginId ?? null);
     return () => {
@@ -183,6 +223,7 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
       if (!event.persisted) return;
       suspended.current = true;
       loginAttempt.current++;
+      setVerifying(false);
       // Remove evidence and pending decisions before the browser snapshots the page.
       flushSync(() => clearView(true));
     };
@@ -212,13 +253,14 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
 
   const value = useMemo<SessionContextValue>(
     () => ({
-      ...view,
-      hasAdminAccess: checkAdminAccess(view.user),
+      ...(verifying ? { ...checkingAccess, loginId: view.loginId } : view),
+      verifying,
+      hasAdminAccess: !verifying && checkAdminAccess(view.user),
       applyAuthSession,
       refreshUser,
       signOut
     }),
-    [view, applyAuthSession, refreshUser, signOut]
+    [view, verifying, applyAuthSession, refreshUser, signOut]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

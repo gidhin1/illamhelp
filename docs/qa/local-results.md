@@ -2,6 +2,24 @@
 
 ## Language readiness
 
+### Member sign-in, staff MFA and session recovery
+
+**27 December 2026 · LNG-001 and LNG-004** · [Sign-in contract](../language/messages.md#sign-in-and-recovery) · [Test instructions](automation.md#language-readiness)
+
+The English inventory covers 74 screens, 180 sources and 14 channels. It records 2,681 candidates, including 1,788 distinct strings and 65 templates. The estimate of 9,325 words still needs review. The compiler checks 16 namespaces. The ten additional language catalogues and independent approvals remain outstanding.
+
+| Check | Local observation |
+|---|---|
+| TC-LNG-004-A | A larger private catalogue exposed a partial pipe read on macOS. The compiler now waits for all bytes. Export and verification passed with multibyte input over 128 KiB. Truncated input failed. The private fixture used synthetic wording. |
+| TC-LNG-004-E | Missing, stale and altered form instructions blocked new actions. Tests checked member access, hosted actions, staff sign-in, recovery and delayed replies. A phone login previously could resume when instructions returned during account confirmation. Recovery now discards the old attempt before allowing retry. |
+| Member and staff web | Chromium and WebKit passed 32 checks across 320 and 1440 CSS pixels in light and dark. Sixteen empty-form captures checked field focus, theme and horizontal fit. Invalid codes included short, overlong and non-ASCII input. Component tests also checked leading zeros. |
+| Expo Web | Eight cases passed on Chromium and WebKit in both themes. Checks covered a missing password, refused sign-in and clearing feedback on tab change. |
+| TC-SES-002-A | Staff tests held the identity lookup open after MFA, removed and restored the instructions and verified that the grant was discarded without opening the dashboard. Two additional journeys completed staff MFA, navigation and logout with disposable accounts, one in each browser. The local service rehearsal verified six issuer labels in two realms, then denied renewed access and replay after role removal in either authority. This fixture allowed extra local login attempts for the UI matrix. |
+| TC-UXQ-009-A | The Chromium production build measured a median of 572,623 decoded JavaScript bytes on member sign-in against the 632,005-byte limit. |
+| Android and iPhone | The visible Pixel and iPhone simulators showed 30 final states per platform and theme, 120 in total. Tests removed the entire shared and native sign-in message sets separately, then restored each and retried. A shorter credential error removed an orphaned word on Pixel. Banners and actions fit. Retry stayed unavailable until delayed grants and account replies were discarded. These checks used app screens with synthetic responses. |
+
+The local run passed 870 client tests, 214 QA tests, five media tests and four capacity tests. The native onboarding test now confirms that hosted renewal starts after a successful setup. Live external providers, signed devices, translated screens and human review remain open. No language gained launch approval.
+
 ### Direct registration and session confirmation
 
 **27 December 2026 · LNG-001 and LNG-004** · [Registration contract](../language/messages.md#direct-registration) · [Local checks](automation.md#language-readiness) · [Registration and session cases](cases/membership.md)

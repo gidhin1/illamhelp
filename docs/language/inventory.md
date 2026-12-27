@@ -29,6 +29,10 @@ For hosted profile setup, review the identity and policy wording on [web (SCR-00
 
 For [direct registration](messages.md#direct-registration), check SCR-007 and SCR-050 together. Include the native welcome on SCR-049, the policy modal, spoken labels, the password and ID hints, invalid fields, pending submission and a lost response. Compare both policy controls with the complete agreement sentence. Never capture entered credentials or member details.
 
+## Sign-in review
+
+Check each shared key against its actual screens. Staff and members share field names, but an authenticator prompt belongs only on staff sign-in. A member credential refusal must never mention staff codes. Check provider labels on both registration and sign-in, including Android. Review the six hosted labels against the running issuer. Test missing wording independently on each client, including recovery after a delayed reply.
+
 ## What to count
 
 * Count translatable words once per distinct English string after collapsing whitespace. Keep case and punctuation. Count an identical string at its highest assigned risk. Exclude detected protected values such as confirmation tokens, placeholders, brand names, URLs and numbers. A template occurrence retains numbered expression slots. Review each slot with the source expression before assigning a meaning. Count each distinct template once at its highest risk.

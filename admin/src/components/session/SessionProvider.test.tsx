@@ -2,6 +2,9 @@
 import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { identity } from "@illamhelp/shared-types/messages/identity";
+import { staff } from "@illamhelp/shared-types/messages/staff";
+import { staffRecovery } from "@illamhelp/shared-types/messages/staffRecovery";
 import { ApiRequestError, authMe, listModerationQueue, listVerifications, logoutStaff, refreshStaff, staffExpiry, type AuthenticatedUser, type AuthSessionResponse } from "@/lib/api";
 import { rpcResponse } from "../../../../packages/media-client/test/fixture";
 import { SessionProvider, useSession } from "./SessionProvider";
@@ -15,12 +18,14 @@ vi.mock("@/lib/api", async (original) => ({
   authMe: vi.fn(), refreshStaff: vi.fn(), logoutStaff: vi.fn()
 }));
 
-const loginA = { accessToken: "token-a", refreshToken: "refresh-a", expiresIn: 600 } as AuthSessionResponse;
-const loginB = { ...loginA, accessToken: "token-b", refreshToken: "refresh-b" };
 const staffA: AuthenticatedUser = {
-  userId: "a", publicUserId: "reviewer-a", userType: "both", roles: ["admin"], tokenSubject: "subject-a"
+  userId: "a", publicUserId: "reviewer-a", userType: "both", roles: ["admin"], tokenSubject: "a"
 };
-const staffB = { ...staffA, userId: "b", publicUserId: "reviewer-b", tokenSubject: "subject-b" };
+const staffB = { ...staffA, userId: "b", publicUserId: "reviewer-b", tokenSubject: "b" };
+const loginA: AuthSessionResponse = {
+  ...staffA, username: staffA.publicUserId, tokenType: "Bearer", accessToken: "token-a", refreshToken: "refresh-a", expiresIn: 600
+};
+const loginB = { ...loginA, ...staffB, username: staffB.publicUserId, accessToken: "token-b", refreshToken: "refresh-b" };
 
 let root: Root;
 let host: HTMLDivElement;
@@ -92,6 +97,29 @@ describe("staff account boundaries", () => {
     expect(host.textContent).not.toContain("Private queue");
     expect(host.textContent).toContain(status === 401 ? "Sign in required" : "Retry access check");
     expect(logoutStaff).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
+  });
+
+  it("TC-LNG-004-E keeps a verified review open but preserves sign-out on an unreadable retry", async () => {
+    await mountReview();
+    const signOut = staff.signOut;
+    try {
+      Object.assign(staff, { signOut: "private-marker" });
+      await act(async () => { await session.refreshUser(); });
+      expect(host.textContent).toContain("private draft");
+      vi.mocked(authMe).mockRejectedValueOnce(new TypeError("private-marker"));
+      await act(async () => { await session.refreshUser(); });
+      expect(host.textContent).toContain(staffRecovery.title);
+      expect(host.textContent).not.toMatch(/private-marker|private draft|reviewer-a/);
+      expect(host.querySelector("a")).toBeNull();
+      const button = [...host.querySelectorAll("button")].find(item => item.textContent === staffRecovery.signOut);
+      expect(button).toBeDefined();
+      act(() => button!.click());
+      expect(readSession()).toBeNull();
+      expect(logoutStaff).toHaveBeenCalledExactlyOnceWith(loginA.refreshToken);
+      expect(host.textContent).not.toContain(staffRecovery.signOut);
+    } finally {
+      Object.assign(staff, { signOut });
+    }
   });
 
   it("TC-SES-002-B explains staff role withdrawal during renewal without exposing private details", async () => {
@@ -220,6 +248,40 @@ describe("staff account boundaries", () => {
     expect(logoutStaff).toHaveBeenCalledExactlyOnceWith("obsolete");
   });
 
+  it("TC-ADM-002-A preserves the verified session if the replacement fails its identity check", async () => {
+    await mountReview();
+    const original = readSession();
+    const pending = deferred<AuthenticatedUser>();
+    vi.mocked(authMe).mockReturnValueOnce(pending.promise);
+    await act(async () => { void session.applyAuthSession(async () => loginB); });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(host.textContent).toBe(staff.checking);
+    expect(readSession()).toEqual(original);
+    expect(session.accessToken).toBeNull();
+    await act(async () => { pending.reject(new ApiRequestError("private-marker", 403)); });
+    expect(readSession()).toEqual(original);
+    expect(host.textContent).toContain(staffA.publicUserId);
+    expect(host.textContent).not.toMatch(/private draft|private-marker|reviewer-b/);
+    expect(logoutStaff).toHaveBeenCalledExactlyOnceWith(loginB.refreshToken);
+  });
+
+  it("TC-ADM-002-A cannot replace a newer operator with a stale positive identity check", async () => {
+    await mountReview();
+    const pending = deferred<AuthenticatedUser>();
+    vi.mocked(authMe).mockReturnValueOnce(pending.promise);
+    await act(async () => { void session.applyAuthSession(async () => loginB); });
+    await act(async () => {
+      await session.applyAuthSession(async () => ({ ...loginA, accessToken: "fresh", refreshToken: "fresh-refresh" }));
+    });
+    const winner = readSession();
+    expect(winner?.accessToken).toBe("fresh");
+    await act(async () => { pending.resolve(staffB); });
+    expect(readSession()).toEqual(winner);
+    expect(host.textContent).toContain(staffA.publicUserId);
+    expect(host.textContent).not.toContain(staffB.publicUserId);
+    expect(logoutStaff).toHaveBeenCalledExactlyOnceWith(loginB.refreshToken);
+  });
+
   it("TC-ADM-002-A cancels outstanding MFA even if there was no session before sign-out", async () => {
     await act(async () => { root.render(<SessionProvider><Screen /></SessionProvider>); });
     const pending = deferred<AuthSessionResponse>();
@@ -247,17 +309,21 @@ describe("staff account boundaries", () => {
     expect(logoutStaff).toHaveBeenCalledExactlyOnceWith("refresh-a");
   });
 
-  it("TC-ADM-002-A signs out the accepted MFA login while its access check is pending", async () => {
+  it("TC-ADM-002-A signs out the operator and retires a replacement while its access check is pending", async () => {
     await mountReview();
     const identity = deferred<AuthenticatedUser>();
     vi.mocked(authMe).mockReturnValueOnce(identity.promise);
     await act(async () => { void session.applyAuthSession(async () => loginB); });
     expect(host.textContent).toContain("Checking staff access");
+    expect(host.textContent).not.toMatch(/private draft|reviewer-a|reviewer-b/);
+    expect(readSession()?.accessToken).toBe(loginA.accessToken);
     act(session.signOut);
     expect(readSession()).toBeNull();
     await act(async () => { identity.resolve(staffB); });
     expect(host.textContent).toContain("Sign in required");
-    expect(logoutStaff).toHaveBeenCalledExactlyOnceWith("refresh-b");
+    expect(logoutStaff).toHaveBeenCalledTimes(2);
+    expect(logoutStaff).toHaveBeenNthCalledWith(1, "refresh-a");
+    expect(logoutStaff).toHaveBeenNthCalledWith(2, "refresh-b");
   });
 
   it("TC-SES-007-A ignores a delayed denial even if a fresh MFA sign-in returns the same token", async () => {
@@ -317,7 +383,7 @@ describe("staff account boundaries", () => {
     saveSession({ ...loginA, expiresIn: 1 }, session.loginId!);
     vi.mocked(refreshStaff).mockRejectedValueOnce(new ApiRequestError("Unconfirmed", 503, "REFRESH_UNCONFIRMED"));
     await act(async () => { await session.refreshUser(); });
-    expect(host.textContent).toContain("Sign in again.");
+    expect(host.textContent).toContain(identity.unconfirmed);
     expect(host.textContent).not.toContain("private draft");
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(host.textContent).toContain("Sign in required");
@@ -344,12 +410,28 @@ describe("staff account boundaries", () => {
     expect(host.textContent).not.toContain("private draft");
   });
 
+  it.each([
+    [new ApiRequestError("private-marker", 401), identity.expired],
+    [new TypeError("private-marker"), identity.renewalError],
+    [new ApiRequestError("private-marker", 503, "STAFF_ACCESS_UNAVAILABLE"), identity.renewalError]
+  ] as const)("TC-ADM-002-A distinguishes expired and failed renewals (%s)", async (error, expected) => {
+    await mountReview();
+    saveSession({ ...loginA, expiresIn: 1 }, session.loginId!);
+    vi.mocked(refreshStaff).mockRejectedValueOnce(error);
+    await act(async () => { await session.refreshUser(); });
+    expect(host.textContent).toContain(expected);
+    expect(host.textContent).not.toMatch(/private-marker|private draft|reviewer-a/);
+    expect(readSession()).toBeNull();
+    expect(logoutStaff).toHaveBeenCalledExactlyOnceWith(loginA.refreshToken);
+  });
+
   it("TC-ADM-002-A hides the review during an outage and requires a fresh check to recover", async () => {
     await mountReview();
     vi.mocked(authMe).mockRejectedValueOnce(new ApiRequestError("Unavailable", 503));
     await act(async () => { await session.refreshUser(); });
     expect(host.textContent).toContain("Staff access unavailable");
     expect(host.textContent).toContain("Retry access check");
+    expect(host.textContent).toContain(staff.tryLater);
     expect(host.textContent).not.toContain("private draft");
     expect(readSession()?.accessToken).toBe(loginA.accessToken);
     await act(async () => { host.querySelector("button")!.click(); });
@@ -359,6 +441,7 @@ describe("staff account boundaries", () => {
     await act(async () => { await session.refreshUser(); });
     expect(readSession()).toBeNull();
     expect(host.textContent).toContain("Sign in required");
+    expect(host.textContent).toContain(staff.verifyFailed);
   });
 
   it("TC-ADM-002-A lets a staffer sign out during an outage without trusting the network", async () => {

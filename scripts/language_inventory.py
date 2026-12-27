@@ -153,9 +153,45 @@ def shared_records():
 
 
 def setup_screens(context):
-    """Narrow shared registration and setup messages to their actual consumers."""
-    if context == "identity.verificationError":
+    """Narrow shared sign-in, registration and setup messages to their consumers."""
+    if context in {"identity.choose", "identity.instructions", "identity.interrupted", "identity.hostedCreate",
+                   "identity.terms", "identity.privacy", "identity.help", "identity.faq"}:
+        return ("SCR-006",)
+    if context == "identity.signIn":
+        return ("SCR-003", "SCR-006", "SCR-009", "SCR-039", "SCR-040", "SCR-049", "SCR-050")
+    if context == "identity.create":
+        return ("SCR-003", "SCR-006", "SCR-009", "SCR-049", "SCR-050")
+    if context in {"identity.username", "identity.password"}:
+        return ("SCR-006", "SCR-009", "SCR-040", "SCR-049")
+    if context in {"identity.google", "identity.facebook"}:
+        return ("SCR-006", "SCR-007", "SCR-049", "SCR-050")
+    if context == "identity.reset":
+        return ("SCR-006", "SCR-009", "SCR-049")
+    if context in {"identity.passwordHint", "identity.withPassword", "identity.verificationError",
+                   "identity.invalidCredentials"}:
         return ("SCR-006", "SCR-049")
+    if context == "identity.checking":
+        return ("SCR-003", "SCR-049")
+    if context in {"identity.requiredTitle", "identity.requiredDetails"}:
+        return ("SCR-003",)
+    if context == "identity.localSignOut":
+        return ("SCR-003", "SCR-006", "SCR-033")
+    if context in {"identity.unconfirmed", "identity.renewalError"}:
+        return ("SCR-003", "SCR-006", "SCR-039", "SCR-040")
+    if context == "identity.expired":
+        return ("SCR-003", "SCR-006", "SCR-039", "SCR-040", "SCR-049")
+    if context in {"identity.signingIn", "identity.signInError", "identity.missingUser", "identity.missingPassword",
+                   "identity.rateLimited", "identity.incomplete"}:
+        return ("SCR-006", "SCR-040", "SCR-049")
+    if context in {"staff.area", "staff.instructions", "staff.authenticator", "staff.codeHint",
+                   "staff.invalidCredentials", "staff.invalidCode"}:
+        return ("SCR-040",)
+    if context in {"staff.required", "staff.requiredDetails", "staff.adminRequired", "staff.anotherAccount"}:
+        return ("SCR-039",)
+    if context == "identityRecovery.title":
+        return ("SCR-003", "SCR-006", "SCR-039", "SCR-040")
+    if context in {"nativeIdentityRecovery.title", "nativeIdentityRecovery.details", "nativeIdentityRecovery.retry"}:
+        return ("SCR-049", "SCR-050")
     if context.startswith("nativeWelcome."):
         if context in {"nativeWelcome.home", "nativeWelcome.work", "nativeWelcome.description", "nativeWelcome.privacy"}:
             return ("SCR-049", "SCR-050")

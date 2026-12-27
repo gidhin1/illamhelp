@@ -36,6 +36,9 @@ class MessageBuildTest(unittest.TestCase):
         # Once a component has moved completely, forbid drifting back to inline wording.
         paths = ["web/src/app/auth/login/LoginForm.tsx", "web/src/app/auth/GoogleSignInLink.tsx",
                  "web/src/app/auth/FacebookSignInLink.tsx", "admin/src/app/auth/login/page.tsx",
+                 "web/src/components/session/RequireSession.tsx", "web/src/components/session/IdentityRecovery.tsx",
+                 "admin/src/components/session/RequireAdminSession.tsx", "admin/src/components/session/staff-copy.tsx",
+                 "mobile/App.tsx", "packages/shared-types/src/sign-in.ts",
                  "mobile/src/AccountDeletionCard.tsx", "web/src/app/(mui)/delete-account/page.tsx",
                  "mobile/src/screens/MemberOnboardingScreen.tsx",
                  "web/src/app/(mui)/auth/register/RegisterForm.tsx", "packages/shared-types/src/registration.ts",
@@ -89,6 +92,7 @@ class MessageBuildTest(unittest.TestCase):
             for name in [target / "deletion.ts", target / "deletionRecovery.ts",
                          target / "onboarding.ts", target / "onboardingRecovery.ts",
                          target / "registration.ts", target / "registrationRecovery.ts", target / "nativeWelcome.ts",
+                         target / "identityRecovery.ts", target / "nativeIdentityRecovery.ts", target / "staffRecovery.ts",
                          issuer / "messages_en.properties", root / LOGIN / "theme.properties",
                          root / LOGIN / "login.ftl", target / "unknown.ts",
                          issuer / "messages_fr.properties", src.with_name("hi_IN.json")]:
@@ -228,6 +232,15 @@ class PrivateBundleTest(unittest.TestCase):
                 self.cli("--verify-review", tag, key, data=data)
         self.assertEqual(set(self.bundles.iterdir()), expected)
         self.assertEqual(public_files(), public)
+
+    def test_private_input_spanning_multiple_pipe_buffers(self):
+        # Split multibyte text across reads and bind the review to every byte.
+        self.candidate["messages"]["identity"]["invalidCredentials"] += " उदाहरण" * 8192
+        data = canonical(self.candidate)
+        self.assertGreater(len(data), 128 * 1024)
+        key = self.cli("--review", "hi-IN", data=data)
+        self.cli("--verify-review", "hi-IN", key, data=data)
+        self.cli("--verify-review", "hi-IN", key, data=data[:-2], fails=True)
 
     def test_no_overwrite_or_repair_and_recheck_candidate_and_formatter(self):
         data = canonical(self.candidate)

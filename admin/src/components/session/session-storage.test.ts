@@ -90,6 +90,14 @@ describe("staff sessions", () => {
     expect(logoutStaff).not.toHaveBeenCalled();
   });
 
+  it("TC-ADM-002-A keeps the prior login if storage rejects a different operator", () => {
+    const active = readSession();
+    vi.spyOn(sessionStorage, "setItem").mockImplementationOnce(() => { throw new Error("Storage full"); });
+    expect(() => saveSession(rotated)).toThrow("Storage full");
+    expect(readSession()).toEqual(active);
+    expect(logoutStaff).toHaveBeenCalledExactlyOnceWith(rotated.refreshToken);
+  });
+
   it("TC-ADM-002-A discards both credentials if a rotation cannot be saved", async () => {
     vi.mocked(refreshStaff).mockResolvedValueOnce(rotated);
     vi.spyOn(sessionStorage, "setItem").mockImplementationOnce(() => { throw new Error("Storage full"); });

@@ -1,6 +1,8 @@
 "use client";
 
 import { ActionControl } from "@illamhelp/ui-web";
+import { staff } from "@illamhelp/shared-types/messages/staff";
+import { readStaff, staffRecovery } from "@illamhelp/shared-types/messages/staffRecovery";
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -29,6 +31,7 @@ export function NavBar(): React.JSX.Element | null {
   const pathname = usePathname();
   const { user, hasAdminAccess, signOut } = useSession();
   if (!user || !hasAdminAccess || pathname === "/auth/login") return null;
+  const signOutLabel = readStaff(staff)?.signOut ?? staffRecovery.signOut;
 
   const mobileBottomNav = (
     <nav className="bottom-nav" aria-label="Admin navigation">
@@ -43,7 +46,7 @@ export function NavBar(): React.JSX.Element | null {
       })}
       <ActionControl onClick={signOut} className="admin-tab">
         <LogOut size={20} aria-hidden="true" />
-        <span>Sign out</span>
+        <span>{signOutLabel}</span>
       </ActionControl>
     </nav>
   );
@@ -134,12 +137,12 @@ export function NavBar(): React.JSX.Element | null {
           <Button
             variant="ghost"
             onClick={signOut}
-            aria-label="Sign out"
-            title="Sign out"
+            aria-label={signOutLabel}
+            title={signOutLabel}
             className="admin-sidebar-action"
             style={{ width: "100%", justifyContent: "flex-start" }}
           >
-             <LogOut size={18} /> <span className="sidebar-label">Sign out</span>
+             <LogOut size={18} /> <span className="sidebar-label">{signOutLabel}</span>
           </Button>
           <div className="sidebar-links">
             <a href={`${webAppUrl}/privacy-policy`} target="_blank" rel="noreferrer">Privacy</a>

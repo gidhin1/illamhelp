@@ -21,10 +21,12 @@ function contract() {
   const fixture = pseudo(english, "rtl");
   compile(english, fixture, "ur-IN");
   assert.throws(() => checkLocale(english, { locale: "ur-IN", source, messages: fixture }, "ur-IN"), /synthetic/);
-  const sample = { identity: { signIn: "Sign in", username: "Username", password: "Password", reset: "Reset", create: "Register" },
+  const sample = { identity: { signIn: "Sign in", username: "Username", password: "Password", reset: "Reset", create: "Register",
+    invalidCredentials: "Check your details" }, identityRecovery: { title: "Unavailable" },
     issuer: { languageMenu: "Languages" } };
   const messages = { identity: { signIn: "साइन इन करें", username: "उपयोगकर्ता नाम", password: "पासवर्ड",
-    reset: "रीसेट करें", create: "खाता बनाएँ" }, issuer: { languageMenu: "भाषाएँ" } };
+    reset: "रीसेट करें", create: "खाता बनाएँ", invalidCredentials: "अपनी जानकारी जाँचें" },
+    identityRecovery: { title: "उपलब्ध नहीं है" }, issuer: { languageMenu: "भाषाएँ" } };
   const hi = checkLocale(sample, { locale: "hi-IN", source: digest(sample), messages }, "hi-IN");
   assert.throws(() => checkLocale(sample, { locale: "hi-IN", source: digest(sample), messages,
     unreviewed: "extra" }, "hi-IN"), /rejected/);
@@ -62,8 +64,15 @@ function contract() {
     delete incomplete.registration[key];
     assert.throws(() => compile(incomplete, incomplete, "en-IN"), /missing registration instructions/);
   }
+  for (const [group, key] of [["identity", "password"], ["identity", "invalidCredentials"], ["staff", "authenticator"],
+    ["staff", "invalidCode"], ["nativeIdentity", "restoreError"]]) {
+    const incomplete = structuredClone(english);
+    delete incomplete[group][key];
+    assert.throws(() => compile(incomplete, incomplete, "en-IN"), /missing sign-in instructions/);
+  }
   for (const name of ["onboarding", "onboardingRecovery", "deletion", "deletionRecovery",
-    "registration", "registrationRecovery"]) {
+    "registration", "registrationRecovery", "identity", "identityRecovery", "staff", "staffRecovery",
+    "nativeIdentity", "nativeIdentityRecovery"]) {
     const unpaired = structuredClone(english);
     delete unpaired[name];
     assert.throws(() => compile(unpaired, unpaired, "en-IN"), /incomplete/);
@@ -200,7 +209,8 @@ function integers() {
 function sensitive() {
   for (const [name, reader, changed] of [
     ["deletion", "readDeletion", "webBookings"], ["onboarding", "readOnboarding", "accept"],
-    ["registration", "readRegistration", "accept"]
+    ["registration", "readRegistration", "accept"], ["identity", "readIdentity", "password"],
+    ["staff", "readStaff", "invalidCode"], ["nativeIdentity", "readNativeIdentity", "restoreError"]
   ]) exercise(generated, get => {
     const read = get(name + "Recovery")[reader];
     const current = get(name)[name];

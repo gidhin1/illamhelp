@@ -19,12 +19,23 @@ class LanguageInventoryTest(unittest.TestCase):
         self.assertTrue(all(m["disposition"] == "exclude" for m in messages if m["context"] == "protocol"))
         setup = [m for m in messages if m["context"].startswith((
             "onboarding.", "onboardingRecovery.", "registration.", "registrationRecovery.", "nativeWelcome.",
-            "identity.verificationError"))]
+            "identity.", "identityRecovery.", "nativeIdentityRecovery.", "staff.", "staffRecovery."))]
         self.assertTrue(all(m["risk"] == "critical" and m["disposition"] == "review" for m in setup))
         by_key = {m["context"]: m["screens"] for m in setup}
         self.assertEqual(len(setup), len(by_key))
         for key, expected in {
             "identity.verificationError": ["SCR-006", "SCR-049"],
+            "identity.expired": ["SCR-003", "SCR-006", "SCR-039", "SCR-040", "SCR-049"],
+            "identity.requiredTitle": ["SCR-003"],
+            "identity.google": ["SCR-006", "SCR-007", "SCR-049", "SCR-050"],
+            "identity.password": ["SCR-006", "SCR-009", "SCR-040", "SCR-049"],
+            "identity.reset": ["SCR-006", "SCR-009", "SCR-049"],
+            "staff.requiredDetails": ["SCR-039"],
+            "identity.missingPassword": ["SCR-006", "SCR-040", "SCR-049"],
+            "identityRecovery.webDetails": ["SCR-003", "SCR-006", "SCR-007", "SCR-039", "SCR-040"],
+            "nativeIdentityRecovery.retry": ["SCR-049", "SCR-050"],
+            "staff.authenticator": ["SCR-040"],
+            "staffRecovery.details": ["SCR-039", "SCR-040"],
             "registration.accept": ["SCR-007", "SCR-050"],
             "registration.memberIdHint": ["SCR-007", "SCR-050"],
             "registration.passwordHint": ["SCR-007", "SCR-050"],

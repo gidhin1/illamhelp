@@ -9,6 +9,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { PageShell } from "@/components/PageShell";
+import { IdentityRecovery, useIdentityCopy } from "@/components/session/IdentityRecovery";
 import { AnalyticsConsentBanner } from "@/components/analytics/AnalyticsConsentBanner";
 import { useSession } from "@/components/session/SessionProvider";
 import { LinkButton } from "@/components/ui/LinkButton";
@@ -27,6 +28,7 @@ const focusTarget = {
 } satisfies Record<Problem, string>;
 
 export default function RegisterForm({ google, facebook }: Providers): JSX.Element {
+  const signIn = useIdentityCopy();
   const [blocked, setBlocked] = useState(false);
   const copy = blocked ? null : readRegistration(registration);
   // Never recover a previous draft or its consent by swapping the resource back.
@@ -39,12 +41,13 @@ export default function RegisterForm({ google, facebook }: Providers): JSX.Eleme
         <Card variant="action" className={styles.panel}>
           {copy ? (
             <>
-              {(google || facebook) && (
-                <div className={styles.providers}>
-                  {google && <GoogleSignInLink />}
-                  {facebook && <FacebookSignInLink />}
+              {(google || facebook) && (signIn.copy ? (
+                <div className={styles.providers} onClickCapture={signIn.guard} onAuxClickCapture={signIn.guard}
+                  onContextMenuCapture={signIn.guard}>
+                  {google && <GoogleSignInLink label={signIn.copy.google} />}
+                  {facebook && <FacebookSignInLink label={signIn.copy.facebook} />}
                 </div>
-              )}
+              ) : <IdentityRecovery />)}
               <RegistrationFields copy={copy} block={() => setBlocked(true)} />
             </>
           ) : (
