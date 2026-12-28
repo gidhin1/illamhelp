@@ -104,6 +104,8 @@ class DesignTest(unittest.TestCase):
         self.assertIn("/session-renewal.test.ts#L", named["TC-SES-006-A"])
         self.assertIn("/web_cache.py#L", named["TC-SES-007-A"])
         self.assertIn("/staff_renewal.mjs#L", named["TC-SES-002-B"])
+        self.assertIn("/member_recovery.mjs#L", named["TC-LNG-004-A"])
+        self.assertIn("/test_member_return.py#L", named["TC-LNG-004-A"])
         self.assertIn("/AuthRecoveryHttpTest.java#L", named["TC-SES-002-B"])
         self.assertIn("/AuthTests.java#L", named["TC-SES-002-B"])
         self.assertIn("/CardQueryBudgetHttpTest.java#L", named["TC-NFR-007-A"])

@@ -31,7 +31,7 @@ For [direct registration](messages.md#direct-registration), check SCR-007 and SC
 
 ## Sign-in review
 
-Check each shared key against its actual screens. Staff and members share field names, but an authenticator prompt belongs only on staff sign-in. A member credential refusal must never mention staff codes. Check provider labels on both registration and sign-in, including Android. Review the six hosted labels against the running issuer. Test missing wording independently on each client, including recovery after a delayed reply.
+Check each shared key against its actual screens. Staff and members share field names, but an authenticator prompt belongs only on staff sign-in. A member credential refusal must never mention staff codes. Check provider labels on both registration and sign-in, including Android. Check hosted sign-in, reset and new-password messages on the running issuer. Assign hosted recovery to member web and configured Android. Staff sign-in uses a separate form. Test missing wording independently on each client, including recovery after a delayed reply.
 
 ## What to count
 

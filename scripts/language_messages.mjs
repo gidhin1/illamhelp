@@ -12,7 +12,19 @@ const login = "charts/illamhelp-local-infra/files/keycloak/themes/illamhelp/logi
 const issuer = login + "/messages";
 const issuerKeys = {
   doLogIn: ["identity", "signIn"], usernameOrEmail: ["identity", "username"], password: ["identity", "password"],
-  doForgotPassword: ["identity", "reset"], doRegister: ["identity", "create"], languages: ["issuer", "languageMenu"]
+  doForgotPassword: ["identity", "reset"], doRegister: ["identity", "create"], languages: ["issuer", "languageMenu"],
+  emailForgotTitle: ["issuer", "resetTitle"], emailInstruction: ["issuer", "resetInstructions"],
+  // Keycloak also uses this button on password update and other forms.
+  doSubmit: ["issuer", "continueAction"], backToLogin: ["issuer", "backToSignIn"],
+  missingUsernameMessage: ["identity", "missingUser"], invalidUserMessage: ["identity", "invalidCredentials"],
+  emailSentMessage: ["issuer", "checkEmail"],
+  emailSendErrorMessage: ["issuer", "mailUnavailable"], updatePasswordTitle: ["issuer", "choosePassword"],
+  passwordNew: ["issuer", "newPassword"], passwordConfirm: ["issuer", "confirmPassword"],
+  notMatchPasswordMessage: ["issuer", "passwordMismatch"], logoutOtherSessions: ["issuer", "signOutOthers"],
+  accountPasswordUpdatedMessage: ["issuer", "passwordChanged"],
+  expiredActionMessage: ["issuer", "invalidLink"],
+  expiredActionTokenNoSessionMessage: ["issuer", "invalidLink"],
+  expiredActionTokenSessionExistsMessage: ["issuer", "invalidLink"]
 };
 export const locales = "en-IN hi-IN bn-IN mr-IN te-IN ta-IN gu-IN ur-IN kn-IN or-IN ml-IN".split(" ");
 const invalid = (reason) => { throw new Error("Message catalogue rejected: " + reason); };
@@ -167,10 +179,13 @@ export function compile(reference, target, locale) {
     files.set(output + "/" + name + ".ts", moduleSource(name, entries, locale) + check);
   }
   const properties = Object.entries(issuerKeys).map(([remote, [group, id]]) => {
-    const value = target[group][id];
+    const value = target[group]?.[id];
+    if (typeof value !== "string") invalid("missing issuer instructions");
     if (slots(value).length) invalid("issuer placeholder");
     return remote + "=" + value.replaceAll("'", "''");
   });
+  const mapped = Object.values(issuerKeys).filter(([group]) => group === "issuer").map(([, id]) => id);
+  if (!same(new Set(mapped), Object.keys(target.issuer))) invalid("unmapped issuer keys");
   files.set(login + "/theme.properties", "parent=keycloak.v2\n");
   files.set(issuer + "/messages_" + locale.split("-")[0] + ".properties", properties.join("\n") + "\n");
   return files;

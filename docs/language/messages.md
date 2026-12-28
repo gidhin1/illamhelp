@@ -19,7 +19,7 @@ Edit [en-IN.json](../../packages/shared-types/messages/en-IN.json) once. Use com
 | nativeWelcome | Android and iPhone | Signed-out welcome, privacy summary and spoken labels for registration help |
 | registration | Member web, Android and iPhone | Direct account creation fields, member ID and password rules, policies and errors |
 | registrationRecovery | Member web, Android and iPhone | Independent instructions for leaving and reopening a blocked registration |
-| issuer | Hosted login theme | Accessible name for the language menu |
+| issuer | Hosted login and password recovery | Language menu, reset instructions, neutral mail response, password confirmation and invalid links |
 | onboarding | Hosted member profile setup on web, Android and iPhone | Public profile fields, policy links, acceptance, progress and errors |
 | onboardingRecovery | Member web, Android and iPhone | Recovery when setup text cannot be checked, sign-out and account deletion access |
 | alertBadge | Member navigation and unread status | Spoken alert counts, count unavailable |
@@ -41,10 +41,16 @@ python3 -B -m unittest discover -s tests/qa -p 'test_*language*.py'
 corepack pnpm typecheck
 ```
 
-1. Review the generated module diff and the [issuer login properties](../../charts/illamhelp-local-infra/files/keycloak/themes/illamhelp/login/messages/messages_en.properties). The compiler generates six English properties and the theme parent. Compose and Helm mount these files from one chart directory. Both provisioning paths select the IllamHelp login theme for the application realm. See [identity setup](../IDENTITY.md#hosted-login-wording) and [local verification](../qa/automation.md#language-readiness).
+1. Review the generated module diff and the [issuer login properties](../../charts/illamhelp-local-infra/files/keycloak/themes/illamhelp/login/messages/messages_en.properties). The compiler generates 23 English properties and the theme parent. Every issuer key must map to a property. The compiler rejects missing keys, placeholders and unmapped entries, and doubles ASCII apostrophes for MessageFormat. Compose and Helm mount these files from one chart directory. Both provisioning paths select the IllamHelp login theme for the application realm. See [identity setup](../IDENTITY.md#hosted-login-wording) and [local verification](../qa/automation.md#language-readiness).
 2. Reconcile the [inventory](inventory.md) and its change digests before refreshing it. Each generated feature is counted once with individual key and plural context. Keep new inline literals out of the migrated controls. Record evidence for repeated wording in each audience.
 3. The existing QA job and local hook run [the message tests](../../tests/qa/test_language_messages.py). They reject stale generated files, unsupported tags, missing or extra keys, missing plural forms, changed named values, unsafe markup, pseudo-localisation markers and untranslated copies. They also check symlinked invocations and deliberately corrupt temporary delivery files to verify a failed exit without printing the faulty text. The long and pseudo-RTL samples are compiled and exercised in temporary storage. They cannot establish layout, font shaping or Urdu quality.
 4. Run `node scripts/language_messages.mjs --complete` to check all eleven source catalogues. It must currently fail on missing languages. Never make this pass with empty, copied or automatically generated translations. An actual release also requires current independent approvals for all messages, content outside this pilot and GAT-008, GAT-009 and GAT-010 evidence.
+
+## Hosted recovery wording
+
+Web and configured Android open the same issuer form. Keep the request, inbox guidance and password change distinct. Offer **Back to sign in** before the request. Use **Continue** for the shared submit button, which also appears outside recovery. The response must never echo a username or email or confirm account membership.
+
+Check the [local reset rehearsal](../qa/automation.md#hosted-password-recovery) separately from delivery of translated mail. The issuer still owns the email body, link generation, validation and expiry. A successful resource build cannot prove which text a realm override displays. Check each enabled realm and keep missing or stale wording out of releases.
 
 ## Form layout checks
 

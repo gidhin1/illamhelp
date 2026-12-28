@@ -19,7 +19,7 @@ class LanguageInventoryTest(unittest.TestCase):
         self.assertTrue(all(m["disposition"] == "exclude" for m in messages if m["context"] == "protocol"))
         setup = [m for m in messages if m["context"].startswith((
             "onboarding.", "onboardingRecovery.", "registration.", "registrationRecovery.", "nativeWelcome.",
-            "identity.", "identityRecovery.", "nativeIdentityRecovery.", "staff.", "staffRecovery."))]
+            "identity.", "identityRecovery.", "nativeIdentityRecovery.", "staff.", "staffRecovery.", "issuer."))]
         self.assertTrue(all(m["risk"] == "critical" and m["disposition"] == "review" for m in setup))
         by_key = {m["context"]: m["screens"] for m in setup}
         self.assertEqual(len(setup), len(by_key))
@@ -30,6 +30,12 @@ class LanguageInventoryTest(unittest.TestCase):
             "identity.google": ["SCR-006", "SCR-007", "SCR-049", "SCR-050"],
             "identity.password": ["SCR-006", "SCR-009", "SCR-040", "SCR-049"],
             "identity.reset": ["SCR-006", "SCR-009", "SCR-049"],
+            "identity.invalidCredentials": ["SCR-006", "SCR-009", "SCR-049"],
+            "identity.missingUser": ["SCR-006", "SCR-009", "SCR-040", "SCR-049"],
+            "issuer.resetTitle": ["SCR-009", "SCR-049"],
+            "issuer.checkEmail": ["SCR-009", "SCR-049"],
+            "issuer.passwordMismatch": ["SCR-009", "SCR-049"],
+            "issuer.invalidLink": ["SCR-009", "SCR-049"],
             "staff.requiredDetails": ["SCR-039"],
             "identity.missingPassword": ["SCR-006", "SCR-040", "SCR-049"],
             "identityRecovery.webDetails": ["SCR-003", "SCR-006", "SCR-007", "SCR-039", "SCR-040"],

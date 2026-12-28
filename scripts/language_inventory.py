@@ -161,14 +161,13 @@ def setup_screens(context):
         return ("SCR-003", "SCR-006", "SCR-009", "SCR-039", "SCR-040", "SCR-049", "SCR-050")
     if context == "identity.create":
         return ("SCR-003", "SCR-006", "SCR-009", "SCR-049", "SCR-050")
-    if context in {"identity.username", "identity.password"}:
+    if context in {"identity.username", "identity.password", "identity.missingUser"}:
         return ("SCR-006", "SCR-009", "SCR-040", "SCR-049")
     if context in {"identity.google", "identity.facebook"}:
         return ("SCR-006", "SCR-007", "SCR-049", "SCR-050")
-    if context == "identity.reset":
+    if context in {"identity.reset", "identity.invalidCredentials"}:
         return ("SCR-006", "SCR-009", "SCR-049")
-    if context in {"identity.withPassword", "identity.verificationError",
-                   "identity.invalidCredentials"}:
+    if context in {"identity.withPassword", "identity.verificationError"}:
         return ("SCR-006", "SCR-049")
     if context == "identity.checking":
         return ("SCR-003", "SCR-049")
@@ -180,7 +179,7 @@ def setup_screens(context):
         return ("SCR-003", "SCR-006", "SCR-039", "SCR-040")
     if context == "identity.expired":
         return ("SCR-003", "SCR-006", "SCR-039", "SCR-040", "SCR-049")
-    if context in {"identity.signingIn", "identity.signInError", "identity.missingUser", "identity.missingPassword",
+    if context in {"identity.signingIn", "identity.signInError", "identity.missingPassword",
                    "identity.rateLimited", "identity.incomplete"}:
         return ("SCR-006", "SCR-040", "SCR-049")
     if context in {"staff.area", "staff.instructions", "staff.authenticator", "staff.codeHint",
