@@ -46,6 +46,14 @@ corepack pnpm typecheck
 3. The existing QA job and local hook run [the message tests](../../tests/qa/test_language_messages.py). They reject stale generated files, unsupported tags, missing or extra keys, missing plural forms, changed named values, unsafe markup, pseudo-localisation markers and untranslated copies. They also check symlinked invocations and deliberately corrupt temporary delivery files to verify a failed exit without printing the faulty text. The long and pseudo-RTL samples are compiled and exercised in temporary storage. They cannot establish layout, font shaping or Urdu quality.
 4. Run `node scripts/language_messages.mjs --complete` to check all eleven source catalogues. It must currently fail on missing languages. Never make this pass with empty, copied or automatically generated translations. An actual release also requires current independent approvals for all messages, content outside this pilot and GAT-008, GAT-009 and GAT-010 evidence.
 
+## Form layout checks
+
+Run `bash scripts/check-language-layouts.sh` from a committed checkout with a warm pnpm store, Chromium and WebKit installed. Keep ports 3411 and 3412 free. Next.js needs access to its configured fonts during the builds. The [runner](../../scripts/check-language-layouts.sh) starts fresh loopback servers in temporary copies of the commit. It ignores working changes and local environment files. It never writes generated samples into the checkout or issuer theme.
+
+The control uses the ordinary English build. The second build expands each phrase, including long unbroken sequences. The third adds right-to-left text and changes the document language and direction in the temporary builds. These are stress samples. They cannot establish Urdu translation quality or approve any language.
+
+Review the empty-form captures under `reports/qa/private/language-layouts/`. Look for text cut off inside inputs and buttons, including when the page itself fits. Compare the member and staff error states with the heading, form and next action. On phones, inspect the rendered labels at each scroll position in addition to measuring the control bounds.
+
 ## Compare reviewed materials
 
 After checking the source, run `node scripts/language_messages.mjs --fingerprint` from the reviewed checkout. Store its SHA-256 value with the restricted review record. On the candidate checkout run `node scripts/language_messages.mjs --expect "$REVIEWED_DIGEST"`, using the value independently retrieved from that record. Do not generate the expected value from the candidate.

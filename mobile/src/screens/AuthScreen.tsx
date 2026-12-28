@@ -26,7 +26,7 @@ export function SignInRecovery({ busy, onRetry }: { busy: boolean; onRetry: () =
       <ScrollView contentContainerStyle={styles.authContainer}>
         <SectionCard title={nativeIdentityRecovery.title}>
           <Banner tone="error" message={nativeIdentityRecovery.details} testID="auth-error-banner" />
-          <AppButton label={nativeIdentityRecovery.retry} disabled={busy} onPress={onRetry}
+          <AppButton wrapLabel label={nativeIdentityRecovery.retry} disabled={busy} onPress={onRetry}
             testID="auth-retry-instructions" />
         </SectionCard>
         <AnalyticsConsentBanner inline />
@@ -272,6 +272,7 @@ export function AuthScreen({
             {onHosted ? <HostedAuthButtons busy={busy} password onStart={onHosted} /> : (
               <>
                 <InputField
+                  wrapLabel
                   label={identity.username}
                   value={loginForm.username}
                   onChangeText={(value) => setLoginForm({ ...loginForm, username: value })}
@@ -280,16 +281,17 @@ export function AuthScreen({
                   testID="auth-login-username"
                 />
                 <InputField
+                  wrapLabel
                   label={identity.password}
                   value={loginForm.password}
                   onChangeText={(value) => setLoginForm({ ...loginForm, password: value })}
-                  placeholder={identity.passwordHint}
                   secureTextEntry
                   autoComplete="current-password"
                   textContentType="password"
                   testID="auth-login-password"
                 />
                 <AppButton
+                  wrapLabel
                   label={busy ? identity.signingIn : identity.signIn}
                   onPress={() => {
                     void onLogin();
@@ -303,43 +305,43 @@ export function AuthScreen({
         ) : !copy ? (
           <SectionCard key="registration-recovery" title={registrationRecovery.title}>
             <Banner tone="error" message={registrationRecovery.nativeDetails} testID="auth-error-banner" />
-            <AppButton label={registrationRecovery.signIn} onPress={() => setMode("login")} disabled={busy}
+            <AppButton wrapLabel label={registrationRecovery.signIn} onPress={() => setMode("login")} disabled={busy}
               testID="auth-register-recovery-sign-in" />
           </SectionCard>
         ) : (
           <SectionCard key="register" title={copy.title} subtitle={copy.subtitle} motion="rise">
             {onHosted ? <HostedAuthButtons busy={busy} password={false} onStart={onHosted} /> : null}
-            <InputField label={copy.firstName} value={registerForm.firstName} editable={!busy}
+            <InputField wrapLabel label={copy.firstName} value={registerForm.firstName} editable={!busy}
               onChangeText={(value) => setRegisterForm({ ...registerForm, firstName: value })}
               autoCapitalize="words" autoComplete="given-name" maxLength={80} testID="auth-register-first-name" />
-            <InputField label={copy.lastName} value={registerForm.lastName} editable={!busy}
+            <InputField wrapLabel label={copy.lastName} value={registerForm.lastName} editable={!busy}
               onChangeText={(value) => setRegisterForm({ ...registerForm, lastName: value })}
               autoCapitalize="words" autoComplete="family-name" maxLength={80} testID="auth-register-last-name" />
-            <InputField label={copy.email} value={registerForm.email} editable={!busy}
+            <InputField wrapLabel label={copy.email} value={registerForm.email} editable={!busy}
               onChangeText={(value) => setRegisterForm({ ...registerForm, email: value })}
               autoComplete="email" textContentType="emailAddress" maxLength={120} testID="auth-register-email" />
             <View style={styles.stackSmall}>
-              <InputField label={copy.memberId} value={registerForm.username} editable={!busy}
+              <InputField wrapLabel label={copy.memberId} value={registerForm.username} editable={!busy}
                 onChangeText={(value) => setRegisterForm({ ...registerForm, username: value })}
                 autoComplete="username" textContentType="username" maxLength={64} testID="auth-register-username" />
               <Text style={styles.cardBodyMuted}>{copy.memberIdHint}</Text>
             </View>
-            <InputField label={copy.phone} value={registerForm.phone} editable={!busy}
+            <InputField wrapLabel label={copy.phone} value={registerForm.phone} editable={!busy}
               onChangeText={(value) => setRegisterForm({ ...registerForm, phone: value })}
               autoComplete="tel" textContentType="telephoneNumber" maxLength={20} testID="auth-register-phone" />
             <View style={styles.stackSmall}>
-              <InputField label={copy.password} value={registerForm.password} editable={!busy}
+              <InputField wrapLabel label={copy.password} value={registerForm.password} editable={!busy}
                 onChangeText={(value) => setRegisterForm({ ...registerForm, password: value })}
                 secureTextEntry autoComplete="new-password" textContentType="newPassword"
                 testID="auth-register-password" />
               <Text style={styles.cardBodyMuted}>{copy.passwordHint}</Text>
             </View>
             <View style={localStyles.legalLinkRow}>
-              <AppButton label={copy.terms} variant="ghost" disabled={busy} onPress={() => setLegalModalTab("terms")}
+              <AppButton wrapLabel label={copy.terms} variant="ghost" disabled={busy} onPress={() => setLegalModalTab("terms")}
                 accessibilityLabel={nativeWelcome.openTerms} testID="auth-open-terms" />
-              <AppButton label={copy.privacy} variant="ghost" disabled={busy} onPress={() => setLegalModalTab("privacy")}
+              <AppButton wrapLabel label={copy.privacy} variant="ghost" disabled={busy} onPress={() => setLegalModalTab("privacy")}
                 accessibilityLabel={nativeWelcome.openPrivacy} testID="auth-open-privacy-policy" />
-              <AppButton label={copy.faq} variant="ghost" disabled={busy} onPress={() => setLegalModalTab("faq")}
+              <AppButton wrapLabel label={copy.faq} variant="ghost" disabled={busy} onPress={() => setLegalModalTab("faq")}
                 accessibilityLabel={nativeWelcome.openFaq} testID="auth-open-faq" />
             </View>
             <PolicyAgreement mode="android" label={copy.accept} status={registerForm.legalAccepted ? "checked" : "unchecked"}
@@ -348,10 +350,10 @@ export function AuthScreen({
               position="leading" style={localStyles.legalCheckbox}
               labelStyle={[localStyles.legal, localStyles.legalAgreement]} />
             {error ? <Banner tone="error" message={error} testID="auth-error-banner" /> : null}
-            <AppButton label={busy ? copy.creating : copy.title} onPress={submitRegistration}
+            <AppButton wrapLabel label={busy ? copy.creating : copy.title} onPress={submitRegistration}
               disabled={busy} testID="auth-register-submit" />
             {error === copy.conflict || error === copy.unconfirmed ? (
-              <AppButton label={copy.signInInstead} variant="ghost" onPress={() => setMode("login")}
+              <AppButton wrapLabel label={copy.signInInstead} variant="ghost" onPress={() => setMode("login")}
                 disabled={busy} testID="auth-register-sign-in" />
             ) : null}
           </SectionCard>
@@ -374,7 +376,7 @@ export function AuthScreen({
             <View style={localStyles.modalPanel}>
               <View style={localStyles.modalHeader}>
                 <Text style={localStyles.modalTitle}>{nativeWelcome.registrationHelp}</Text>
-                <AppButton label={nativeWelcome.close} variant="ghost" onPress={() => setLegalModalTab(null)}
+                <AppButton wrapLabel label={nativeWelcome.close} variant="ghost" onPress={() => setLegalModalTab(null)}
                   testID="auth-register-help-close" />
               </View>
               <ScrollView ref={legalScroll} contentContainerStyle={{ paddingBottom: 24 }}

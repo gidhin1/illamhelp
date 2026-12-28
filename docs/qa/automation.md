@@ -41,6 +41,14 @@ Keep candidate exports and review materials out of CI. Follow the [language case
 
 The [compact member checks](../../tests/playwright/web/english-source.spec.ts) exercise the 320 CSS pixel view in both themes. The [mobile cases](../../tests/playwright/mobile/auth-recovery.spec.ts) check rejected sign-in after declining analytics and a separate form switch with the consent choice still open. Use the respective existing web and mobile suites. For simulator evidence repeat the same sequence with the analytics choice or recovery panel visible, then open Privacy Policy from registration. Check the bounds of the controls before submitting any information.
 
+### Form layout checks
+
+For TC-LNG-004-C, the existing QA suite compiles both generated samples and tests the readers for sign-in, staff access, native sign-in, registration, onboarding and deletion. The [native component tests](../../mobile/tests/registration-messages.test.mjs) exercise ordinary and enlarged text. Use the [local build instructions](../language/messages.md#form-layout-checks) for the separate browser run.
+
+The [Playwright configuration](../../tests/playwright/playwright.language.config.ts) exercises [member and staff sign-in](../../tests/playwright/language/sign-in.spec.ts) and [registration](../../tests/playwright/language/registration.spec.ts) in Chromium and WebKit. Verify the theme, direction, field focus, visible validation feedback and whether actions can receive clicks. Use empty fields only. Keep all screenshots private. Compare the same member controls in both native simulators with the real input and button components. Review full labels, line endings, overlap and scrolling. Record any simulated requests and any untested device settings.
+
+For a scrollable form, compare the full-page overview with the overlapping `view-*.png` captures. Fixed navigation can cover text in the overview. Each text or password field must fit completely in at least one viewport and receive a hit at its centre. The browser pointer rests away from the controls during capture.
+
 ## API validation and uncertain actions
 
 For TC-REL-004-A compare the [server replay](../../api-java/src/test/java/com/illamhelp/api/jobs/JobRecoveryHttpTest.java) with the [shared journal](../../packages/shared-types/test/member-commands.test.ts), [web client](../../web/src/lib/api.test.ts) and [mobile client](../../mobile/src/api.test.ts). A real server denial after commit and a simulated client denial test different boundaries. Run both. For the [browser exercise](../../tests/playwright/web/job-recovery.spec.ts), set `PW_DISPOSABLE_SIGNUP=true` only with a disposable loopback realm and API. Use the [recovery matrix](../../tests/playwright/README.md#recovery-matrix) against the production builds with retries off. The UI goes offline before sending, then the member checks their list and retries. It cannot establish whether the server would have committed a lost reply.

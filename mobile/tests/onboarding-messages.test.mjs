@@ -9,7 +9,7 @@ import { MemberOnboardingScreen } from "../src/screens/MemberOnboardingScreen";
 
 vi.mock("react-native", () => ({
   Modal: ({ visible, children }) => visible ? children : null,
-  Text: "span", ScrollView: "section", View: "div"
+  Text: "span", ScrollView: ({ children }) => h("section", null, children), View: "div"
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "main" }));
 vi.mock("react-native-paper", () => ({

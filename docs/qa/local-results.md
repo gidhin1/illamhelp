@@ -2,6 +2,21 @@
 
 ## Language readiness
 
+### Longer labels and right-to-left forms
+
+**28 December 2026 · LNG-001 and LNG-004** · [Form layout checks](../language/messages.md#form-layout-checks) · [Test instructions](automation.md#form-layout-checks)
+
+At 320 CSS pixels, expanded instructions widened the member and staff pages. The member error also spilled outside its banner. Both forms now wrap long text. The member sign-in fields retain visible labels instead of repeating them in clipped placeholders. The first probe also counted empty decorative spans. The corrected measurement checks controls and their content while excluding empty spans.
+
+| Check | Local observation |
+|---|---|
+| TC-LNG-004-C browser | Chromium and WebKit passed 76 checks in light and dark. Each of the three builds exercised member sign-in, registration and staff sign-in at 320 and 1440 CSS pixels. Four extra English checks covered compact labels and the FAQ hint. The tests checked direction, field focus, visible errors, horizontal overflow and whether form actions could receive a click. |
+| TC-LNG-004-C components | Both generated samples passed the six recovery readers. Each reader also refused the mismatched English resource. Native tests exercised external field labels and wrapping actions at normal and 1.5× text scale. |
+| TC-LNG-004-C simulators | The visible Pixel and iPhone tests used 320 logical units in both themes. The original labels and policy buttons could truncate even with their controls inside the screen. The updated forms kept labels above the inputs and let actions grow. QA collected 88 baseline and 132 final captures. Checks covered 48 final combinations of screen, platform, theme and sample, including scrolling, recovery and mirrored tabs. |
+| TC-LNG-001-A | Removing a duplicate password prompt leaves 2,680 candidates, 1,787 distinct strings, 65 templates and an estimated 9,322 words across 180 sources. All 74 screens and 14 channels remain in scope. |
+
+These checks cover layout and client-side validation. They use synthetic text and do not establish translated meaning, real Urdu usability, provider readiness or language approval.
+
 ### Member sign-in, staff MFA and session recovery
 
 **27 December 2026 · LNG-001 and LNG-004** · [Sign-in contract](../language/messages.md#sign-in-and-recovery) · [Test instructions](automation.md#language-readiness)

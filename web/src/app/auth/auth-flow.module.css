@@ -47,6 +47,7 @@
 .container {
   width: min(100%, 34rem);
   margin-inline: auto;
+  overflow-wrap: anywhere;
 }
 
 .container input:not([type="checkbox"]) {

@@ -33,7 +33,7 @@ export default function AdminLoginPage(): React.JSX.Element {
   return (
     <PageShell>
       <section className="section">
-        <div className="container" style={{ maxWidth: "640px" }}>
+        <div className="container" style={{ maxWidth: "640px", overflowWrap: "anywhere" }}>
           {!copy ? <StaffRecovery signOut={loginId ? signOut : undefined} /> : (
             <>
               <SectionHeader eyebrow={copy.access.area} title={copy.shared.signIn} subtitle={copy.access.instructions} />

@@ -8,27 +8,37 @@ import { identity } from "@illamhelp/shared-types/messages/identity";
 import { AuthScreen } from "../src/screens/AuthScreen";
 
 const host = vi.hoisted(() => ({
+  fontScale: 1,
   wrap: ({ children }) => children,
-  button: ({ testID, label, children, onPress, disabled }) =>
-    h("button", { id: testID, disabled, onClick: onPress }, label ?? children)
+  button: ({ testID, label, children, onPress, disabled, accessibilityLabel }) =>
+    h("button", { id: testID, disabled, onClick: onPress, "aria-label": accessibilityLabel }, label ?? children)
 }));
 vi.mock("react-native", () => ({
-  StyleSheet: { create: styles => styles }, View: host.wrap, Text: host.wrap, ScrollView: host.wrap,
+  StyleSheet: { create: styles => styles }, ScrollView: host.wrap,
+  useWindowDimensions: () => ({ width: 320, fontScale: host.fontScale }),
+  View: ({ children }) => h("div", null, children),
+  Text: ({ children, numberOfLines }) => h("span", { "data-lines": numberOfLines }, children),
   Pressable: host.button, Modal: ({ visible, children }) => visible ? children : null
 }));
+vi.mock("react-native-reanimated", () => ({ default: { View: host.wrap } }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: host.wrap }));
 vi.mock("lucide-react-native", () => ({ House: () => null, LockKeyhole: () => null }));
 vi.mock("react-native-paper", () => ({
+  TouchableRipple: host.button,
+  TextInput: ({ label, placeholder, value, testID, editable, accessibilityLabel }) =>
+    h("input", { "aria-label": accessibilityLabel, id: testID, value, disabled: !editable, readOnly: true,
+      placeholder, "data-floating": label }),
   Checkbox: { Item: ({ label, status, onPress, disabled, testID, mode }) =>
     h("button", { id: testID, role: "checkbox", "aria-checked": status === "checked",
       "data-mode": mode, disabled, onClick: onPress }, label) }
 }));
-vi.mock("../src/theme-context", () => ({ useAppStyles: () => ({}), useAppTheme: () => ({ colors: {} }) }));
-vi.mock("../src/components", () => ({
+vi.mock("../src/theme-context", () => ({
+  useAppStyles: () => ({}), useAppTheme: () => ({ colors: {}, radii: { pill: 32 }, typography: { sm: 14, md: 16 } })
+}));
+// Exercise the actual input and action components at the boundary with Paper.
+vi.mock("../src/components", async importOriginal => ({
+  ...await importOriginal(),
   SectionCard: ({ title, subtitle, children }) => h("section", null, title, subtitle, children),
-  AppButton: host.button,
-  InputField: ({ label, value, testID, editable }) =>
-    h("input", { "aria-label": label, id: testID, value, disabled: !editable, readOnly: true }),
   Banner: ({ message }) => h("span", { role: "alert" }, message)
 }));
 vi.mock("../src/screens/HostedAuthButtons", () => ({ HostedAuthButtons: () => "Provider options" }));
@@ -55,6 +65,7 @@ function Form(props) {
 
 const show = (props = {}) => act(async () => root.render(h(Form, props)));
 beforeEach(() => {
+  host.fontScale = 1;
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   root = createRoot(document.body);
@@ -100,6 +111,35 @@ it("TC-LNG-004-E rechecks before sending, then requires a fresh review and accep
   await press("auth-mode-register");
   expect(checked()).toBe("false");
   expect(field("auth-register-password").value).toBe("");
+});
+
+it.each([1, 1.5])("TC-LNG-004-C keeps complete entry labels outside single-line controls at scale %s", async scale => {
+  host.fontScale = scale;
+  const checkInput = (id, label) => {
+    const input = field(id);
+    expect(input.getAttribute("aria-label")).toBe(label);
+    expect(input.hasAttribute("data-floating")).toBe(false);
+    expect(input.hasAttribute("placeholder")).toBe(false);
+    expect(input.previousElementSibling.textContent).toBe(label);
+    expect(input.previousElementSibling.hasAttribute("data-lines")).toBe(false);
+  };
+  await show();
+  for (const [key, label] of [
+    ["first-name", registration.firstName], ["last-name", registration.lastName], ["email", registration.email],
+    ["username", registration.memberId], ["phone", registration.phone], ["password", registration.password]
+  ]) checkInput("auth-register-" + key, label);
+  for (const [id, label] of [
+    ["auth-register-submit", registration.title], ["auth-open-terms", registration.terms],
+    ["auth-open-privacy-policy", registration.privacy], ["auth-open-faq", registration.faq]
+  ]) {
+    const text = field(id).querySelector("span");
+    expect(text.textContent).toBe(label);
+    expect(text.hasAttribute("data-lines")).toBe(false);
+  }
+  await press("auth-mode-login");
+  checkInput("auth-login-username", identity.username);
+  checkInput("auth-login-password", identity.password);
+  expect(field("auth-login-submit").textContent).toBe(identity.signIn);
 });
 
 it("TC-LNG-004-E keeps each policy separate from consent and disables changes while creating", async () => {

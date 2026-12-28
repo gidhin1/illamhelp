@@ -3,23 +3,29 @@ import { expect, test } from "@playwright/test";
 test.use({ viewport: { width: 320, height: 740 }, locale: "en-IN" });
 
 for (const theme of ["light", "dark"] as const) {
-  test("Compact sign-in and FAQ hints fit in " + theme, async ({ page }) => {
+  test("Compact sign-in labels stay visible and the FAQ hint fits in " + theme, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme });
-    for (const [route, name] of [["/auth/login", "Username or email"], ["/faq", "Search questions"]]) {
-      await page.goto(route);
-      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await page.goto("/auth/login");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    for (const name of ["Username or email", "Password"]) {
       const input = page.getByLabel(name, { exact: true });
       await expect(input).toBeVisible();
-      const fit = await input.evaluate(async (field: HTMLInputElement) => {
-        await document.fonts.ready;
-        const style = getComputedStyle(field);
-        const context = document.createElement("canvas").getContext("2d")!;
-        context.font = [style.fontWeight, style.fontSize, style.fontFamily].join(" ");
-        const width = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-        return field.placeholder.length > 0 && context.measureText(field.placeholder).width <= width;
-      });
-      expect(fit).toBe(true);
+      await expect(page.getByText(name, { exact: true })).toBeVisible();
+      await expect(input).toHaveJSProperty("placeholder", "");
     }
+    await page.goto("/faq");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const search = page.getByLabel("Search questions", { exact: true });
+    await expect(search).toBeVisible();
+    const fit = await search.evaluate(async (field: HTMLInputElement) => {
+      await document.fonts.ready;
+      const style = getComputedStyle(field);
+      const context = document.createElement("canvas").getContext("2d")!;
+      context.font = [style.fontWeight, style.fontSize, style.fontFamily].join(" ");
+      const width = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return field.placeholder.length > 0 && context.measureText(field.placeholder).width <= width;
+    });
+    expect(fit).toBe(true);
   });
 
   test("Compact header identifies the brand once in " + theme, async ({ page }) => {

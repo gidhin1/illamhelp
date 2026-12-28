@@ -239,10 +239,12 @@ function sensitive() {
 function stress() {
   for (const direction of ["long", "rtl"]) {
     const fixture = pseudo(english, direction);
-    exercise(compile(english, fixture, "en-IN"), get => {
-      assert.deepEqual(get("deletionRecovery").readDeletion(get("deletion").deletion), fixture.deletion);
-      assert.deepEqual(get("onboardingRecovery").readOnboarding(get("onboarding").onboarding), fixture.onboarding);
-      assert.deepEqual(get("registrationRecovery").readRegistration(get("registration").registration), fixture.registration);
+    exercise(compile(english, fixture, direction === "rtl" ? "ur-IN" : "en-IN"), get => {
+      for (const name of ["identity", "nativeIdentity", "staff", "registration", "onboarding", "deletion"]) {
+        const read = get(name + "Recovery")["read" + name[0].toUpperCase() + name.slice(1)];
+        assert.deepEqual(read(get(name)[name]), fixture[name]);
+        assert.equal(read(english[name]), null);
+      }
       for (const namespace of Object.keys(english)) {
         assert.deepEqual(Object.keys(get(namespace)[namespace]), Object.keys(english[namespace]));
         for (const value of Object.values(get(namespace)[namespace])) {

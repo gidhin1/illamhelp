@@ -19,7 +19,7 @@ export function HostedAuthButtons({ busy, password, onStart }: {
   const start = (method: HostedMethod) => () => { void onStart(method); };
   return (
     <View style={{ gap: 8 }}>
-      {password ? <AppButton label={busy ? identity.signingIn : identity.withPassword} onPress={start("password")}
+      {password ? <AppButton wrapLabel label={busy ? identity.signingIn : identity.withPassword} onPress={start("password")}
         disabled={busy} testID="auth-hosted-password" /> : null}
       {hostedSocialMethods.includes("google") ? (
         <TouchableRipple borderless disabled={busy} onPress={start("google")} accessibilityRole="button"
@@ -40,7 +40,7 @@ export function HostedAuthButtons({ busy, password, onStart }: {
           </View>
         </TouchableRipple>
       ) : null}
-      {password && hostedPasswordReset ? <AppButton label={identity.reset} variant="ghost" onPress={start("reset")}
+      {password && hostedPasswordReset ? <AppButton wrapLabel label={identity.reset} variant="ghost" onPress={start("reset")}
         disabled={busy} testID="auth-hosted-reset" /> : null}
     </View>
   );
