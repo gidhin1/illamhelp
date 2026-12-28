@@ -1,7 +1,7 @@
 // Read application source as data. Do not import components or evaluate template expressions.
 const fs = require("node:fs");
 const ts = require(require.resolve("typescript", { paths: [__dirname + "/../web"] }));
-const visible = /^(?:aria-(?:label|description|valuetext|roledescription)|accessibility(?:Label|Hint)|alt|title|subtitle|(?:aria|pick|picker|camera|upload|action)?label|placeholder|description|hint|helperText|message|text|caption|detail|summary|question|answer|heading|header|eyebrow|emptyText|error|body|buttonText|tooltip)$/i;
+const visible = /^(?:aria-(?:label|description|valuetext|roledescription)|accessibility(?:Label|Hint)|alt|title|subtitle|(?:aria|pick|picker|camera|upload|action|report)?label|placeholder|description|hint|helperText|message|text|caption|detail|summary|question|answer|heading|header|eyebrow|emptyText|error|body|buttonText|tooltip)$/i;
 
 function purpose(node) {
   if (ts.isJsxText(node)) return "rendered";
@@ -26,6 +26,16 @@ function purpose(node) {
     }
     if (ts.isCallExpression(p) || ts.isNewExpression(p)) {
       const call = p.expression.getText().split(".").pop();
+      // Job cards render the translated helper result. The literal inputs
+      // select audience and booking role. A literal JSX label stays reviewable.
+      if (ts.isCallExpression(p) && ts.isIdentifier(p.expression) && ts.isStringLiteral(node)) {
+        const nativeJobs = ("/" + file).endsWith("/mobile/src/screens/JobsScreen.tsx");
+        const webJobs = ("/" + file).endsWith("/web/src/app/(mui)/jobs/JobsWorkspace.tsx");
+        if ((nativeJobs || webJobs) && call === "jobVisibilityLabel" && p.arguments[0] === node &&
+            ["public", "connections_only"].includes(node.text)) return "protocol";
+        if (nativeJobs && call === "renderBooking" && p.arguments[1] === node &&
+            ["owner", "provider"].includes(node.text)) return "protocol";
+      }
       // Internal assertions use the packaged staff errors at the UI boundary.
       // Exclude only these exact, thrown literals, never new errors or visible labels.
       if (ts.isNewExpression(p) && p.expression.getText() === "Error" && ts.isThrowStatement(p.parent) &&

@@ -33,13 +33,17 @@ export class MemberCommands {
     this.storage = undefined;
   }
 
-  async send<T>(path: string, body: string, uuid: () => string | Promise<string>, send: (key: string) => Promise<T>): Promise<T> {
-    // Binding the same actor after sign-out is still a different login. A
-    // credential refresh for the current actor keeps its outstanding work.
+  // Capture before any asynchronous setup, including loading feature resources.
+  // Signing in again as the same actor still starts a new login.
+  captureLogin(): () => void {
     const login = this.login;
-    const requireLogin = () => {
+    return () => {
       if (this.login !== login) throw new Error("Your sign-in changed. Check your account before trying again.");
     };
+  }
+
+  async send<T>(path: string, body: string, uuid: () => string | Promise<string>, send: (key: string) => Promise<T>): Promise<T> {
+    const requireLogin = this.captureLogin();
     const intent = JSON.stringify([path, body]);
     const actor = this.actor;
     const storage = this.storage;

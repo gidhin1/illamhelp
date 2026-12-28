@@ -7,7 +7,12 @@ import { backToList } from "@/lib/list-return";
 import { useJobApplications } from "@/lib/use-job-applications";
 import { profileSummary, useApplicantPreview, type ApplicantProfile } from "@/lib/contact-members";
 
-import { applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, revokeRemainingMs, formatUiError, validateApplicationMessage, type BookingAction } from "@illamhelp/shared-types";
+import { applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, revokeRemainingMs, validateApplicationMessage, type BookingAction } from "@illamhelp/shared-types";
+import {
+  applicantStatusLabel, formatJobDate, jobError, jobStatusLabel, jobVisibilityLabel, safeJobText
+} from "@illamhelp/shared-types/job-copy";
+import { jobCommon } from "@illamhelp/shared-types/messages/jobCommon";
+import { jobDetails as copy } from "@illamhelp/shared-types/messages/jobDetails";
 import { Dialog } from "@illamhelp/ui-web/dialog";
 
 import { LinkButton } from "@/components/ui/LinkButton";
@@ -23,6 +28,7 @@ import { MediaPreviewGrid } from "@/components/media/MediaPreviewGrid";
 import { PageShell } from "@/components/PageShell";
 import { PersonSummary, type SummaryProfile } from "@/components/PersonSummary";
 import { SafetyActions } from "@/components/SafetyActions";
+import { RequireJobMessages } from "@/components/session/RequireJobMessages";
 import { RequireSession } from "@/components/session/RequireSession";
 import { useSession } from "@/components/session/SessionProvider";
 import {
@@ -32,7 +38,6 @@ import {
   closeBooking,
   completeBooking,
   requestMediaReview,
-  formatDate,
   getProfileByUserId,
   JobApplicationRecord,
   JobRecord,
@@ -67,6 +72,16 @@ function isPendingApplication(status: JobApplicationRecord["status"]): boolean {
   return status === "applied" || status === "shortlisted";
 }
 
+function finalApplicationMessage(status: JobApplicationRecord["status"]): string {
+  switch (status) {
+    case "withdrawn": return copy.withdrawn;
+    case "rejected": return copy.rejected;
+    case "cancelled": return copy.cancelled;
+    case "accepted": return copy.accepted;
+    default: return copy.applicationUnknown;
+  }
+}
+
 function ApplicantPreview({ profile, onClose, onBlocked }: {
   profile?: ApplicantProfile | null;
   onClose: () => void;
@@ -74,23 +89,23 @@ function ApplicantPreview({ profile, onClose, onBlocked }: {
 }) {
   return (
     <Dialog open onClose={onClose} titleId="applicant-profile-title">
-      <h2 id="applicant-profile-title">Applicant profile</h2>
+      <h2 id="applicant-profile-title">{copy.profileTitle}</h2>
       {profile === null ? (
-        <Banner tone="error">Couldn’t open this profile. Return to the list and try again.</Banner>
+        <Banner tone="error">{copy.profileError}</Banner>
       ) : profile ? (
         <>
           <PersonSummary userId={profile.userId} profile={profile} />
           <div className="data-meta">
-            Services: {profile.serviceCategories.join(", ") || "Not provided"}
+            {copy.services} <bdi>{profile.serviceCategories.join(", ") || copy.notProvided}</bdi>
           </div>
           <div className="data-meta">
-            Phone: {profile.phone}
+            {copy.phone} <bdi>{profile.phone}</bdi>
           </div>
           <SafetyActions subjectType="member" subjectId={profile.userId} label={profile.displayName}
             member={onBlocked ? { handle: profile.userId, name: profile.displayName, onBlocked } : undefined} />
         </>
-      ) : <p role="status">Loading profile…</p>}
-      <Button type="button" variant="secondary" onClick={onClose}>Back to applicants</Button>
+      ) : <p role="status">{copy.profileLoading}</p>}
+      <Button type="button" variant="secondary" onClick={onClose}>{copy.backToApplicants}</Button>
     </Dialog>
   );
 }
@@ -104,7 +119,19 @@ function inferMediaKind(contentType: string): MediaKind | null {
 export default function JobDetailPage(): JSX.Element {
   const { user } = useSession();
   const params = useParams<{ id: string }>();
-  return <JobDetail key={JSON.stringify([params.id, user?.publicUserId])} jobId={params.id} />;
+  return (
+    <PageShell>
+      <section className="section">
+        <div className="container stack" style={{ overflowWrap: "anywhere" }}>
+          <RequireSession>
+            <RequireJobMessages>
+              <JobDetail key={JSON.stringify([params.id, user?.publicUserId])} jobId={params.id} />
+            </RequireJobMessages>
+          </RequireSession>
+        </div>
+      </section>
+    </PageShell>
+  );
 }
 
 function JobDetail({ jobId }: { jobId: string }): JSX.Element {
@@ -166,7 +193,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       if (approved.status === "fulfilled") setJobMedia(approved.value.items);
       if (owned.status === "fulfilled") setOwnJobMedia(owned.value);
       if (approved.status === "rejected" || owned.status === "rejected") {
-        setMediaLoadError("Couldn’t refresh job media. Try refreshing again.");
+        setMediaLoadError(copy.mediaLoadError);
       }
     } finally {
       setMediaLoading(false);
@@ -205,7 +232,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       if (generation !== loadGeneration.current) return;
       setJob(null);
       if (!(requestError instanceof ApiRequestError && requestError.statusCode === 404)) {
-        setError(formatUiError(requestError, "Couldn’t load this job. Try again."));
+        setError(jobError(requestError, copy.loadError));
       }
     } finally {
       if (pendingDetail.current === pending) pendingDetail.current = null;
@@ -276,7 +303,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       onBlocked: () => {
         setBlockedMembers(previous => new Set(previous).add(handle));
         setActionError(null);
-        setActionSuccess("Person blocked. Contact sharing has ended.");
+        setActionSuccess(copy.blocked);
         setJob(null);
         setJobMedia([]);
         setProfilesByUserId({});
@@ -323,7 +350,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     try {
       await operation();
     } catch (requestError) {
-      showError(formatUiError(requestError, "Couldn’t update this job. Refresh the job and try again."));
+      showError(jobError(requestError, copy.updateError));
     } finally {
       setActionLoading(null);
     }
@@ -340,12 +367,12 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       try {
         created = await applyToJob(job.id, { message: applyMessage.trim() || undefined }, accessToken);
       } catch (requestError) {
-        setApplicationError(formatUiError(requestError, "Couldn’t send your application. Check that the job is still open and try again."));
+        setApplicationError(jobError(requestError, jobCommon.applyError));
         return;
       }
       recordApplication(created);
       setApplyMessage("");
-      setActionSuccess("Application submitted.");
+      setActionSuccess(jobCommon.submitted);
     });
   };
 
@@ -357,12 +384,12 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       try {
         const updated = await withdrawJobApplication(application.id, accessToken);
         recordApplication(updated);
-        setActionSuccess("Application withdrawn.");
+        setActionSuccess(jobCommon.withdrawn);
       } catch (failure) {
         if (!(failure instanceof ApiRequestError) || ![403, 404, 409].includes(failure.statusCode)) throw failure;
         refreshAlertCount();
         await loadJobContext();
-        setActionError("This application changed. Check My applications for the latest decision.");
+        setActionError(jobCommon.applicationChanged);
       }
     });
   };
@@ -380,7 +407,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
         setAssignmentError(null);
         setDecisionReason("");
         await loadJobContext(false, shortlistedOnly);
-        setActionError("This application may have changed. Check the latest details before trying again.");
+        setActionError(copy.applicationChanged);
       }
     }, showError);
   };
@@ -396,7 +423,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
         : previous);
       setAssigningId(null);
       await loadJobContext();
-      setActionSuccess("Job assigned.");
+      setActionSuccess(copy.assigned);
     }, setAssignmentError);
   };
 
@@ -429,7 +456,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       );
       await recordApplication(updated);
       setDecisionReason("");
-      setActionSuccess("Applicant rejected.");
+      setActionSuccess(copy.rejectionSuccess);
     });
   };
 
@@ -496,8 +523,8 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
         setBookingReason("");
         await loadJobContext();
         setActionError(action === "revoke"
-          ? "This assignment changed or the time to revoke it ended. Check the current booking."
-          : "This booking changed. Check its current status before trying again.");
+          ? copy.revokeChanged
+          : copy.bookingChanged);
       }
     }, setBookingError);
   };
@@ -531,12 +558,12 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
   const onUploadJobMedia = async (): Promise<void> => {
     if (uploadingMedia || busy()) return;
     if (!accessToken || !job || uploadFiles.length === 0) {
-      setMediaError("Choose one or more job photos or videos first.");
+      setMediaError(copy.chooseFiles);
       return;
     }
     const invalidFile = uploadFiles.find((file) => !inferMediaKind(file.type.trim().toLowerCase()));
     if (invalidFile) {
-      setMediaError(`Only job photos and videos are supported. Remove ${invalidFile.name}.`);
+      setMediaError(copy.invalidFile({ name: safeJobText(invalidFile.name) }));
       return;
     }
 
@@ -556,389 +583,390 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
       }
       if (fileInputRef.current) fileInputRef.current.value = "";
     } catch (requestError) {
-      setMediaError(formatUiError(requestError, "Couldn’t upload the remaining files. Try uploading them again."));
+      setMediaError(jobError(requestError, copy.uploadError));
     } finally {
-      if (uploadedCount) setMediaMessage(`${uploadedCount} job ${uploadedCount === 1 ? "file" : "files"} uploaded for review.`);
+      if (uploadedCount) setMediaMessage(copy.uploaded({ count: uploadedCount }));
       setUploadingMedia(false);
     }
   };
 
   return (
-    <PageShell>
-      <section className="section">
-        <div className="container stack">
-          <SectionHeader
-            eyebrow="Job details"
-            title={isOwner ? "Manage this job" : job?.title || "Job details"}
-            subtitle={isOwner ? "Review applications, assign the job, and update its status." : undefined}
-            actions={
-              <>
-                <LinkButton href={backToJobsHref} onClick={event => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && backToList(user?.publicUserId)) event.preventDefault(); }} variant="ghost">Back to jobs</LinkButton>
-                {isOwner ? <a className="button secondary" href="#job-applicants">Review applicants</a> : null}
-                {booking ? <a className="button secondary" href="#job-booking">Go to booking</a> : null}
-                {isOwner ? <a className="button secondary" href="#job-media">Manage job media</a> : null}
-              </>
-            }
-          />
-          <RequireSession>
+    <>
+      <SectionHeader
+        eyebrow={copy.title}
+        title={isOwner ? copy.manage : safeJobText(job?.title, copy.title)}
+        subtitle={isOwner ? copy.ownerHint : undefined}
+        actions={
+          <>
+            <LinkButton href={backToJobsHref} onClick={event => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && backToList(user?.publicUserId)) event.preventDefault(); }} variant="ghost">{copy.back}</LinkButton>
+            {isOwner ? <a className="button secondary" href="#job-applicants">{copy.reviewApplicants}</a> : null}
+            {booking ? <a className="button secondary" href="#job-booking">{copy.goToBooking}</a> : null}
+            {isOwner ? <a className="button secondary" href="#job-media">{copy.manageMedia}</a> : null}
+          </>
+        }
+      />
+      <div className="stack">
+        {error ? <><Banner tone="error">{error}</Banner><Button variant="secondary" onClick={() => void loadJobContext()}>{copy.retry}</Button></> : null}
+        {actionError ? <Banner tone="error">{actionError}</Banner> : null}
+        {actionSuccess ? <Banner tone="success">{actionSuccess}</Banner> : null}
+        {loading ? <p className="muted-text">{copy.loading}</p> : null}
+        {!loading && !error && !job ? (
+          <Card variant="action" className="stack">
+            <h3>{copy.unavailable}</h3>
+            <p className="muted-text">{copy.findOpen}</p>
+          </Card>
+        ) : null}
+
+        {job ? (
+          <div className="grid two" style={{ alignItems: "start" }}>
+            <Card variant="record" className="stack">
+              <StatusLabel tone="info">{jobStatusLabel(job.status)}</StatusLabel>
+              <h2>{isOwner ? <bdi>{safeJobText(job.title, copy.title)}</bdi> : copy.about}</h2>
+              <div className="data-meta">
+                <bdi>{job.category}</bdi> · <bdi>{job.locationText}</bdi>
+              </div>
+              <div className="data-meta">
+                {jobCommon.visibility({ visibility: jobVisibilityLabel(job.visibility) })}
+              </div>
+              <div className="data-row">
+                <div className="data-title">{copy.postedBy}</div>
+                <PersonSummary userId={job.seekerUserId} profile={profilesByUserId[job.seekerUserId]} compact />
+                {!isOwner && <SafetyActions subjectType="member" subjectId={job.seekerUserId}
+                  reportLabel={jobCommon.reportOwner} disabled={!!actionLoading} member={memberSafety(job.seekerUserId)} />}
+              </div>
+              <div className="data-row">
+                <div className="data-title">{copy.assignedProvider}</div>
+                {job.assignedProviderUserId ? (
+                  <PersonSummary
+                    userId={job.assignedProviderUserId}
+                    profile={profilesByUserId[job.assignedProviderUserId]}
+                    compact
+                  />
+                ) : (
+                  <div className="data-meta">{copy.noProvider}</div>
+                )}
+                {isOwner && job.assignedProviderUserId && <SafetyActions subjectType="member"
+                  subjectId={job.assignedProviderUserId} reportLabel={jobCommon.reportWorker} disabled={!!actionLoading}
+                  member={memberSafety(job.assignedProviderUserId)} />}
+              </div>
+              <div className="field-hint">{copy.created({ date: formatJobDate(job.createdAt) })}</div>
+              <div className="field-hint">{copy.updated({ date: formatJobDate(job.updatedAt) })}</div>
+              <div className="data-row">
+                <div className="data-title">{copy.description}</div>
+                <div className="data-meta" dir="auto">{job.description}</div>
+              </div>
+              {!isOwner ? (
+                <>
+                  <SafetyActions subjectType="job" subjectId={job.id} reportLabel={jobCommon.reportJob} />
+                  {mediaLoadError ? <Banner tone="error">{mediaLoadError}</Banner> : null}
+                  <MediaPreviewGrid
+                    reportable
+                    items={approvedMedia(jobMedia.filter((asset) => asset.jobId === job.id))}
+                    emptyText={mediaLoading ? copy.mediaLoading : copy.mediaEmpty}
+                    testId="job-detail-media-grid"
+                  />
+                  {mediaLoadError ? <Button type="button" variant="secondary" disabled={mediaLoading} onClick={() => void refreshJobMedia(job.id, false)}>{copy.refreshMedia}</Button> : null}
+                </>
+              ) : null}
+            </Card>
+
             <div className="stack">
-              {error ? <><Banner tone="error">{error}</Banner><Button variant="secondary" onClick={() => void loadJobContext()}>Retry job details</Button></> : null}
-              {actionError ? <Banner tone="error">{actionError}</Banner> : null}
-              {actionSuccess ? <Banner tone="success">{actionSuccess}</Banner> : null}
-              {loading ? <p className="muted-text">Loading job...</p> : null}
-              {!loading && !error && !job ? (
-                <Card variant="action" className="stack">
-                  <h3>Job unavailable</h3>
-                  <p className="muted-text">Return to Discover to find open jobs.</p>
+              {!isOwner && applicantError && !applicationPage ? (
+                <Card id="job-application" variant="action" className="stack">
+                  <Banner tone="error">{applicantError}</Banner>
+                  <Button variant="secondary" onClick={() => void loadJobContext()}>
+                    {copy.retryApplication}
+                  </Button>
+                </Card>
+              ) : null}
+              {!loading && applicationPage && !isOwner && job.status === "posted" ? (
+                <Card variant="action" className="stack" id="job-application">
+                  <h2>{myApplication ? copy.yourApplication : copy.apply}</h2>
+                  {myApplication && isPendingApplication(myApplication.status) ? (
+                    <>
+                      <p className="muted-text">
+                        {copy.submittedOn({ date: formatJobDate(myApplication.createdAt) })}
+                      </p>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={actionLoading === "withdraw"}
+                        onClick={() => void onWithdraw(myApplication)}
+                      >
+                        {actionLoading === "withdraw"
+                          ? copy.withdrawing
+                          : jobCommon.withdraw}
+                      </Button>
+                    </>
+                  ) : myApplication ? (
+                    <p>{finalApplicationMessage(myApplication.status)}</p>
+                  ) : (
+                    <form className="stack" onSubmit={(event) => void onApply(event)}>
+                      <Field label={jobCommon.applicationMessage} hint={applicationMessageHint} error={applicationError ?? undefined}>
+                        <TextArea
+                          dir="auto"
+                          value={applyMessage}
+                          onChange={(event) => { setApplyMessage(event.target.value); setApplicationError(null); }}
+                          readOnly={actionLoading === "apply"}
+                        />
+                      </Field>
+                      <Button type="submit" disabled={actionLoading === "apply"}>
+                        {actionLoading === "apply" ? jobCommon.submitting : jobCommon.submit}
+                      </Button>
+                    </form>
+                  )}
                 </Card>
               ) : null}
 
-              {job ? (
-                <div className="grid two" style={{ alignItems: "start" }}>
-                  <Card variant="record" className="stack">
-                    <StatusLabel tone="info">{job.status.replaceAll("_", " ")}</StatusLabel>
-                    <h2>{isOwner ? job.title : "About this job"}</h2>
-                    <div className="data-meta">
-                      {job.category} · {job.locationText}
+              {!loading && isOwner ? (
+                <Card variant="review" className="stack" id="job-applicants">
+                  <div className="job-mobile-title-row">
+                    <h2>{copy.applicants}</h2>
+                    <span className="data-meta" role="status">
+                      {applicationPage
+                        ? (shortlistedOnly ? copy.shortlistedTotal : copy.applicantTotal)({
+                            shown: applications.length, count: applicationPage.total
+                          })
+                        : applicantsLoading ? copy.applicantsLoading : null}
+                    </span>
+                  </div>
+                  {job.status === "posted" ? (
+                    <div className="job-task-copy">
+                      <div className="applicant-filters" role="group" aria-label={copy.applicantFilters}>
+                        <Button type="button" variant={shortlistedOnly ? "secondary" : "primary"}
+                          disabled={!!actionLoading || applicantsLoading} aria-pressed={!shortlistedOnly}
+                          onClick={() => { if (shortlistedOnly) filterApplicants(false); }}>{copy.allApplicants}</Button>
+                        <Button type="button" variant={shortlistedOnly ? "primary" : "secondary"}
+                          disabled={!!actionLoading || applicantsLoading} aria-pressed={shortlistedOnly}
+                          onClick={() => { if (!shortlistedOnly) filterApplicants(true); }}>{copy.shortlist}</Button>
+                      </div>
+                      <p className="field-hint">{copy.shortlistPrivacy}</p>
                     </div>
-                    <div className="data-meta">
-                      Visibility: {job.visibility === "connections_only" ? "Connections only" : "Public"}
-                    </div>
-                    <div className="data-row">
-                      <div className="data-title">Posted by</div>
-                      <PersonSummary userId={job.seekerUserId} profile={profilesByUserId[job.seekerUserId]} compact />
-                      {!isOwner && <SafetyActions subjectType="member" subjectId={job.seekerUserId}
-                        label="job owner" disabled={!!actionLoading} member={memberSafety(job.seekerUserId)} />}
-                    </div>
-                    <div className="data-row">
-                      <div className="data-title">Assigned provider</div>
-                      {job.assignedProviderUserId ? (
-                        <PersonSummary
-                          userId={job.assignedProviderUserId}
-                          profile={profilesByUserId[job.assignedProviderUserId]}
-                          compact
-                        />
-                      ) : (
-                        <div className="data-meta">No provider assigned yet</div>
-                      )}
-                      {isOwner && job.assignedProviderUserId && <SafetyActions subjectType="member"
-                        subjectId={job.assignedProviderUserId} label="assigned worker" disabled={!!actionLoading}
-                        member={memberSafety(job.assignedProviderUserId)} />}
-                    </div>
-                    <div className="field-hint">Created: {formatDate(job.createdAt)}</div>
-                    <div className="field-hint">Updated: {formatDate(job.updatedAt)}</div>
-                    <div className="data-row">
-                      <div className="data-title">Description</div>
-                      <div className="data-meta">{job.description}</div>
-                    </div>
-                    {!isOwner ? (
-                      <>
-                        <SafetyActions subjectType="job" subjectId={job.id} label="job" />
-                        {mediaLoadError ? <Banner tone="error">{mediaLoadError}</Banner> : null}
-                        <MediaPreviewGrid
-                          reportable
-                          items={approvedMedia(jobMedia.filter((asset) => asset.jobId === job.id))}
-                          emptyText={mediaLoading ? "Loading job media…" : "No approved job photos or videos yet."}
-                          testId="job-detail-media-grid"
-                        />
-                        {mediaLoadError ? <Button type="button" variant="secondary" disabled={mediaLoading} onClick={() => void refreshJobMedia(job.id, false)}>Refresh job media</Button> : null}
-                      </>
-                    ) : null}
-                  </Card>
-
-                  <div className="stack">
-                    {!isOwner && applicantError && !applicationPage ? (
-                      <Card id="job-application" variant="action" className="stack">
-                        <Banner tone="error">{applicantError}</Banner>
-                        <Button variant="secondary" onClick={() => void loadJobContext()}>
-                          Retry application details
-                        </Button>
-                      </Card>
-                    ) : null}
-                    {!loading && applicationPage && !isOwner && job.status === "posted" ? (
-                      <Card variant="action" className="stack" id="job-application">
-                        <h2>{myApplication ? "Your application" : "Apply for this job"}</h2>
-                        {myApplication && isPendingApplication(myApplication.status) ? (
-                          <>
-                            <p className="muted-text">
-                              Application submitted on{" "}
-                              {formatDate(myApplication.createdAt)}. Withdrawal is final for this job.
-                            </p>
+                  ) : null}
+                  {job.assignedProviderUserId ? <p>{copy.assignedTo({
+                    member: safeJobText(profilesByUserId[job.assignedProviderUserId]?.displayName, safeJobText(job.assignedProviderUserId))
+                  })}</p> : null}
+                  {!applicationPage ? null : applications.length === 0 ? (
+                    <EmptyState
+                      title={shortlistedOnly ? copy.shortlistEmpty : copy.applicantsEmpty}
+                      body={shortlistedOnly
+                        ? copy.shortlistHint
+                        : copy.applicantsHint}
+                    />
+                  ) : (
+                    <div className="card-row-list" ref={applicantsList}>
+                      {applications.map((application) => (
+                        <article key={application.id} className="card-list-row stack"
+                          aria-label={application.providerUserId} tabIndex={-1}>
+                          <div className="card-record-heading">
+                            <div>
+                              <h3><bdi>{application.providerUserId}</bdi></h3>
+                              <div className="data-meta">{copy.appliedOn({ date: formatJobDate(application.createdAt) })}</div>
+                            </div>
+                            <StatusLabel tone={application.status === "shortlisted" ? "success" : "info"}>{applicantStatusLabel(application.status)}</StatusLabel>
+                          </div>
+                          {application.message ? (
+                            <p dir="auto">{application.message}</p>
+                          ) : null}
+                          <div className="applicant-actions">
                             <Button
                               type="button"
-                              variant="secondary"
-                              disabled={actionLoading === "withdraw"}
-                              onClick={() => void onWithdraw(myApplication)}
+                              variant="ghost"
+                              disabled={!!actionLoading || applicantsLoading}
+                              onClick={event => {
+                                if (!accessToken) return;
+                                event.currentTarget.focus({ preventScroll: true });
+                                void openPreview(application.providerUserId);
+                              }}
                             >
-                              {actionLoading === "withdraw"
-                                ? "Removing..."
-                                : "Withdraw application"}
+                              {copy.viewProfile}
                             </Button>
-                          </>
-                        ) : myApplication ? (
-                          <p>Your application is {myApplication.status}. Choose another job in Discover.</p>
-                        ) : (
-                          <form className="stack" onSubmit={(event) => void onApply(event)}>
-                            <Field label="Message to the job poster (optional)" hint={applicationMessageHint} error={applicationError ?? undefined}>
-                              <TextArea
-                                value={applyMessage}
-                                onChange={(event) => { setApplyMessage(event.target.value); setApplicationError(null); }}
-                                readOnly={actionLoading === "apply"}
-                              />
-                            </Field>
-                            <Button type="submit" disabled={actionLoading === "apply"}>
-                              {actionLoading === "apply" ? "Submitting..." : "Submit application"}
-                            </Button>
-                          </form>
-                        )}
-                      </Card>
-                    ) : null}
-
-                    {!loading && isOwner ? (
-                      <Card variant="review" className="stack" id="job-applicants">
-                        <div className="job-mobile-title-row">
-                          <h2>Applicants</h2>
-                          <span className="data-meta" role="status">
-                            {applicationPage
-                              ? `Showing ${applications.length} of ${applicationPage.total} ${applicationPage.total === 1 ? "applicant" : "applicants"}`
-                              : applicantsLoading ? "Loading applicants…" : null}
-                          </span>
-                        </div>
-                        {job.status === "posted" ? (
-                          <div className="job-task-copy">
-                            <div className="applicant-filters" role="group" aria-label="Filter applicants">
-                              <Button type="button" variant={shortlistedOnly ? "secondary" : "primary"}
-                                disabled={!!actionLoading || applicantsLoading} aria-pressed={!shortlistedOnly}
-                                onClick={() => { if (shortlistedOnly) filterApplicants(false); }}>All applicants</Button>
-                              <Button type="button" variant={shortlistedOnly ? "primary" : "secondary"}
-                                disabled={!!actionLoading || applicantsLoading} aria-pressed={shortlistedOnly}
-                                onClick={() => { if (!shortlistedOnly) filterApplicants(true); }}>Shortlist</Button>
-                            </div>
-                            <p className="field-hint">Only you can see your shortlist. Applicants won’t be notified.</p>
+                            <SafetyActions subjectType="interaction" subjectId={application.id} reportLabel={jobCommon.reportApplication}
+                              disabled={!!actionLoading || applicantsLoading} member={memberSafety(application.providerUserId)} />
+                            {job.status === "posted" && isPendingApplication(application.status) && assigningId !== application.id ? (
+                              <>
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  disabled={!!actionLoading || applicantsLoading}
+                                  loading={actionLoading === `shortlist-${application.id}`}
+                                  onClick={() => void onShortlist(application)}
+                                >
+                                  {application.status === "shortlisted" ? copy.removeShortlist : copy.addShortlist}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  disabled={!!actionLoading || applicantsLoading}
+                                  onClick={() => { setAssigningId(application.id); setAssignmentError(null); }}
+                                >
+                                  {copy.reviewAssignment}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  disabled={!!actionLoading || applicantsLoading}
+                                  onClick={() => void onRejectApplicant(application.id)}
+                                >
+                                  {copy.rejectApplicant}
+                                </Button>
+                              </>
+                            ) : null}
                           </div>
-                        ) : null}
-                        {job.assignedProviderUserId ? <p>Assigned to {profilesByUserId[job.assignedProviderUserId]?.displayName || job.assignedProviderUserId}</p> : null}
-                        {!applicationPage ? null : applications.length === 0 ? (
-                          <EmptyState
-                            title={shortlistedOnly ? "Your shortlist is empty" : "No applications yet"}
-                            body={shortlistedOnly
-                              ? "Choose All applicants to add someone to your shortlist."
-                              : "When people apply, review their profiles and messages here."}
-                          />
-                        ) : (
-                          <div className="card-row-list" ref={applicantsList}>
-                            {applications.map((application) => (
-                              <article key={application.id} className="card-list-row stack"
-                                aria-label={application.providerUserId} tabIndex={-1}>
-                                <div className="card-record-heading">
-                                  <div>
-                                    <h3>{application.providerUserId}</h3>
-                                    <div className="data-meta">Applied {formatDate(application.createdAt)}</div>
-                                  </div>
-                                  <StatusLabel tone={application.status === "shortlisted" ? "success" : "info"}>{application.status === "cancelled" ? "Job cancelled" : application.status}</StatusLabel>
-                                </div>
-                                {application.message ? (
-                                  <p>{application.message}</p>
-                                ) : null}
-                                <div className="applicant-actions">
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    disabled={!!actionLoading || applicantsLoading}
-                                    onClick={event => {
-                                      if (!accessToken) return;
-                                      event.currentTarget.focus({ preventScroll: true });
-                                      void openPreview(application.providerUserId);
-                                    }}
-                                  >
-                                    View profile
-                                  </Button>
-                                  <SafetyActions subjectType="interaction" subjectId={application.id} label="application"
-                                    disabled={!!actionLoading || applicantsLoading} member={memberSafety(application.providerUserId)} />
-                                  {job.status === "posted" && isPendingApplication(application.status) && assigningId !== application.id ? (
-                                    <>
-                                      <Button
-                                        type="button"
-                                        variant="secondary"
-                                        disabled={!!actionLoading || applicantsLoading}
-                                        loading={actionLoading === `shortlist-${application.id}`}
-                                        onClick={() => void onShortlist(application)}
-                                      >
-                                        {application.status === "shortlisted" ? "Remove from shortlist" : "Add to shortlist"}
-                                      </Button>
-                                      <Button
-                                        type="button"
-                                        disabled={!!actionLoading || applicantsLoading}
-                                        onClick={() => { setAssigningId(application.id); setAssignmentError(null); }}
-                                      >
-                                        Review assignment
-                                      </Button>
-                                      <Button
-                                        type="button"
-                                        variant="secondary"
-                                        disabled={!!actionLoading || applicantsLoading}
-                                        onClick={() => void onRejectApplicant(application.id)}
-                                      >
-                                        Reject applicant
-                                      </Button>
-                                    </>
-                                  ) : null}
-                                </div>
-                                {shortlistErrorId === application.id ? (
-                                  <Banner tone="error">Couldn’t update your shortlist. Check your connection and try again.</Banner>
-                                ) : null}
-                                {job.status === "posted" && isPendingApplication(application.status) && assigningId === application.id ? (
-                                  <div className="stack job-review-panel">
-                                    <p>Assign this job to {application.providerUserId}? Other pending applications for this job will close.</p>
-                                    {assignmentError ? <Banner tone="error">{assignmentError}</Banner> : null}
-                                    <div className="job-mobile-actions">
-                                      <Button type="button" disabled={!!actionLoading || applicantsLoading} onClick={() => void onAcceptApplicant(application)}>
-                                        {actionLoading === `accept-${application.id}` ? "Assigning..." : "Assign job"}
-                                      </Button>
-                                      <Button type="button" variant="ghost" disabled={!!actionLoading} onClick={() => setAssigningId(null)}>Keep reviewing</Button>
-                                    </div>
-                                  </div>
-                                ) : null}
-                              </article>
-                            ))}
-                          </div>
-                        )}
-                        {applicantError ? <Banner tone="error">{applicantError}</Banner> : null}
-                        {applicantError && !applicationPage ? (
-                          <Button type="button" variant="secondary" onClick={() => filterApplicants(shortlistedOnly)}>Refresh applicants</Button>
-                        ) : null}
-                        {applicationPage?.nextCursor ? (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            disabled={applicantsLoading || !!actionLoading}
-                            onClick={() => {
-                              if (!applicationPage.nextCursor) return;
-                              firstNewIndex.current = applications.length;
-                              void loadApplicants(applicationPage.nextCursor, shortlistedOnly);
-                            }}
-                          >
-                            {applicantsLoading ? "Loading applicants…" : applicantError ? "Retry loading more applicants" : "Load more applicants"}
-                          </Button>
-                        ) : null}
-                        {preview ? (
-                          <ApplicantPreview profile={preview.profile} onClose={closePreview}
-                            onBlocked={preview.profile ? memberSafety(preview.profile.userId)?.onBlocked : undefined} />
-                        ) : null}
-                        {job.status === "posted" && applications.some((application) => isPendingApplication(application.status)) ? (
-                        <Field label="Decision reason (optional)" hint="Used when you reject an application.">
-                          <TextArea
-                            value={decisionReason}
-                            onChange={(event) => setDecisionReason(event.target.value)}
-                            placeholder="You can add a reason for the record."
-                          />
-                        </Field>
-                        ) : null}
-                      </Card>
-                    ) : null}
-
-                    {booking ? (
-                      <Card variant="action" className="stack" id="job-booking">
-                        <div className="job-task-copy">
-                          <h3>Booking</h3>
-                          <p><strong>{booking.label}</strong></p>
-                          <p className="muted-text">{booking.next}</p>
-                          {isOwner && job.status === "accepted" ? (
-                            <p className="field-hint" role="status">
-                              {booking.canRevoke && job.assignmentRevokeUntil
-                                ? <>You can revoke this assignment until <time dateTime={job.assignmentRevokeUntil}>{formatDate(job.assignmentRevokeUntil)}</time> or until work starts, whichever comes first.</>
-                                : "The time to revoke this assignment has ended."}
-                            </p>
+                          {shortlistErrorId === application.id ? (
+                            <Banner tone="error">{copy.shortlistError}</Banner>
                           ) : null}
-                        </div>
-                        {bookingError ? <Banner tone="error">{bookingError}</Banner> : null}
-                        {bookingSuccess ? <Banner tone="success">{bookingSuccess}</Banner> : null}
-                        {activeBookingDecision ? (
-                          <form className="stack job-decision" onSubmit={(event) => {
-                            event.preventDefault();
-                            void onLifecycleAction(activeBookingDecision);
-                          }}>
-                            <strong>{bookingConfirmation[activeBookingDecision].prompt}</strong>
-                            <Field label={bookingConfirmation[activeBookingDecision].reason}>
-                              <TextArea value={bookingReason} onChange={(event) => setBookingReason(event.target.value)} />
-                            </Field>
-                            <div className="job-action-row">
-                              <Button type="submit" disabled={!!actionLoading}>
-                                {actionLoading ? "Updating…" : bookingActions[activeBookingDecision].label}
-                              </Button>
-                              <Button type="button" variant="ghost" disabled={!!actionLoading} onClick={() => reviewBookingDecision(null)}>
-                                Keep booking
-                              </Button>
+                          {job.status === "posted" && isPendingApplication(application.status) && assigningId === application.id ? (
+                            <div className="stack job-review-panel">
+                              <p>{copy.assignmentPrompt({ member: safeJobText(application.providerUserId) })}</p>
+                              {assignmentError ? <Banner tone="error">{assignmentError}</Banner> : null}
+                              <div className="job-mobile-actions">
+                                <Button type="button" disabled={!!actionLoading || applicantsLoading} onClick={() => void onAcceptApplicant(application)}>
+                                  {actionLoading === `accept-${application.id}` ? copy.assigning : copy.assign}
+                                </Button>
+                                <Button type="button" variant="ghost" disabled={!!actionLoading} onClick={() => setAssigningId(null)}>{copy.keepReviewing}</Button>
+                              </div>
                             </div>
-                          </form>
-                        ) : (
-                          <div className="job-action-row">
-                            {booking.primary ? (
-                              <Button type="button" disabled={!!actionLoading} onClick={() => {
-                                if (booking.primary) void onLifecycleAction(booking.primary);
-                              }}>
-                                {actionLoading === booking.primary ? "Updating…" : bookingActions[booking.primary].label}
-                              </Button>
-                            ) : null}
-                            {booking.canRevoke ? (
-                              <Button type="button" variant="secondary" disabled={!!actionLoading} onClick={() => reviewBookingDecision("revoke")}>
-                                Review revocation
-                              </Button>
-                            ) : null}
-                            {booking.canCancel ? (
-                              <Button type="button" variant="ghost" disabled={!!actionLoading} onClick={() => reviewBookingDecision("cancel")}>
-                                Review cancellation
-                              </Button>
-                            ) : null}
-                          </div>
-                        )}
-                      </Card>
-                    ) : null}
-                    {isOwner ? (
-                      <Card variant="action" className="stack" id="job-media">
-                        <MediaUploadPanel
-                          title="Job photos and videos"
-                          description="Add photos or videos of the work. Only people who can view this job can see them after approval."
-                          pickerLabel="Choose job photos or videos"
-                          uploadLabel="Upload for review"
-                          selectedFiles={uploadFiles}
-                          inputRef={fileInputRef}
-                          pendingItems={pendingReviewMedia(ownJobMedia.filter((asset) => asset.jobId === job.id && asset.state !== "uploaded"))}
-                          rejectedItems={ownJobMedia.filter((asset) => asset.jobId === job.id && asset.state === "rejected")}
-                          onRequestReview={async (mediaId) => {
-                            if (!accessToken) throw new Error("Sign in to request a review.");
-                            const updated = await requestMediaReview(mediaId, accessToken);
-                            setOwnJobMedia((previous) => previous.map((asset) => asset.id === updated.id ? updated : asset));
-                          }}
-                          error={mediaError}
-                          success={mediaMessage}
-                          uploading={uploadingMedia}
-                          testId="job-media-upload"
-                          onFileChange={onFileChange}
-                          onClearFile={clearUploadFile}
-                          onRemoveFile={removeUploadFile}
-                          onUpload={() => void onUploadJobMedia()}
-                        />
-                        {mediaLoadError ? <Banner tone="error">{mediaLoadError}</Banner> : null}
-                        <h3>Approved media</h3>
-                        <MediaPreviewGrid
-                          items={approvedMedia(jobMedia.filter((asset) => asset.jobId === job.id))}
-                          emptyText={mediaLoading ? "Loading job media…" : "No approved job photos or videos yet."}
-                          testId="job-detail-media-grid"
-                        />
-                        <div><Button type="button" variant="secondary" disabled={mediaLoading || uploadingMedia} onClick={() => void refreshJobMedia(job.id, true)}>
-                          {mediaLoading ? "Refreshing media…" : "Refresh job media"}
-                        </Button></div>
-                      </Card>
-                    ) : null}
-                  </div>
-                </div>
+                          ) : null}
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                  {applicantError ? <Banner tone="error">{applicantError}</Banner> : null}
+                  {applicantError && !applicationPage ? (
+                    <Button type="button" variant="secondary" onClick={() => filterApplicants(shortlistedOnly)}>{copy.refreshApplicants}</Button>
+                  ) : null}
+                  {applicationPage?.nextCursor ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={applicantsLoading || !!actionLoading}
+                      onClick={() => {
+                        if (!applicationPage.nextCursor) return;
+                        firstNewIndex.current = applications.length;
+                        void loadApplicants(applicationPage.nextCursor, shortlistedOnly);
+                      }}
+                    >
+                      {applicantsLoading ? copy.applicantsLoading : applicantError ? copy.retryMore : copy.loadMore}
+                    </Button>
+                  ) : null}
+                  {preview ? (
+                    <ApplicantPreview profile={preview.profile} onClose={closePreview}
+                      onBlocked={preview.profile ? memberSafety(preview.profile.userId)?.onBlocked : undefined} />
+                  ) : null}
+                  {job.status === "posted" && applications.some((application) => isPendingApplication(application.status)) ? (
+                    <Field label={copy.decisionReason} hint={copy.decisionHint}>
+                      <TextArea
+                        dir="auto"
+                        value={decisionReason}
+                        onChange={(event) => setDecisionReason(event.target.value)}
+                        placeholder={copy.decisionPlaceholder}
+                      />
+                    </Field>
+                  ) : null}
+                </Card>
               ) : null}
 
+              {booking ? (
+                <Card variant="action" className="stack" id="job-booking">
+                  <div className="job-task-copy">
+                    <h3>{copy.booking}</h3>
+                    <p><strong>{booking.label}</strong></p>
+                    <p className="muted-text">{booking.next}</p>
+                    {isOwner && job.status === "accepted" ? (
+                      <p className="field-hint" role="status">
+                        {booking.canRevoke && job.assignmentRevokeUntil
+                          ? <time dateTime={job.assignmentRevokeUntil}>
+                              {copy.revokeUntil({ date: formatJobDate(job.assignmentRevokeUntil) })}
+                            </time>
+                          : copy.revokeEnded}
+                      </p>
+                    ) : null}
+                  </div>
+                  {bookingError ? <Banner tone="error">{bookingError}</Banner> : null}
+                  {bookingSuccess ? <Banner tone="success">{bookingSuccess}</Banner> : null}
+                  {activeBookingDecision ? (
+                    <form className="stack job-decision" onSubmit={(event) => {
+                      event.preventDefault();
+                      void onLifecycleAction(activeBookingDecision);
+                    }}>
+                      <strong>{bookingConfirmation[activeBookingDecision].prompt}</strong>
+                      <Field label={bookingConfirmation[activeBookingDecision].reason}>
+                        <TextArea dir="auto" value={bookingReason} onChange={(event) => setBookingReason(event.target.value)} />
+                      </Field>
+                      <div className="job-action-row">
+                        <Button type="submit" disabled={!!actionLoading}>
+                          {actionLoading ? copy.updating : bookingActions[activeBookingDecision].label}
+                        </Button>
+                        <Button type="button" variant="ghost" disabled={!!actionLoading} onClick={() => reviewBookingDecision(null)}>
+                          {copy.keepBooking}
+                        </Button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div className="job-action-row">
+                      {booking.primary ? (
+                        <Button type="button" disabled={!!actionLoading} onClick={() => {
+                          if (booking.primary) void onLifecycleAction(booking.primary);
+                        }}>
+                          {actionLoading === booking.primary ? copy.updating : bookingActions[booking.primary].label}
+                        </Button>
+                      ) : null}
+                      {booking.canRevoke ? (
+                        <Button type="button" variant="secondary" disabled={!!actionLoading} onClick={() => reviewBookingDecision("revoke")}>
+                          {copy.reviewRevoke}
+                        </Button>
+                      ) : null}
+                      {booking.canCancel ? (
+                        <Button type="button" variant="ghost" disabled={!!actionLoading} onClick={() => reviewBookingDecision("cancel")}>
+                          {copy.reviewCancel}
+                        </Button>
+                      ) : null}
+                    </div>
+                  )}
+                </Card>
+              ) : null}
+              {isOwner ? (
+                <Card variant="action" className="stack" id="job-media">
+                  <MediaUploadPanel
+                    title={copy.mediaTitle}
+                    description={copy.mediaHint}
+                    pickerLabel={copy.mediaPicker}
+                    uploadLabel={copy.upload}
+                    selectedFiles={uploadFiles}
+                    inputRef={fileInputRef}
+                    pendingItems={pendingReviewMedia(ownJobMedia.filter((asset) => asset.jobId === job.id && asset.state !== "uploaded"))}
+                    rejectedItems={ownJobMedia.filter((asset) => asset.jobId === job.id && asset.state === "rejected")}
+                    onRequestReview={async (mediaId) => {
+                      if (!accessToken) throw new Error(copy.mediaReviewSignIn);
+                      const updated = await requestMediaReview(mediaId, accessToken);
+                      setOwnJobMedia((previous) => previous.map((asset) => asset.id === updated.id ? updated : asset));
+                    }}
+                    error={mediaError}
+                    success={mediaMessage}
+                    uploading={uploadingMedia}
+                    testId="job-media-upload"
+                    onFileChange={onFileChange}
+                    onClearFile={clearUploadFile}
+                    onRemoveFile={removeUploadFile}
+                    onUpload={() => void onUploadJobMedia()}
+                  />
+                  {mediaLoadError ? <Banner tone="error">{mediaLoadError}</Banner> : null}
+                  <h3>{copy.mediaApproved}</h3>
+                  <MediaPreviewGrid
+                    items={approvedMedia(jobMedia.filter((asset) => asset.jobId === job.id))}
+                    emptyText={mediaLoading ? copy.mediaLoading : copy.mediaEmpty}
+                    testId="job-detail-media-grid"
+                  />
+                  <div><Button type="button" variant="secondary" disabled={mediaLoading || uploadingMedia} onClick={() => void refreshJobMedia(job.id, true)}>
+                    {mediaLoading ? copy.mediaRefreshing : copy.refreshMedia}
+                  </Button></div>
+                </Card>
+              ) : null}
             </div>
-          </RequireSession>
-        </div>
-      </section>
-    </PageShell>
+          </div>
+        ) : null}
+
+      </div>
+    </>
   );
 }

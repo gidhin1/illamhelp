@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { appendApplicants, readApplicants } from "../src/job-inventory";
 
 describe("Applicant review", () => {
+  it.each([null, -1, 1.2, "1", 0, Number.MAX_SAFE_INTEGER + 1])("rejects invalid owner totals (%s) before formatting", async total => {
+    await expect(readApplicants("job", undefined, async <R>() => ({ items: [{}], total }) as R))
+      .rejects.toThrow("INVALID_APPLICANT_PAGE");
+  });
+
   it("requests only the selected page and treats the cursor as opaque", async () => {
     const paths: string[] = [];
     const request = async <R>(path: string): Promise<R> => {

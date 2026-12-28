@@ -816,7 +816,7 @@ test("TC-APP-006-A only the job owner sees the shortlist", async ({ browser, bas
         await expect(button("All applicants")).toHaveAttribute("aria-pressed", "true");
         await button("Shortlist").click();
         await expect(button("Shortlist")).toHaveAttribute("aria-pressed", "true");
-        await expect(applicants.getByText("Showing 1 of 1 applicant")).toBeVisible();
+        await expect(applicants.getByText("Showing 1 of 1 shortlisted applicant")).toBeVisible();
         await expect(button("Remove from shortlist")).toBeVisible();
         await expect(button("Review assignment")).toBeVisible();
         await expect(button("Reject applicant")).toBeVisible();

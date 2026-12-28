@@ -61,5 +61,5 @@ test("TC-REL-004-A keep an offline job draft and publish it once on deliberate r
   await page.goto("/jobs/posted");
   await expect(posted.getByRole("article")).toHaveCount(1);
   await expect(job).toHaveAttribute("href", path!);
-  await expect(posted).toContainText("Visibility: Connections only");
+  await expect(posted).toContainText("Visibility: \u2068Connections only\u2069");
 });

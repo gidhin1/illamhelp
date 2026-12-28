@@ -58,6 +58,26 @@ function jsonResponse(payload: unknown, status = 200): Response {
 }
 
 describe("mobile API client", () => {
+  it("blocks job commands and upload tickets when the packaged instructions change", async () => {
+    const { jobNative } = await import("@illamhelp/shared-types/messages/jobNative");
+    const original = jobNative.viewDetails;
+    const send = vi.fn();
+    vi.stubGlobal("fetch", send);
+    try {
+      Reflect.set(jobNative, "viewDetails", "unexpected");
+      await expect(cancelBooking("job", { applicationId: null, reason: "changed" }, "owner"))
+        .rejects.toThrow("MESSAGE_UNAVAILABLE");
+      await expect(createMediaUploadTicket({
+        kind: "image", contentType: "image/png", fileSizeBytes: 12, checksumSha256: "a".repeat(64),
+        originalFileName: "photo.png", purpose: "job", jobId: "job"
+      }, "owner")).rejects.toThrow("MESSAGE_UNAVAILABLE");
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      Reflect.set(jobNative, "viewDetails", original);
+      vi.unstubAllGlobals();
+    }
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.clearAllMocks();
@@ -377,7 +397,7 @@ describe("mobile API client", () => {
 
   it("requests a recommended radius search and preserves the public reason", async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
-      items: [{ id: "near", reason: "Matches your trade · Within 10 km" }],
+      items: [{ id: "near", reason: { match: "trade", radiusKm: 10 } }],
       sort: "recommended", recommendedAvailable: true, limit: 20, nextCursor: null
     }));
     vi.stubGlobal("fetch", fetchMock);
@@ -389,7 +409,7 @@ describe("mobile API client", () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({
       sort: "recommended", category: "plumbing", area: "Pune", latitude: "18.52", longitude: "73.86", radiusKm: "10"
     });
-    expect(result.items[0].job?.reason).toBe("Matches your trade · Within 10 km");
+    expect(result.items[0].job?.reason).toEqual({ match: "trade", radiusKm: 10 });
     expect(result.sort).toBe("recommended");
   });
 

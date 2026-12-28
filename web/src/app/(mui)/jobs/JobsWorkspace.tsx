@@ -1,15 +1,32 @@
 "use client";
 
+import { jobPostError } from "@illamhelp/shared-types/job-post";
+import { jobCommon } from "@illamhelp/shared-types/messages/jobCommon";
+import { jobDetails } from "@illamhelp/shared-types/messages/jobDetails";
+import { jobLists } from "@illamhelp/shared-types/messages/jobLists";
+import { navigation } from "@illamhelp/shared-types/messages/navigation";
+import {
+  applicationOutcome,
+  applyForTitle,
+  formatJobDate,
+  jobApplicantCount,
+  jobError,
+  jobRecommendation,
+  jobStatusLabel,
+  jobVisibilityLabel,
+  safeJobText
+} from "@illamhelp/shared-types/job-copy";
+import { RequireJobMessages } from "@/components/session/RequireJobMessages";
 import { refreshAlertCount } from "@/lib/use-alerts";
 
-import { readListPages, type JobCard, type JobListSection, type JobListEntry, type JobFilters, applicationMessageHint, formatUiError, jobPostConfirmation, needsPageRestart, validateApplicationMessage } from "@illamhelp/shared-types";
+import { readListPages, type JobCard, type JobListSection, type JobListEntry, type JobFilters, applicationMessageHint, jobPostConfirmation, needsPageRestart, validateApplicationMessage } from "@illamhelp/shared-types";
 
 import { Dialog } from "@illamhelp/ui-web/dialog";
 
 import { rememberList, returningList, restoreListPosition } from "@/lib/list-return";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { MediaPreviewGrid } from "@/components/media/MediaPreviewGrid";
 import { PageShell } from "@/components/PageShell";
@@ -19,7 +36,6 @@ import { useSession } from "@/components/session/SessionProvider";
 import {
   applyToJob,
   createJob,
-  formatDate,
   ApiRequestError,
   JobRecord,
   listJobMediaPage,
@@ -57,10 +73,6 @@ const initialCreateJobForm: CreateJobFormState = {
   locationLabel: "",
   visibility: "public"
 };
-
-function jobPrivacyLabel(job: Pick<JobRecord, "visibility">): string {
-  return job.visibility === "connections_only" ? "Connections only" : "Public";
-}
 
 function jobStatusTone(status: JobRecord["status"]): "info" | "success" | "warning" | "neutral" {
   if (status === "posted") return "info";
@@ -111,14 +123,23 @@ function ApprovedJobMedia({ jobId, accessToken, reportable }: { jobId: string; a
         setError(null);
       }
     }).catch((requestError) => {
-      if (!cancelled) setError(formatUiError(requestError, "Couldn’t load approved job media. Close and try again."));
+      if (!cancelled) setError(jobError(requestError, jobLists.mediaError));
     });
     return () => { cancelled = true; };
   }, [accessToken, jobId]);
 
   if (error) return <Banner tone="error">{error}</Banner>;
-  if (!items) return <p className="muted-text" role="status">Loading approved media…</p>;
-  return <MediaPreviewGrid reportable={reportable} items={items} emptyText="No approved job media yet." testId={`job-media-${jobId}`} />;
+  if (!items) return <p className="muted-text" role="status">{jobLists.loadingMedia}</p>;
+  return <MediaPreviewGrid reportable={reportable} items={items} emptyText={jobLists.noMedia} testId={`job-media-${jobId}`} />;
+}
+
+function sectionHeading(section: JobListSection) {
+  switch (section) {
+    case "applications": return { title: navigation.myApplications, subtitle: jobLists.applicationsIntro };
+    case "posted": return { title: jobLists.postedTitle, subtitle: jobLists.postedIntro };
+    case "assigned": return { title: jobLists.assignedTitle, subtitle: jobLists.assignedIntro };
+    case "discover": return { title: jobLists.discoverTitle, subtitle: jobLists.discoverIntro };
+  }
 }
 
 export function JobsWorkspace({
@@ -126,8 +147,21 @@ export function JobsWorkspace({
 }: {
   section?: JobListSection;
 }): JSX.Element {
-  const { user } = useSession();
-  return <MemberJobs key={section + (user?.publicUserId ?? "")} section={section} />;
+  const { user, loading } = useSession();
+  return (
+    <PageShell>
+      <section className="section">
+        <div className="container stack" style={{ overflowWrap: "anywhere" }}>
+          {(loading || !user) && <SectionHeader eyebrow={navigation.jobs} {...sectionHeading(section)} />}
+          <RequireSession>
+            <RequireJobMessages>
+              <MemberJobs key={section + (user?.publicUserId ?? "")} section={section} />
+            </RequireJobMessages>
+          </RequireSession>
+        </div>
+      </section>
+    </PageShell>
+  );
 }
 
 function MemberJobs({ section }: { section: JobListSection }) {
@@ -185,7 +219,7 @@ function MemberJobs({ section }: { section: JobListSection }) {
       setJobs(jobsResult.items);
       setNextCursor(jobsResult.nextCursor);
     } catch (requestError) {
-      if (generation === listGeneration.current) setListError(formatUiError(requestError, "Couldn’t load jobs. Refresh the list to try again."));
+      if (generation === listGeneration.current) setListError(jobError(requestError, jobLists.loadError));
     } finally {
       if (generation === listGeneration.current) { pending.current = null; setListLoading(false); }
     }
@@ -212,7 +246,7 @@ function MemberJobs({ section }: { section: JobListSection }) {
         setNextCursor(null);
         setPartial(false);
       }
-      setListError(formatUiError(requestError, "Couldn’t load more jobs. Try again."));
+      setListError(jobError(requestError, jobLists.moreError));
     } finally {
       if (generation === listGeneration.current) { pending.current = null; setListLoading(false); }
     }
@@ -253,47 +287,12 @@ function MemberJobs({ section }: { section: JobListSection }) {
       { kind: "jobs", filters, draft, pages: pages.current });
   };
 
-  const headerCopy = useMemo(() => {
-    if (section === "applications") return { title: "My applications", subtitle: "Track your applications and open the jobs you can still view." };
-    if (section === "posted") {
-      return {
-        title: "Jobs posted by me",
-        subtitle: "Post jobs, review applicants, and manage your bookings."
-      };
-    }
-    if (section === "assigned") {
-      return {
-        title: "Jobs assigned to me",
-        subtitle: "Track your assigned jobs, progress, and payment status."
-      };
-    }
-    return {
-      title: "Discover jobs",
-      subtitle: "Browse public jobs and jobs from your connections."
-    };
-  }, [section]);
-
-  const sectionLinks = useMemo(
-    () => [
-      {
-        key: "discover" as const,
-        label: "Discover",
-        href: "/jobs/discover"
-      },
-      {
-        key: "posted" as const,
-        label: "Posted by me",
-        href: "/jobs/posted"
-      },
-      {
-        key: "assigned" as const,
-        label: "Assigned to me",
-        href: "/jobs/assigned"
-      },
-      { key: "applications", label: "My applications", href: "/jobs/applications" }
-    ],
-    []
-  );
+  const sectionLinks = [
+    { key: "discover", label: navigation.discover, href: "/jobs/discover" },
+    { key: "posted", label: navigation.postedByMe, href: "/jobs/posted" },
+    { key: "assigned", label: navigation.assignedToMe, href: "/jobs/assigned" },
+    { key: "applications", label: navigation.myApplications, href: "/jobs/applications" }
+  ];
 
   useEffect(() => {
     if (section !== "posted" || !accessToken || listLoading || window.location.hash !== "#post-new-job") return;
@@ -304,17 +303,20 @@ function MemberJobs({ section }: { section: JobListSection }) {
   const onCreate = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (!accessToken || createLoading) return;
-    setCreateLoading(true);
-    setCreateError(null);
+    const validationError = jobPostError(form);
+    setCreateError(validationError);
     setPostedJob(null);
+    if (validationError) return;
+    setCreateLoading(true);
     try {
       const created = await createJob(form, accessToken);
       setPostedJob(created);
       setForm(initialCreateJobForm);
       // A list request started before the write can still return the old list.
+      invalidateList();
       void loadJobs();
     } catch (requestError) {
-      setCreateError(formatUiError(requestError, "Couldn’t confirm the job post. Check your posted jobs before trying again."));
+      setCreateError(jobError(requestError, jobCommon.postUnconfirmed));
     } finally {
       setCreateLoading(false);
     }
@@ -334,13 +336,14 @@ function MemberJobs({ section }: { section: JobListSection }) {
         { message: message.trim() || undefined },
         accessToken
       );
+      invalidateList();
       void loadJobs();
-      setJobActionSuccess("Application submitted.");
+      setJobActionSuccess(jobCommon.submitted);
       setApplyingJob(null);
       setApplicationMessage("");
     } catch (requestError) {
       setApplicationError(
-        formatUiError(requestError, "Couldn’t send your application. Check that the job is still open and try again.")
+        jobError(requestError, jobCommon.applyError)
       );
     } finally {
       setJobActionLoadingId(null);
@@ -353,7 +356,7 @@ function MemberJobs({ section }: { section: JobListSection }) {
     setJobActionError(null);
     try {
       await withdrawJobApplication(id, accessToken);
-      setJobActionSuccess("Application withdrawn.");
+      setJobActionSuccess(jobCommon.withdrawn);
       invalidateList();
       await loadJobs();
     } catch (error) {
@@ -361,10 +364,10 @@ function MemberJobs({ section }: { section: JobListSection }) {
         invalidateList();
         refreshAlertCount();
         await loadJobs();
-        setJobActionError("This application changed. Check its latest status in My applications.");
+        setJobActionError(jobCommon.applicationChanged);
         return;
       }
-      setJobActionError(formatUiError(error, "Couldn’t withdraw your application. Refresh and try again."));
+      setJobActionError(jobError(error, jobCommon.withdrawError));
     } finally {
       setJobActionLoadingId(null);
     }
@@ -374,39 +377,41 @@ function MemberJobs({ section }: { section: JobListSection }) {
     <div className="job-record-list">
       {items.map(({ id, job, applicantCount, applicationStatus, submittedAt }) => {
         const mediaOpen = openMediaJobId === job?.id;
+        const reason = section === "discover" && filters.sort === "recommended" && job?.reason
+          ? jobRecommendation(job.reason) : null;
         const application = applicationStatus && (
           <div className="stack">
-            <p>{applicationStatus === "cancelled" ? "Job cancelled" : `Application ${applicationStatus === "applied" ? "submitted" : applicationStatus}`}{submittedAt ? ` · ${formatDate(submittedAt)}` : ""}</p>
+            <p>{applicationOutcome(applicationStatus)}{submittedAt && <> · <bdi>{formatJobDate(submittedAt)}</bdi></>}</p>
             {applicationStatus === "applied" && (
-              <div><p className="field-hint">Withdrawal is final for this job.</p>
-                <Button variant="secondary" disabled={!!jobActionLoadingId} onClick={() => void onWithdraw(id)}>Withdraw application</Button>
+              <div><p className="field-hint">{jobCommon.withdrawalFinal}</p>
+                <Button variant="secondary" disabled={!!jobActionLoadingId} onClick={() => void onWithdraw(id)}>{jobCommon.withdraw}</Button>
               </div>
             )}
           </div>
         );
-        if (!job) return <Card as="article" variant="record" key={id}><h3>Job unavailable</h3>{application}</Card>;
+        if (!job) return <Card as="article" variant="record" key={id}><h3>{jobLists.unavailable}</h3>{application}</Card>;
         return (
           <Card as="article" className="job-record stack" id={`job-row-${id}`} key={id} variant="record">
             <div className="card-record-heading">
-              <h3><Link onNavigate={() => remember(id, job.id)} href={`/jobs/${job.id}`} className="job-story-title">{job.title}</Link></h3>
-              <StatusLabel tone={jobStatusTone(job.status)}>{job.status.replaceAll("_", " ")}</StatusLabel>
+              <h3><Link onNavigate={() => remember(id, job.id)} href={`/jobs/${job.id}`} className="job-story-title"><bdi>{safeJobText(job.title)}</bdi></Link></h3>
+              <StatusLabel tone={jobStatusTone(job.status)}>{jobStatusLabel(job.status)}</StatusLabel>
             </div>
-            <p className="job-story-meta">{[job.category, job.locationLabel, formatDate(job.createdAt).split(",")[0]].filter(Boolean).join(" · ")}</p>
-            {section === "discover" && job.reason && filters.sort === "recommended" && <p className="job-story-meta">{job.reason}</p>}
-            <span>Visibility: {jobPrivacyLabel(job)}</span>
-            {section === "posted" && <p>{applicantCount == null ? "Applicant count unavailable. Refresh jobs to retry." : `Applicants: ${applicantCount}`}</p>}
+            <p className="job-story-meta"><bdi>{safeJobText(job.category)}</bdi>{job.locationLabel && <> · <bdi>{safeJobText(job.locationLabel)}</bdi></>} · <bdi>{formatJobDate(job.createdAt, true)}</bdi></p>
+            {reason && <p className="job-story-meta">{reason}</p>}
+            <span>{jobCommon.visibility({ visibility: jobVisibilityLabel(job.visibility) })}</span>
+            {section === "posted" && <p>{jobApplicantCount(applicantCount)}</p>}
             {application}
             <div className="job-story-actions">
-              {section !== "posted" && <SafetyActions subjectType="job" subjectId={job.id} label="job" />}
+              {section !== "posted" && <SafetyActions subjectType="job" subjectId={job.id} reportLabel={jobCommon.reportJob} />}
               {section === "posted"
-                ? <Button variant="ghost" onClick={() => { remember(id, job.id); router.push(`/jobs/${job.id}`); }}>Manage job</Button>
-                : <Link className="button ghost" onNavigate={() => remember(id, job.id)} href={`/jobs/${job.id}`}>View details</Link>}
-              {section === "discover" && <Button disabled={!!jobActionLoadingId} onClick={() => { setApplyingJob(job); setApplicationMessage(""); setApplicationError(null); }}>Apply for job</Button>}
+                ? <Button variant="ghost" onClick={() => { remember(id, job.id); router.push(`/jobs/${job.id}`); }}>{jobLists.manage}</Button>
+                : <Link className="button ghost" onNavigate={() => remember(id, job.id)} href={`/jobs/${job.id}`}>{jobLists.view}</Link>}
+              {section === "discover" && <Button disabled={!!jobActionLoadingId} onClick={() => { setApplyingJob(job); setApplicationMessage(""); setApplicationError(null); }}>{jobCommon.applyJob}</Button>}
             </div>
             {accessToken ? (
               <div>
                 <Button variant="ghost" type="button" aria-expanded={mediaOpen} onClick={() => setOpenMediaJobId(mediaOpen ? null : job.id)}>
-                  {mediaOpen ? "Hide approved media" : "View approved media"}
+                  {mediaOpen ? jobLists.hideMedia : jobLists.showMedia}
                 </Button>
                 {mediaOpen ? <ApprovedJobMedia key={job.id} jobId={job.id} accessToken={accessToken} reportable={section !== "posted"} /> : null}
               </div>
@@ -418,209 +423,206 @@ function MemberJobs({ section }: { section: JobListSection }) {
   );
 
   return (
-    <PageShell>
-      <section className="section">
-        <div className="container stack">
-          <SectionHeader
-            eyebrow="Jobs"
-            title={headerCopy.title}
-            subtitle={headerCopy.subtitle}
-            actions={signedIn ? (
-              <Button type="button" variant="ghost" onClick={() => void loadJobs()}>
-                Refresh jobs
-              </Button>
-            ) : null}
-          />
-          {signedIn ? (
-            <nav
-              aria-label="Job workspace sections"
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: "12px"
-              }}
-            >
-              {sectionLinks.map((item) => {
-                const active = item.key === section;
-                return (
-                  <Link
-                    key={item.key}
-                    href={item.href}
-                    aria-current={active ? "page" : undefined}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      minHeight: "44px",
-                      padding: "0 18px",
-                      borderRadius: "999px",
-                      border: `1px solid ${active ? "var(--brand)" : "var(--line)"}`,
-                      background: active ? "var(--surface-2)" : "var(--surface)",
-                      color: active ? "var(--brand-text)" : "var(--ink)",
-                      fontWeight: active ? 700 : 600,
-                      textDecoration: "none"
-                    }}
-                  >
-                    {item.label}
-                  </Link>
-                );
-              })}
-            </nav>
-          ) : null}
-          <RequireSession>
-            <div className="stack">
-              {section === "posted" ? (
-                <section className="media-section-stack" aria-labelledby="posted-jobs-heading">
-                  <div className="media-section-title">
-                    <div>
-                      <p className="surface-label">Your job posts</p>
-                      <h2 id="posted-jobs-heading">Jobs posted by me</h2>
-                    </div>
-                    <a className="button ghost" href="#post-new-job">Create job</a>
-                  </div>
-                  {jobs.length > 0 ? (
-                    renderJobs(jobs)
-                  ) : !listLoading && !listError ? (
-                    <ActionEmptyState
-                      title="No jobs posted"
-                      body="Post a job and choose who can view it."
-                      action={<a className="button ghost" href="#post-new-job">Create job</a>}
-                    />
-                  ) : null}
-                </section>
-              ) : null}
-
-              {section === "posted" ? (
-                <Card variant="action" className="media-composer-card stack" id="post-new-job">
-                  <div className="media-section-title">
-                    <div>
-                      <p className="surface-label">Job details</p>
-                      <h2>Post a new job</h2>
-                    </div>
-                    <StatusLabel tone="info">{form.visibility === "public" ? "Public" : "Connections only"}</StatusLabel>
-                  </div>
-                  {createError ? <Banner tone="error">{createError}</Banner> : null}
-                  {postedJob && confirmation ? (
-                    <div className="stack">
-                      <Banner tone="success">{confirmation.message}</Banner>
-                      <p>{postedJob.title} · {jobPrivacyLabel(postedJob)}</p>
-                      <div><Link className="button secondary" href={`/jobs/${postedJob.id}${postedJob.status === "posted" ? "#job-applicants" : ""}`}>{confirmation.action}</Link></div>
-                    </div>
-                  ) : null}
-                  <form className="grid two" onSubmit={onCreate}>
-                    <Field label="Category" hint="e.g. plumber, electrician">
-                      <TextInput
-                        value={form.category}
-                        onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value }))}
-                        required
-                      />
-                    </Field>
-                    <Field label="Location" hint="Enter your area and city, town or village.">
-                      <TextInput
-                        value={form.locationText}
-                        onChange={(e) => setForm((prev) => ({ ...prev, locationText: e.target.value }))}
-                        required
-                      />
-                    </Field>
-                    <Field label="Public city or district (optional)" hint="Shown on Discover. Leave out street addresses.">
-                      <TextInput maxLength={160} value={form.locationLabel} onChange={(e) => setForm(prev => ({ ...prev, locationLabel: e.target.value }))} />
-                    </Field>
-                    <Field label="Title" hint="e.g. Fix a leaking kitchen tap">
-                      <TextInput
-                        value={form.title}
-                        onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
-                        required
-                      />
-                    </Field>
-                    <Field label="Description" hint="Describe the work you need done.">
-                      <TextArea
-                        value={form.description}
-                        onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
-                        required minLength={10}
-                      />
-                    </Field>
-                    <Field label="Visibility" hint="Public jobs can be found by members. Connections-only jobs are limited to your accepted connections.">
-                      <SelectInput
-                        value={form.visibility}
-                        onChange={(e) => setForm((prev) => ({ ...prev, visibility: e.target.value as "public" | "connections_only" }))}
-                      >
-                        <option value="public">Public</option>
-                        <option value="connections_only">Connections only</option>
-                      </SelectInput>
-                    </Field>
-                    <div style={{ display: "flex", alignItems: "flex-end" }}>
-                      <Button type="submit" disabled={createLoading}>
-                        {createLoading ? "Posting job" : "Post job"}
-                      </Button>
-                    </div>
-                  </form>
-                </Card>
-              ) : null}
-
-              {listError ? <Banner tone="error">{listError}</Banner> : null}
-              {jobActionError ? <Banner tone="error">{jobActionError}</Banner> : null}
-              {jobActionSuccess ? <Banner tone="success">{jobActionSuccess}</Banner> : null}
-              {listLoading ? <JobsLoadingSkeleton label={`Loading ${headerCopy.title.toLowerCase()}`} /> : null}
-
-              {section === "discover" && (
-                <form className="grid two" onSubmit={event => { event.preventDefault(); setFilters({ ...draft, sort: filters.sort }); }}>
-                  <Field label="Keywords"><TextInput value={draft.q} onChange={e => setDraft({ ...draft, q: e.target.value })} /></Field>
-                  <Field label="Trade"><TextInput value={draft.category} onChange={e => setDraft({ ...draft, category: e.target.value })} /></Field>
-                  <Field label="City or district" hint="Leave blank to search across India."><TextInput value={draft.area} onChange={e => setDraft({ ...draft, area: e.target.value })} /></Field>
-                  {recommendedAvailable && <Field label="Sort jobs">
-                    <SelectInput value={filters.sort ?? "newest"} onChange={event =>
-                      setFilters(current => ({ ...current, sort: event.target.value === "recommended" ? "recommended" : "newest" }))}>
-                      <option value="newest">Newest</option>
-                      <option value="recommended">Recommended</option>
-                    </SelectInput>
-                  </Field>}
-                  <div><Button type="submit">Find jobs</Button></div>
-                </form>
-              )}
-              {section === "discover" && partial && <Banner tone="info">Some jobs couldn’t load. Select Find jobs to try again.</Banner>}
-              {section !== "posted" && (jobs.length ? renderJobs(jobs) : !nextCursor && !listLoading && !listError && (
-                <ActionEmptyState title={section === "applications" ? "No applications yet" : section === "assigned" ? "No assigned jobs" : "No matching jobs"}
-                  body={section === "discover" ? "Try a different trade or city, or clear the filters to browse all open jobs." : "Find open work on Discover."} />
-              ))}
-              {section === "discover" && filters.sort === "recommended" && !nextCursor && !listLoading && !listError && (
-                <div><Button variant="secondary" onClick={() => setFilters(current => ({ ...current, sort: "newest" }))}>Browse all by newest</Button></div>
-              )}
-              {nextCursor ? (
-                <div style={{ display: "flex", justifyContent: "center" }}>
-                  <Button type="button" variant="secondary" disabled={listLoading} onClick={() => void loadMoreJobs()}>
-                    {listLoading ? "Loading jobs" : listError ? "Retry loading more jobs" : "Load more jobs"}
-                  </Button>
-                </div>
-              ) : null}
-
-              {applyingJob ? (
-                <Dialog open onClose={() => { if (!jobActionLoadingId) setApplyingJob(null); }} titleId="application-dialog-title">
-                  <h2 id="application-dialog-title">Apply for {applyingJob.title}</h2>
-                  <form className="stack" onSubmit={(event) => {
-                    event.preventDefault();
-                    void onApply(applyingJob.id, applicationMessage);
-                  }}>
-                    <Field label="Message to the job poster (optional)" hint={applicationMessageHint} error={applicationError ?? undefined}>
-                      <TextArea
-                        autoFocus
-                        value={applicationMessage}
-                        readOnly={jobActionLoadingId === applyingJob.id}
-                        onChange={(event) => { setApplicationMessage(event.target.value); setApplicationError(null); }}
-                      />
-                    </Field>
-                    <div className="job-mobile-actions">
-                      <Button type="submit" disabled={jobActionLoadingId === applyingJob.id}>
-                        {jobActionLoadingId === applyingJob.id ? "Submitting..." : "Submit application"}
-                      </Button>
-                      <Button type="button" variant="secondary" disabled={!!jobActionLoadingId} onClick={() => setApplyingJob(null)}>Cancel</Button>
-                    </div>
-                  </form>
-                </Dialog>
-              ) : null}
+    <>
+      <SectionHeader
+        eyebrow={navigation.jobs}
+        {...sectionHeading(section)}
+        actions={signedIn ? (
+          <Button type="button" variant="ghost" onClick={() => void loadJobs()}>
+            {jobLists.refresh}
+          </Button>
+        ) : null}
+      />
+      {signedIn ? (
+        <nav
+          aria-label={jobLists.sections}
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "12px"
+          }}
+        >
+          {sectionLinks.map((item) => {
+            const active = item.key === section;
+            return (
+              <Link
+                key={item.key}
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  minHeight: "44px",
+                  minWidth: 0,
+                  maxWidth: "100%",
+                  textAlign: "center",
+                  overflowWrap: "anywhere",
+                  padding: "6px 18px",
+                  borderRadius: "999px",
+                  border: `1px solid ${active ? "var(--brand)" : "var(--line)"}`,
+                  background: active ? "var(--surface-2)" : "var(--surface)",
+                  color: active ? "var(--brand-text)" : "var(--ink)",
+                  fontWeight: active ? 700 : 600,
+                  textDecoration: "none"
+                }}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+      ) : null}
+      <div className="stack">
+        {section === "posted" ? (
+          <section className="media-section-stack" aria-labelledby="posted-jobs-heading">
+            <div className="media-section-title">
+              <div>
+                <p className="surface-label">{jobLists.yourPosts}</p>
+                <h2 id="posted-jobs-heading">{jobLists.postedTitle}</h2>
+              </div>
+              <a className="button ghost" href="#post-new-job">{jobLists.create}</a>
             </div>
-          </RequireSession>
-        </div>
-      </section>
-    </PageShell>
+            {jobs.length > 0 ? (
+              renderJobs(jobs)
+            ) : !listLoading && !listError ? (
+              <ActionEmptyState
+                title={jobLists.noPosted}
+                body={jobLists.noPostedHint}
+                action={<a className="button ghost" href="#post-new-job">{jobLists.create}</a>}
+              />
+            ) : null}
+          </section>
+        ) : null}
+
+        {section === "posted" ? (
+          <Card variant="action" className="media-composer-card stack" id="post-new-job">
+            <div className="media-section-title">
+              <div>
+                <p className="surface-label">{jobDetails.title}</p>
+                <h2>{jobLists.postTitle}</h2>
+              </div>
+              <StatusLabel tone="info">{jobVisibilityLabel(form.visibility)}</StatusLabel>
+            </div>
+            {createError ? <Banner tone="error">{createError}</Banner> : null}
+            {postedJob && confirmation ? (
+              <div className="stack">
+                <Banner tone="success">{confirmation.message}</Banner>
+                <p><bdi>{safeJobText(postedJob.title)}</bdi> · {jobVisibilityLabel(postedJob.visibility)}</p>
+                <div><Link className="button secondary" href={`/jobs/${postedJob.id}${postedJob.status === "posted" ? "#job-applicants" : ""}`}>{confirmation.action}</Link></div>
+              </div>
+            ) : null}
+            <form className="grid two" noValidate onSubmit={onCreate}>
+              <Field label={jobLists.category} hint={jobLists.categoryHint}>
+                <TextInput
+                  value={form.category}
+                  onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value }))}
+                  required
+                />
+              </Field>
+              <Field label={jobLists.location} hint={jobLists.locationHint}>
+                <TextInput
+                  value={form.locationText}
+                  onChange={(e) => setForm((prev) => ({ ...prev, locationText: e.target.value }))}
+                  required
+                />
+              </Field>
+              <Field label={jobLists.publicLocation} hint={jobLists.publicLocationHint}>
+                <TextInput value={form.locationLabel} onChange={(e) => setForm(prev => ({ ...prev, locationLabel: e.target.value }))} />
+              </Field>
+              <Field label={jobLists.title} hint={jobLists.titleHint}>
+                <TextInput
+                  value={form.title}
+                  onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
+                  required
+                />
+              </Field>
+              <Field label={jobLists.description} hint={jobLists.descriptionHint}>
+                <TextArea
+                  value={form.description}
+                  onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
+                  required minLength={10}
+                />
+              </Field>
+              <Field label={jobLists.visibility} hint={jobLists.visibilityHint}>
+                <SelectInput
+                  value={form.visibility}
+                  onChange={(e) => setForm((prev) => ({ ...prev, visibility: e.target.value as "public" | "connections_only" }))}
+                >
+                  <option value="public">{jobVisibilityLabel("public")}</option>
+                  <option value="connections_only">{jobVisibilityLabel("connections_only")}</option>
+                </SelectInput>
+              </Field>
+              <div style={{ display: "flex", alignItems: "flex-end" }}>
+                <Button type="submit" disabled={createLoading}>
+                  {createLoading ? jobLists.posting : jobLists.post}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        ) : null}
+
+        {listError ? <Banner tone="error">{listError}</Banner> : null}
+        {jobActionError ? <Banner tone="error">{jobActionError}</Banner> : null}
+        {jobActionSuccess ? <Banner tone="success">{jobActionSuccess}</Banner> : null}
+        {listLoading ? <JobsLoadingSkeleton label={jobLists.loading} /> : null}
+
+        {section === "discover" && (
+          <form className="grid two" onSubmit={event => { event.preventDefault(); setFilters({ ...draft, sort: filters.sort }); }}>
+            <Field label={jobLists.keywords}><TextInput value={draft.q} onChange={e => setDraft({ ...draft, q: e.target.value })} /></Field>
+            <Field label={jobLists.trade}><TextInput value={draft.category} onChange={e => setDraft({ ...draft, category: e.target.value })} /></Field>
+            <Field label={jobLists.area} hint={jobLists.areaHint}><TextInput value={draft.area} onChange={e => setDraft({ ...draft, area: e.target.value })} /></Field>
+            {recommendedAvailable && <Field label={jobLists.sort}>
+              <SelectInput value={filters.sort ?? "newest"} onChange={event =>
+                setFilters(current => ({ ...current, sort: event.target.value === "recommended" ? "recommended" : "newest" }))}>
+                <option value="newest">{jobLists.newest}</option>
+                <option value="recommended">{jobLists.recommended}</option>
+              </SelectInput>
+            </Field>}
+            <div><Button type="submit">{jobLists.find}</Button></div>
+          </form>
+        )}
+        {section === "discover" && partial && <Banner tone="info">{jobLists.partial}</Banner>}
+        {section !== "posted" && (jobs.length ? renderJobs(jobs) : !nextCursor && !listLoading && !listError && (
+          <ActionEmptyState title={section === "applications" ? jobLists.noApplications : section === "assigned" ? jobLists.noAssigned : jobLists.noMatches}
+            body={section === "discover" ? jobLists.noMatchesHint : jobLists.emptyHint} />
+        ))}
+        {section === "discover" && filters.sort === "recommended" && !nextCursor && !listLoading && !listError && (
+          <div><Button variant="secondary" onClick={() => setFilters(current => ({ ...current, sort: "newest" }))}>{jobLists.browseNewest}</Button></div>
+        )}
+        {nextCursor ? (
+          <div style={{ display: "flex", justifyContent: "center" }}>
+            <Button type="button" variant="secondary" disabled={listLoading} onClick={() => void loadMoreJobs()}>
+              {listLoading ? jobLists.loading : listError ? jobLists.retryMore : jobLists.loadMore}
+            </Button>
+          </div>
+        ) : null}
+
+        {applyingJob ? (
+          <Dialog open onClose={() => { if (!jobActionLoadingId) setApplyingJob(null); }} titleId="application-dialog-title">
+            <h2 id="application-dialog-title" style={{ overflowWrap: "anywhere" }}>{applyForTitle(applyingJob.title)}</h2>
+            <form className="stack" onSubmit={(event) => {
+              event.preventDefault();
+              void onApply(applyingJob.id, applicationMessage);
+            }}>
+              <Field label={jobCommon.applicationMessage} hint={applicationMessageHint} error={applicationError ?? undefined}>
+                <TextArea
+                  autoFocus
+                  value={applicationMessage}
+                  readOnly={jobActionLoadingId === applyingJob.id}
+                  onChange={(event) => { setApplicationMessage(event.target.value); setApplicationError(null); }}
+                />
+              </Field>
+              <div className="job-mobile-actions">
+                <Button type="submit" disabled={jobActionLoadingId === applyingJob.id}>
+                  {jobActionLoadingId === applyingJob.id ? jobCommon.submitting : jobCommon.submit}
+                </Button>
+                <Button type="button" variant="secondary" disabled={!!jobActionLoadingId} onClick={() => setApplyingJob(null)}>{jobCommon.cancel}</Button>
+              </div>
+            </form>
+          </Dialog>
+        ) : null}
+      </div>
+    </>
   );
 }

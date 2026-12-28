@@ -1,3 +1,4 @@
+import { jobDetails } from "@illamhelp/shared-types/messages/jobDetails";
 import { UNRATED_MEMBER } from "@illamhelp/shared-types";
 import type { ConsentGrantRecord, PeopleRelationship, ProfileRecord } from "./api";
 
@@ -18,7 +19,7 @@ export function applicantPreview({
 }: Pick<ProfileRecord, "userId" | "displayName" | "area" | "city" | "serviceCategories" | "visibility" | "contact">) {
   return {
     userId, displayName, area, city, serviceCategories,
-    phone: visibility.phone ? contact.phone ?? "Not provided" : contact.phoneMasked ?? "Hidden"
+    phone: visibility.phone ? contact.phone ?? jobDetails.notProvided : contact.phoneMasked ?? jobDetails.hidden
   };
 }
 

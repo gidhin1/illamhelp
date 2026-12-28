@@ -1,3 +1,5 @@
+import { requireJobWording } from "@illamhelp/shared-types/job-wording";
+import { jobNative, matchesPackagedText } from "@illamhelp/shared-types/messages/jobNative";
 import type { RegistrationRequest } from "@illamhelp/shared-types/registration";
 import {
   checkedJobPost, checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification,
@@ -310,10 +312,17 @@ async function apiRequest<T>(
   return sendRequest<T>(path, options, accessToken);
 }
 
-function sendMemberCommand<T>(
+function checkJobInstructions(): void {
+  requireJobWording(matchesPackagedText(jobNative));
+}
+
+async function sendMemberCommand<T>(
   path: string, options: RequestInit, accessToken?: string, checkReceipt?: (payload: T) => T
 ): Promise<T> {
+  const guard = path === "/jobs" || path.startsWith("/jobs/") ? checkJobInstructions : undefined;
+  guard?.();
   return memberCommands.send(path, String(options.body ?? ""), async () => (await import("expo-crypto")).randomUUID(), async key => {
+    guard?.();
     const headers = new Headers(options.headers);
     headers.set("Idempotency-Key", key);
     const result = await sendRequest<T>(path, { ...options, headers }, accessToken);
@@ -965,7 +974,7 @@ export function listPublicApprovedMediaPage(
   return mediaClient.listProfileMediaPage(ownerUserId, accessToken, cursor);
 }
 
-export function createMediaUploadTicket(
+export async function createMediaUploadTicket(
   payload: {
     kind: MediaKind;
     contentType: string;
@@ -977,6 +986,7 @@ export function createMediaUploadTicket(
   },
   accessToken: string
 ): Promise<UploadTicketRecord> {
+  if (payload.purpose === "job") checkJobInstructions();
   return mediaClient.createUploadTicket(payload, accessToken);
 }
 

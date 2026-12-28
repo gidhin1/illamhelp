@@ -59,7 +59,7 @@ async function reviewApplicants(page: Page, assign: boolean) {
   async function inspectThrough(loaded: number) {
     while (seen < loaded) {
       const suffix = String(101 - seen).padStart(3, "0");
-      const card = cards.filter({ hasText: `Member appworker${suffix}` });
+      const card = cards.filter({ hasText: `Member \u2068appworker${suffix}\u2069` });
       await card.scrollIntoViewIfNeeded();
       await expect(card).toContainText(`Application ${suffix}`);
       seen++;
@@ -81,19 +81,19 @@ async function reviewApplicants(page: Page, assign: boolean) {
     await inspectThrough(loaded);
   }
   await expect(more).toHaveCount(0);
-  const row = cards.filter({ hasText: `Member ${oldest}` });
+  const row = cards.filter({ hasText: `Member \u2068${oldest}\u2069` });
   await expect(row).toContainText("Application 001");
   expect(profiles).toBe(0);
   const pageCount = pages;
   await row.getByRole("button", { name: "View profile" }).click();
-  await expect(page.getByText(`Member ID: ${oldest}`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`Member ID: \u2068${oldest}\u2069`, { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Back to applicants" }).click();
   await expect(row).toBeInViewport();
   await expect(count).toHaveText("Showing 101 of 101 applicants");
   expect(profiles).toBe(1);
   expect(pages).toBe(pageCount);
   await row.getByRole("button", { name: "Review assignment" }).click();
-  await expect(row).toContainText(`Assign this job to Member ${oldest}?`);
+  await expect(row).toContainText(`Assign this job to \u2068Member ${oldest}\u2069?`);
   if (assign) {
     await row.getByRole("button", { name: "Assign job" }).click();
     await expect(page.getByTestId("jobs-action-success-banner")).toHaveText("Job assigned.");

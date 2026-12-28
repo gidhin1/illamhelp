@@ -78,7 +78,10 @@ class DiscoverRankingHttpTest extends MemberHttpContract {
     String path="/jobs/discover?"+PUNE;
     var recommended=response(path+"&sort=recommended");
     assertThat(keys(recommended.path("items"))).containsExactly("near","far");
-    assertThat(recommended.at("/items/0/reason").asText()).isEqualTo("Matches your trade · Within 10 km");
+    var reason = recommended.at("/items/0/reason");
+    assertThat(reason.path("match").asText()).isEqualTo("trade");
+    assertThat(reason.path("radiusKm").asDouble()).isEqualTo(10.0);
+    assertThat(reason.size()).isEqualTo(2);
     assertThat(recommended.path("limit").asInt()).isEqualTo(20);
     assertThat(recommended.toString()).doesNotContain("distanceKm","latitude","longitude","seeker_user_id","score");
     var newest=response(path+"&sort=newest&limit=1");
@@ -143,10 +146,10 @@ class DiscoverRankingHttpTest extends MemberHttpContract {
     json.writerWithDefaultPrettyPrinter().writeValue(output.toFile(),Map.of("cases",cases,"jobs",published));
     var exact=response("/jobs/discover?q=plumbing&area=Kochi&sort=recommended");
     assertThat(exact.at("/items/0/title").asText()).isEqualTo("Plumbing");
-    assertThat(exact.at("/items/0/reason").asText()).startsWith("Exact match");
-    assertThat(response("/jobs/discover?q=plambar&area=Kochi&sort=recommended").at("/items/0/reason").asText())
-        .startsWith("Matches your keywords");
-    assertThat(response("/jobs/discover?q=plumbr&area=Kochi&sort=recommended").at("/items/0/reason").asText())
-        .startsWith("Similar spelling");
+    assertThat(exact.at("/items/0/reason/match").asText()).isEqualTo("exact");
+    assertThat(response("/jobs/discover?q=plambar&area=Kochi&sort=recommended").at("/items/0/reason/match").asText())
+        .isEqualTo("keywords");
+    assertThat(response("/jobs/discover?q=plumbr&area=Kochi&sort=recommended").at("/items/0/reason/match").asText())
+        .isEqualTo("similar");
   }
 }

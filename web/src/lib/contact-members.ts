@@ -1,3 +1,4 @@
+import { jobDetails } from "@illamhelp/shared-types/messages/jobDetails";
 import { PeoplePager, UNRATED_MEMBER } from "@illamhelp/shared-types";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { SummaryProfile } from "../components/PersonSummary";
@@ -70,8 +71,8 @@ export function useApplicantPreview(accessToken: string | null) {
       const profile = await getProfileByUserId(userId, accessToken, controller.signal);
       if (controller.signal.aborted) return;
       const phone = profile.visibility.phone
-        ? profile.contact.phone ?? "Not provided"
-        : profile.contact.phoneMasked ?? "Hidden";
+        ? profile.contact.phone ?? jobDetails.notProvided
+        : profile.contact.phoneMasked ?? jobDetails.hidden;
       setPreview({ profile: { ...profileSummary(profile), phone } });
     } catch {
       if (!controller.signal.aborted) setPreview({ profile: null });

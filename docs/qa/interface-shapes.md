@@ -2,9 +2,11 @@
 
 [Interface register](../brd/contracts.md) · [HTTP and RPC regression check](../../api-java/src/test/java/com/illamhelp/api/ApiBoundaryHttpTest.java) · [Lost responses](mutation-recovery.md)
 
-The isolated Spring contract test generates the OpenAPI document. The deployed API omits the generator and Swagger UI. The test document produces 75 schema shapes and 74 route bindings. It includes eight retired media handlers. Its two parameterised People mappings expand to five operations in the active register. The 74 source record definitions in the BRD include declarations outside this projection. The protobuf descriptor contributes 22 messages, three enums and 11 procedures.
+The isolated Spring contract test generates the OpenAPI document. The deployed API omits the generator and Swagger UI. The test document produces 76 schema shapes and 74 route bindings. It includes eight retired media handlers. Its two parameterised People mappings expand to five operations in the active register. The 74 source record definitions in the BRD include declarations outside this projection. The protobuf descriptor contributes 22 messages, three enums and 11 procedures.
 
 Compare `api-java/target/observed-interfaces.txt` with the lines below on an isolated API test run. A change requires reviewing the affected client requests, validation, audiences, tests and BRD before replacing the corresponding entries. Do not approve by copying the generated file blindly. The check deliberately excludes operation IDs, server addresses, examples and explanatory metadata.
+
+The [Discover card reason](../language/messages.md#discover-and-job-details) carries a match code and optionally the public area or requested radius. The job rejection request uses a separate free-text reason.
 
 A trailing `!` indicates a required OpenAPI parameter or field. A required query record describes its binding, individual fields can remain optional. For RPC, numbers are wire tags and enum values, `[]` marks a repeated field and `?` indicates presence tracking. HTTP status rules, effective permissions, service-side cross-field rules and semantic limits still require the behaviour tests.
 
@@ -23,7 +25,7 @@ HTTP BadgeReceipt {verified="boolean"}
 HTTP CanViewRequest {field!={minLength=1, pattern="phone|alternate_phone|email|full_address", type="string"}, ownerUserId!={maxLength=40, minLength=3, type="string"}}
 HTTP CanViewResponse {allowed="boolean"}
 HTTP CancelBookingRequest {applicationId={format="uuid", type="string"}, reason={maxLength=240, minLength=2, type="string"}}
-HTTP Card {action="string", category="string", createdAt={format="date-time", type="string"}, id={format="uuid", type="string"}, locationLabel="string", reason="string", status="string", title="string", visibility="string"}
+HTTP Card {action="string", category="string", createdAt={format="date-time", type="string"}, id={format="uuid", type="string"}, locationLabel="string", reason="Reason", status="string", title="string", visibility="string"}
 HTTP Confirmation {text="string"}
 HTTP ConnectionListResponse {items={items="ConnectionRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string"}
 HTTP ConnectionRecord {decidedAt="string", id="string", invitationId="string", requestedAt="string", requestedByUserId="string", status="string", userAId="string", userBId="string"}
@@ -58,6 +60,7 @@ HTTP Paging {cursor={maxLength=128, minLength=0, type="string"}, limit={format="
 HTTP Posted {applicantCount={format="int64", type="integer"}, job="Card"}
 HTTP ProfileContact {alternatePhone="string", email="string", emailMasked="string", fullAddress="string", phone="string", phoneMasked="string"}
 HTTP ProfileRecord {area="string", city="string", contact="ProfileContact", displayName="string", editToken="string", firstName="string", lastName="string", ratingAverage={format="double", type="number"}, ratingCount={format="int32", type="integer"}, serviceCategories={items="string", type="array"}, userId="string", verified="boolean", visibility={additionalProperties="boolean", type="object"}}
+HTTP Reason {area="string", match="string", radiusKm={format="double", type="number"}}
 HTTP ReasonRequest {reason={maxLength=240, minLength=2, type="string"}}
 HTTP Receipt {accepted="boolean"}
 HTTP RecentJobRecord {category="string", createdAt="string", id="string", locationText="string", status="string", title="string"}

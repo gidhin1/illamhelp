@@ -47,6 +47,12 @@ Keep candidate exports and review materials out of CI. Follow the [language case
 
 The [compact member checks](../../tests/playwright/web/english-source.spec.ts) exercise the 320 CSS pixel view in both themes. The [mobile cases](../../tests/playwright/mobile/auth-recovery.spec.ts) check rejected sign-in after declining analytics and a separate form switch with the consent choice still open. Use the respective existing web and mobile suites. For simulator evidence repeat the same sequence with the analytics choice or recovery panel visible, then open Privacy Policy from registration. Check the bounds of the controls before submitting any information.
 
+### Discover and job messages
+
+For TC-LNG-004-A, B and E, run the [shared job tests](../../packages/shared-types/test/job-copy.test.ts), [Discover](../../web/src/app/(mui)/jobs/JobsWorkspace.test.tsx), [Job Details](../../web/src/app/(mui)/jobs/%5Bid%5D/page.test.tsx), both API client suites and [native component checks](../../mobile/tests/card-growth.test.mjs). Exercise the [ranking HTTP contract](../../api-java/src/test/java/com/illamhelp/api/jobs/DiscoverRankingHttpTest.java) against disposable PostgreSQL. Confirm an earlier review bundle fails after the wording changes.
+
+Use the existing populated lists, applicant review, booking and recovery browser fixtures. Enable Recommended only in the dedicated test fixture. Check both themes, Back, failed page loads, cancellation and assignment. On each phone, inspect the public card, open details, start an application and return without submitting. Verify private street details stay off the card, the job title retains its script and the optional message and submit control are reachable. Keep synthetic screen captures and test data private. Record component fixtures separately from live service runs.
+
 ### Form layout checks
 
 For TC-LNG-004-C, the existing QA suite compiles both generated samples and tests the readers for sign-in, staff access, native sign-in, registration, onboarding and deletion. The [native component tests](../../mobile/tests/registration-messages.test.mjs) exercise ordinary and enlarged text. Use the [local build instructions](../language/messages.md#form-layout-checks) for the separate browser run.

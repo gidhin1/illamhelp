@@ -1,6 +1,5 @@
 package com.illamhelp.api.jobs;
 
-import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -26,7 +25,7 @@ final class DiscoverRanking {
 
   record Hit(JobLists.Card card, UUID poster, String trade, Double distanceKm,
              int tier, double textMatch) {}
-  record Scored(Hit hit, double score, String reason) {}
+  record Scored(Hit hit, double score, JobLists.Reason reason) {}
 
   static Scored score(Hit hit, JobLists.Filters filters, DiscoverCandidates.Intent intent, Instant now) {
     boolean searching = !filters.q().isEmpty();
@@ -34,19 +33,19 @@ final class DiscoverRanking {
     boolean hasMatch = searching || !trades.isEmpty();
     boolean hasPlace = filters.radiusKm() != null || !intent.area().isEmpty();
     double fit = hit.textMatch();
-    String reason;
+    String match;
     if (searching) {
-      reason = switch (hit.tier()) {
-        case 3 -> "Exact match";
-        case 2 -> "Matches your keywords";
-        default -> "Similar spelling";
+      match = switch (hit.tier()) {
+        case 3 -> "exact";
+        case 2 -> "keywords";
+        default -> "similar";
       };
     } else {
       fit = 0;
       if (trades.contains(hit.trade())) fit = 1;
       else if (RELATED.stream().anyMatch(pair -> pair.contains(hit.trade().replace('_', ' '))
           && trades.stream().map(trade -> trade.replace('_', ' ')).anyMatch(pair::contains))) fit = 0.5;
-      reason = fit == 1 ? "Matches your trade" : fit == 0.5 ? "Related trade" : "";
+      match = fit == 1 ? "trade" : fit == 0.5 ? "related" : null;
     }
     double proximity = hit.distanceKm() == null ? 0.5 : Math.pow(0.5, hit.distanceKm() / DISTANCE_HALF_LIFE_KM);
     double ageHours = Math.max(0, Duration.between(hit.card().createdAt(), now).toMillis() / 3600000.0);
@@ -54,12 +53,10 @@ final class DiscoverRanking {
     double weights = FRESHNESS_WEIGHT;
     if (hasMatch) { weighted += MATCH_WEIGHT * fit; weights += MATCH_WEIGHT; }
     if (hasPlace) { weighted += DISTANCE_WEIGHT * proximity; weights += DISTANCE_WEIGHT; }
-    if (hasPlace) {
-      String place = filters.radiusKm() == null ? hit.card().locationLabel()
-          : "Within " + BigDecimal.valueOf(filters.radiusKm()).stripTrailingZeros().toPlainString() + " km";
-      if (place != null) reason = reason.isEmpty() ? place : reason + " · " + place;
-    }
-    if (reason.isEmpty()) reason = "Posting date";
+    String area = hasPlace && filters.radiusKm() == null ? hit.card().locationLabel() : null;
+    if (area != null && area.isBlank()) area = null;
+    if (match == null && area == null && filters.radiusKm() == null) match = "posting_date";
+    var reason = new JobLists.Reason(match, area, filters.radiusKm());
     return new Scored(hit, weighted / weights, reason);
   }
 

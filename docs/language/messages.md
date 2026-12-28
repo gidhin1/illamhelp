@@ -30,6 +30,12 @@ Edit [en-IN.json](../../packages/shared-types/messages/en-IN.json) once. Use com
 | staffAudit | Staff web | Member lookup, sharing history, activity and paging |
 | staffTools | Staff web | Filters, confirmation, status feedback, previews and missing pages |
 | staffToolsRecovery | Staff web | Independent reload and sign-out instructions |
+| jobCommon | Member web and phones | Job status, visibility, match reasons, worker outcomes, reports and safe errors |
+| jobLists | Member web and phones | Discover, personal lists, posting fields, limits and recovery |
+| jobDetails | Member web and phones | Job details, shortlist, applicant totals, assignment, job uploads and decisions |
+| jobBooking | Member web and phones | Booking progress, payment acknowledgements, cancellation and revocation |
+| jobNative | Android and iPhone | Mobile controls, job details and job attachment feedback |
+| jobRecovery | Member web and phones | Independent reload and retry instructions for jobs |
 | alertBadge | Member navigation and unread status | Spoken alert counts, count unavailable |
 | alerts | Member inbox on web and native | Filters, read actions, destinations, errors and empty results |
 | deletion | Member web, Android and iPhone | Effects, confirmation, cancellation and request status |
@@ -71,6 +77,16 @@ Theme controls display System, Dark and Light. Their saved values remain `system
 Translate instructions, known states and actions. Keep server filter values, opaque IDs, detector names, member notes and audit evidence intact. Isolate inserted text from the surrounding reading direction. Date and decimal displays use the staff catalogue locale. Keep unknown values separate from verified outcomes. A missing date must never appear as the current time. Use only recognised response codes and safe local recovery text for errors.
 
 The [staff workspace](../../admin/src/components/session/RequireAdminSession.tsx) checks five feature groups before showing private work and again on clicks and submissions, including dialogs. A mismatch replaces the workspace with separate recovery instructions and discards previews and unsent decisions. This cannot undo a request already sent. Reopen the queue and check the current receipt before trying again. The comparison detects a change within the loaded build. It cannot prove that an internally consistent build matches external approval.
+
+## Discover and job details
+
+[Discover](../../api-java/src/main/java/com/illamhelp/api/jobs/DiscoverRanking.java) returns a structured `reason` for a ranked card. The optional `match` is one of `exact`, `keywords`, `similar`, `trade`, `related` and `posting_date`. An `area` is the public location label. The `radiusKm` value is the selected filter in kilometres. Neither exposes a street address, a precise distance, preferences or coordinates. A card can have just an area or radius. Keep posting time in `createdAt`. Default Newest cards need no explanation.
+
+The [shared labels](../../packages/shared-types/src/job-copy.ts) keep the shortlist private. Workers see the submitted outcome until an application changes. Distinguish rejection, withdrawal and job cancellation. Format applicant totals separately from the number displayed. A missing total cannot establish an empty roster. Treat member titles, locations, notes and file names as data. Isolate values in translated sentences.
+
+[Web](../../web/src/components/session/RequireJobMessages.tsx) checks four shared job groups. [Phones](../../mobile/src/RequireJobMessages.tsx) also check mobile actions. A missing key or changed formatter blocks job controls. Check again before dispatching a job command or requesting a job upload ticket. Show independent recovery wording, discard stale forms and require fresh input. A reload must never submit a saved decision. For a command that already reached the service, keep the existing receipt and refresh checks.
+
+Use the same field limits on web and phones. Keep the private location distinct from the optional public area. Retain invalid drafts for correction. Generic safety dialogs, shared media players and reusable profile components still require their own checks.
 
 ## Form layout checks
 

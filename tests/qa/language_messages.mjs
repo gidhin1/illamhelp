@@ -119,6 +119,9 @@ function contract() {
     m => delete m.staff, m => delete m.identity.password, m => m.identity.unused = "extra",
     m => m.alerts.unread = "{name}", m => m.alerts.unread = "{count} {count}",
     m => m.staffTools.visible = "{count} of {count}",
+    m => delete m.jobRecovery, m => delete m.jobBooking.cancelPrompt,
+    m => m.jobCommon.matchPlace = "{match} {address}", m => m.jobCommon.applyFor = "Apply",
+    m => m.jobDetails.applicantTotal.one = "{count}", m => m.jobDetails.shortlistedTotal.other = "{shown}",
     m => m.staffModeration.queueCount.one = "Showing {shown} upload",
     m => m.staffVerification.showing.other = "Showing {displayed} of {count} requests",
     m => m.alerts.unread = "{count} {extra}", m => delete m.alertBadge.description.one,
@@ -213,9 +216,12 @@ function integers() {
     const fixture = pseudo(english, "long");
     fixture.alertBadge.description = forms;
     fixture.alerts.unread = "read {count}";
+    fixture.jobDetails.uploaded = forms;
     fixture.staffTools.visible = "total {count} / visible {shown}";
     fixture.staffVerification.showing = { one: "one {count} / {shown}", other: "other {count} / {shown}" };
     fixture.staffModeration.queueCount = { one: "one {shown} / {count}", other: "other {shown} / {count}" };
+    fixture.jobDetails.applicantTotal = fixture.staffModeration.queueCount;
+    fixture.jobDetails.shortlistedTotal = fixture.staffVerification.showing;
     exercise(compile(english, fixture, locale), get => {
       try {
         globalThis.Intl = undefined;
@@ -223,17 +229,21 @@ function integers() {
         const { alerts } = get("alerts");
         const { visible } = get("staffTools").staffTools;
         const { showing } = get("staffVerification").staffVerification;
+        const { applicantTotal, shortlistedTotal, uploaded } = get("jobDetails").jobDetails;
         const { queueCount } = get("staffModeration").staffModeration;
         const { cardinal, interpolate } = get("format");
         for (const count of samples) {
           const digits = numbers.format(count);
           assert.equal(alertBadge.description({ count }), rules.select(count) + " " + digits, locale);
+          assert.equal(uploaded({ count }), rules.select(count) + " " + digits, locale);
           assert.equal(alerts.unread({ count }), "read " + digits, locale);
           // Plural selection follows the total, even when just one row is visible.
           for (const shown of [Math.min(count, 1), count]) {
             const rows = numbers.format(shown);
             assert.equal(visible({ shown, count }), "total " + digits + " / visible " + rows, locale);
             assert.equal(showing({ shown, count }), rules.select(count) + " " + digits + " / " + rows, locale);
+            assert.equal(applicantTotal({ shown, count }), queueCount({ shown, count }), locale);
+            assert.equal(shortlistedTotal({ shown, count }), showing({ shown, count }), locale);
             assert.equal(queueCount({ shown, count }), rules.select(count) + " " + rows + " / " + digits, locale);
           }
         }
@@ -242,7 +252,7 @@ function integers() {
           assert.throws(() => alertBadge.description({ count }), /^Error: MESSAGE_UNAVAILABLE$/);
           assert.throws(() => alerts.unread({ count }), /^Error: MESSAGE_UNAVAILABLE$/);
         }
-        for (const render of [visible, showing, queueCount]) {
+        for (const render of [visible, showing, queueCount, applicantTotal, shortlistedTotal]) {
           for (const args of [
             { count: 2 }, { shown: 1 }, { count: 2, shown: 1, extra: "private-marker" },
             Object.assign(Object.create({ shown: 1 }), { count: 2 }),
@@ -262,7 +272,7 @@ function integers() {
 
 function sensitive() {
   exercise(generated, get => {
-    for (const name of staffWorkspaces) {
+    for (const name of [...staffWorkspaces, "jobCommon", "jobLists", "jobDetails", "jobBooking", "jobNative"]) {
       const current = get(name)[name];
       const { matchesPackagedText } = get(name);
       assert.equal(matchesPackagedText(current), true);

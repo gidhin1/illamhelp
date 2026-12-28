@@ -19,11 +19,11 @@ api-java/src/main/java/com/illamhelp/api/auth/KeycloakAuthService.java,SCR-003 S
 api-java/src/main/java/com/illamhelp/api/auth/MemberOnboarding.java,SCR-008 SCR-051,API auth,critical,10,b7fbb2ccf56be6defaf7fa2d8d0108ae2c1bc27fe658f826e40cf287b9ab09b8
 api-java/src/main/java/com/illamhelp/api/auth/PolicyAcceptanceService.java,SCR-007 SCR-008 SCR-037 SCR-038 SCR-050 SCR-051,API auth,critical,5,910af6a7895b3c8aba2d3b02df48436127681d0fc290d58a6e9b04bcac593ae3
 api-java/src/main/java/com/illamhelp/api/auth/StaffDecisionGuard.java,SCR-039 SCR-040 SCR-046,API auth,critical,1,773126eaad371ee999620f51b250539f72c11583413edcfb6f6502880549e654
-api-java/src/main/java/com/illamhelp/api/common/ApiExceptionHandler.java,SCR-003 SCR-012 SCR-023 SCR-025 SCR-039 SCR-042 SCR-044 SCR-052 SCR-055 SCR-057 SCR-063,API common,critical,15,694fd4509e0aabcb012577cf3a429486cc6ff1630597cfb72cd2a98f7d4d432b
-api-java/src/main/java/com/illamhelp/api/common/CommandReceipts.java,SCR-003 SCR-012 SCR-023 SCR-025 SCR-039 SCR-042 SCR-044 SCR-052 SCR-055 SCR-057 SCR-063,API common,critical,3,c1040c92205d7b8a69b6b263731d94c3c461e3b487d070489716710f8f929eee
-api-java/src/main/java/com/illamhelp/api/common/CursorPages.java,SCR-003 SCR-012 SCR-023 SCR-025 SCR-039 SCR-042 SCR-044 SCR-052 SCR-055 SCR-057 SCR-063,API common,critical,1,4141edbdee174f8aa5c76a41d856cabc59951054302120e4ee2242177e9aa11f
-api-java/src/main/java/com/illamhelp/api/common/RankedWindows.java,SCR-003 SCR-012 SCR-023 SCR-025 SCR-039 SCR-042 SCR-044 SCR-052 SCR-055 SCR-057 SCR-063,API common,critical,1,95c2b4b7545f2e4861b7b5af95fd682d42dc7517c4d9f834052e2664327b35dc
-api-java/src/main/java/com/illamhelp/api/common/ScopedListCursor.java,SCR-003 SCR-012 SCR-023 SCR-025 SCR-039 SCR-042 SCR-044 SCR-052 SCR-055 SCR-057 SCR-063,API common,critical,1,b88f6f63fb703a3d2e0ec342fe440adf5279d150d28ac23b6fbb2d7128f96017
+api-java/src/main/java/com/illamhelp/api/common/ApiExceptionHandler.java,SCR-003 SCR-012 SCR-023 SCR-025 SCR-039 SCR-042 SCR-044 SCR-052 SCR-055 SCR-057 SCR-063,API common,critical,15,3d48c6946d724cba24caef885935878af544b1b445ec4537b2371f0a2fbdafcc
+api-java/src/main/java/com/illamhelp/api/common/CommandReceipts.java,SCR-003 SCR-012 SCR-023 SCR-025 SCR-039 SCR-042 SCR-044 SCR-052 SCR-055 SCR-057 SCR-063,API common,critical,3,047caae9891cfc3e1b511bd09fb8edc40972431d2aa3d91e984e2b176382b955
+api-java/src/main/java/com/illamhelp/api/common/CursorPages.java,SCR-003 SCR-012 SCR-023 SCR-025 SCR-039 SCR-042 SCR-044 SCR-052 SCR-055 SCR-057 SCR-063,API common,critical,1,dbec9f1190ff7ab4f7334f81ee0700a7ba115c65b81e50c32dcb0dcb05839a89
+api-java/src/main/java/com/illamhelp/api/common/RankedWindows.java,SCR-003 SCR-012 SCR-023 SCR-025 SCR-039 SCR-042 SCR-044 SCR-052 SCR-055 SCR-057 SCR-063,API common,critical,1,92c6017456fa40e67b9ae3ca0388bf1b15f147c14707378379f15b513beeb8db
+api-java/src/main/java/com/illamhelp/api/common/ScopedListCursor.java,SCR-003 SCR-012 SCR-023 SCR-025 SCR-039 SCR-042 SCR-044 SCR-052 SCR-055 SCR-057 SCR-063,API common,critical,1,08eca045b289bb106924c8b1649787659c27e6c22bc2dc6e9e99bcb313444dd3
 api-java/src/main/java/com/illamhelp/api/config/GrpcAdmission.java,SCR-003 SCR-039 SCR-052 SCR-071,API config,critical,1,9f025cfe8c77fd56ced553260b5a9dac79b3bce65516cdc2f972a407e41603fd
 api-java/src/main/java/com/illamhelp/api/config/RequestQuotas.java,SCR-003 SCR-039 SCR-052 SCR-071,API config,critical,1,f8f6cbae6e2eb487db761a2375509cb99b9972b7eef9cbba30da5741eb25d97b
 api-java/src/main/java/com/illamhelp/api/connections/ConnectionsService.java,SCR-023 SCR-024 SCR-032 SCR-055 SCR-066,API connections,critical,16,4490408cef46d5729aa2ecbd2abbdac0af537bca1c4ad033abb3dddb6928c4ff
@@ -31,20 +31,19 @@ api-java/src/main/java/com/illamhelp/api/connections/PeopleDirectory.java,SCR-02
 api-java/src/main/java/com/illamhelp/api/consent/ConsentController.java,SCR-025 SCR-026 SCR-027 SCR-063,API consent,critical,1,8248d9a37d2510b7d24350bca0362fd8adaa325a59046b895764e5483c64632e
 api-java/src/main/java/com/illamhelp/api/consent/ConsentService.java,SCR-025 SCR-026 SCR-027 SCR-032 SCR-063 SCR-066,API consent,critical,26,b02b7b8f0dd0e1c12565c71f4215a9c5fe45d1e9909a7b45efd19a3c98a5127d
 api-java/src/main/java/com/illamhelp/api/jobs/ApplicantRoster.java,SCR-020 SCR-062,API jobs,critical,2,7867d93e5580cf851e462463bd4870930b4054dcb6e74d3ab1dc2766b076878d
-api-java/src/main/java/com/illamhelp/api/jobs/DiscoverCandidates.java,SCR-013 SCR-057,API jobs,high,2,13036f515fe8f23fea96b9432022603e132d0085781461af24837512983c1bda
-api-java/src/main/java/com/illamhelp/api/jobs/DiscoverRanking.java,SCR-013 SCR-057,API jobs,high,7,a3bf6ac4ca581454dabab5f83786848db5125460b7667565754995160864bda2
+api-java/src/main/java/com/illamhelp/api/jobs/DiscoverCandidates.java,SCR-013 SCR-057,API jobs,high,2,7e582e88a0e2d471a31f2874ff8a140f9f0b8cc0972a4661b9400ff64fc49591
 api-java/src/main/java/com/illamhelp/api/jobs/JobRepository.java,SCR-015 SCR-018 SCR-032 SCR-058 SCR-060 SCR-066,API jobs,critical,4,651143ead82db515a882f0732ffa377aa0a22bd3770dfa95ef18084dcba68c4a
-api-java/src/main/java/com/illamhelp/api/jobs/JobsController.java,SCR-013 SCR-014 SCR-015 SCR-016 SCR-017 SCR-018 SCR-019 SCR-020 SCR-021 SCR-057 SCR-058 SCR-059 SCR-060 SCR-061 SCR-062,API jobs,critical,3,dd22a83618b6f556e9b4a9c7a66c9e39b1693f8262a4520a425174a77e409b4d
-api-java/src/main/java/com/illamhelp/api/jobs/JobsService.java,SCR-013 SCR-014 SCR-015 SCR-016 SCR-017 SCR-018 SCR-019 SCR-020 SCR-021 SCR-032 SCR-057 SCR-058 SCR-059 SCR-060 SCR-061 SCR-062 SCR-066,API jobs,critical,67,eb94a296b55c2b5d9b61d11b38442495138b02374917ea15659203c667adccb5
+api-java/src/main/java/com/illamhelp/api/jobs/JobsController.java,SCR-013 SCR-014 SCR-015 SCR-016 SCR-017 SCR-018 SCR-019 SCR-020 SCR-021 SCR-057 SCR-058 SCR-059 SCR-060 SCR-061 SCR-062,API jobs,critical,3,7461d61f83ce26a452e2401ac626d90b0158c68aabf52d642d9605741cc71d5e
+api-java/src/main/java/com/illamhelp/api/jobs/JobsService.java,SCR-013 SCR-014 SCR-015 SCR-016 SCR-017 SCR-018 SCR-019 SCR-020 SCR-021 SCR-032 SCR-057 SCR-058 SCR-059 SCR-060 SCR-061 SCR-062 SCR-066,API jobs,critical,67,d4dded173788f4ebf75461a78d787c0d9620c50f52aa9dfb22b9b5647ee4a1cc
 api-java/src/main/java/com/illamhelp/api/media/AdminMediaController.java,SCR-042 SCR-043 SCR-046,API media,critical,1,563e80e7c156724a7bc28500080aa3194d5f1e5a96151ee67a12312b488d1026
-api-java/src/main/java/com/illamhelp/api/media/GrpcAuth.java,SCR-022 SCR-029 SCR-031 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-071 SCR-072,API media,critical,3,e8393bec065e7284e28e74a704a45f10bd0b8c09d04d85580dc232380db06733
-api-java/src/main/java/com/illamhelp/api/media/GrpcMediaMappers.java,SCR-022 SCR-029 SCR-031 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-071 SCR-072,API media,critical,2,8b6ddf5c630a19b39624b263e8560d4c944e2bca95081ebc4131e0082c925c53
-api-java/src/main/java/com/illamhelp/api/media/MediaAccessPolicy.java,SCR-022 SCR-029 SCR-031 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-071 SCR-072,API media,critical,6,82080a68ac8f1cdf863f8b057a10c893f84721ec8a8ff56885a394864af250c3
-api-java/src/main/java/com/illamhelp/api/media/MediaAutomatedModerationWorker.java,SCR-022 SCR-029 SCR-032 SCR-061 SCR-064 SCR-066,API media,critical,1,74843ca66c40d8dc4fb74e8171dfae7f86bda59ba398f5c3992badb11d41d50f
-api-java/src/main/java/com/illamhelp/api/media/MediaController.java,SCR-022 SCR-029 SCR-031 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-071 SCR-072,API media,critical,1,3993b58ce7c6d14457223a5ecbb5b7eb7490971d82510f6792371c7ee364e498
-api-java/src/main/java/com/illamhelp/api/media/MediaModerationService.java,SCR-022 SCR-029 SCR-031 SCR-032 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-066 SCR-071 SCR-072,API media,critical,15,9ab3637293c7d0c99905b19fb9b691ab568ad95cb8fbed383c620c19627928b2
-api-java/src/main/java/com/illamhelp/api/media/MediaMutationService.java,SCR-022 SCR-029 SCR-031 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-071 SCR-072,API media,critical,8,f183cff86a5a4a74b82f598af2527b2f28b5f756de8e1e8683917d3103945aeb
-api-java/src/main/java/com/illamhelp/api/media/MediaService.java,SCR-022 SCR-029 SCR-031 SCR-032 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-066 SCR-071 SCR-072,API media,critical,32,ece71c971cec38a92d0913fa95af8f212a438251c1b5b66f065dc1b261cc8bf3
+api-java/src/main/java/com/illamhelp/api/media/GrpcAuth.java,SCR-022 SCR-029 SCR-031 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-071 SCR-072,API media,critical,3,ad8bc7d52ac7d8f83ec0de3db53ec1b3a76bb8bd1d1839f31c351adc14daf171
+api-java/src/main/java/com/illamhelp/api/media/GrpcMediaMappers.java,SCR-022 SCR-029 SCR-031 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-071 SCR-072,API media,critical,2,e5cfe6e086cfeae8cbc73c887816d7ac7d88ac89874f7c292e41d9d7a79d64a1
+api-java/src/main/java/com/illamhelp/api/media/MediaAccessPolicy.java,SCR-022 SCR-029 SCR-031 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-071 SCR-072,API media,critical,6,e8d968fff64f8f5d3cbdf2b0444b765a30cfce0bdf784e055a18c30712b8cfe2
+api-java/src/main/java/com/illamhelp/api/media/MediaAutomatedModerationWorker.java,SCR-022 SCR-029 SCR-032 SCR-061 SCR-064 SCR-066,API media,critical,1,c0f12ae1e68166871d5715ba9a6e6fdf54aff6f33cb3656d6af196cd5296fe65
+api-java/src/main/java/com/illamhelp/api/media/MediaController.java,SCR-022 SCR-029 SCR-031 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-071 SCR-072,API media,critical,1,5c281ac24cd90b4cb548b8e42aeae54bae997d3a737df02a464837bcc432eb7c
+api-java/src/main/java/com/illamhelp/api/media/MediaModerationService.java,SCR-022 SCR-029 SCR-031 SCR-032 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-066 SCR-071 SCR-072,API media,critical,15,75c813d0e8e92da76c3647efd14a3f6935bc1ba1a1dec7eff116e4f1a0391170
+api-java/src/main/java/com/illamhelp/api/media/MediaMutationService.java,SCR-022 SCR-029 SCR-031 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-071 SCR-072,API media,critical,8,8d883dd6a39d31f8b2406af6225f0aaabaa848bf53364e617af6628bde9ae000
+api-java/src/main/java/com/illamhelp/api/media/MediaService.java,SCR-022 SCR-029 SCR-031 SCR-032 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-066 SCR-071 SCR-072,API media,critical,32,8e0268293024e601a43046b1700ea559f1c7f47fc18ce3b56d5dd334a226275f
 api-java/src/main/java/com/illamhelp/api/notifications/NotificationService.java,SCR-032 SCR-066,API notifications,critical,3,8842ebccafd88fcb1fd878edc4f34ef5c50f4a13d0d81ecb19f4d275aed82252
 api-java/src/main/java/com/illamhelp/api/profiles/ProfileContacts.java,SCR-025 SCR-028 SCR-063 SCR-064,API profiles,critical,1,96fb4f7732fd5a74b2f822bbf7354fbcc1dda2c17c2cedcc9c3362ae1e8a2d9a
 api-java/src/main/java/com/illamhelp/api/profiles/ProfilesService.java,SCR-028 SCR-029 SCR-030 SCR-056 SCR-064,API profiles,critical,10,b617dd274ba4fb1aa3acdc8e7bf5f5c3af84c444ce245cbb6c6d555ab915d947
@@ -56,26 +55,26 @@ mobile/app.json,SCR-049 SCR-052,Native apps,critical,1,2d0b59778a1522b020fc2eca6
 mobile/src/AccountDeletionCard.tsx,SCR-068,Native apps,critical,0,1182ed0c7ac9cb2252ae110ce8999e930d26caaaa55e5052ce0421699c7246b6
 mobile/src/AnalyticsConsentBanner.tsx,SCR-070,Privacy and content,critical,8,3af20c4bb4203678c8d9c4767b77be1b0a93463ac753719abada5a4d4af378a5
 mobile/src/HelpSafety.tsx,SCR-055 SCR-056 SCR-069,Trust and safety,critical,15,527193babf03bf8bdb81f6e6f902468055c4846fbda5d52314ceea94854caa3b
-mobile/src/MediaPreviewList.tsx,SCR-056 SCR-061 SCR-064 SCR-072,Native apps,critical,32,d48da613ea65daa6a73be0f8ac317462b0a95f746482ee78089eb8a700581fa9
-mobile/src/MediaUploadPanel.tsx,SCR-016 SCR-022 SCR-029 SCR-031 SCR-058 SCR-061 SCR-064 SCR-065 SCR-071,Native apps,critical,28,b8f5b448ff53660f5c991159874c14e0443f67958a344ffc814709c26f49c1cc
+mobile/src/MediaPreviewList.tsx,SCR-056 SCR-061 SCR-064 SCR-072,Native apps,critical,32,6565003fae5a729a6d29976081ea94851b28dc115ade3b86b347b67adb2f1ed7
+mobile/src/MediaUploadPanel.tsx,SCR-016 SCR-022 SCR-029 SCR-031 SCR-058 SCR-061 SCR-064 SCR-065 SCR-071,Native apps,critical,28,d1128d7917e98a180a9e02a72b724f1d86f22662a86cd046dc661b9ac9abb766
 mobile/src/SafetyActions.tsx,SCR-055 SCR-056 SCR-069,Trust and safety,critical,13,02357a65954e61bee1005fafb7630fc1840826b0bbe4311388505a0ee00c16d6
 mobile/src/analytics-preference.ts,SCR-067 SCR-070,Privacy and content,critical,4,c8b1c6259c32858f2af27808e61acc4202b73b638ca367b9c5b1f6d97f7e2635
 mobile/src/api.ts,SCR-049 SCR-052 SCR-067,Native apps,critical,4,90c82e7398f1656fe9fd75791d28849d820aa755d124f06a7ecec67ce7518259
-mobile/src/constants.ts,SCR-049 SCR-052 SCR-053 SCR-057 SCR-067,Native apps,critical,8,963a061781b824a69166dc81273825934452ae7247a252b21286c020dc4aa09b
+mobile/src/constants.ts,SCR-049 SCR-052 SCR-053 SCR-057 SCR-067,Native apps,critical,8,776b3292306ed99ba89c233da654a8d53db9cf51e78bda09f58c22cfc3399f09
 mobile/src/device-preferences.ts,SCR-067,Native apps,critical,1,00213059b1ff6cc7e8cc408a90a9c51a8b48d30935176ad682003dd6f784eb76
 mobile/src/hosted-auth.ts,SCR-049 SCR-050 SCR-051,Native apps,critical,16,0d21c605eccd6f7fbcdf25ce6da414aac2279df23769d86b1885a354a773ff25
 mobile/src/media-checksum.ts,SCR-071,Native apps,critical,3,62ca8c5ef44a00afebc8ec839b16185042615c1d0fa5e7e7a42462f676d85baf
 mobile/src/media-upload.ts,SCR-071,Native apps,critical,5,abe6326b33ab49a2f92552c127e4d48c6bbd154a6dfe0d400b1f67f815fb851b
-mobile/src/member-details.ts,SCR-055 SCR-056 SCR-063 SCR-064,Native apps,critical,6,bdbf628efbde4de36439e2ede41764336b65f13709b8b2293291aca7ae8a3554
+mobile/src/member-details.ts,SCR-055 SCR-056 SCR-063 SCR-064,Native apps,critical,4,8f03a054f516982864b41723156a79ff658df3ae468a48b9d1e4861586847fd1
 mobile/src/navigation/MobileShell.tsx,SCR-052 SCR-053,Native apps,standard,3,77804b3c850bebb38f68d2299a4cb5c97004946dd4c5b78070d6f6a1028e9210
-mobile/src/navigation/job-link.ts,SCR-061,Native apps,critical,0,5265e84e6aab040275b7d7d44ed5fe00bb5daecf7438c075010f9cee50028b11
+mobile/src/navigation/job-link.ts,SCR-061,Native apps,critical,0,ab3a7a77b968ca1f9276874931f3489b7bbfcc9b6a89645a18d1b872587066cb
 mobile/src/profile-edit.ts,SCR-028 SCR-064,Native apps,critical,3,e0fa0a059448127569a4866ee8a27cf2525952742426f86f835ccd36cab6458f
 mobile/src/screens/AuthScreen.tsx,SCR-049 SCR-050,Native apps,critical,1,f79c8cd66165f08dbedc6bb5abebdd7196eda1e11a9a8589d2b700fcbd490b5a
 mobile/src/screens/ConnectionsScreen.tsx,SCR-055,Native apps,high,62,d2a68c1da7565041860659d193c357a9dccdb302d4f73c7a98252db327a70c96
 mobile/src/screens/ConsentScreen.tsx,SCR-063,Native apps,critical,107,6dbd0b8bf2b2feb2c7588cb57a5cbea17bf40a50f45ee1766d96a204acc413c9
 mobile/src/screens/HomeScreen.tsx,SCR-054,Native apps,standard,40,10ff1d8ebad652f10c32b5866f29cd817cb9b59d2476904052fc30157ec6d2a9
 mobile/src/screens/HostedAuthButtons.tsx,SCR-049,Native apps,critical,0,4faa760c80830bed1bf3b6f25fc66ef2b4768b2319cd1a0b749d232b0bcce102
-mobile/src/screens/JobsScreen.tsx,SCR-057 SCR-058 SCR-059 SCR-060 SCR-061 SCR-062,Native apps,critical,189,11c093edecfd98dcd1259f8670718985ddf603041d1d839e80976a6cc55e764c
+mobile/src/screens/JobsScreen.tsx,SCR-057 SCR-058 SCR-059 SCR-060 SCR-061 SCR-062,Native apps,critical,5,e6a9662c885385f3a6533962a31ac4a27ca09e4def3ee55ecae62241a737e994
 mobile/src/screens/LegalHelpScreen.tsx,SCR-069,Privacy and content,critical,24,9cffdcb1a514db8a088bd45fb2214f360f3a9a279750add1474841e631b6a670
 mobile/src/screens/MemberOnboardingScreen.tsx,SCR-051,Native apps,critical,0,6cb0bf6e12cac6b7ea8a57d4d89893affa6adfdd249e779ac8b0899a48d635fc
 mobile/src/screens/NotificationsScreen.tsx,SCR-066,Native apps,critical,0,f8916d32e872c394df82b9fd3ad6bd1221b78e3522ad776ae942fdf92ae70ac5
@@ -85,17 +84,18 @@ mobile/src/screens/PublicProfileScreen.tsx,SCR-056,Native apps,critical,39,8ebb5
 mobile/src/screens/SettingsScreen.tsx,SCR-067,Native apps,critical,23,88bfd655c1d3c9a3eca2934f303a2bc3e1acf7be86b199bc3b3c0a8946606183
 mobile/src/screens/VerificationScreen.tsx,SCR-065,Native apps,critical,39,2a75e7d0a8d4ec22e9fde5af2108a562fffc5263d166c8a1ef6d9ccf174fffd5
 mobile/src/theme-context.tsx,SCR-052 SCR-067,Native apps,critical,3,bc047d6951f621e623799a93374aecaa944f996cda97477142dc36fe92c71b1a
-mobile/src/utils.ts,SCR-055 SCR-056 SCR-057 SCR-061 SCR-062 SCR-064,Native apps,critical,7,eb88e4763741dc40862ad6eb06437c5e051f2f5c94a4c814aeab1346b2506f5e
+mobile/src/utils.ts,SCR-055 SCR-056 SCR-057 SCR-061 SCR-062 SCR-064,Native apps,critical,3,8bc14b51c71693d3fa11dff01d6cbad6af49b04219480c549b225a74f9f1cbc0
 packages/media-client/src/index.ts,SCR-071 SCR-072,Shared clients,critical,8,2e7a2b0b9e59db1a428532d5a380613acc56b927813a1d1cf32882f514411775
 packages/shared-types/src/alerts-ui.ts,SCR-032 SCR-066,Shared clients,critical,1,cd1e933b0a24e951a3b37cf038cd04c5e7b76f1ce03ef0dce3f04e92adac6c0d
-packages/shared-types/src/booking-ui.ts,SCR-019 SCR-021 SCR-061 SCR-062,Shared clients,critical,38,c58b1c5267819273e0a18a2d35a66f5e8fdbcd9b086dcaea48c689bfd6fea599
+packages/shared-types/src/booking-ui.ts,SCR-019 SCR-021 SCR-061 SCR-062,Shared clients,critical,0,a005031339cd52d47a18d750365dbf9321391ab1b7cf1fdb6dd18ddf15b02513
 packages/shared-types/src/contact-sharing.ts,SCR-025 SCR-026 SCR-027 SCR-028 SCR-063 SCR-064,Shared clients,critical,15,26d058453f919769c9f09d68cadfa0446fc9f9b510406fcbd287d3587ea57ff9
-packages/shared-types/src/index.ts,SCR-001 SCR-002 SCR-023 SCR-039 SCR-052 SCR-053 SCR-055 SCR-057,Shared clients,critical,1,c021c71594a9f0c2351e401eddfba36d6a4ca14f0833bbadcf0f326e9db379ed
-packages/shared-types/src/job-application.ts,SCR-013 SCR-014 SCR-018 SCR-019 SCR-057 SCR-060 SCR-061,Shared clients,critical,3,fa23cda157972e93920268c8ab488fc8ee31a251b9abae8339cbdc3783a0801d
+packages/shared-types/src/index.ts,SCR-001 SCR-002 SCR-023 SCR-039 SCR-052 SCR-053 SCR-055 SCR-057,Shared clients,critical,1,b064e39c6592210944da9142a17e046ea04629c9355c098ee8b16d0346eb7e25
+packages/shared-types/src/job-inventory.ts,SCR-020 SCR-062,Shared clients,critical,1,a62c3339cc2fbcdd415eae6663c558c83a40624012f5a90164c6ce449953ba29
+packages/shared-types/src/job-wording.ts,SCR-013 SCR-014 SCR-015 SCR-016 SCR-017 SCR-018 SCR-019 SCR-020 SCR-021 SCR-022 SCR-057 SCR-058 SCR-059 SCR-060 SCR-061 SCR-062,Shared clients,critical,1,12d9bd7d0bb251382cf79b2e6a8a69c3bb8df10ef0a433a89a135a623a8df562
 packages/shared-types/src/legal-ui.ts,SCR-007 SCR-035 SCR-036 SCR-037 SCR-038 SCR-050 SCR-069,Privacy and content,critical,16,dbccb55653a2b56287ed0d43e760a6d1508d9c904e315b003c102d569a1ce8b9
 packages/shared-types/src/legal.ts,SCR-007 SCR-035 SCR-036 SCR-037 SCR-038 SCR-050 SCR-069,Privacy and content,critical,87,526de471546882699e8798344db5394306496163aeb0e5e9d812a802ac15cacc
-packages/shared-types/src/media-review.ts,SCR-022 SCR-029 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-071 SCR-072,Shared clients,critical,8,5fc7ec5b66062b44e641535fd5c55094e07564c2da5c52a67ea523bee57de69e
-packages/shared-types/src/member-commands.ts,SCR-014 SCR-016 SCR-019 SCR-020 SCR-021 SCR-025 SCR-058 SCR-061 SCR-062 SCR-063,Shared clients,critical,5,8b070e5b3f41e7d124f06f6cac3ee4174208a94bc513b0d4b500c1c2974607f8
+packages/shared-types/src/media-review.ts,SCR-022 SCR-029 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-071 SCR-072,Shared clients,critical,8,4229272901782dbf2caa7582121f79f281ab6016cfa164ce698a7a31f1a99305
+packages/shared-types/src/member-commands.ts,SCR-014 SCR-016 SCR-019 SCR-020 SCR-021 SCR-025 SCR-058 SCR-061 SCR-062 SCR-063,Shared clients,critical,5,124a0d47d945d842d0b9e727e1de862eab02f37bd876bd7d9b229e32be317783
 packages/shared-types/src/messages/alertBadge.ts,SCR-001 SCR-002 SCR-032 SCR-052 SCR-053 SCR-066,Shared clients,critical,4,4a8f58f408214d410a592f83373c94a79300ee2e667fe6ff94b5b709b2bb3d68
 packages/shared-types/src/messages/alerts.ts,SCR-001 SCR-002 SCR-032 SCR-066,Shared clients,critical,38,bd32d72977618d1af25402a81d88f9d5bed6ab0bd7eebe2060044f8cb4717a84
 packages/shared-types/src/messages/deletion.ts,SCR-034 SCR-068,Shared clients,critical,21,031ef10c70ddd2b9e595610adc57329399f08b57306737dcc079108c15dfb25d
@@ -104,10 +104,16 @@ packages/shared-types/src/messages/format.ts,SCR-001 SCR-002 SCR-032 SCR-052 SCR
 packages/shared-types/src/messages/identity.ts,SCR-003 SCR-006 SCR-007 SCR-009 SCR-033 SCR-039 SCR-040 SCR-049 SCR-050,Shared clients,critical,31,ff12ca8d83d10df97007f5c7faa13eceb97921296ee4d408c437f55388520f64
 packages/shared-types/src/messages/identityRecovery.ts,SCR-003 SCR-006 SCR-007 SCR-039 SCR-040,Shared clients,critical,4,71867043579bab9ca5d0fa3aac5acb1cc258c3ae685de2e8ccba8e5c3d3c353a
 packages/shared-types/src/messages/issuer.ts,SCR-009 SCR-049,Identity,critical,14,96d2fae9e3634c0ba820db01771696bf0990e81b4dcada6d3fe9e3d88552af47
+packages/shared-types/src/messages/jobBooking.ts,SCR-016 SCR-021 SCR-058 SCR-061 SCR-062,Shared clients,critical,37,8edd3a687559804933f3e8f6338ee3c49fe154954ffe87bf3b56171e336b9ec1
+packages/shared-types/src/messages/jobCommon.ts,SCR-013 SCR-014 SCR-015 SCR-016 SCR-017 SCR-018 SCR-019 SCR-020 SCR-021 SCR-022 SCR-057 SCR-058 SCR-059 SCR-060 SCR-061 SCR-062 SCR-074,Shared clients,critical,75,b84dba234b63a8d42fb3c76bbe0224f1c7aedcf02b7c5ea1b9fe495ed17f41ec
+packages/shared-types/src/messages/jobDetails.ts,SCR-016 SCR-019 SCR-020 SCR-021 SCR-022 SCR-060 SCR-061 SCR-062 SCR-071 SCR-072,Shared clients,critical,102,70a3e3f058991f4a9e793c9edff09b6a500a07e4824116ab3553ccfc51a2552e
+packages/shared-types/src/messages/jobLists.ts,SCR-013 SCR-015 SCR-016 SCR-017 SCR-018 SCR-057 SCR-058 SCR-059 SCR-060 SCR-061 SCR-062 SCR-072,Shared clients,critical,65,89796cbdf5593fa0121e679b196e79c41d70688424e00c2089fffded7401535e
+packages/shared-types/src/messages/jobNative.ts,SCR-057 SCR-058 SCR-059 SCR-060 SCR-061 SCR-062 SCR-071,Native apps,critical,63,298f13818ea6b58e5a0196968a96276bb4b93db246b981a51d64084d1b6bdfdf
+packages/shared-types/src/messages/jobRecovery.ts,SCR-013 SCR-014 SCR-015 SCR-016 SCR-017 SCR-018 SCR-019 SCR-020 SCR-021 SCR-022 SCR-057 SCR-058 SCR-059 SCR-060 SCR-061 SCR-062,Shared clients,critical,3,e5b47cd9985d518b24a2be4f4e4e3c38b03224aac3d23a4a4a4fcb31dbccbab9
 packages/shared-types/src/messages/nativeIdentity.ts,SCR-049,Shared clients,critical,3,1b4fcac4c8568da4b4cae5e577b868f334941496747264e370013c433f68e61a
 packages/shared-types/src/messages/nativeIdentityRecovery.ts,SCR-049 SCR-050 SCR-051 SCR-052 SCR-053 SCR-067,Shared clients,critical,5,73e1156f6094f337ee8ccce9c9041f8faf4b9e21aa9b9d079f9d4cdb9d3571eb
 packages/shared-types/src/messages/nativeWelcome.ts,SCR-049 SCR-050,Shared clients,critical,9,034bf5023f1eae9384689e935152ee3d053f256091f2f174be59535b5a8c5b46
-packages/shared-types/src/messages/navigation.ts,SCR-001 SCR-002 SCR-035 SCR-036 SCR-037 SCR-038 SCR-052 SCR-053 SCR-069,Shared clients,critical,41,e9cd25940f2fcd753ed24a25e0fc18f47c6bc20bcee290ca10ef1d214df6280c
+packages/shared-types/src/messages/navigation.ts,SCR-001 SCR-002 SCR-013 SCR-015 SCR-017 SCR-018 SCR-035 SCR-036 SCR-037 SCR-038 SCR-052 SCR-053 SCR-057 SCR-058 SCR-059 SCR-060 SCR-069,Shared clients,critical,41,0ab89494b761c8e4969d0fd96cc8529857ab4728d16c12a1e50e7434651ecc14
 packages/shared-types/src/messages/onboarding.ts,SCR-008 SCR-049 SCR-051,Shared clients,critical,23,69a6245cb6356bc5b3c84ea5f349198f69265ad367f09b9d46e6a38c2948f57f
 packages/shared-types/src/messages/onboardingRecovery.ts,SCR-008 SCR-051,Shared clients,critical,7,bdf94974ddfb9dbe3fbd9039cde82f0747e8430a7b6f693d98125e0bc1c25f40
 packages/shared-types/src/messages/registration.ts,SCR-007 SCR-050,Shared clients,critical,29,d7e52cc21da9f9cef5a7f0fcdd7177acee956e1a21bd8fd4bcc9bccbf99f7095
@@ -125,7 +131,7 @@ packages/shared-types/src/people.ts,SCR-023 SCR-024 SCR-030 SCR-055 SCR-056,Shar
 packages/shared-types/src/profile-edit.ts,SCR-028 SCR-064,Shared clients,critical,5,85240698745d8a333da15b744fbf3209f05c0f208266cdf86db689550c2d6b10
 packages/shared-types/src/safety.ts,SCR-023 SCR-030 SCR-035 SCR-055 SCR-056 SCR-069,Trust and safety,critical,31,ad2ea2d6742e21ceb9fed7598ec5a802787370dfe38227cae475f48d9b2a05fe
 packages/shared-types/src/settings-ui.ts,SCR-033 SCR-034 SCR-067 SCR-068,Shared clients,critical,4,60b630b26bc5ad1ede20db8f6ab34aa609b79a61d9b5226c6ea92a2c9c2d22d7
-packages/shared-types/src/ui-errors.ts,SCR-003 SCR-006 SCR-007 SCR-013 SCR-019 SCR-021 SCR-023 SCR-025 SCR-028 SCR-031 SCR-033 SCR-039 SCR-040 SCR-046 SCR-049 SCR-052 SCR-055 SCR-057 SCR-061 SCR-063 SCR-064 SCR-065 SCR-067 SCR-071,Shared clients,critical,80,f361dffa29e6d97c137b7ec02fac6271588db5ae0be04b2fc566e436905a8303
+packages/shared-types/src/ui-errors.ts,SCR-003 SCR-006 SCR-007 SCR-013 SCR-019 SCR-021 SCR-023 SCR-025 SCR-028 SCR-031 SCR-033 SCR-039 SCR-040 SCR-046 SCR-049 SCR-052 SCR-055 SCR-057 SCR-061 SCR-063 SCR-064 SCR-065 SCR-067 SCR-071,Shared clients,critical,80,a03b7a03685f0a7bd1e901e185c337e46f8e174ba10e1a4dc7ff78308ebb731b
 packages/shared-types/src/verification-ui.ts,SCR-031 SCR-044 SCR-045 SCR-046 SCR-065,Shared clients,critical,17,45c4e704c9c8ca8b94adfc99dd74081520bd4585d506023fbd4e0620d0e719d7
 packages/ui-web/src/DataTable.tsx,SCR-020 SCR-024 SCR-027 SCR-032 SCR-042 SCR-044 SCR-047 SCR-073,Shared clients,critical,4,d5c4d9d20970751ca11cdd4b9ad54d0741ff74190c018e4f624ffe62165851b9
 packages/ui-web/src/Dialog.tsx,SCR-014 SCR-046 SCR-074,Shared clients,critical,0,2d9891c1e7c5459e4f84c18a12f6c2260e73f20f39670397ebb35f81c7217589
@@ -136,11 +142,11 @@ web/src/app/(mui)/consent/page.tsx,SCR-025 SCR-026 SCR-027,Member web,critical,1
 web/src/app/(mui)/delete-account/page.tsx,SCR-034,Member web,critical,0,880994dfeae25fffcbe6f933afaa78b3f7d948a2af6e2ce4e956c004e7e64f8c
 web/src/app/(mui)/faq/page.tsx,SCR-036,Member web,standard,0,ec77539514e100822fc6766cd4bf9d734e5acaa87525c9a523fcb933d943f746
 web/src/app/(mui)/help/page.tsx,SCR-035,Member web,critical,2,783f86134c873b5268e22626fd7ba55603768fc7c6b262a2ae47581633ac549c
-web/src/app/(mui)/jobs/JobsWorkspace.tsx,SCR-012 SCR-013 SCR-014 SCR-015 SCR-016 SCR-017 SCR-018,Member web,critical,93,5533c5deb7ff0ec316fef3a8c5172856c766dc525b99313c932cb96c7b1a7da8
-web/src/app/(mui)/jobs/[id]/page.tsx,SCR-019 SCR-020 SCR-022,Member web,critical,118,e5b81128a06e24b8384cb46687e1c575f051d9fae86ac6622f9aead4bdcb1049
+web/src/app/(mui)/jobs/JobsWorkspace.tsx,SCR-012 SCR-013 SCR-014 SCR-015 SCR-016 SCR-017 SCR-018,Member web,critical,2,e83a7349b5d965283fffe766de1400af07df1c0b37ff20b21dc3f5d3fad5ef9b
+web/src/app/(mui)/jobs/[id]/page.tsx,SCR-019 SCR-020 SCR-022,Member web,critical,0,7da73876493851c2c97434321e361e1aca836f93a4e345d7427f32e37d7c3b32
 web/src/app/(mui)/jobs/applications/page.tsx,SCR-018,Member web,high,0,c78c3ee0780fe5103143e1d8bcc7ecbcc0e34506cf37a6d5f61db81e45093df7
 web/src/app/(mui)/jobs/assigned/page.tsx,SCR-017,Member web,high,0,be310cff248b89a61ede4a594da7e71afd9a7fe848d5b5e721433764ec3adbb6
-web/src/app/(mui)/jobs/discover/page.tsx,SCR-013,Member web,high,0,6cf7dea0aeb8463ef6b0259fa5a316f2e2687b26fc66afece51de76cb438e6ba
+web/src/app/(mui)/jobs/discover/page.tsx,SCR-013,Member web,high,0,af30d1d6fe40d437f1d063eaf7f7807179e82999d96310e87d3210368ca88060
 web/src/app/(mui)/jobs/page.tsx,SCR-012,Member web,standard,0,741b0c3e56df39977b0c0f111147220f17a6a7efafe560737ebf9f66ae379be5
 web/src/app/(mui)/jobs/posted/page.tsx,SCR-015,Member web,high,0,8e05da5847f0831abdba368a017c666f61a25879f861ca56673e8fa6a7dc6b13
 web/src/app/(mui)/layout.tsx,SCR-001 SCR-002 SCR-004,Member web,standard,0,5b68435e08e795ea189015303c8e8fa5fa70315ecd7972206fd0596e76b5949f
@@ -164,21 +170,20 @@ web/src/app/not-found.tsx,SCR-011,Member web,standard,3,574dad50bbd8b87ea9696450
 web/src/components/HelpSafety.tsx,SCR-035,Trust and safety,critical,18,c6ea2fdce7d1922e84621c6ef9e7ebf0f373ce3265f3900f95864d849bd54c19
 web/src/components/NavBar.tsx,SCR-001 SCR-002,Member web,standard,5,b05d04a1dfb8711642fe0fedbb6e9919ea53776982e7e0966153e68fee74b6c0
 web/src/components/PersonSummary.tsx,SCR-020 SCR-023 SCR-024 SCR-028 SCR-030,Member web,critical,4,0c333c986d4a54b9b7ba1a29f5ef9195027c49af2c0c8f0ead26e5c2bf62c753
-web/src/components/SafetyActions.tsx,SCR-023 SCR-030 SCR-035,Trust and safety,critical,24,e4e9ae407cd0bcc50e48f6f10d1e0d141b705ad1e75949aff9fb2c591a5de296
+web/src/components/SafetyActions.tsx,SCR-023 SCR-030 SCR-035,Trust and safety,critical,23,228567d80c37c8752d49934369b401b82022f5f7a2c9a395b486c9fd67774777
 web/src/components/analytics/AnalyticsConsentBanner.tsx,SCR-070,Privacy and content,critical,11,1b563def396a42fbf5e13c20dbb7a14a6e40c3ddb21d6f5362a353d812c063fb
 web/src/components/legal/FaqSearch.tsx,SCR-036,Privacy and content,standard,7,97e3c1073e3116e04b9f658971db9639ddc64ededdf24808f83cebf7acc7a84e
 web/src/components/legal/LegalContent.tsx,SCR-035 SCR-036 SCR-037 SCR-038,Privacy and content,critical,13,29cfd90584a8451c41740c4a7b6014f8d9a6a5557d1e29fc66dd4d6b2388a837
-web/src/components/media/MediaPreviewGrid.tsx,SCR-019 SCR-022 SCR-029 SCR-030 SCR-072,Member web,critical,36,f67e2369ca2138e865deedb712a7bf0e8d2ff7e72339baefc89f5281f11886e7
-web/src/components/media/MediaUploadPanel.tsx,SCR-016 SCR-022 SCR-029 SCR-031 SCR-058 SCR-061 SCR-064 SCR-065 SCR-071,Member web,critical,30,428420bac4296f674490386cc36c3e6e2b50f18e9319a91e3eefb17af4ed8535
+web/src/components/media/MediaPreviewGrid.tsx,SCR-019 SCR-022 SCR-029 SCR-030 SCR-072,Member web,critical,36,83e3ef9bff6acb385b7f4320beec23c64ed38a78c3f08adcc83a6f4a063a015e
+web/src/components/media/MediaUploadPanel.tsx,SCR-016 SCR-022 SCR-029 SCR-031 SCR-058 SCR-061 SCR-064 SCR-065 SCR-071,Member web,critical,30,6b0555db5da769480f8e80447ff770ffaf354b7c128ce6f3cd30efd410651a7b
 web/src/components/session/RequireSession.tsx,SCR-003,Member web,critical,0,71aebafe2dd5cbad2e3c6fae86a216d8072475549f7d9bfb5e9728153c0fe4b8
 web/src/components/session/SessionProvider.tsx,SCR-003 SCR-006 SCR-033,Member web,critical,11,1b50868400b55762ea06d10501a8ed113d7a718e85c3b70cf8c19cb2641ee4c5
 web/src/components/session/renew-session.ts,SCR-003 SCR-033,Member web,critical,4,fc8b6bdcf64229d1791ce209948a1f7a980ffaa33ad2d67b6d17dea38af980ae
 web/src/lib/analytics-collector.ts,SCR-070,Privacy and content,critical,1,050932951df084944aa5daa439222a80e2f6b3daaccab7ef2231eb55bb8596d3
 web/src/lib/analytics.ts,SCR-033 SCR-070,Privacy and content,critical,1,bcf7c147fcc53e763bdf358097cc81167614e23d6fec667d4e59aaa514c547d7
 web/src/lib/api.ts,SCR-003 SCR-006 SCR-033,Member web,critical,2,4888d129164c82ad36a28b7b6412953f0fb15f24791593acc3acd59dbe4b6ec4
-web/src/lib/contact-members.ts,SCR-025 SCR-026 SCR-027 SCR-028,Member web,critical,5,50f91b9a9959a166e5a5859c9d6e71874a0ad6e76b1d6603011216dbc4019aa6
+web/src/lib/contact-members.ts,SCR-025 SCR-026 SCR-027 SCR-028,Member web,critical,3,d068708aabc3f23f399468b433234d181b4641c51e89fd79e2c92b9321100b61
 web/src/lib/media-client.ts,SCR-071 SCR-072,Member web,critical,1,9773afec4115770f2f768445ff2a73d77ce3521111a25061278c2c463fb9b4bf
 web/src/lib/member-session.ts,SCR-003 SCR-033,Member web,critical,2,a7ade8cc62a2315ad1de650bf66a79dda02f6bb7f11d89a82bb6f7af9da4c9ac
 web/src/lib/server/member-auth.ts,SCR-006 SCR-007 SCR-008 SCR-009 SCR-010 SCR-033,Member web,critical,15,8cefdac522e2553254aa7b5774683e3ee0fd6d31b6b967a71d47ebe6151047db
-web/src/lib/use-job-applications.ts,SCR-013 SCR-014 SCR-018 SCR-019,Member web,critical,3,2fa24286f928ab5a41028c0cf49a4eacb0483937348d2b5c395bd70ce8dc0c9a
 web/src/lib/use-media-upload.ts,SCR-071,Member web,critical,2,202528fea05f1ff75df040f62c740c5425bd9f3a8a17cddce43e0a285832487e

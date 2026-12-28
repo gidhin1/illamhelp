@@ -14,6 +14,10 @@ describe("contact visibility and history", () => {
     expect(applicantPreview({ ...member, contact, visibility })).toEqual({ ...member, phone: "****123" });
     expect(applicantPreview({ ...member, contact, visibility: { ...visibility, phone: true, email: true } }))
       .toEqual({ ...member, phone: contact.phone });
+    expect(applicantPreview({ ...member, contact: { ...contact, phoneMasked: null }, visibility }))
+      .toEqual({ ...member, phone: "Hidden" });
+    expect(applicantPreview({ ...member, contact: { ...contact, phone: null }, visibility: { ...visibility, phone: true } }))
+      .toEqual({ ...member, phone: "Not provided" });
   });
 
   it("converts local sharing deadlines once and rejects calendar dates that roll over", () => {

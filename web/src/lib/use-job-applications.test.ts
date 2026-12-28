@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { jobDetails } from "@illamhelp/shared-types/messages/jobDetails";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -51,7 +52,7 @@ describe("applicant review", () => {
     await act(() => result.current.load());
     const cursor = result.current.page!.nextCursor!;
     await act(() => result.current.load(cursor));
-    expect(result.current.error).toMatch(/try again/i);
+    expect(result.current.error).toBe(jobDetails.loadMoreError);
     expect(result.current.page?.items).toHaveLength(2);
     expect(result.current.page?.nextCursor).toBe(cursor);
     await act(() => result.current.load(cursor));
@@ -74,7 +75,7 @@ describe("applicant review", () => {
     await act(() => result.current.load());
     await act(() => result.current.load("next"));
     expect(result.current.page).toBeNull();
-    expect(result.current.error).toMatch(/refresh/i);
+    expect(result.current.error).toBe(jobDetails.listChanged);
     await act(() => result.current.load());
     expect(result.current.page?.total).toBe(0);
     expect(result.current.error).toBeNull();

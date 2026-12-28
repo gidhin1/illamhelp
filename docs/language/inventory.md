@@ -29,6 +29,14 @@ For hosted profile setup, review the identity and policy wording on [web (SCR-00
 
 For [direct registration](messages.md#direct-registration), check SCR-007 and SCR-050 together. Include the native welcome on SCR-049, the policy modal, spoken labels, the password and ID hints, invalid fields, pending submission and a lost response. Compare both policy controls with the complete agreement sentence. Never capture entered credentials or member details.
 
+## Discover and job review
+
+Follow each job message to its listed screens. The inventory checks every job key and both forms of each count. A new or renamed key needs a screen mapping before the baseline can refresh. The job resources carry critical risk because they include audience choices, final application outcomes, booking actions and payment acknowledgements.
+
+* Compare Discover on web (SCR-013) and native (SCR-057). Check the trade, public area and radius in Recommended against the selected filters. The API supplies structured matching data. Review the client explanations in `jobCommon`. Keep the member’s location text out of the list and the catalogue. Audience codes and booking roles passed directly to the matching helpers are excluded. Their visible and spoken labels remain in scope.
+* Check the quick web application (SCR-014 and SCR-074), the application on job details (SCR-019 and SCR-061) and each personal list. Verify that a private shortlist stays visible only to the owner. Check applicant and shortlist totals separately on SCR-020 and SCR-062. Compare withdrawn, rejected and cancelled outcomes as the worker.
+* Check posting and recovered confirmations (SCR-016 and SCR-058), each role’s booking controls (SCR-021, SCR-061 and SCR-062), and both payment acknowledgements. Verify owner upload guidance and the permitted viewer’s empty gallery separately, including the shared controls on SCR-071 and SCR-072. Check `jobRecovery` with a draft open. Retrying must never submit the draft.
+
 ## Sign-in review
 
 Check each shared key against its actual screens. Separate queue actions, detail instructions, confirmation receipts and private previews. A dashboard label must not be attributed to the evidence viewer simply because both use a media ID. Preserve literal member data, event identifiers and detector names outside the catalogue. Staff and members share field names, but an authenticator prompt belongs only on staff sign-in. A member credential refusal must never mention staff codes. Check provider labels on both registration and sign-in, including Android. Check hosted sign-in, reset and new-password messages on the running issuer. Assign hosted recovery to member web and configured Android. Staff sign-in uses a separate form. Test missing wording independently on each client, including recovery after a delayed reply.

@@ -214,9 +214,131 @@ def staff_tool_screens(namespace, key):
     raise ValueError(f"Review staff tool screen for {namespace}.{key}")
 
 
+# Group keys by the controls where a reviewer can see them. Keep worker lists,
+# private applicant review, booking actions and media decisions separate.
+WEB_JOB_LISTS = (13, 15, 17, 18)
+NATIVE_JOB_LISTS = (57, 58, 59, 60)
+JOB_LISTS = (*WEB_JOB_LISTS, *NATIVE_JOB_LISTS)
+JOB_WORKSPACE = (*range(13, 23), *range(57, 63))
+JOB_SCREEN_GROUPS = {
+    "jobLists": [
+        ((13,), "discoverTitle areaHint partial noMatches noMatchesHint"),
+        ((13, 57), "discoverIntro keywords trade area sort newest recommended find browseNewest"),
+        ((15,), "postedTitle noPosted noPostedHint yourPosts"),
+        ((15, 58), "postedIntro manage"),
+        ((15, 16, 58), "create"),
+        ((16,), "postTitle categoryHint locationHint titleHint visibilityHint posting"),
+        ((16, 58), "category location publicLocation publicLocationHint title description descriptionHint visibility post "
+                   "categoryMinimum titleMinimum descriptionMinimum locationMinimum categoryMaximum titleMaximum "
+                   "descriptionMaximum locationMaximum publicLocationMaximum"),
+        ((17,), "assignedTitle assignedIntro noAssigned"),
+        ((18,), "applicationsIntro noApplications"),
+        ((17, 18), "emptyHint"),
+        ((18, 60, 62), "unavailable"),
+        ((13, 17, 18), "view"),
+        (WEB_JOB_LISTS, "sections loadError showMedia hideMedia loadingMedia mediaError"),
+        ((*WEB_JOB_LISTS, 61, 72), "noMedia"),
+        (JOB_LISTS, "refresh loading moreError loadMore retryMore"),
+    ],
+    "jobDetails": [
+        ((16, 19, 61, 62), "title"),
+        ((19,), "manage ownerHint back reviewApplicants goToBooking manageMedia retry loading unavailable findOpen "
+                 "about postedBy assignedProvider noProvider created updated description loadError "
+                 "retryApplication yourApplication apply submittedOn withdrawn rejected cancelled accepted applicationUnknown"),
+        ((19, 20, 21, 60, 61, 62), "updateError"),
+        ((19, 61), "withdrawing"),
+        ((19, 20), "blocked"),
+        ((20,), "profileError services phone profileLoading applicantFilters shortlistEmpty applicantsEmpty "
+                 "shortlistHint applicantsHint shortlistError assigning decisionHint listChanged applicantsError"),
+        ((20, 62), "profileTitle notProvided hidden backToApplicants applicants applicantTotal shortlistedTotal "
+                   "applicantsLoading allApplicants shortlist shortlistPrivacy assignedTo appliedOn viewProfile "
+                   "removeShortlist addShortlist reviewAssignment rejectApplicant assignmentPrompt assign keepReviewing "
+                   "refreshApplicants retryMore loadMore decisionReason decisionPlaceholder assigned rejectionSuccess "
+                   "applicationChanged loadMoreError"),
+        ((21,), "revokeUntil revokeEnded revokeChanged bookingChanged"),
+        ((21, 61, 62), "booking updating keepBooking reviewCancel"),
+        ((21, 62), "reviewRevoke"),
+        ((22, 62), "mediaApproved mediaRefreshing refreshMedia mediaLoadError chooseFiles invalidFile uploadError uploaded"),
+        ((22, 62, 71), "mediaTitle mediaHint mediaPicker upload mediaReviewSignIn"),
+        ((22, 61, 62, 72), "mediaLoading"),
+        ((22, 62, 72), "mediaEmpty"),
+    ],
+    "jobBooking": [
+        ((16, 58), "postedSuccess reviewApplicants view"),
+        ((21, 61, 62), "start startHint paymentReceived paymentReceivedHint cancel cancelHint cancelPrompt "
+                       "cancelReason acceptedStateHint inProgressStateHint completedStateHint paymentDoneStateHint "
+                       "paymentReceivedStateHint closedStateHint cancelledStateHint"),
+        ((21, 62), "postedState postedStateHint complete completeHint paymentDone paymentDoneHint close closeHint "
+                   "revoke revokeHint revokePrompt revokeReason"),
+        # A recovered post can already have progressed beyond its initial state.
+        ((16, 21, 58, 61, 62), "acceptedState inProgressState completedState paymentDoneState "
+                               "paymentReceivedState closedState cancelledState"),
+    ],
+    "jobNative": [
+        ((57,), "discoverTitle findOpen areaHint partial noMatches"),
+        ((58,), "categoryExample titleExample locationHint publicOption connectionsOption publicHint "
+                "connectionsHint posting noPosted"),
+        ((59,), "assignedIntro noAssigned"),
+        ((60,), "applicationsIntro noApplications outcomeDated"),
+        ((57, 59, 60), "viewDetails"),
+        (NATIVE_JOB_LISTS, "loading listingMeta"),
+        ((*NATIVE_JOB_LISTS, 61, 62), "loadError refreshing"),
+        ((61,), "applicationError mediaError postedBy posted applying cancelApplication"),
+        ((61, 62), "member memberId unassigned noProvider unavailable bookingChanged blocked reportMember "
+                   "back refreshDetails loadingDetails"),
+        ((62,), "applicantsExpired applicantsRestricted applicantsError revokeChanged revokeBefore revokeEnded "
+                "chooseSized unsupportedType cameraDenied chooseSizedSingle manage status shortlistEmpty applicantsEmpty "
+                "profileError shortlistError rejecting assigning location services phone"),
+        ((62, 71), "camera"),
+    ],
+    "jobCommon": [
+        ((13, 61), "applyJob"),
+        ((14, 74), "applyFor applyGeneric cancel"),
+        ((14, 19, 74), "submitting"),
+        ((14, 19, 61, 74), "applicationMessage applicationHint tooShort tooLong submit applyError"),
+        ((13, 19, 61), "submitted"),
+        ((18, 19, 60, 61), "withdraw withdrawn applicationChanged"),
+        ((18,), "withdrawError"),
+        ((18, 60, 61), "withdrawalFinal"),
+        ((16, 58), "postUnconfirmed"),
+        ((*WEB_JOB_LISTS, 19, 61), "visibility"),
+        ((*JOB_LISTS, 16, 19, 61), "public connections"),
+        ((*JOB_LISTS, 19, 20, 21, 61, 62), "dateMissing"),
+        ((*JOB_LISTS, 16, 19, 20, 61, 62), "unavailable"),
+        ((*JOB_LISTS, 19, 20, 61, 62), "unknownStatus accepted"),
+        ((*JOB_LISTS, 19, 61, 62), "posted inProgress completed paymentDone paymentReceived closed cancelled"),
+        ((20,), "applied"),
+        ((20, 62), "shortlisted statusRejected statusWithdrawn reportApplication"),
+        ((18, 20, 60, 61, 62), "jobCancelled"),
+        ((18, 60, 61), "applicationSubmitted applicationAccepted applicationRejected applicationWithdrawn"),
+        ((15, 58), "applicants applicantsMissing"),
+        ((13, 57), "exact keywords similar trade related postingDate within matchPlace"),
+        (JOB_WORKSPACE, "invalid expired denied missing changed quota"),
+        ((*JOB_LISTS, 20, 62), "restart"),
+        ((14, 16, 18, 19, 20, 21, 22, 58, 60, 61, 62), "refresh conflict storage pending clearFailed"),
+        ((21, 61, 62), "payment"),
+        ((*WEB_JOB_LISTS, 22, 61, 62), "mediaRead"),
+        ((22, 62), "tooLarge mediaWrite mediaVerify"),
+        ((22,), "fileChanged fileFailed differentBrowser"),
+        ((13, 17, 18, 19, 57, 59, 60, 61), "reportJob"),
+        ((19,), "reportOwner reportWorker"),
+    ],
+    "jobRecovery": [(JOB_WORKSPACE, "title message retry")],
+}
+
+
+def job_message_screens(namespace, key):
+    groups = [scope for scope, keys in JOB_SCREEN_GROUPS.get(namespace, []) if key in keys.split()]
+    if len(groups) != 1:
+        raise ValueError(f"Review job message screen for {namespace}.{key}")
+    return tuple(f"SCR-{number:03}" for number in sorted(groups[0]))
+
+
 def message_screens(context):
     """Narrow shared messages to the screens where a reviewer will find them."""
     namespace, _, message = context.partition(".")
+    if namespace.startswith("job") and message:
+        return job_message_screens(namespace, message.partition(".")[0])
     if namespace in {"staffTools", "staffToolsRecovery", "staffDashboard", "staffModeration",
                      "staffVerification", "staffAudit"}:
         return staff_tool_screens(namespace, message.partition(".")[0])
@@ -232,14 +354,18 @@ def message_screens(context):
             return ("SCR-001", "SCR-002")
         if key in {"openMenu", "openProfile", "myJobs", "assignedJobs"}:
             return ("SCR-002", "SCR-052")
-        if key in {"closeMenu", "postedByMe", "posted", "assignedToMe", "assigned",
-                   "applications", "system", "dark", "light"}:
+        if key in {"closeMenu", "posted", "assigned", "applications", "system", "dark", "light"}:
             return ("SCR-002", "SCR-053")
-        if key in {"jobs", "myApplications"}:
-            return ("SCR-002", "SCR-052", "SCR-053")
+        if key in {"jobs", "myApplications", "postedByMe", "assignedToMe", "discover"}:
+            # Web section links appear on all four lists. Native uses a separate
+            # heading for each list, in addition to the main shell and drawer.
+            native = {"jobs": (52, 53, *NATIVE_JOB_LISTS), "myApplications": (52, 53, 60),
+                      "postedByMe": (53, 58), "assignedToMe": (53, 59), "discover": (53,)}
+            shell = (1, 2) if key == "discover" else (2,)
+            return tuple(f"SCR-{n:03}" for n in (*shell, *WEB_JOB_LISTS, *native[key]))
         if key in {"home", "privacy", "profile"}:
             return ("SCR-001", "SCR-002", "SCR-052")
-        if key in {"signOut", "discover"}:
+        if key == "signOut":
             return ("SCR-001", "SCR-002", "SCR-053")
         if key in {"help", "faq", "terms", "privacyPolicy"}:
             legal = ("SCR-035", "SCR-036", "SCR-037", "SCR-038")

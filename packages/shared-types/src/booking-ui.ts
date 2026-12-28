@@ -1,26 +1,31 @@
+import { jobBooking as words } from "./messages/jobBooking";
+import { jobCommon } from "./messages/jobCommon";
 import type { JobDto } from "./index";
 
 export type BookingAction = "start" | "complete" | "payment-done" | "payment-received" | "close" | "cancel" | "revoke";
 
 export const bookingActions = {
-  start: { label: "Start job", success: "Job started." },
-  complete: { label: "Mark work complete", success: "Work marked complete." },
-  "payment-done": { label: "Mark as paid", success: "Payment marked as paid." },
-  "payment-received": { label: "Confirm payment received", success: "Payment marked as received." },
-  close: { label: "Close job", success: "Job closed." },
-  cancel: { label: "Cancel booking", success: "Booking cancelled." },
-  revoke: { label: "Revoke assignment", success: "Job reopened. Wait for new applications before assigning it again." }
+  start: { label: words.start, success: words.startHint },
+  complete: { label: words.complete, success: words.completeHint },
+  "payment-done": { label: words.paymentDone, success: words.paymentDoneHint },
+  "payment-received": { label: words.paymentReceived, success: words.paymentReceivedHint },
+  close: { label: words.close, success: words.closeHint },
+  cancel: { label: words.cancel, success: words.cancelHint },
+  revoke: { label: words.revoke, success: words.revokeHint }
 } satisfies Record<BookingAction, { label: string; success: string }>;
 
+for (const item of Object.values(bookingActions)) Object.freeze(item);
+Object.freeze(bookingActions);
+
 const bookingProgress = {
-  posted: { label: "Open for applications", next: "Assign an applicant to book this job." },
-  accepted: { label: "Provider assigned", next: "The provider marks when work starts." },
-  in_progress: { label: "Work in progress", next: "The job owner marks when work is finished." },
-  completed: { label: "Work complete", next: "The job owner marks the payment after sending it." },
-  payment_done: { label: "Payment reported", next: "The provider confirms when payment arrives." },
-  payment_received: { label: "Payment received", next: "The job owner can close the booking." },
-  closed: { label: "Booking closed", next: "Work and payment are complete." },
-  cancelled: { label: "Booking cancelled", next: "This booking has ended." }
+  posted: { label: words.postedState, next: words.postedStateHint },
+  accepted: { label: words.acceptedState, next: words.acceptedStateHint },
+  in_progress: { label: words.inProgressState, next: words.inProgressStateHint },
+  completed: { label: words.completedState, next: words.completedStateHint },
+  payment_done: { label: words.paymentDoneState, next: words.paymentDoneStateHint },
+  payment_received: { label: words.paymentReceivedState, next: words.paymentReceivedStateHint },
+  closed: { label: words.closedState, next: words.closedStateHint },
+  cancelled: { label: words.cancelledState, next: words.cancelledStateHint }
 } satisfies Record<JobDto["status"], { label: string; next: string }>;
 
 // Recovery can return a later booking state. Check the immutable details
@@ -33,15 +38,15 @@ export function checkedJobPost<T extends JobDto>(
       typeof job.status !== "string" || !Object.prototype.hasOwnProperty.call(bookingProgress, job.status) ||
       job.title !== draft.title || job.category !== draft.category || job.description !== draft.description ||
       job.locationText !== draft.locationText || job.visibility !== draft.visibility) {
-    throw new Error("Couldn’t confirm the job post. Check your posted jobs before trying again.");
+    throw new Error(jobCommon.postUnconfirmed);
   }
   return job;
 }
 
 export function jobPostConfirmation(status: JobDto["status"]) {
   return status === "posted"
-    ? { message: "Job posted.", action: "Review applicants" }
-    : { message: bookingProgress[status].label, action: "View job" };
+    ? { message: words.postedSuccess, action: words.reviewApplicants }
+    : { message: bookingProgress[status].label, action: words.view };
 }
 
 // Use the server's clock for both ends. A device's wall clock may be minutes out.
@@ -74,11 +79,13 @@ export function bookingControls(status: JobDto["status"], role: "owner" | "provi
 
 export const bookingConfirmation = {
   cancel: {
-    prompt: "Cancel this booking? Work on this booking will end.",
-    reason: "Cancel reason (optional)"
+    prompt: words.cancelPrompt,
+    reason: words.cancelReason
   },
   revoke: {
-    prompt: "Revoke this assignment? The job will reopen. You’ll need new applicants to assign it again.",
-    reason: "Assignment revoke reason (optional)"
+    prompt: words.revokePrompt,
+    reason: words.revokeReason
   }
 };
+for (const item of Object.values(bookingConfirmation)) Object.freeze(item);
+Object.freeze(bookingConfirmation);

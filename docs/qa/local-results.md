@@ -2,6 +2,21 @@
 
 ## Language readiness
 
+### Discover and job details
+
+**28 December 2026 · LNG-001 and LNG-004** · [Job wording](../language/messages.md#discover-and-job-details) · [Test procedure](automation.md#discover-and-job-messages)
+
+| Check | Local observation |
+|---|---|
+| TC-LNG-001-A | The inventory covers 74 screens, 188 sources and 14 channels. It found 2,570 candidates, 1,847 distinct strings and 114 templates. Six new groups cover 342 job keys and 345 occurrences, including the three counts with separate plural forms. |
+| TC-LNG-004-A, B and E | The English catalogue compiled with 30 namespaces. Tests exercised missing and changed labels, replaced formatters, both applicant totals, invalid counts, mixed scripts, unsafe response details and stale job actions. A regression test reproduced an account switch during lazy loading and verified that neither the new retry journal nor the network receives the old action. The shared form now reports field-specific limits and preserves drafts after invalid input. |
+| TC-DSC-007-A, TC-APP-003-A, TC-APP-006-A and job journeys | 28 Playwright checks passed against the same corrected local web build. Coverage included populated lists, return position, retry, ranking, visibility, 101 applicants, private shortlists, assignment and cancellation. Desktop Chromium and mobile WebKit covered both themes for lists and recovery. |
+| SCR-057 and SCR-061 | Pixel 10 and iPhone 17e simulators ran English job screens in light and dark. Each showed a mixed-script title and a public area, selected Recommended, opened the job, started an application and returned to the list. Twenty UI trees and captures covered five states per device and theme. The local harness used synthetic responses. It sent no application to a live service. |
+
+The browser run initially found generic post validation. Repeating the list check also caught a route prefetch counted as a second search. The test now waits for the direct or session-proxied API response and still requires exactly one search request. The contract test caught the old plain-text reason in the reviewed signatures. The updated register covers 76 HTTP schemas.
+
+The first phone harness interfered with native networking. The corrected runner supplies synthetic reads at the API boundary. The final Pixel run passed after restarting its unresponsive launcher. Both original test hosts and appearances were restored. Generic safety, media and profile surfaces, full translated journeys, assistive technology and release approvals remain open. No language has passed GAT-010.
+
 ### Staff review and audit
 
 **28 December 2026 · LNG-001 and LNG-004** · [Wording and evidence](../language/messages.md#staff-review-and-audit) · [Setup](automation.md#language-readiness) · [Cases](cases/languages.md)

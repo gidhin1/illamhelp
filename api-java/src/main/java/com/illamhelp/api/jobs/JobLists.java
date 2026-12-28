@@ -27,11 +27,16 @@ public class JobLists {
     Instant createdAt();
   }
 
+  // The client owns the sentence. Only the public area or the selected search
+  // radius may accompany a match. Never return coordinates or actual distance.
+  @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+  public record Reason(String match, String area, Double radiusKm) {}
+
   public record Card(UUID id, String title, String category, String locationLabel, String status,
                      String visibility, Instant createdAt, String action,
                      @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                     String reason) implements Positioned {
-    Card withReason(String why) {
+                     Reason reason) implements Positioned {
+    Card withReason(Reason why) {
       return new Card(id, title, category, locationLabel, status, visibility, createdAt, action, why);
     }
   }
@@ -140,7 +145,7 @@ public class JobLists {
     var query = new Query(actor, "discover/newest/" + RANKING + "/" + filters.scope(), limit, cursor);
     var found = candidates.retrieve(actor, filters, query.position, limit + 1);
     var page = query.page(found.cards());
-    var items = page.items().stream().map(card -> card.withReason("Posted " + card.createdAt().atOffset(ZoneOffset.UTC).toLocalDate())).toList();
+    var items = page.items().stream().map(card -> card.withReason(new Reason("posting_date", null, null))).toList();
     return new DiscoverPage(items, page.limit(), found.partial() ? null : page.nextCursor(), found.partial(), "newest", recommendedAvailable, query.expiresAt.minusSeconds(ScopedListCursor.TTL_SECONDS));
   }
 

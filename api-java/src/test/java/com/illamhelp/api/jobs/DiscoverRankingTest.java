@@ -29,7 +29,7 @@ class DiscoverRankingTest {
     var fresh = DiscoverRanking.score(hit(2,2,"plumbing",2,8d,0,0),filters,intent,NOW);
     assertThat(near.score()).isCloseTo(0.929, within(0.0005));
     assertThat(fresh.score()).isCloseTo(0.867, within(0.0005));
-    assertThat(near.reason()).isEqualTo("Matches your trade · Within 10 km");
+    assertThat(near.reason()).isEqualTo(new JobLists.Reason("trade", null, 10.0));
     assertThat(DiscoverRanking.top(List.of(fresh,near),2)).extracting(JobLists.Card::id)
         .containsExactly(near.hit().card().id(),fresh.hit().card().id());
   }
@@ -41,29 +41,29 @@ class DiscoverRankingTest {
     var local = new JobLists.Filters("","","Pune",null,null,null);
     var related = DiscoverRanking.score(hit,local,intent("","pune","electrical"),NOW);
     assertThat(related.score()).isCloseTo(0.5,within(1e-10));
-    assertThat(related.reason()).isEqualTo("Related trade · Pune");
+    assertThat(related.reason()).isEqualTo(new JobLists.Reason("related", "Pune", null));
     var cold = DiscoverRanking.score(hit,local,intent("","pune","cleaning"),NOW);
     assertThat(cold.score()).isCloseTo(0.25,within(1e-10));
-    assertThat(cold.reason()).isEqualTo("Pune");
+    assertThat(cold.reason()).isEqualTo(new JobLists.Reason(null, "Pune", null));
   }
 
   @Test void diversityOnlyPromotesComparableSameTierPostersAndBackfillsSparseSupply() {
-    var a = new DiscoverRanking.Scored(hit(1,1,"plumbing",0,null,3,1),1,"Exact match");
-    var b = new DiscoverRanking.Scored(hit(2,1,"plumbing",1,null,3,1),0.99,"Exact match");
-    var c = new DiscoverRanking.Scored(hit(3,1,"plumbing",2,null,3,1),0.98,"Exact match");
-    var other = new DiscoverRanking.Scored(hit(4,2,"plumbing",3,null,3,1),0.95,"Exact match");
-    var distant = new DiscoverRanking.Scored(hit(5,3,"plumbing",4,null,3,1),0.80,"Exact match");
-    var lexical = new DiscoverRanking.Scored(hit(6,4,"plumbing",0,null,2,1),1,"Matches your keywords");
-    var fuzzy = new DiscoverRanking.Scored(hit(7,4,"plumbing",0,null,1,1),1,"Similar spelling");
+    var a = new DiscoverRanking.Scored(hit(1,1,"plumbing",0,null,3,1),1,new JobLists.Reason("exact", null, null));
+    var b = new DiscoverRanking.Scored(hit(2,1,"plumbing",1,null,3,1),0.99,new JobLists.Reason("exact", null, null));
+    var c = new DiscoverRanking.Scored(hit(3,1,"plumbing",2,null,3,1),0.98,new JobLists.Reason("exact", null, null));
+    var other = new DiscoverRanking.Scored(hit(4,2,"plumbing",3,null,3,1),0.95,new JobLists.Reason("exact", null, null));
+    var distant = new DiscoverRanking.Scored(hit(5,3,"plumbing",4,null,3,1),0.80,new JobLists.Reason("exact", null, null));
+    var lexical = new DiscoverRanking.Scored(hit(6,4,"plumbing",0,null,2,1),1,new JobLists.Reason("keywords", null, null));
+    var fuzzy = new DiscoverRanking.Scored(hit(7,4,"plumbing",0,null,1,1),1,new JobLists.Reason("similar", null, null));
     var ordered = DiscoverRanking.top(List.of(lexical,fuzzy,c,b,a,distant,other),10);
     assertThat(ordered).extracting(card -> card.id().getLeastSignificantBits()).containsExactly(1L,2L,4L,3L,5L,6L,7L);
     assertThat(DiscoverRanking.top(List.of(c,b,a),3)).hasSize(3);
   }
 
   @Test void tiesUsePostingTimeThenDescendingPostgresUuidOrder() {
-    var a = new DiscoverRanking.Scored(hit(1,1,"cleaning",0,null,0,0),0.8,"Posting date");
-    var b = new DiscoverRanking.Scored(hit(2,2,"cleaning",0,null,0,0),0.8,"Posting date");
-    var old = new DiscoverRanking.Scored(hit(3,3,"cleaning",1,null,0,0),0.8,"Posting date");
+    var a = new DiscoverRanking.Scored(hit(1,1,"cleaning",0,null,0,0),0.8,new JobLists.Reason("posting_date", null, null));
+    var b = new DiscoverRanking.Scored(hit(2,2,"cleaning",0,null,0,0),0.8,new JobLists.Reason("posting_date", null, null));
+    var old = new DiscoverRanking.Scored(hit(3,3,"cleaning",1,null,0,0),0.8,new JobLists.Reason("posting_date", null, null));
     assertThat(DiscoverRanking.top(List.of(a,old,b),3)).extracting(card -> card.id().getLeastSignificantBits())
         .containsExactly(2L,1L,3L);
   }
