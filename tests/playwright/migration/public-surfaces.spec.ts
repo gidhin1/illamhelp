@@ -58,11 +58,11 @@ test('theme preference survives reload and mobile drawer remains keyboard-dismis
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${memberOrigin}/auth/login`);
   await page.getByTestId('mobile-drawer-toggle').click();
-  await page.getByRole('button', { name: 'dark', exact: true }).click();
+  await page.getByRole('button', { name: 'Dark', exact: true }).click();
   await page.keyboard.press('Escape');
   await page.reload();
   await page.getByTestId('mobile-drawer-toggle').click();
-  await expect(page.getByRole('button', { name: 'dark', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Dark', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog', { name: 'Navigation menu' })).not.toBeVisible();
 });

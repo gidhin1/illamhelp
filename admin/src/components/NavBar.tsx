@@ -2,6 +2,7 @@
 
 import { ActionControl } from "@illamhelp/ui-web";
 import { staff } from "@illamhelp/shared-types/messages/staff";
+import { staffNavigation } from "@illamhelp/shared-types/messages/staffNavigation";
 import { readStaff, staffRecovery } from "@illamhelp/shared-types/messages/staffRecovery";
 
 import Link from "next/link";
@@ -18,13 +19,6 @@ import {
 import { useSession } from "@/components/session/SessionProvider";
 import { Button } from "@/components/ui/primitives";
 
-const navLinks = [
-  { href: "/", label: "Dashboard", shortLabel: "Dashboard", Icon: LayoutDashboard },
-  { href: "/moderation", label: "Moderation", shortLabel: "Moderation", Icon: ShieldAlert },
-  { href: "/verifications", label: "Verifications", shortLabel: "Verification", Icon: BadgeCheck },
-  { href: "/audit", label: "Audit contact sharing", shortLabel: "Audit", Icon: FileSearch }
-];
-
 const webAppUrl = process.env.NEXT_PUBLIC_WEB_APP_URL?.replace(/\/$/, "") ?? "http://localhost:3000";
 
 export function NavBar(): React.JSX.Element | null {
@@ -32,10 +26,21 @@ export function NavBar(): React.JSX.Element | null {
   const { user, hasAdminAccess, signOut } = useSession();
   if (!user || !hasAdminAccess || pathname === "/auth/login") return null;
   const signOutLabel = readStaff(staff)?.signOut ?? staffRecovery.signOut;
+  const navLinks = [
+    { href: "/", label: staffNavigation.dashboard, Icon: LayoutDashboard },
+    { href: "/moderation", label: staffNavigation.moderation, Icon: ShieldAlert },
+    {
+      href: "/verifications",
+      label: staffNavigation.verifications,
+      shortLabel: staffNavigation.verificationShort,
+      Icon: BadgeCheck
+    },
+    { href: "/audit", label: staffNavigation.audit, shortLabel: staffNavigation.auditShort, Icon: FileSearch }
+  ];
 
   const mobileBottomNav = (
-    <nav className="bottom-nav" aria-label="Admin navigation">
-      {navLinks.map(({ href, label, shortLabel, Icon }) => {
+    <nav className="bottom-nav" aria-label={staffNavigation.navigation}>
+      {navLinks.map(({ href, label, shortLabel = label, Icon }) => {
         const active = pathname === href || pathname.startsWith(`${href}/`);
         return (
           <Link key={href} href={href} aria-label={label} aria-current={active ? "page" : undefined} className="admin-tab">
@@ -52,11 +57,11 @@ export function NavBar(): React.JSX.Element | null {
   );
 
   const desktopSidebar = (
-    <nav className="sidebar-nav" aria-label="Admin navigation">
+    <nav className="sidebar-nav" aria-label={staffNavigation.navigation}>
       <Link
         href="/"
-        aria-label="Dashboard"
-        title="Dashboard"
+        aria-label={staffNavigation.dashboard}
+        title={staffNavigation.dashboard}
         style={{
           display: "flex",
           alignItems: "center",
@@ -64,10 +69,11 @@ export function NavBar(): React.JSX.Element | null {
           padding: "12px",
           marginBottom: "var(--spacing-xl)",
           color: "var(--brand)",
-          alignSelf: "start"
+          maxWidth: "100%"
         }}
       >
         <div
+          aria-hidden="true"
           style={{
             width: "32px",
             height: "32px",
@@ -80,15 +86,15 @@ export function NavBar(): React.JSX.Element | null {
             color: "var(--on-strong)",
             fontWeight: "bold",
             fontSize: "18px"
-            }}
+          }}
         >
-            A
+          A
         </div>
         <span
           className="display-title sidebar-brand-label"
           style={{ fontSize: "1.25rem", color: "var(--ink)" }}
         >
-          IllamHelp Admin
+          {staffNavigation.brand}
         </span>
       </Link>
 
@@ -112,46 +118,45 @@ export function NavBar(): React.JSX.Element | null {
                 color: active ? "var(--ink)" : "var(--muted)",
                 background: active ? "var(--surface-hover)" : "transparent",
                 fontWeight: active ? 700 : 600,
-                fontSize: "var(--font-md)",
-                transition: "background-color var(--motion-state) var(--ease-out)"
+                fontSize: "var(--font-md)"
               }}
               className="nav-item-hover"
             >
-              <Icon size={26} strokeWidth={active ? 2.3 : 2} />
+              <Icon size={26} aria-hidden="true" strokeWidth={active ? 2.3 : 2} />
               <span className="sidebar-label">{link.label}</span>
             </Link>
           );
         })}
       </div>
 
-        <div style={{ width: "100%", padding: "12px", marginTop: "auto" }}>
-          <div style={{ display: "flex", gap: "10px", alignItems: "center", marginBottom: "16px" }}>
-             <User size={36} color="var(--brand)" />
-             <div className="sidebar-label">
-                <div style={{ fontWeight: 600 }}>{user.publicUserId}</div>
-                <div className="pill" style={{ padding: "2px 6px", fontSize: "0.7rem", marginTop: 4 }}>
-                  {user.roles.includes("admin") ? "Admin" : "Support"}
-                </div>
-             </div>
-          </div>
-          <Button
-            variant="ghost"
-            onClick={signOut}
-            aria-label={signOutLabel}
-            title={signOutLabel}
-            className="admin-sidebar-action"
-            style={{ width: "100%", justifyContent: "flex-start" }}
-          >
-             <LogOut size={18} /> <span className="sidebar-label">{signOutLabel}</span>
-          </Button>
-          <div className="sidebar-links">
-            <a href={`${webAppUrl}/privacy-policy`} target="_blank" rel="noreferrer">Privacy</a>
-            <a href={`${webAppUrl}/terms`} target="_blank" rel="noreferrer">Terms</a>
-            <a href={`${webAppUrl}/faq`} target="_blank" rel="noreferrer">FAQ</a>
-            <a href={`${webAppUrl}/help`} target="_blank" rel="noreferrer">Help</a>
+      <div style={{ width: "100%", padding: "12px", marginTop: "auto" }}>
+        <div style={{ display: "flex", gap: "10px", alignItems: "center", marginBottom: "16px" }}>
+          <User size={36} color="var(--brand)" aria-hidden="true" />
+          <div className="sidebar-label">
+            <div style={{ fontWeight: 600 }}><bdi>{user.publicUserId}</bdi></div>
+            <div className="pill" style={{ padding: "2px 6px", fontSize: "0.7rem", marginTop: 4 }}>
+              {user.roles.includes("admin") ? staffNavigation.admin : staffNavigation.support}
+            </div>
           </div>
         </div>
-
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={signOut}
+          aria-label={signOutLabel}
+          title={signOutLabel}
+          className="admin-sidebar-action"
+        >
+          <LogOut size={18} aria-hidden="true" />
+          <span className="sidebar-label">{signOutLabel}</span>
+        </Button>
+        <div className="sidebar-links">
+          <a href={`${webAppUrl}/privacy-policy`} target="_blank" rel="noreferrer">{staffNavigation.privacy}</a>
+          <a href={`${webAppUrl}/terms`} target="_blank" rel="noreferrer">{staffNavigation.terms}</a>
+          <a href={`${webAppUrl}/faq`} target="_blank" rel="noreferrer">{staffNavigation.faq}</a>
+          <a href={`${webAppUrl}/help`} target="_blank" rel="noreferrer">{staffNavigation.help}</a>
+        </div>
+      </div>
     </nav>
   );
 

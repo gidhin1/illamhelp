@@ -1,3 +1,5 @@
+import { navigation } from "./messages/navigation";
+
 export * from "./job-inventory";
 export * from "./legal-ui";
 export * from "./member-session";
@@ -141,144 +143,144 @@ export interface AppNavItem {
 export const MOBILE_NAVIGATION: AppNavItem[] = [
   {
     key: "home",
-    label: "Home",
-    shortLabel: "Home",
+    label: navigation.home,
+    shortLabel: navigation.home,
     icon: "home",
     placement: "bottomBar",
     order: 1,
-    mobileTitle: "Home",
+    mobileTitle: navigation.home,
     webHref: "/"
   },
   {
     key: "people",
-    label: "People",
-    shortLabel: "People",
+    label: navigation.people,
+    shortLabel: navigation.people,
     icon: "people",
     placement: "drawer",
     order: 2,
-    mobileTitle: "People",
+    mobileTitle: navigation.people,
     webHref: "/connections"
   },
   {
     key: "jobs-discover",
-    label: "Jobs",
-    shortLabel: "Jobs",
+    label: navigation.jobs,
+    shortLabel: navigation.jobs,
     icon: "jobs",
     placement: "bottomBar",
     order: 2,
-    mobileTitle: "Jobs",
+    mobileTitle: navigation.jobs,
     webHref: "/jobs/discover"
   },
   {
     key: "privacy",
-    label: "Privacy",
-    shortLabel: "Privacy",
+    label: navigation.privacy,
+    shortLabel: navigation.privacy,
     icon: "privacy",
     placement: "bottomBar",
     order: 3,
-    mobileTitle: "Privacy",
+    mobileTitle: navigation.privacy,
     webHref: "/consent"
   },
   {
     key: "profile",
-    label: "Profile",
-    shortLabel: "Profile",
+    label: navigation.profile,
+    shortLabel: navigation.profile,
     icon: "profile",
     placement: "bottomBar",
     order: 4,
-    mobileTitle: "Profile",
+    mobileTitle: navigation.profile,
     webHref: "/profile"
   },
   {
     key: "verify",
-    label: "Verify",
-    shortLabel: "Verify",
+    label: navigation.verify,
+    shortLabel: navigation.verify,
     icon: "verify",
     placement: "drawer",
     order: 4,
-    mobileTitle: "Verify",
+    mobileTitle: navigation.verify,
     webHref: "/verification"
   },
   {
     key: "jobs",
-    label: "Jobs",
-    shortLabel: "Jobs",
+    label: navigation.jobs,
+    shortLabel: navigation.jobs,
     icon: "jobs",
     placement: "drawer",
     order: 3,
-    mobileTitle: "Jobs",
+    mobileTitle: navigation.jobs,
     webHref: "/jobs/discover",
     children: [
       {
         key: "jobs-discover",
-        label: "Discover",
-        shortLabel: "Discover",
+        label: navigation.discover,
+        shortLabel: navigation.discover,
         icon: "jobs",
         placement: "drawer",
         order: 1,
-        mobileTitle: "Jobs",
+        mobileTitle: navigation.jobs,
         webHref: "/jobs/discover"
       },
       {
         key: "jobs-posted",
-        label: "Posted by me",
-        shortLabel: "Posted",
+        label: navigation.postedByMe,
+        shortLabel: navigation.posted,
         icon: "jobs",
         placement: "drawer",
         order: 2,
-        mobileTitle: "My Jobs",
+        mobileTitle: navigation.myJobs,
         webHref: "/jobs/posted"
       },
       {
         key: "jobs-assigned",
-        label: "Assigned to me",
-        shortLabel: "Assigned",
+        label: navigation.assignedToMe,
+        shortLabel: navigation.assigned,
         icon: "jobs",
         placement: "drawer",
         order: 3,
-        mobileTitle: "Assigned Jobs",
+        mobileTitle: navigation.assignedJobs,
         webHref: "/jobs/assigned"
       },
       {
         key: "jobs-applications",
-        label: "My applications",
-        shortLabel: "Applications",
+        label: navigation.myApplications,
+        shortLabel: navigation.applications,
         icon: "jobs",
         placement: "drawer",
         order: 4,
-        mobileTitle: "My applications",
+        mobileTitle: navigation.myApplications,
         webHref: "/jobs/applications"
       }
     ]
   },
   {
     key: "alerts",
-    label: "Alerts",
-    shortLabel: "Alerts",
+    label: navigation.alerts,
+    shortLabel: navigation.alerts,
     icon: "alerts",
     placement: "drawer",
     order: 5,
-    mobileTitle: "Alerts",
+    mobileTitle: navigation.alerts,
     webHref: "/notifications"
   },
   {
     key: "settings",
-    label: "Settings",
-    shortLabel: "Settings",
+    label: navigation.settings,
+    shortLabel: navigation.settings,
     icon: "settings",
     placement: "drawer",
     order: 6,
-    mobileTitle: "Settings",
+    mobileTitle: navigation.settings,
     webHref: "/settings"
   },
   {
     key: "help",
-    label: "Help",
-    shortLabel: "Help",
+    label: navigation.help,
+    shortLabel: navigation.help,
     icon: "help",
     placement: "drawer",
     order: 7,
-    mobileTitle: "Help",
+    mobileTitle: navigation.help,
     webHref: "/help"
   }
 ];

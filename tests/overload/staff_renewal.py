@@ -48,7 +48,7 @@ def capture_mail(cleanup, issuer):
     return mailbox
 
 
-def run(jar, measure_bearer=False, member_return=False, member_recovery=False):
+def run(jar, measure_bearer=False, member_return=False, member_recovery=False, staff_layouts=False):
     member_return = member_return or member_recovery
     if member_return:
         require_production_web()
@@ -114,6 +114,8 @@ def run(jar, measure_bearer=False, member_return=False, member_recovery=False):
                    REDIS_URL=f"redis://{redis}", PROFILE_PII_ENCRYPTION_KEY=secrets.token_hex(24),
                    OPENSEARCH_ENABLED="false", OUTBOX_ENABLED="false", CLEANUP_WORKER_ENABLED="false",
                    MEDIA_MODERATION_WORKER_ENABLED="false")
+        if staff_layouts:
+            api["CORS_ORIGINS"] = "http://127.0.0.1:3412"
         process = subprocess.Popen(["java", "-Xmx384m", "-jar", str(jar)], env=api, cwd=work,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
         cleanup.callback(stop, process)
@@ -127,6 +129,17 @@ def run(jar, measure_bearer=False, member_return=False, member_recovery=False):
         if member_return:
             mailbox = capture_mail(cleanup, issuer) if member_recovery else None
             check_member_return(issuer, address, redis_id, redis, port, mailbox=mailbox)
+        if staff_layouts:
+            # The build gets no staff credentials. The existing wrapper supplies
+            # a short-lived identity only to the separate UI check for each engine.
+            layout_env = dict(env, STAFF_LAYOUT_WRAPPER=str(work / "scripts/run-with-e2e-admin-env.sh"),
+                              TMPDIR=os.environ.get("TMPDIR", "/tmp"), LANG=os.environ.get("LANG", "C"),
+                              COREPACK_ENABLE_NETWORK="0", NEXT_TELEMETRY_DISABLED="1",
+                              NPM_CONFIG_USERCONFIG=os.devnull, NPM_CONFIG_GLOBALCONFIG=os.devnull)
+            if os.environ.get("COREPACK_HOME"):
+                layout_env["COREPACK_HOME"] = os.environ["COREPACK_HOME"]
+            subprocess.run(["bash", "scripts/check-language-layouts.sh", "--isolated"], cwd=ROOT,
+                           env=layout_env, check=True)
         # Use a separate disposable MFA identity for each source of revocation.
         for source in ("application", "issuer"):
             fixture = dict(env, STAFF_ROLE_SOURCE=source)
@@ -163,5 +176,7 @@ if __name__ == "__main__":
                         help="Check the hosted login callback with a production web build and a disposable member")
     parser.add_argument("--member-recovery", action="store_true",
                         help="Include member return and a password reset through a disposable local Mailpit inbox")
+    parser.add_argument("--staff-layouts", action="store_true",
+                        help="Include isolated browser layouts with one disposable staff login per build and engine")
     args = parser.parse_args()
-    run(args.jar.resolve(), args.measure_bearer, args.member_return, args.member_recovery)
+    run(args.jar.resolve(), args.measure_bearer, args.member_return, args.member_recovery, args.staff_layouts)

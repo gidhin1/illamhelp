@@ -1,5 +1,7 @@
 "use client";
 
+import { navigation } from "@illamhelp/shared-types/messages/navigation";
+
 import { alertBadge } from "@illamhelp/shared-types/messages/alertBadge";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -89,11 +91,13 @@ function NavIcon({ name, className }: { name: AppNavIcon; className?: string }):
   }
 }
 
+const themeModes: ThemePreference[] = ["system", "dark", "light"];
+
 function ThemeButtons(): JSX.Element {
   const { preference, setPreference } = useThemePreference();
   return (
     <div className="mobile-theme-row">
-      {(["system", "dark", "light"] as ThemePreference[]).map((mode) => {
+      {themeModes.map((mode) => {
         const active = mode === preference;
         return (
           <button
@@ -103,7 +107,7 @@ function ThemeButtons(): JSX.Element {
             onClick={() => setPreference(mode)}
             aria-pressed={active}
           >
-            {mode}
+            {navigation[mode]}
           </button>
         );
       })}
@@ -117,7 +121,7 @@ function UnreadBadge({ count, drawer = false }: { count: UnreadCount; drawer?: b
   return (
     <span className="badge" data-testid={drawer ? "drawer-alerts-badge" : "nav-notifications-unread-badge"}
       role="img" title={description} aria-label={description}
-      style={{ position: "absolute", top: drawer ? -6 : -8, right: drawer ? -10 : -12 }}>
+      style={{ position: "absolute", top: drawer ? -6 : -8, insetInlineEnd: drawer ? -10 : -12 }}>
       {count === null ? "?" : count > 99 ? "99+" : count}
     </span>
   );
@@ -180,11 +184,15 @@ export function NavBar({ unreadCount }: { unreadCount?: UnreadCount } = {}): JSX
     };
   }, [mobileDrawerOpen]);
 
+  // The Jobs tab covers every job route. Only one list within its drawer is current.
+  const currentList = DRAWER_NAV.find((item) => item.key === "jobs")?.children?.find(
+    (item) => item.webHref && (pathname === item.webHref || pathname.startsWith(`${item.webHref}/`))
+  );
   const currentTitle = useMemo(() => {
-    const match = [...MOBILE_NAVIGATION, ...DRAWER_NAV.flatMap((item) => item.children ?? [])].find((item) => isActivePath(pathname, item.webHref));
+    const match = currentList ?? MOBILE_NAVIGATION.find((item) => isActivePath(pathname, item.webHref));
     const legalPage = Object.values(legalPages).find((page) => page.href === pathname);
     return match?.mobileTitle ?? legalPage?.label;
-  }, [pathname]);
+  }, [currentList, pathname]);
 
   return (
     <>
@@ -194,7 +202,7 @@ export function NavBar({ unreadCount }: { unreadCount?: UnreadCount } = {}): JSX
           type="button"
           className="mobile-shell-icon-button"
           onClick={() => setMobileDrawerOpen(true)}
-          aria-label="Open navigation"
+          aria-label={navigation.openMenu}
           aria-expanded={mobileDrawerOpen}
           aria-controls="mobile-navigation-drawer"
           data-testid="mobile-drawer-toggle"
@@ -206,24 +214,24 @@ export function NavBar({ unreadCount }: { unreadCount?: UnreadCount } = {}): JSX
           {currentTitle ? <span className="mobile-shell-subtitle">IllamHelp</span> : null}
         </div>
         {user ? (
-          <Link prefetch={prefetch} href="/profile" className="mobile-shell-avatar" aria-label="Open profile">
+          <Link prefetch={prefetch} href="/profile" className="mobile-shell-avatar" aria-label={navigation.openProfile}>
             {user.publicUserId.slice(0, 1).toUpperCase()}
           </Link>
         ) : (
-          <Link prefetch={prefetch} href="/auth/login" className="mobile-shell-icon-button" aria-label="Sign in">
+          <Link prefetch={prefetch} href="/auth/login" className="mobile-shell-icon-button" aria-label={navigation.signIn}>
             <NavIcon name="profile" />
           </Link>
         )}
       </header>
 
       <aside className="sidebar-nav">
-        <Link prefetch={prefetch} href="/" className="sidebar-brand" aria-label="IllamHelp home">
+        <Link prefetch={prefetch} href="/" className="sidebar-brand" aria-label={navigation.homeLink}>
           <span className="brand-mark" aria-hidden="true">I</span>
           <span className="nav-label sidebar-brand-label">
             IllamHelp
           </span>
         </Link>
-        <nav className="sidebar-menu">
+        <nav className="sidebar-menu" aria-label={navigation.navigation}>
           {desktopLinks.map((link) => {
             const active = isActivePath(pathname, link.webHref);
             return (
@@ -242,31 +250,31 @@ export function NavBar({ unreadCount }: { unreadCount?: UnreadCount } = {}): JSX
             <>
               <div className="card soft sidebar-user-chip">{user.publicUserId}</div>
               <Link prefetch={prefetch} href="/settings" className="sidebar-session-action button ghost"
-                aria-label="Settings" title="Settings" aria-current={pathname === "/settings" ? "page" : undefined}>
+                aria-label={navigation.settings} title={navigation.settings} aria-current={pathname === "/settings" ? "page" : undefined}>
                 <NavIcon name="settings" className="sidebar-action-glyph" />
-                <span className="sidebar-action-label">Settings</span>
+                <span className="sidebar-action-label">{navigation.settings}</span>
               </Link>
-              <button type="button" className="sidebar-session-action button ghost" onClick={signOut} aria-label="Sign out" title="Sign out">
+              <button type="button" className="sidebar-session-action button ghost" onClick={signOut} aria-label={navigation.signOut} title={navigation.signOut}>
                 <NavIcon name="profile" className="sidebar-action-glyph" />
-                <span className="sidebar-action-label">Sign out</span>
+                <span className="sidebar-action-label">{navigation.signOut}</span>
               </button>
             </>
           ) : (
             <div className="sidebar-footer-actions">
-              <Link prefetch={prefetch} href="/auth/login" className="button ghost sidebar-session-action" aria-label="Sign in" title="Sign in">
+              <Link prefetch={prefetch} href="/auth/login" className="button ghost sidebar-session-action" aria-label={navigation.signIn} title={navigation.signIn}>
                 <NavIcon name="profile" className="sidebar-action-glyph" />
-                <span className="sidebar-action-label">Sign in</span>
+                <span className="sidebar-action-label">{navigation.signIn}</span>
               </Link>
-              <Link prefetch={prefetch} href="/auth/register" className="button sidebar-session-action" aria-label="Create account" title="Create account">
+              <Link prefetch={prefetch} href="/auth/register" className="button sidebar-session-action" aria-label={navigation.create} title={navigation.create}>
                 <NavIcon name="people" className="sidebar-action-glyph" />
-                <span className="sidebar-action-label">Create account</span>
+                <span className="sidebar-action-label">{navigation.create}</span>
               </Link>
             </div>
           )}
         </div>
       </aside>
 
-      <nav className="bottom-nav mobile-bottom-nav">
+      <nav className="bottom-nav mobile-bottom-nav" aria-label={navigation.navigation}>
         {BOTTOM_BAR_NAV.map((link) => {
           const active = isActivePath(pathname, link.webHref);
           return (
@@ -291,7 +299,7 @@ export function NavBar({ unreadCount }: { unreadCount?: UnreadCount } = {}): JSX
           <button
             type="button"
             className="mobile-drawer-scrim"
-            aria-label="Close navigation"
+            aria-label={navigation.closeMenu}
             onClick={() => setMobileDrawerOpen(false)}
           />
           <div
@@ -300,24 +308,24 @@ export function NavBar({ unreadCount }: { unreadCount?: UnreadCount } = {}): JSX
             ref={drawerPanelRef}
             role="dialog"
             aria-modal="true"
-            aria-label="Navigation menu"
+            aria-label={navigation.menu}
             tabIndex={-1}
           >
             <div className="mobile-drawer-profile card soft">
               <div className="mobile-drawer-avatar">{user ? user.publicUserId.slice(0, 1).toUpperCase() : "?"}</div>
               <div>
                 <div className="mobile-drawer-brand">IllamHelp</div>
-                <div className="mobile-drawer-handle">{user ? `@${user.publicUserId}` : "Guest"}</div>
+                <div className="mobile-drawer-handle">{user ? `@${user.publicUserId}` : navigation.guest}</div>
               </div>
             </div>
 
             <div className="mobile-drawer-section">
-              <div className="mobile-drawer-section-title">Theme</div>
+              <div className="mobile-drawer-section-title">{navigation.theme}</div>
               <ThemeButtons />
             </div>
 
             <div className="mobile-drawer-section">
-              <div className="mobile-drawer-section-title">Navigation</div>
+              <div className="mobile-drawer-section-title">{navigation.navigation}</div>
               {DRAWER_NAV.map((item) => {
                 if (item.key === "jobs") {
                   const active = pathname.startsWith("/jobs");
@@ -339,13 +347,14 @@ export function NavBar({ unreadCount }: { unreadCount?: UnreadCount } = {}): JSX
                       {jobsExpanded ? (
                         <div className="mobile-drawer-children">
                           {item.children?.map((child) => {
-                            const childActive = isActivePath(pathname, child.webHref);
+                            const childActive = currentList?.key === child.key;
                             return (
                               <Link
                                 prefetch={prefetch}
                                 key={child.key}
                                 href={child.webHref ?? "/jobs/discover"}
                                 className={`mobile-drawer-child ${childActive ? "active" : ""}`}
+                                aria-current={childActive ? "page" : undefined}
                                 data-testid={`drawer-nav-${child.key}`}
                               >
                                 {child.label}
@@ -365,6 +374,7 @@ export function NavBar({ unreadCount }: { unreadCount?: UnreadCount } = {}): JSX
                     key={item.key}
                     href={item.webHref ?? "/"}
                     className={`mobile-drawer-link ${active ? "active" : ""}`}
+                    aria-current={active ? "page" : undefined}
                     data-testid={`drawer-nav-${item.key}`}
                   >
                     <span className="mobile-drawer-link-icon" style={{ position: "relative" }}>
@@ -379,12 +389,12 @@ export function NavBar({ unreadCount }: { unreadCount?: UnreadCount } = {}): JSX
 
             {user ? (
               <button type="button" className="mobile-drawer-signout" onClick={signOut} data-testid="drawer-signout">
-                Sign out
+                {navigation.signOut}
               </button>
             ) : (
               <div className="mobile-drawer-auth-actions">
-                <Link prefetch={prefetch} href="/auth/login" className="button secondary">Sign in</Link>
-                <Link prefetch={prefetch} href="/auth/register" className="button">Create account</Link>
+                <Link prefetch={prefetch} href="/auth/login" className="button secondary">{navigation.signIn}</Link>
+                <Link prefetch={prefetch} href="/auth/register" className="button">{navigation.create}</Link>
               </div>
             )}
           </div>

@@ -214,12 +214,13 @@ input, textarea, select {
 #main-content {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
 }
 
 .page-shell {
   display: flex;
+  flex-direction: column;
   min-height: 100vh;
+  min-height: 100dvh;
   margin: 0 auto;
   max-width: 1400px;
 }
@@ -229,25 +230,27 @@ input, textarea, select {
   flex-shrink: 0;
   overflow-y: auto;
   width: 80px;
-  border-right: 1px solid var(--line);
+  border-inline-end: 1px solid var(--line);
   padding: var(--spacing-lg) 0;
   flex-direction: column;
   align-items: center;
   position: sticky;
   top: 0;
   height: 100vh;
+  height: 100dvh;
 }
 
 .main-feed {
   flex: 1;
   min-width: 0; /* prevent overflow */
-  padding-bottom: calc(80px + env(safe-area-inset-bottom));
 }
 
 .skip-link {
   position: fixed;
   top: var(--spacing-sm);
-  left: var(--spacing-sm);
+  inset-inline-start: var(--spacing-sm);
+  max-inline-size: calc(100% - 2 * var(--spacing-sm));
+  overflow-wrap: anywhere;
   z-index: 120;
   transform: translateY(-200%);
   padding: var(--spacing-sm) var(--spacing-md);
@@ -262,14 +265,14 @@ input, textarea, select {
 
 /* Desktop Breakpoint */
 @media (min-width: 768px) {
+  .page-shell {
+    flex-direction: row;
+  }
   .sidebar-nav {
     display: flex;
   }
   .bottom-nav {
     display: none !important;
-  }
-  .main-feed {
-    padding-bottom: 0;
   }
 }
 
@@ -282,13 +285,14 @@ input, textarea, select {
   }
 }
 
-/* Mobile Bottom Nav */
+/* Reserve the actual height of wrapped labels below the final control. */
 .bottom-nav {
   display: flex;
-  position: fixed;
+  flex-wrap: wrap;
+  order: 1;
+  flex-shrink: 0;
+  position: sticky;
   bottom: 0;
-  left: 0;
-  right: 0;
   min-height: 60px;
   background: var(--bg);
   border-top: 1px solid var(--line);
@@ -300,8 +304,10 @@ input, textarea, select {
 
 .bottom-nav .admin-tab {
   display: flex;
-  flex: 1 1 0;
-  min-width: 0;
+  /* Give short actions less room before wrapping any individual word. */
+  flex: 1 0 min-content;
+  min-width: 44px;
+  max-width: 100%;
   min-height: 44px;
   flex-direction: column;
   justify-content: center;
@@ -309,11 +315,15 @@ input, textarea, select {
   gap: 4px;
   padding: 6px 2px;
   text-align: center;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   font-size: var(--font-xs);
   font-weight: 600;
   line-height: 1.2;
   color: var(--muted);
+}
+
+.bottom-nav .admin-tab > span {
+  max-inline-size: 100%;
 }
 
 .bottom-nav .admin-tab[aria-current="page"] {
@@ -642,12 +652,23 @@ input, textarea, select {
 .sidebar-label,
 .sidebar-brand-label {
   display: inline;
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.sidebar-nav .admin-sidebar-action {
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: flex-start;
+  gap: var(--spacing-sm);
+  padding-inline: var(--spacing-md);
 }
 
 .sidebar-links {
   display: flex;
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
   gap: var(--spacing-sm);
   margin-top: var(--spacing-md);
   font-size: var(--font-sm);
@@ -655,6 +676,10 @@ input, textarea, select {
 
 .sidebar-nav svg {
   flex-shrink: 0;
+}
+
+.nav-item-hover {
+  transition: background-color var(--motion-state) var(--ease-out);
 }
 
 .nav-item-hover:hover {
@@ -1223,8 +1248,9 @@ input, textarea, select {
     font-size: var(--font-xs);
   }
 
-  .admin-sidebar-action {
-    padding-inline: var(--spacing-md);
+  .sidebar-nav .admin-sidebar-action {
+    justify-content: center;
+    padding-inline: 0;
   }
 
   .admin-workbench-grid {
