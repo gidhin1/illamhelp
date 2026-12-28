@@ -215,6 +215,20 @@ The local QA suite passed 191 tests. The media and capacity suites passed five a
 
 The 1,770 distinct candidate strings contained an estimated 9,083 translatable words and 65 templates. At the highest assigned risk per string, critical accounted for 8,430 words and 57 templates, high for 179 and one, standard for 474 and seven. Mixed files use conservative risk. Reconcile missing, repeated and split messages before pricing. No language has been certified. The launch matrix and all 110 translation directions remain unexecuted.
 
+## Interrupted account cleanup
+
+**22 December 2026 · ACC-005, REL-004 and REL-007** · [Reproduction](automation.md#interrupted-account-cleanup) · [Operating procedure](../IDENTITY.md#account-deletion)
+
+The initial checks reproduced an enqueue timestamp before a concurrent upload reservation, premature completion with no targets, and incorrect success after a short truncated listing or a duplicate version acknowledgement. Search tests also reproduced unconfirmed writes and replay without checking the current revision.
+
+After correction, the full Java run passed 505 tests with zero failures, errors or skips. That total includes 45 tests across the nine focused suites. The run used disposable local services, including Keycloak, PostgreSQL, object storage, JetStream, OpenSearch and ClamAV.
+
+- An HTTP deletion paused at the simulated issuer while a member reserved an upload. The database recorded enqueue after that reservation. The owner lost profile access. The worker set the second pass exactly 16 minutes from enqueue. A signed PUT then succeeded. An early worker left it intact. After advancing the fixture deadline, the next pass removed the upload, preserved an adjacent key and cleared the raw subject.
+- A second worker could not take a live lease. After expiry it took over, hit a controlled outage and scheduled a one-minute retry. A late response from the first worker could not move the checkpoint. Both passes finished with a single issuer removal. The 35-target fixture also resumed at the last confirmed key.
+- Controlled S3 replies exercised a short truncated listing and a missing acknowledgement. Two further regressions reproduced a key-only delete for absent and blank version IDs. All five storage response cases passed after the fix, including an explicit `null` version string. The scoped object store also passed the real two-page version and delete-marker test. Controlled search replies rejected wrong targets, revisions, redirects and incomplete results. The live OpenSearch and JetStream test passed duplicate delivery, deletion, shadow rebuild and rollback.
+
+The timing exercise moved only test deadlines. It did not wait 16 minutes or test an upload still streaming after the final sweep. Deployed identity and storage behaviour, linked-provider cleanup, search permissions and signed-device recovery remain open.
+
 ## List query budgets
 
 **22 December 2026 · NFR-007 and TC-NFR-007-A** · [Reproduction](automation.md#list-query-budgets) · [Earlier browser runs](#discover-and-worker-lists)

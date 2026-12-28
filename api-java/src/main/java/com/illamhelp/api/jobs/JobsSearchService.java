@@ -62,14 +62,46 @@ public class JobsSearchService {
 
   void writeProjection(List<String> targets, String id, long revision, String doc) {
     for (String index : targets) {
+      String target = url(index + "/_doc/" + id);
       try {
-        client.put().uri(url(index+"/_doc/"+id+"?version_type=external&version="+revision))
-            .headers(this::authorize).contentType(org.springframework.http.MediaType.APPLICATION_JSON).body(doc).retrieve().toBodilessEntity();
+        var response = client.put().uri(target + "?version_type=external&version=" + revision)
+            .headers(this::authorize).contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+            .body(doc).retrieve().toEntity(Map.class);
+        Map<?, ?> receipt = response.getBody();
+        String expected = switch (response.getStatusCode().value()) {
+          case 200 -> "updated";
+          case 201 -> "created";
+          default -> throw new IllegalStateException("Unexpected search projection status");
+        };
+        if (receipt == null || revisionOf(receipt, index, id) != revision || !expected.equals(receipt.get("result"))) {
+          throw new IllegalStateException("Search did not confirm the projection write");
+        }
       } catch (HttpClientErrorException.Conflict conflict) {
-        // External version conflicts are success: an equal or newer state is durable on this target.
-        if (!conflict.getResponseBodyAsString().contains("version_conflict_engine_exception")) throw conflict;
+        Map<?, ?> body = conflict.getResponseBodyAs(Map.class);
+        if (body == null || !(body.get("error") instanceof Map<?, ?> error)
+            || !"version_conflict_engine_exception".equals(error.get("type"))) {
+          throw new IllegalStateException("Unexpected search write conflict");
+        }
+        // A lost acknowledgement can lead to a replay. Confirm the stored revision
+        // on this concrete target without fetching the contents of a removed job.
+        var response = client.get().uri(target + "?_source=false").headers(this::authorize)
+            .retrieve().toEntity(Map.class);
+        Map<?, ?> current = response.getBody();
+        if (response.getStatusCode().value() != 200 || current == null || !Boolean.TRUE.equals(current.get("found"))
+            || revisionOf(current, index, id) < revision) {
+          throw new IllegalStateException("Search did not confirm the projection replay");
+        }
       }
     }
+  }
+
+  private static long revisionOf(Map<?, ?> receipt, String index, String id) {
+    Object value = receipt.get("_version");
+    if (!index.equals(receipt.get("_index")) || !id.equals(receipt.get("_id"))
+        || !(value instanceof Integer || value instanceof Long)) {
+      throw new IllegalStateException("Invalid search projection receipt");
+    }
+    return ((Number) value).longValue();
   }
 
   private synchronized void ensureIndex() {

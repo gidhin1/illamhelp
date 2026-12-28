@@ -103,7 +103,96 @@ class DeletionCheckpointIntegrationTest extends MemberHttpContract {
     }
   }
 
-  @Test void reclaimedLeaseCannotAdvanceEitherPassAndFailureResumesAtTheLastCompletedKey() {
+  @Test
+  @DisplayName("TC-ACC-005-A An interrupted worker cannot displace the retry or skip either sweep")
+  void lateWorkerCannotAcknowledgeTheNewClaim() throws Exception {
+    UUID owner = UUID.randomUUID();
+    String hash = owner.toString();
+    var issuer = mock(KeycloakAuthService.class);
+    var storage = mock(StorageService.class);
+    var paused = new CountDownLatch(1);
+    var resume = new CountDownLatch(1);
+    when(storage.eraseVersionPage("private", "pending")).thenAnswer(inv -> {
+      paused.countDown();
+      if (!resume.await(8, TimeUnit.SECONDS)) throw new AssertionError("Interrupted erase was not released");
+      return true;
+    }).thenThrow(new IllegalStateException("No confirmation")).thenReturn(true);
+    var first = new AccountDeletionWorker(deletions, issuer, mock(JobSearchProjection.class), storage);
+    var second = new AccountDeletionWorker(deletions, issuer, mock(JobSearchProjection.class), storage);
+    database.update("INSERT INTO account_deletions(subject_hash,user_id) VALUES(?,?)", hash, owner);
+    try (var executor = Executors.newSingleThreadExecutor()) {
+      database.update("INSERT INTO account_deletion_targets(subject_hash,bucket,object_key) VALUES(?,'private','pending')", hash);
+      var outstanding = executor.submit(first::process);
+      try {
+        assertThat(paused.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(deletions.claim()).isEmpty();
+        assertThat(database.update("""
+            UPDATE account_deletions SET lease_until=clock_timestamp()
+            WHERE subject_hash=? AND lease_until BETWEEN clock_timestamp()+interval '9 minutes'
+              AND clock_timestamp()+interval '10 minutes' AND identity_erased
+            """, hash)).isOne();
+        var beforeRetry = database.queryForObject("SELECT clock_timestamp()", java.sql.Timestamp.class);
+        second.process();
+        assertThat(database.queryForObject("""
+            SELECT lease_token IS NULL AND available_at BETWEEN CAST(? AS timestamptz)+interval '1 minute'
+              AND clock_timestamp()+interval '1 minute' FROM account_deletions WHERE subject_hash=?
+            """, Boolean.class, beforeRetry, hash)).isTrue();
+      } finally {
+        resume.countDown();
+      }
+      outstanding.get(5, TimeUnit.SECONDS);
+      assertThat(cursor(hash)).isNull();
+      assertThat(deletions.claim()).isEmpty();
+      due(hash);
+      second.process();
+      assertThat(count(hash)).isOne();
+      assertThat(deletions.claim()).isEmpty();
+      due(hash);
+      second.process();
+      assertThat(count(hash)).isZero();
+      verify(issuer).deleteIdentity(owner);
+      verify(storage, times(4)).eraseVersionPage("private", "pending");
+    } finally {
+      database.update("DELETE FROM account_deletions WHERE subject_hash=?", hash);
+    }
+  }
+
+  @Test
+  @DisplayName("TC-ACC-005-A An empty target list does not waive issuer removal or the second pass")
+  void completionRequiresBothPhases() {
+    UUID owner = UUID.randomUUID();
+    String hash = owner.toString();
+    database.update("INSERT INTO account_deletions(subject_hash,user_id) VALUES(?,?)", hash, owner);
+    try {
+      var claim = deletions.claim().orElseThrow();
+      deletions.complete(claim);
+      deletions.finishFirstPass(claim);
+      assertThat(deletions.identityErased(claim)).isTrue();
+      deletions.complete(claim);
+      deletions.finishFirstPass(claim);
+      assertThat(database.queryForObject("""
+          SELECT first_pass_finished AND user_id=? AND completed_at IS NULL
+            AND available_at >= requested_at + interval '16 minutes'
+          FROM account_deletions WHERE subject_hash=?
+          """, Boolean.class, owner, hash)).isTrue();
+      due(hash);
+      var finalClaim = deletions.claim().orElseThrow();
+      deletions.complete(claim);
+      deletions.retry(claim);
+      deletions.finishFirstPass(finalClaim);
+      deletions.complete(finalClaim);
+      assertThat(database.queryForObject("""
+          SELECT completed_at IS NOT NULL AND user_id IS NULL
+          FROM account_deletions WHERE subject_hash=?
+          """, Boolean.class, hash)).isTrue();
+    } finally {
+      database.update("DELETE FROM account_deletions WHERE subject_hash=?", hash);
+    }
+  }
+
+  @Test
+  @DisplayName("TC-ACC-005-A Reclaim and retry resume at the last confirmed key")
+  void reclaimedLeaseCannotAdvanceEitherPassAndFailureResumesAtTheLastCompletedKey() {
     UUID owner=UUID.randomUUID();
     String hash=owner.toString();
     var identity=mock(KeycloakAuthService.class);

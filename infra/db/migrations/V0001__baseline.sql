@@ -724,8 +724,8 @@ CREATE INDEX idx_notifications_user_unread_created_at_desc
 CREATE TABLE account_deletions (
   subject_hash TEXT PRIMARY KEY,
   user_id UUID,
-  requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  requested_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  available_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   identity_erased BOOLEAN NOT NULL DEFAULT FALSE,
   cursor_bucket TEXT,
   cursor_key TEXT,
