@@ -1,10 +1,12 @@
+import { navigation } from "./messages/navigation";
+
 import type { FaqEntry, LegalSection } from "./legal";
 
 export const legalPages = {
-  help: { href: "/help", label: "Help", title: "Help center", description: "Find the right screen, read answers, or look up support details." },
-  faq: { href: "/faq", label: "FAQ", title: "Frequently asked questions", description: "Search for answers about your account, privacy, and verification." },
-  terms: { href: "/terms", label: "Terms", title: "Terms and Conditions", description: "The rules for using IllamHelp to post jobs, find work, and connect with members." },
-  privacy: { href: "/privacy-policy", label: "Privacy Policy", title: "Privacy Policy", description: "How IllamHelp handles your account, contact details, documents, and activity." }
+  help: { href: "/help", label: navigation.help, title: "Help center", description: "Find the right screen, read answers, or look up support details." },
+  faq: { href: "/faq", label: navigation.faq, title: "Frequently asked questions", description: "Search for answers about your account, privacy, and verification." },
+  terms: { href: "/terms", label: navigation.terms, title: "Terms and Conditions", description: "The rules for using IllamHelp to post jobs, find work, and connect with members." },
+  privacy: { href: "/privacy-policy", label: navigation.privacyPolicy, title: "Privacy Policy", description: "How IllamHelp handles your account, contact details, documents, and activity." }
 } as const;
 
 export type LegalPageKey = keyof typeof legalPages;

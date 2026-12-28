@@ -270,7 +270,10 @@ input, textarea, select {
   display: none;
   width: 80px;
   background: var(--surface);
-  border-right: 1px solid var(--line);
+  border-inline-end: 1px solid var(--line);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  flex-shrink: 0;
   padding: var(--shell-column-padding) 0;
   flex-direction: column;
   align-items: center;
@@ -1104,6 +1107,7 @@ input, textarea, select {
 
 .sidebar-session-action {
   width: 100%;
+  text-align: center;
 }
 
 .sidebar-action-glyph {
@@ -1218,6 +1222,9 @@ input, textarea, select {
 
   .mobile-shell-header-copy {
     flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: center;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1282,7 +1289,7 @@ input, textarea, select {
 
   .mobile-bottom-label {
     display: block;
-    line-height: 1;
+    line-height: 1.25;
     text-align: center;
     overflow-wrap: anywhere;
   }
@@ -1310,11 +1317,14 @@ input, textarea, select {
   .mobile-drawer-panel {
     position: absolute;
     top: 0;
-    left: 0;
+    inset-inline-start: 0;
     bottom: 0;
     width: min(86vw, 360px);
+    --drawer-offset: -16px;
     background: var(--bg-2);
-    border-right: 1px solid var(--line);
+    border-inline-end: 1px solid var(--line);
+    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
     box-shadow: 0 2px 8px rgba(26, 22, 37, 0.10);
     padding: calc(env(safe-area-inset-top) + 14px) var(--spacing-lg) calc(env(safe-area-inset-bottom) + 18px);
     display: flex;
@@ -1322,6 +1332,10 @@ input, textarea, select {
     gap: var(--spacing-lg);
     overflow-y: auto;
     animation: drawerPanelIn var(--motion-drawer) var(--ease-drawer) both;
+  }
+
+  .mobile-drawer-panel:dir(rtl) {
+    --drawer-offset: 16px;
   }
 
   .mobile-drawer-profile {
@@ -1368,18 +1382,20 @@ input, textarea, select {
 
   .mobile-theme-row {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--spacing-sm);
   }
 
   .mobile-theme-chip {
-    flex: 1;
+    flex: 1 0 max-content;
+    max-width: 100%;
+    min-height: 44px;
     border: 1px solid var(--line);
     background: var(--surface-2);
     border-radius: var(--radius-sm);
     color: var(--ink);
     padding: 10px 12px;
     font-weight: 600;
-    text-transform: capitalize;
     transition:
       background-color var(--motion-state) var(--ease-out-quart),
       border-color var(--motion-state) var(--ease-out-quart),
@@ -1433,15 +1449,19 @@ input, textarea, select {
   }
 
   .mobile-drawer-link-chevron {
-    margin-left: auto;
+    margin-inline-start: auto;
     color: var(--muted);
     display: inline-flex;
+  }
+
+  .mobile-drawer-link-chevron:dir(rtl) {
+    transform: scaleX(-1);
   }
 
   .mobile-drawer-children {
     display: grid;
     gap: 8px;
-    padding-left: 18px;
+    padding-inline-start: 18px;
   }
 
   .mobile-drawer-child {
@@ -2482,7 +2502,7 @@ input, textarea, select {
 @keyframes drawerPanelIn {
   from {
     opacity: 0;
-    transform: translateX(-16px);
+    transform: translateX(var(--drawer-offset, -16px));
   }
   to {
     opacity: 1;

@@ -1,4 +1,4 @@
-# Shared messages for registration, sign-in, profile setup, alerts and account deletion
+# Shared messages for accounts, navigation and alerts
 
 [Language requirements](../brd/languages.md) · [English reference](inventory.md) · [Independent review](terminology.md) · [Test designs](../qa/cases/languages.md)
 
@@ -22,6 +22,8 @@ Edit [en-IN.json](../../packages/shared-types/messages/en-IN.json) once. Use com
 | issuer | Hosted login and password recovery | Language menu, reset instructions, neutral mail response, password confirmation and invalid links |
 | onboarding | Hosted member profile setup on web, Android and iPhone | Public profile fields, policy links, acceptance, progress and errors |
 | onboardingRecovery | Member web, Android and iPhone | Recovery when setup text cannot be checked, sign-out and account deletion access |
+| navigation | Member web, Android and iPhone | Tab labels, drawer links, personal list titles, theme choices, spoken actions and links between help and policy pages |
+| staffNavigation | Staff web | Admin title, full and compact destinations, role labels, help links and skip link |
 | alertBadge | Member navigation and unread status | Spoken alert counts, count unavailable |
 | alerts | Member inbox on web and native | Filters, read actions, destinations, errors and empty results |
 | deletion | Member web, Android and iPhone | Effects, confirmation, cancellation and request status |
@@ -52,13 +54,19 @@ Web and configured Android open the same issuer form. Keep the request, inbox gu
 
 Check the [local reset rehearsal](../qa/automation.md#hosted-password-recovery) separately from delivery of translated mail. The issuer still owns the email body, link generation, validation and expiry. A successful resource build cannot prove which text a realm override displays. Check each enabled realm and keep missing or stale wording out of releases.
 
+## Navigation wording
+
+The shared route registry owns order, placement, IDs, icons and destinations. Translate the display label and spoken action in context. For example, the Jobs tab stays selected while the drawer shows Posted by me and the header shows My Jobs. Use the full staff link name even when the bottom bar shows a shorter label. Keep the independent staff sign-out instructions usable if access wording fails validation.
+
+Theme controls display System, Dark and Light. Their saved values remain `system`, `dark` and `light`. On native screens the spoken names include “theme”. Test right-to-left drawer placement, swipe direction and text alignment separately. Changing a help or policy link label does not change the document or its consent receipt.
+
 ## Form layout checks
 
 Run `bash scripts/check-language-layouts.sh` from a committed checkout with a warm pnpm store, Chromium and WebKit installed. Keep ports 3411 and 3412 free. Next.js needs access to its configured fonts during the builds. The [runner](../../scripts/check-language-layouts.sh) starts fresh loopback servers in temporary copies of the commit. It ignores working changes and local environment files. It never writes generated samples into the checkout or issuer theme.
 
 The control uses the ordinary English build. The second build expands each phrase, including long unbroken sequences. The third adds right-to-left text and changes the document language and direction in the temporary builds. These are stress samples. They cannot establish Urdu translation quality or approve any language.
 
-Review the empty-form captures under `reports/qa/private/language-layouts/`. Look for text cut off inside inputs and buttons, including when the page itself fits. Compare the member and staff error states with the heading, form and next action. On phones, inspect the rendered labels at each scroll position in addition to measuring the control bounds.
+Review the navigation and empty-form captures under `reports/qa/private/language-layouts/`. Look for text cut off inside inputs and buttons, including when the page itself fits. Compare the member and staff error states with the heading, form and next action. On phones, inspect the rendered labels at each scroll position in addition to measuring the control bounds.
 
 ## Compare reviewed materials
 

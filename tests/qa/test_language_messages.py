@@ -38,6 +38,7 @@ class MessageBuildTest(unittest.TestCase):
                  "web/src/app/auth/FacebookSignInLink.tsx", "admin/src/app/auth/login/page.tsx",
                  "web/src/components/session/RequireSession.tsx", "web/src/components/session/IdentityRecovery.tsx",
                  "admin/src/components/session/RequireAdminSession.tsx", "admin/src/components/session/staff-copy.tsx",
+                 "admin/src/components/PageShell.tsx", "web/src/components/PageShell.tsx",
                  "mobile/App.tsx", "packages/shared-types/src/sign-in.ts",
                  "mobile/src/AccountDeletionCard.tsx", "web/src/app/(mui)/delete-account/page.tsx",
                  "mobile/src/screens/MemberOnboardingScreen.tsx",
@@ -51,6 +52,14 @@ class MessageBuildTest(unittest.TestCase):
                      "mobile/src/screens/AuthScreen.tsx"]:
             labels = inventory.client_records([path])
             self.assertEqual([label.text for label in labels if label.kind != "protocol"], ["IllamHelp"])
+        # Only the wordmark and its decorative initials remain in the navigation shells.
+        for path, branding in {
+            "mobile/src/navigation/MobileShell.tsx": {"IllamHelp"},
+            "web/src/components/NavBar.tsx": {"IllamHelp", "I"},
+            "admin/src/components/NavBar.tsx": {"A"},
+        }.items():
+            self.assertEqual({r.text.strip() for r in inventory.client_records([path]) if r.kind != "protocol"},
+                             branding, path)
         # These entry points run on sign-in. Loading the inbox copy here also ships it there.
         for path in ["web/src/lib/use-alerts.ts", "packages/shared-types/src/unread-count.ts",
                      "web/src/components/NavBar.tsx", "web/src/lib/api.ts"]:

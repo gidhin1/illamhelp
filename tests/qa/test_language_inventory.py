@@ -19,11 +19,19 @@ class LanguageInventoryTest(unittest.TestCase):
         self.assertTrue(all(m["disposition"] == "exclude" for m in messages if m["context"] == "protocol"))
         setup = [m for m in messages if m["context"].startswith((
             "onboarding.", "onboardingRecovery.", "registration.", "registrationRecovery.", "nativeWelcome.",
-            "identity.", "identityRecovery.", "nativeIdentityRecovery.", "staff.", "staffRecovery.", "issuer."))]
+            "identity.", "identityRecovery.", "nativeIdentityRecovery.", "staff.", "staffRecovery.", "issuer.",
+            "navigation.", "staffNavigation."))]
         self.assertTrue(all(m["risk"] == "critical" and m["disposition"] == "review" for m in setup))
         by_key = {m["context"]: m["screens"] for m in setup}
         self.assertEqual(len(setup), len(by_key))
         for key, expected in {
+            "navigation.homeLink": ["SCR-001"],
+            "navigation.skipToContent": ["SCR-001", "SCR-002"],
+            "navigation.assignedJobs": ["SCR-002", "SCR-052"],
+            "navigation.postedByMe": ["SCR-002", "SCR-053"],
+            "navigation.systemTheme": ["SCR-053"],
+            "navigation.privacyPolicy": ["SCR-002", "SCR-035", "SCR-036", "SCR-037", "SCR-038", "SCR-069"],
+            "staffNavigation.verificationShort": ["SCR-039"],
             "identity.verificationError": ["SCR-006", "SCR-049"],
             "identity.expired": ["SCR-003", "SCR-006", "SCR-039", "SCR-040", "SCR-049"],
             "identity.requiredTitle": ["SCR-003"],

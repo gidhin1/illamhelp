@@ -19,15 +19,21 @@ export default defineConfig({
   retries: 0,
   use: { headless: true, trace: "off", video: "off", screenshot: "off" },
   webServer: Object.entries(targets).map(([app, port]) => ({
-    command: `node node_modules/next/dist/bin/next start -H 127.0.0.1 -p ${port}`,
+    command: `env -u E2E_ADMIN_USERNAME -u E2E_ADMIN_PASSWORD -u E2E_ADMIN_OTP_SECRET node node_modules/next/dist/bin/next start -H 127.0.0.1 -p ${port}`,
     cwd: `../../${app}`,
     url: `http://127.0.0.1:${port}/auth/login`,
     reuseExistingServer: false
   })),
-  projects: [
+  projects: process.env.PW_LANGUAGE_STAFF === "1" ? engines.map(browserName => ({
+    name: `staff-${browserName}`,
+    testMatch: /staff-navigation\.spec\.ts$/,
+    metadata: { app: "admin", sample },
+    use: { browserName, baseURL: `http://127.0.0.1:${targets.admin}` }
+  })) : [
     ...Object.entries(targets).flatMap(([app, port]) => displays.map(display => ({
       name: `${sample}-${app}-${display.browserName}-${display.colorScheme}-${display.viewport.width}`,
       testMatch: app === "admin" ? /sign-in\.spec\.ts$/ : /\.spec\.ts$/,
+      testIgnore: /staff-navigation\.spec\.ts$/,
       metadata: { app, sample },
       use: { ...display, baseURL: `http://127.0.0.1:${port}` }
     }))),

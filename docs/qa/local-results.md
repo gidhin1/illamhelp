@@ -2,6 +2,20 @@
 
 ## Language readiness
 
+### Member and staff navigation
+
+**28 December 2026 · LNG-001 and LNG-004** · [Wording contract](../language/messages.md#navigation-wording) · [Layout checks](automation.md#form-layout-checks)
+
+| Check | Local observation |
+|---|---|
+| TC-LNG-001-A | 74 screens, 180 sources and 14 channels. The inventory found 2,641 candidates, 1,796 distinct strings, 64 templates and approximately 9,394 words. Shared labels are counted once per feature. |
+| TC-LNG-004-A | Eighteen message namespaces compiled. The English review file verified. Client tests covered staff access and sign-out, visible and spoken labels, theme values, Jobs and unread status. |
+| TC-LNG-004-C member and staff web | The signed-out suite passed 36 English, 32 expanded and 32 mirrored checks. Six additional UI sign-ins used disposable local staff credentials with MFA. Chromium and WebKit checked both themes at 320, 768 and 1440 px. WebKit initially placed mirrored staff labels outside the compact screen. The corrected bar fits English single-word labels and reserves space when longer text wraps. The member menu retained the selected theme on reload. Selecting Posted by me showed My Jobs with one current child. |
+| TC-LNG-004-C Android and iPhone | The visible Pixel 10 emulator and iPhone 17e simulator exercised the member shell at 320 points in both themes with all three samples. All 21 controls became visible after scrolling in each combination. The final 132 captures passed the bounds and theme checks. The run compared 1,358 accessible names and 384 captions. It checked the selected list after reopening the menu. |
+| TC-UXQ-009-A | The production sign-in route used 573,781 decoded JavaScript bytes in each of five fresh Chromium sessions at 1440 × 900. The limit was 632,005 bytes. |
+
+The native setup used a synthetic member, in-memory preference storage, a sign-out callback and route readouts. It used the actual shell and theme provider. No signed distribution, live account logout on a phone, spoken assistive technology or independent language review was tested. No additional language was activated.
+
 ### Hosted password recovery
 
 **28 December 2026 · LNG-001 and LNG-004** · [Wording contract](../language/messages.md#hosted-recovery-wording) · [Rehearsal](automation.md#hosted-password-recovery)

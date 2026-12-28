@@ -152,8 +152,34 @@ def shared_records():
                     yield Record(path, number, f"{context}.{form}", text)
 
 
-def setup_screens(context):
-    """Narrow shared sign-in, registration and setup messages to their consumers."""
+def message_screens(context):
+    """Narrow shared messages to the screens where a reviewer will find them."""
+    if context.startswith("navigation."):
+        key = context.split(".", 1)[1]
+        if key in {"appearance", "explore", "systemTheme", "darkTheme", "lightTheme"}:
+            return ("SCR-053",)
+        if key in {"menu", "guest", "theme"}:
+            return ("SCR-002",)
+        if key == "homeLink":
+            return ("SCR-001",)
+        if key in {"skipToContent", "navigation", "signIn", "create"}:
+            return ("SCR-001", "SCR-002")
+        if key in {"openMenu", "openProfile", "myJobs", "assignedJobs"}:
+            return ("SCR-002", "SCR-052")
+        if key in {"closeMenu", "postedByMe", "posted", "assignedToMe", "assigned",
+                   "applications", "system", "dark", "light"}:
+            return ("SCR-002", "SCR-053")
+        if key in {"jobs", "myApplications"}:
+            return ("SCR-002", "SCR-052", "SCR-053")
+        if key in {"home", "privacy", "profile"}:
+            return ("SCR-001", "SCR-002", "SCR-052")
+        if key in {"signOut", "discover"}:
+            return ("SCR-001", "SCR-002", "SCR-053")
+        if key in {"help", "faq", "terms", "privacyPolicy"}:
+            legal = ("SCR-035", "SCR-036", "SCR-037", "SCR-038")
+            native = ("SCR-052", "SCR-053") if key == "help" else ()
+            return ("SCR-002", *legal, *native, "SCR-069")
+        return ("SCR-001", "SCR-002", "SCR-052", "SCR-053")
     if context in {"identity.choose", "identity.instructions", "identity.interrupted", "identity.hostedCreate",
                    "identity.terms", "identity.privacy", "identity.help", "identity.faq"}:
         return ("SCR-006",)
@@ -279,9 +305,9 @@ def check(surfaces, files, records, refresh=False):
         for record in records:
             if record.file != path:
                 continue
-            scope = setup_screens(record.kind)
+            scope = message_screens(record.kind)
             if not set(scope) <= context.keys():
-                raise ValueError(f"Missing setup screen for {record.kind}")
+                raise ValueError(f"Missing message screen for {record.kind}")
             entry = (record.kind, record.text, record.recipient) if record.recipient else (record.kind, record.text)
             content.append((*entry, scope) if scope else entry)
         digest = fingerprint([path, content, context, row["owner"], row["risk"]])
@@ -304,7 +330,7 @@ def catalogue(surfaces, files, records, refresh=False):
     repeated = {}
     for record in records:
         row = ledger[record.file]
-        scope = list(setup_screens(record.kind)) or row["screens"].split()
+        scope = list(message_screens(record.kind)) or row["screens"].split()
         if record.kind.startswith("inbox/"):
             scope = list(INBOX_SCREENS)
         elif record.kind == "media outcome":

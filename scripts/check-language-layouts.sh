@@ -9,6 +9,13 @@ if (( $# == 0 )); then
 fi
 [[ "$#" == 1 && "$1" == --isolated ]] || exit 2
 cd "$(git rev-parse --show-toplevel)"
+if [[ -n ${ILLAMHELP_STAFF_FIXTURE_ID:-} ]]; then
+  # Only the temporary staff_renewal stack supplies this wrapper. It verifies
+  # the container label and creates and removes a different MFA user per run.
+  [[ "$ILLAMHELP_STAFF_FIXTURE_ID" =~ ^[a-f0-9]{64}$ &&
+     "${PW_ADMIN_API_BASE_URL:-}" =~ ^http://127\.0\.0\.1:[1-9][0-9]{0,4}/api$ &&
+     -f "${STAFF_LAYOUT_WRAPPER:?}" ]] || exit 2
+fi
 commit=$(git rev-parse --verify HEAD)
 scratch=$(mktemp -d "${TMPDIR%/}/illamhelp-language.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
@@ -43,8 +50,32 @@ for (const app of ["web", "admin"]) {
 }
 JS
     fi
+    if [[ -n ${ILLAMHELP_STAFF_FIXTURE_ID:-} ]]; then
+      export NEXT_PUBLIC_API_BASE_URL="$PW_ADMIN_API_BASE_URL"
+    fi
     corepack pnpm --filter @illamhelp/web --filter @illamhelp/admin run build
     corepack pnpm exec playwright test -c tests/playwright/playwright.language.config.ts \
       --output "$report/$sample"
+    if [[ -n ${ILLAMHELP_STAFF_FIXTURE_ID:-} ]]; then
+      for browser in chromium webkit; do
+        # A browser failure can include a form value in diagnostics or an error
+        # snapshot. Keep these inside scratch and retain only masked captures.
+        out="$scratch/$sample-staff-$browser"
+        if ! PW_LANGUAGE_STAFF=1 bash "$STAFF_LAYOUT_WRAPPER" corepack pnpm exec playwright test \
+          -c tests/playwright/playwright.language.config.ts --project "staff-$browser" \
+          --output "$out" >/dev/null 2>&1; then
+          echo "Staff navigation failed for $sample in $browser" >&2
+          exit 1
+        fi
+        dest="$report/$sample-staff-$browser"
+        mkdir "$dest"
+        for scheme in light dark; do
+          for width in 320 1440; do
+            cp "$out"/*/"staff-navigation-$scheme-$width.png" "$dest/"
+          done
+        done
+        echo "Staff navigation passed for $sample in $browser"
+      done
+    fi
   )
 done

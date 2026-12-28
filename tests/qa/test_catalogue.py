@@ -68,6 +68,9 @@ class DesignTest(unittest.TestCase):
                     self.assertEqual(row.cells[7], gate, key)
             for suffix in automated:
                 self.assertIn(f"tests/qa/{filename}#L", named[f"TC-{requirement}-{suffix}"])
+        for source in ("navigation.spec.ts", "staff-navigation.spec.ts", "NavBar.test.tsx",
+                       "navigation-messages.test.mjs"):
+            self.assertIn(f"/{source}#L", named["TC-LNG-004-C"])
         self.assertEqual(self.cases["TC-LNG-004-D"].cells[1], "Acceptance")
         self.assertIn("LNG-004", self.cases["TC-GAT-010-A"].cells[3])
         self.assertIn("UXQ-010", self.cases["TC-LNG-001-D"].cells[3])

@@ -1,3 +1,4 @@
+import { staffNavigation } from "@illamhelp/shared-types/messages/staffNavigation";
 import { BrandProvider, ThemeInit } from "@illamhelp/ui-web/theme";
 import { AppRouterCacheProvider } from "@mui/material-nextjs/v16-appRouter";
 import type { Metadata } from "next";
@@ -19,7 +20,7 @@ const spaceGrotesk = Space_Grotesk({
 });
 
 export const metadata: Metadata = {
-  title: "IllamHelp Admin",
+  title: staffNavigation.brand,
   description: "Admin and support operations console for IllamHelp"
 };
 

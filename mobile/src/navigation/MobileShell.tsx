@@ -1,7 +1,9 @@
 import { alertBadge } from "@illamhelp/shared-types/messages/alertBadge";
+import { navigation } from "@illamhelp/shared-types/messages/navigation";
 import type { JSX } from "react";
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  I18nManager,
   Keyboard,
   Pressable,
   ScrollView,
@@ -57,6 +59,7 @@ function createShellStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
     },
     headerSide: {
       width: 44,
+      minHeight: 44,
       alignItems: "center",
       justifyContent: "center"
     },
@@ -87,7 +90,7 @@ function createShellStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
     bottomBar: {
       flexShrink: 0,
       flexDirection: "row",
-      alignItems: "center",
+      alignItems: "stretch",
       justifyContent: "space-between",
       paddingHorizontal: 10,
       paddingTop: 10,
@@ -98,8 +101,9 @@ function createShellStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
     bottomItem: {
       flex: 1,
       minHeight: 52,
+      paddingHorizontal: 4,
+      paddingVertical: 3,
       alignItems: "center",
-      justifyContent: "center",
       borderRadius: 12,
       gap: 3
     },
@@ -132,7 +136,7 @@ function createShellStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
     badge: {
       position: "absolute",
       top: -4,
-      right: -8,
+      end: -8,
       minWidth: 18,
       minHeight: 18,
       borderRadius: 9,
@@ -154,12 +158,12 @@ function createShellStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
       position: "absolute",
       top: 0,
       bottom: 0,
-      left: 0,
+      start: 0,
       width: "84%",
       maxWidth: 360,
       backgroundColor: colors.bgAlt,
-      borderRightWidth: 1,
-      borderRightColor: colors.line,
+      borderEndWidth: 1,
+      borderEndColor: colors.line,
       shadowColor: colors.shadow,
       shadowOpacity: 0.12,
       shadowRadius: 8,
@@ -193,16 +197,21 @@ function createShellStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
       fontSize: 20,
       fontWeight: "700"
     },
+    // Native text mirrors explicit alignment in RTL. Automatic alignment on iOS
+    // follows the device language even when the drawer starts on the right.
     profileName: {
+      textAlign: "left",
       color: colors.ink,
       fontSize: 22,
       fontWeight: "700"
     },
     profileHandle: {
+      textAlign: "left",
       color: colors.muted,
       fontSize: 13
     },
     drawerSectionLabel: {
+      textAlign: "left",
       color: colors.muted,
       fontSize: 13,
       fontWeight: "600"
@@ -233,6 +242,7 @@ function createShellStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
       borderColor: colors.brand
     },
     drawerItemLabel: {
+      textAlign: "left",
       color: colors.ink,
       fontSize: 16,
       fontWeight: "600",
@@ -240,10 +250,12 @@ function createShellStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
     },
     jobsChildren: {
       gap: 6,
-      paddingLeft: 16
+      paddingStart: 16
     },
     jobsChildItem: {
       borderRadius: 8,
+      minHeight: 44,
+      justifyContent: "center",
       paddingHorizontal: 14,
       paddingVertical: 12,
       backgroundColor: colors.surfaceAlt,
@@ -255,17 +267,22 @@ function createShellStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
       borderColor: colors.brand
     },
     jobsChildLabel: {
+      textAlign: "left",
       color: colors.ink,
       fontSize: 14,
       fontWeight: "600"
     },
     themeRow: {
       flexDirection: "row",
+      flexWrap: "wrap",
       gap: 8
     },
     themeChip: {
-      flex: 1,
-      borderRadius: 999,
+      flexGrow: 1,
+      flexShrink: 1,
+      minHeight: 44,
+      borderRadius: 22,
+      paddingHorizontal: 12,
       paddingVertical: 10,
       alignItems: "center",
       justifyContent: "center",
@@ -278,12 +295,14 @@ function createShellStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
       borderColor: colors.brand
     },
     themeChipLabel: {
+      textAlign: "center",
       color: colors.ink,
       fontSize: 13,
       fontWeight: "700"
     },
     signOut: {
       marginTop: 10,
+      paddingHorizontal: 12,
       borderRadius: 12,
       paddingVertical: 14,
       alignItems: "center",
@@ -293,6 +312,7 @@ function createShellStyles(colors: ReturnType<typeof useAppTheme>["colors"]) {
       borderColor: colors.line
     },
     signOutLabel: {
+      textAlign: "center",
       color: colors.ink,
       fontSize: 15,
       fontWeight: "700"
@@ -333,7 +353,13 @@ export function MobileShell({
   const insets = useSafeAreaInsets();
   const title = getNavigationItem(currentRoute)?.mobileTitle ?? "IllamHelp";
   const initials = user.publicUserId.slice(0, 1).toUpperCase();
+  const themeOptions = [
+    { preference: "system", label: navigation.system, spoken: navigation.systemTheme },
+    { preference: "dark", label: navigation.dark, spoken: navigation.darkTheme },
+    { preference: "light", label: navigation.light, spoken: navigation.lightTheme }
+  ] as const;
   const reduceMotion = useReduceMotion();
+  const direction = I18nManager.isRTL ? -1 : 1;
   const [drawerVisible, setDrawerVisible] = useState(drawerOpen);
   const drawerProgress = useSharedValue(drawerOpen ? 1 : 0);
   const drawerDragX = useSharedValue(0);
@@ -373,7 +399,7 @@ export function MobileShell({
   const drawerPanelStyle = useAnimatedStyle(() => ({
     transform: [
       {
-        translateX: interpolate(drawerProgress.value, [0, 1], [-360, 0]) + drawerDragX.value
+        translateX: direction * (interpolate(drawerProgress.value, [0, 1], [-360, 0]) + drawerDragX.value)
       }
     ]
   }));
@@ -383,10 +409,10 @@ export function MobileShell({
       Gesture.Pan()
         .activeOffsetX([-10, 10])
         .onUpdate((event) => {
-          drawerDragX.value = Math.max(Math.min(event.translationX, 0), -360);
+          drawerDragX.value = Math.max(Math.min(direction * event.translationX, 0), -360);
         })
         .onEnd((event) => {
-          const shouldClose = event.translationX < -88 || event.velocityX < -450;
+          const shouldClose = direction * event.translationX < -88 || direction * event.velocityX < -450;
           if (shouldClose) {
             drawerDragX.value = withTiming(-360, {
               duration: reduceMotion ? 0 : theme.motion.duration.exit,
@@ -412,7 +438,7 @@ export function MobileShell({
             easing: Easing.out(Easing.cubic)
           });
         }),
-    [drawerDragX, drawerProgress, onToggleDrawer, reduceMotion, theme.motion.duration.exit, theme.motion.duration.state]
+    [direction, drawerDragX, drawerProgress, onToggleDrawer, reduceMotion, theme.motion.duration.exit, theme.motion.duration.state]
   );
 
   return (
@@ -422,7 +448,7 @@ export function MobileShell({
           onPress={() => { Keyboard.dismiss(); onToggleDrawer(); }}
           style={({ pressed }) => [styles.headerSide, pressed ? styles.pressed : null]}
           accessibilityRole="button"
-          accessibilityLabel="Open navigation menu"
+          accessibilityLabel={navigation.openMenu}
           accessibilityState={{ expanded: drawerOpen }}
           testID="app-drawer-toggle"
         >
@@ -436,7 +462,7 @@ export function MobileShell({
           onPress={() => onNavigate("profile")}
           style={({ pressed }) => [styles.headerSide, pressed ? styles.pressed : null]}
           accessibilityRole="button"
-          accessibilityLabel="Open profile"
+          accessibilityLabel={navigation.openProfile}
           testID="app-header-profile"
         >
           <View style={[styles.avatar, { width: 36, height: 36, borderRadius: 18 }]}>
@@ -485,7 +511,7 @@ export function MobileShell({
       {drawerVisible ? (
         <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
           <AnimatedView style={[styles.drawerScrim, drawerScrimStyle]}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close navigation menu" style={StyleSheet.absoluteFill} onPress={onToggleDrawer} testID="app-drawer-scrim" />
+            <Pressable accessibilityRole="button" accessibilityLabel={navigation.closeMenu} style={StyleSheet.absoluteFill} onPress={onToggleDrawer} testID="app-drawer-scrim" />
           </AnimatedView>
           <GestureDetector gesture={drawerPanGesture}>
             <AnimatedView accessibilityViewIsModal accessible={false} style={[styles.drawer, drawerPanelStyle, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 16 }]}>
@@ -501,9 +527,9 @@ export function MobileShell({
                 </View>
 
                 <View style={{ gap: 10 }}>
-                  <Text style={styles.drawerSectionLabel}>Appearance</Text>
+                  <Text style={styles.drawerSectionLabel}>{navigation.appearance}</Text>
                   <View style={styles.themeRow}>
-                    {(["system", "dark", "light"] as ThemePreference[]).map((preference) => {
+                    {themeOptions.map(({ preference, label, spoken }) => {
                       const active = preference === themePreference;
                       return (
                         <Pressable
@@ -516,10 +542,10 @@ export function MobileShell({
                           ]}
                           testID={`theme-${preference}`}
                           accessibilityRole="button"
-                          accessibilityLabel={`${preference} theme`}
+                          accessibilityLabel={spoken}
                           accessibilityState={{ selected: active }}
                         >
-                          <Text style={styles.themeChipLabel}>{preference}</Text>
+                          <Text style={styles.themeChipLabel}>{label}</Text>
                         </Pressable>
                       );
                     })}
@@ -527,7 +553,7 @@ export function MobileShell({
                 </View>
 
                 <View style={{ gap: 10 }}>
-                  <Text style={styles.drawerSectionLabel}>Explore</Text>
+                  <Text style={styles.drawerSectionLabel}>{navigation.explore}</Text>
                   {drawerItems.map((item) => {
                     if (item.key === "jobs") {
                       const active = isJobsRoute(currentRoute);
@@ -542,18 +568,20 @@ export function MobileShell({
                             ]}
                             testID="drawer-nav-jobs-toggle"
                             accessibilityRole="button"
-                            accessibilityLabel="Jobs"
+                            accessibilityLabel={navigation.jobs}
                             accessibilityState={{ expanded: jobsExpanded, selected: active }}
                           >
                             <View style={[styles.drawerIconShell, active ? styles.drawerIconShellActive : null]}>
                               <NavIcon name={item.icon} size={22} color={active ? theme.colors.brand : theme.colors.ink} />
                             </View>
                             <Text style={styles.drawerItemLabel}>{item.label}</Text>
-                            <NavIcon
-                              name={jobsExpanded ? "chevronDown" : "chevronRight"}
-                              size={18}
-                              color={theme.colors.muted}
-                            />
+                            <View style={{ transform: [{ scaleX: direction }] }}>
+                              <NavIcon
+                                name={jobsExpanded ? "chevronDown" : "chevronRight"}
+                                size={18}
+                                color={theme.colors.muted}
+                              />
+                            </View>
                           </Pressable>
                           {jobsExpanded ? (
                             <View style={styles.jobsChildren}>
@@ -629,8 +657,8 @@ export function MobileShell({
                   })}
                 </View>
 
-                <Pressable accessibilityRole="button" accessibilityLabel="Sign out" onPress={onSignOut} style={({ pressed }) => [styles.signOut, pressed ? styles.pressed : null]} testID="drawer-signout">
-                  <Text style={styles.signOutLabel}>Sign out</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel={navigation.signOut} onPress={onSignOut} style={({ pressed }) => [styles.signOut, pressed ? styles.pressed : null]} testID="drawer-signout">
+                  <Text style={styles.signOutLabel}>{navigation.signOut}</Text>
                 </Pressable>
               </ScrollView>
             </AnimatedView>
