@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type AdminTimelineResponse, type ModerationDetails } from "./api";
-import { appendTimeline, hasPreview } from "./review";
+import { appendTimeline, checkTimelineMember, hasPreview, TimelineMemberChangedError } from "./review";
 import { createStaffQueue } from "./staff-queue";
 
 describe("staff paging", () => {
@@ -8,6 +8,15 @@ describe("staff paging", () => {
   afterEach(() => { vi.useRealTimers(); });
 
   const page = { items: ["a", "c"], total: 3, nextCursor: "opaque", limit: 2 };
+
+  it("TC-IDN-004-A checks the full public ID while retaining staff lookup by internal UUID", () => {
+    const userId = "f602fed2-97c1-4c95-9e17-d8ae4ba79ded";
+    const publicUserId = "." + "a".repeat(62) + "-";
+    const member = { userId, publicUserId, role: "both", createdAt: "", updatedAt: "" };
+    expect(() => checkTimelineMember(publicUserId.toUpperCase(), member)).not.toThrow();
+    expect(() => checkTimelineMember(userId, member)).not.toThrow();
+    expect(() => checkTimelineMember(publicUserId.slice(0, 40), member)).toThrow(TimelineMemberChangedError);
+  });
 
   it("coalesces changes 100 ms apart and ignores an older result during the debounce", async () => {
     const queue = createStaffQueue<string>((item) => item);

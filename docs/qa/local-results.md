@@ -1,5 +1,23 @@
 # Local verification record
 
+## Cycle 2 — Service listings and member IDs
+
+**28 December 2026** · [Procedure](automation.md#member-ids-and-explicit-service-listings) · [Membership requirements](../brd/membership.md) · [Cases](cases/membership.md)
+
+The isolated API run passed **577 tests with zero skipped**, including all 16 media lifecycle checks. Coverage passed. The clean offline rebuild matched the tested package byte for byte. PostgreSQL checks included job search, People, concurrent profile edits, screening leases and appeals.
+
+| Check | Local observation |
+|---|---|
+| TC-PRF-008-A | Direct and hosted signup left the profile and worker postings empty. Retrying setup preserved the member’s selection. Changing or clearing a service updated worker eligibility, including on a saved continuation. An empty list supplied no implicit trade match to Discover. Exact member lookup and explicit job filters remained available. |
+| TC-IDN-004-A and TC-PRF-006-A | The HTTP tests covered 3, 40, 41 and 64 characters, rejected invalid input including 2 and 65, and followed invitations through acceptance, sharing and denial after a block. A UUID-shaped public ID selected its owner even when another member had the same internal identifier. |
+| Client checks | Lint, type checks and 1,010 tests passed across the media client, shared types, mobile, admin and web. Twelve isolated browser scenarios passed on desktop Chromium and phone-width WebKit in light and dark mode. These used synthetic responses. |
+| Native screen checks | On iPhone Simulator and the Android emulator, both signup paths preserved invalid 65-character input for correction and sent the corrected 64-character ID once in lowercase. The hosted iPhone field needed a label layout fix after blur. Rechecks in both themes passed, including adding a service next to a name containing a comma and clearing the last offering. Android completed with software rendering after two emulator exits. The isolated hosts used synthetic transport. The agreement text was actionable but the checkbox icon was absent in the captures. Verify it in full app builds. |
+| Catalogue and privacy | Traceability covers 453 requirements, 701 cases and 26 controls. 125 cases have named assertions. Checks passed for 746 privacy fields, 220 QA tests, five media tests and four capacity tests. The updated language inventory contains 2,575 candidates and 1,851 distinct strings. Only English was checked across the 30 namespaces. |
+
+The initial boundary tests hit a shared loopback signup quota and an older consent test expected rejection at 41 characters. The signup fixture now has its own test quota. The consent rejection case uses 65. The production quota and independent admission tests are unchanged. A simultaneous browser fixture caused timeouts in five media cases, so the full service suite was repeated in isolation with unchanged limits.
+
+Independent design, correctness and security reviews covered these changes. The evidence is local. Physical-device builds, translation approval and launch qualification remain separate.
+
 ## Cycle 1 — Account cleanup and video duration
 
 **28 December 2026** · [Deletion procedure](automation.md#interrupted-account-cleanup) · [Video procedure](automation.md#video-duration-and-retry-recovery)

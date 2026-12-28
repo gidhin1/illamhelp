@@ -507,7 +507,7 @@ test("TC-CON-006-A TC-PRF-006-A TC-CON-009-A TC-PRF-009-A mobile reviews shared 
   const requester = await browser.newPage({ baseURL, colorScheme: "light", timezoneId: "Asia/Kolkata" });
   const owner = await browser.newPage({ baseURL, colorScheme: "dark", timezoneId: "UTC" });
   try {
-    const { handle, senderId } = await inviteMember(requester, owner, makeUser("both").username.padStart(40, "w"));
+    const { handle, senderId } = await inviteMember(requester, owner, makeUser("both").username.padStart(41, "w"));
     await owner.getByTestId("tab-home").click();
     await expect(owner.getByTestId("home-count-incoming")).toHaveText("1");
     await expect(owner.getByTestId("home-count-accepted")).toHaveText("0");

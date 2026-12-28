@@ -557,7 +557,7 @@ test("web settings save appearance and analytics after reload", async ({ page })
   await expect(appearance.getByRole("button", { name: "Use device setting" })).toHaveAttribute("aria-pressed", "true");
 });
 
-test("web connections search finds a member by service/location query", async ({ page }) => {
+test("TC-PRF-008-A web connections search finds a member by service/location query", async ({ page }) => {
   test.slow();
   await registerNewMember(page);
   const providerPage = await page.context().browser()!.newPage();
@@ -567,7 +567,12 @@ test("web connections search finds a member by service/location query", async ({
     await providerPage.getByRole("button", { name: "Edit profile", exact: true }).click();
     await providerPage.getByLabel("City").fill("Kochi");
     await providerPage.getByLabel("Area").fill("Kakkanad");
-    await providerPage.getByLabel("Services you offer").fill("plumber");
+    const services = providerPage.getByLabel("Services you offer");
+    await expect(services).toHaveValue("");
+    await services.fill('"Heating, ventilation');
+    await providerPage.getByRole("button", { name: "Save profile" }).click();
+    await expect(providerPage.getByText(/Check the quotation marks/)).toBeVisible();
+    await services.fill('plumber, "Heating, ventilation"');
     await providerPage.getByRole("button", { name: "Save profile" }).click();
     await waitForSuccessMessage(providerPage, "Profile updated.");
 
@@ -578,6 +583,17 @@ test("web connections search finds a member by service/location query", async ({
     await page.getByRole("button", { name: "Find workers" }).click();
     const matches = page.getByRole("region", { name: "Search results" });
     await expect(matches.getByText(`Member ID: ${provider.username}`, { exact: true })).toBeVisible();
+
+    await services.fill('"Heating, ventilation"');
+    await providerPage.getByRole("button", { name: "Save profile" }).click();
+    await waitForSuccessMessage(providerPage, "Profile updated.");
+    await expect(services).toHaveValue('"Heating, ventilation"');
+    await services.fill("");
+    await providerPage.getByRole("button", { name: "Save profile" }).click();
+    await waitForSuccessMessage(providerPage, "Profile updated.");
+    await providerPage.reload();
+    await providerPage.getByRole("button", { name: "Edit profile", exact: true }).click();
+    await expect(services).toHaveValue("");
   } finally {
     await providerPage.close();
   }

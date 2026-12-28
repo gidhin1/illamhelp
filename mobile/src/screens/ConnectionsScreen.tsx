@@ -158,7 +158,7 @@ function People({ accessToken: token, user, onSessionInvalid, onDiscoverProfile,
     try {
       let message: string;
       if (action === "request") {
-        const row = await requestConnection({ targetUserId: id }, token);
+        const row = await requestConnection({ targetUserId: id }, token, "search");
         message = row.status === "accepted" ? "You’re already connected." :
           row.requestedByUserId === user.publicUserId ? "Connection request sent." : "This member has already invited you to connect.";
       } else {

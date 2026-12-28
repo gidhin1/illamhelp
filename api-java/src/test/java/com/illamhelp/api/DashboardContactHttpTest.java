@@ -182,7 +182,7 @@ class DashboardContactHttpTest extends MemberHttpContract {
   }
 
   @Test void consentRejectsNamesBeyondThePublicUsernameLimit() throws Exception {
-    String tooLong = "x".repeat(41);
+    String tooLong = "x".repeat(65);
     result(send(PHONE, "/consent/request-access", """
         {"ownerUserId":"%s","connectionId":"%s","requestedFields":["phone"],"purpose":"Arrange the booking"}
         """.formatted(tooLong, edge)), 400);

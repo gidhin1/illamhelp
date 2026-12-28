@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.illamhelp.api.consent.OpaService;
 import java.net.http.HttpResponse;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -72,6 +73,74 @@ class ConnectionRecoveryHttpTest extends MemberHttpContract {
         SELECT metadata->>'allowed' FROM audit_events WHERE actor_user_id=? AND target_user_id=?
           AND event_type='pii_access_checked' AND metadata->>'field'='phone'
         """, String.class, sender, recipient)).containsExactlyInAnyOrder(expected);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {3, 40, 41, 64})
+  @DisplayName("TC-IDN-004-A A member ID round trips through lookup, invitation and consent without truncation")
+  void publicIdBoundaries(int size) throws Exception {
+    String handle = "x" + "a".repeat(size - 2) + "-";
+    database.update("UPDATE users SET username=? WHERE id=?", handle, recipient);
+    String query = handle.toUpperCase(java.util.Locale.ROOT);
+    var lookup = result(get(IOS, "/people/members?q=" + query), 200);
+    assertThat(lookup.path("items").findValuesAsText("userId")).contains(handle);
+    assertThat(get(IOS, "/profiles/" + query).statusCode()).isEqualTo(200);
+    String target = json.createObjectNode().put("targetUserId", query).toString();
+    var pending = result(send(ANDROID, REQUEST, target), 201);
+    assertThat(List.of(pending.get("userAId").asText(), pending.get("userBId").asText())).contains(handle);
+    String edge = pending.get("id").asText();
+    result(send(WEB, "/connections/" + pending.get("invitationId").asText() + "/accept", "{}"), 201);
+    var request = result(send(ANDROID, "/consent/request-access", """
+        {"ownerUserId":"%s","connectionId":"%s","requestedFields":["phone"],"purpose":"Arrange fixture visit"}
+        """.formatted(query, edge)), 201);
+    assertThat(request.path("ownerUserId").asText()).isEqualTo(handle);
+    String check = json.createObjectNode().put("ownerUserId", query).put("field", "phone").toString();
+    assertThat(result(send(IOS, "/consent/can-view", check, null), 201).get("allowed").booleanValue()).isFalse();
+    result(send(WEB, "/consent/" + request.get("id").asText() + "/grant", """
+        {"grantedFields":["phone"],"purpose":"Arrange fixture visit"}
+        """), 201);
+    when(policy.canViewPii(any())).thenReturn(true);
+    assertThat(result(send(IOS, "/consent/can-view", check, null), 201).get("allowed").booleanValue()).isTrue();
+    result(send(ANDROID, BLOCK, target), 200);
+    assertThat(send(IOS, REQUEST, target).statusCode()).isEqualTo(404);
+    assertThat(result(send(IOS, "/consent/can-view", check, null), 201).get("allowed").booleanValue()).isFalse();
+    assertThat(result(get(IOS, "/people/members?q=" + query), 200).path("items").findValuesAsText("userId"))
+        .doesNotContain(handle);
+  }
+
+  @Test
+  @DisplayName("TC-IDN-004-A A UUID-shaped invitation only targets its public handle owner")
+  void uuidShapedHandle() throws Exception {
+    String key = recipient.toString();
+    String body = json.createObjectNode().put("targetUserId", key).toString();
+    assertThat(send(ANDROID, REQUEST, body).statusCode()).isEqualTo(404);
+    var other = UUID.randomUUID();
+    try {
+      member(other, key, "Public handle");
+      result(send(ANDROID, REQUEST, body), 201);
+      assertNotices(other, "connection_request_received");
+      assertNotices(recipient);
+    } finally {
+      database.update("DELETE FROM notifications WHERE user_id=?", other);
+      database.update("DELETE FROM users WHERE id=?", other);
+    }
+  }
+
+  @Test
+  @DisplayName("TC-IDN-004-A Invalid IDs and free text cannot target an invitation or access request")
+  void rejectsInvalidTargets() throws Exception {
+    assertThat(send(ANDROID, REQUEST, "{}").statusCode()).isEqualTo(400);
+    for (var name : List.of("ab", "A".repeat(65), "a b", "a/b", "abc ", "Kab")) {
+      assertThat(send(ANDROID, REQUEST, json.createObjectNode().put("targetUserId", name).toString()).statusCode())
+          .as(name).isEqualTo(400);
+      assertThat(send(IOS, "/consent/request-access", """
+          {"ownerUserId":"%s","connectionId":"%s","requestedFields":["phone"],"purpose":"Arrange fixture visit"}
+          """.formatted(name, UUID.randomUUID())).statusCode()).isEqualTo(400);
+      String check = json.createObjectNode().put("ownerUserId", name).put("field", "phone").toString();
+      assertThat(send(WEB, "/consent/can-view", check, null).statusCode()).as(name).isEqualTo(400);
+    }
+    assertNotices(recipient);
+    assertNotices(sender);
   }
 
   @DisplayName("TC-PPL-010-A Blocking a stranger is private and never creates an invitation")

@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpStatus;
@@ -40,6 +41,8 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 @EnabledIfEnvironmentVariable(named = "PEOPLE_TEST_DB_PORT", matches = "[0-9]+")
+// All synthetic accounts share a single loopback address during the boundary matrix.
+@org.springframework.test.context.TestPropertySource(properties = "illamhelp.auth-rate-limit-max=40")
 class RegistrationRecoveryHttpTest extends MemberHttpContract {
   private static final String REGISTER = "/auth/register";
   private static final String SETUP = "/auth/member-onboarding";
@@ -90,6 +93,70 @@ class RegistrationRecoveryHttpTest extends MemberHttpContract {
   }
 
   enum Failure { AFTER_ISSUER, AFTER_PROFILE, AFTER_FIRST_RECEIPT }
+
+  @DisplayName("TC-PRF-008-A Direct and hosted registration leave services to the member, including on retry")
+  @ParameterizedTest @ValueSource(strings = {REGISTER, SETUP})
+  void registrationLeavesServicesToTheMember(String path) throws Exception {
+    hosted(true);
+    if (REGISTER.equals(path)) {
+      doReturn(created()).when(issuer).register(request);
+      assertThat(send(null, REGISTER, json.writeValueAsString(request), null).statusCode()).isEqualTo(201);
+    } else {
+      assertThat(send(WEB, SETUP, setup(), null).statusCode()).isEqualTo(200);
+    }
+    var response = get(WEB, "/profiles/me");
+    assertThat(response.statusCode()).isEqualTo(200);
+    var profile = json.readTree(response.body());
+    assertThat(profile.get("serviceCategories")).isEqualTo(json.createArrayNode());
+    assertThat(database.queryForObject("SELECT count(*) FROM people_worker_postings WHERE user_id=?", Integer.class, id))
+        .isZero();
+
+    var choice = Map.of("editToken", profile.get("editToken").asText(), "serviceCategories", List.of("cooking"));
+    assertThat(patch(WEB, "/profiles/me", json.writeValueAsString(choice)).statusCode()).isEqualTo(200);
+    assertThat(send(WEB, SETUP, setup(), null).statusCode()).isEqualTo(200);
+    assertThat(profiles.getOwnProfile(id.toString()).serviceCategories()).containsExactly("cooking");
+    // Exercise the repository conflict path separately from the completed onboarding guard.
+    profiles.upsertFromRegistration(id.toString(), request.firstName(), request.lastName(), request.email(), request.phone());
+    assertThat(profiles.getOwnProfile(id.toString()).serviceCategories()).containsExactly("cooking");
+    counts(1, 2);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {REGISTER, SETUP})
+  @DisplayName("TC-IDN-004-A Invalid public IDs cannot start either kind of registration")
+  void rejectsInvalidMemberIds(String path) throws Exception {
+    hosted(true);
+    for (String bad : List.of("ab", "a".repeat(65), "a b", "a/b", "abc ", "Kab")) {
+      String valid = REGISTER.equals(path) ? json.writeValueAsString(request) : setup();
+      var body = json.readValue(valid, com.fasterxml.jackson.databind.node.ObjectNode.class).put("username", bad);
+      assertThat(send(REGISTER.equals(path) ? null : WEB, path, body.toString(), null).statusCode()).as(bad).isEqualTo(400);
+      counts(0, 0);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {3, 40, 41, 64})
+  @DisplayName("TC-IDN-004-A Hosted setup and direct signup preserve the same public ID boundaries")
+  void registrationBoundaries(int size) throws Exception {
+    String handle = "X" + "a".repeat(size - 2) + "-";
+    String expected = handle.toLowerCase(java.util.Locale.ROOT);
+    hosted(true);
+    var signup = new RegisterRequest(handle, request.password(), "Original", "Member", request.email(),
+        null, "both", LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY, request.acceptedLegalAt(), "web");
+    doReturn(new KeycloakAuthService.AuthSession(id.toString(), expected, expected, "both", List.of("both"),
+        "fixture", 300L, "fixture", 600L, "Bearer", null)).when(issuer).register(signup);
+    assertThat(send(null, REGISTER, json.writeValueAsString(signup), null).statusCode()).isEqualTo(201);
+    assertThat(users.signInUsername(id.toString(), List.of("both"), name)).isEqualTo(expected);
+    counts(1, 2);
+    cleanup();
+    id = UUID.randomUUID();
+    hosted(true);
+    var hostedBody = json.writeValueAsString(new MemberOnboarding.Request(handle, "Recovered", "Member",
+        LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY));
+    assertThat(send(WEB, SETUP, hostedBody, null).statusCode()).isEqualTo(200);
+    assertThat(users.signInUsername(id.toString(), List.of("both"), name)).isEqualTo(expected);
+    counts(1, 2);
+  }
 
   @Test
   @DisplayName("TC-IDN-004-A Direct sign-in preserves a 64-character public ID after a lost registration reply")

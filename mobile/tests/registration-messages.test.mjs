@@ -25,9 +25,9 @@ vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: host.wrap }));
 vi.mock("lucide-react-native", () => ({ House: () => null, LockKeyhole: () => null }));
 vi.mock("react-native-paper", () => ({
   TouchableRipple: host.button,
-  TextInput: ({ label, placeholder, value, testID, editable, accessibilityLabel }) =>
+  TextInput: ({ label, placeholder, value, testID, editable, accessibilityLabel, maxLength }) =>
     h("input", { "aria-label": accessibilityLabel, id: testID, value, disabled: !editable, readOnly: true,
-      placeholder, "data-floating": label }),
+      placeholder, maxLength, "data-floating": label }),
   Checkbox: { Item: ({ label, status, onPress, disabled, testID, mode }) =>
     h("button", { id: testID, role: "checkbox", "aria-checked": status === "checked",
       "data-mode": mode, disabled, onClick: onPress }, label) }
@@ -128,6 +128,7 @@ it.each([1, 1.5])("TC-LNG-004-C keeps complete entry labels outside single-line 
     ["first-name", registration.firstName], ["last-name", registration.lastName], ["email", registration.email],
     ["username", registration.memberId], ["phone", registration.phone], ["password", registration.password]
   ]) checkInput("auth-register-" + key, label);
+  expect(field("auth-register-username").hasAttribute("maxlength")).toBe(false);
   for (const [id, label] of [
     ["auth-register-submit", registration.title], ["auth-open-terms", registration.terms],
     ["auth-open-privacy-policy", registration.privacy], ["auth-open-faq", registration.faq]

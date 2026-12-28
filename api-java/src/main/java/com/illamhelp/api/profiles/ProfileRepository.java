@@ -53,15 +53,15 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
 
   @Modifying
   @Query(value = """
-      INSERT INTO profiles (user_id, first_name, last_name, service_categories, pii_email_encrypted, pii_phone_encrypted)
-      VALUES (cast(:userId as uuid), :firstName, :lastName, cast(:serviceCategories as text[]), :encryptedEmail, :encryptedPhone)
+      INSERT INTO profiles (user_id, first_name, last_name, pii_email_encrypted, pii_phone_encrypted)
+      VALUES (cast(:userId as uuid), :firstName, :lastName, :encryptedEmail, :encryptedPhone)
       ON CONFLICT (user_id) DO UPDATE SET first_name = EXCLUDED.first_name, last_name = EXCLUDED.last_name,
-        service_categories = EXCLUDED.service_categories, edit_token = gen_random_uuid(),
+        edit_token = gen_random_uuid(),
         pii_email_encrypted = coalesce(EXCLUDED.pii_email_encrypted, profiles.pii_email_encrypted),
         pii_phone_encrypted = coalesce(EXCLUDED.pii_phone_encrypted, profiles.pii_phone_encrypted), updated_at = now()
       """, nativeQuery = true)
   void upsertRegistrationProfile(@Param("userId") String userId, @Param("firstName") String firstName, @Param("lastName") String lastName,
-      @Param("serviceCategories") String[] serviceCategories, @Param("encryptedEmail") byte[] encryptedEmail, @Param("encryptedPhone") byte[] encryptedPhone);
+      @Param("encryptedEmail") byte[] encryptedEmail, @Param("encryptedPhone") byte[] encryptedPhone);
 
   @Query(value = """
       SELECT g.id::text AS "grantId", u.username, g.granted_fields AS "grantedFields"

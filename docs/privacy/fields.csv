@@ -499,7 +499,6 @@ http,PeopleDirectory.Page,nextCursor,cursor
 http,PeopleDirectory.Page,asOf,operational
 http,PeopleDirectory.Page,partial,operational
 http,ConnectionsController.ConnectionRequest,targetUserId,connection
-http,ConnectionsController.ConnectionRequest,targetQuery,discovery
 http,ConnectionsController.MemberBlockRequest,targetUserId,connection
 http,ConnectionsController.MemberBlockResponse,status,connection
 http,SafetyReportsController.SafetyReport,subjectType,support

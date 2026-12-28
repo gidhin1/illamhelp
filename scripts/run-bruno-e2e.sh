@@ -76,7 +76,7 @@ generate_random_identity() {
     const crypto = require("crypto");
     const rolePrefix = process.argv[1];
     const suffix = `${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
-    const username = `${rolePrefix}_${suffix}`.slice(0, 40);
+    const username = `${rolePrefix}_${suffix}`.padEnd(41, "x");
     const password = `T${crypto.randomBytes(9).toString("base64url")}9a`;
     const email = `${username}@illamhelp.test`;
     process.stdout.write(`${username}\n${password}\n${email}\n`);

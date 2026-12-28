@@ -3,6 +3,7 @@ package com.illamhelp.api.consent;
 import com.illamhelp.api.common.ApiException;
 import com.illamhelp.api.common.CommandReceipts;
 import com.illamhelp.api.common.CurrentUser;
+import com.illamhelp.api.common.MemberId;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -126,7 +127,7 @@ public class ConsentController {
   }
 
   public record RequestAccessRequest(
-      @NotBlank @Size(min = 3, max = 40) String ownerUserId,
+      @NotBlank @Size(min = MemberId.MIN, max = MemberId.MAX) @Pattern(regexp = MemberId.FORMAT) String ownerUserId,
       @NotBlank @Pattern(regexp = ID) String connectionId,
       @NotNull @Size(min = 1, max = 4) List<@NotNull @Pattern(regexp = "phone|alternate_phone|email|full_address") String> requestedFields,
       @NotBlank @Size(min = 3, max = 200) @Pattern(regexp = WELL_FORMED_TEXT) String purpose) {
@@ -148,7 +149,7 @@ public class ConsentController {
   }
 
   public record CanViewRequest(
-      @NotBlank @Size(min = 3, max = 40) String ownerUserId,
+      @NotBlank @Size(min = MemberId.MIN, max = MemberId.MAX) @Pattern(regexp = MemberId.FORMAT) String ownerUserId,
       @NotBlank @Pattern(regexp = "phone|alternate_phone|email|full_address") String field) {
   }
 }

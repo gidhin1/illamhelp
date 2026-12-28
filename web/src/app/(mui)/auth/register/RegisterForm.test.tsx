@@ -143,6 +143,7 @@ it("keeps configured provider entry points and the existing sign-in route", () =
 it.each([
   ["firstName", "x", copy.firstNameError], ["lastName", "x".repeat(81), copy.lastNameError],
   ["email", "x", copy.emailError], ["phone", "x", copy.phoneError], ["username", "x", copy.memberIdError],
+  ["username", "a".repeat(65), copy.memberIdError], ["username", "abK", copy.memberIdError],
   ["password", "alllowercase", copy.passwordError]
 ])("rejects invalid %s on the client before starting a login", (key, value, message) => {
   render(direct);

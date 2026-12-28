@@ -30,6 +30,27 @@ export interface ProfileSharingPage {
   sharingToken: string | null;
 }
 
+// Quoting preserves a service such as "Heating, ventilation" when a different
+// offering is added or removed. Doubled quotes represent one literal quote.
+export function formatServiceCategories(services: string[]): string {
+  return services.map(value => /[",]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value).join(", ");
+}
+
+export const serviceFormatError = 'Check the quotation marks. Put quotes around any service name that contains a comma.';
+
+export function parseServiceCategories(value: string, saved: string[]): string[] | null {
+  if (value === formatServiceCategories(saved)) return saved;
+  const services: string[] = [];
+  const field = /\s*(?:"((?:[^"]|"")*)"\s*|([^",]*))(?:,|$)/y;
+  while (field.lastIndex < value.length) {
+    const match = field.exec(value);
+    if (!match) return null;
+    const name = (match[1]?.replaceAll('""', '"') ?? match[2]).trim();
+    if (name) services.push(name);
+  }
+  return services;
+}
+
 // Never send saved private values back with an unrelated change. Only the
 // explicit clear list removes a value. Omitted fields retain their ciphertext.
 export function buildProfileEdit(profile: SavedProfile, form: ProfileForm) {

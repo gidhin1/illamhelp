@@ -3,6 +3,7 @@ package com.illamhelp.api.auth;
 import com.illamhelp.api.common.ApiException;
 import com.illamhelp.api.common.AuthenticatedUser;
 import com.illamhelp.api.common.CurrentUser;
+import com.illamhelp.api.common.MemberId;
 import com.illamhelp.api.config.AppProperties;
 import com.illamhelp.api.profiles.ProfileRepository;
 import com.illamhelp.api.profiles.ProfilesService;
@@ -148,7 +149,7 @@ public class MemberOnboarding {
   public record Status(boolean complete, String termsVersion, String privacyPolicyVersion) {}
 
   public record Request(
-      @NotBlank @Size(min = 3, max = 40) @Pattern(regexp = "[a-zA-Z0-9._-]+") String username,
+      @NotBlank @Size(min = MemberId.MIN, max = MemberId.MAX) @Pattern(regexp = MemberId.FORMAT) String username,
       @NotBlank @Size(min = 2, max = 80) String firstName,
       @Size(max = 80) String lastName,
       @NotBlank String acceptedTermsVersion,

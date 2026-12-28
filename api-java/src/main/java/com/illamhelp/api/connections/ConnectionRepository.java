@@ -110,8 +110,8 @@ public interface ConnectionRepository extends JpaRepository<ConnectionEntity, UU
   ConnectionRow decideConnection(@Param("id") String id, @Param("actorUserId") String actorUserId,
       @Param("status") String status);
 
-  @Query(value = "SELECT user_id::text FROM people_public_members WHERE lower(username) = lower(:identifier) OR user_id = cast(:internalId as uuid) ORDER BY lower(username) = lower(:identifier) DESC LIMIT 1", nativeQuery = true)
-  String findMember(@Param("identifier") String identifier, @Param("internalId") String internalId);
+  @Query(value = "SELECT user_id::text FROM people_public_members WHERE lower(username) = lower(:identifier)", nativeQuery = true)
+  String findMember(@Param("identifier") String identifier);
 
   @Query(value = """
       SELECT coalesce(nullif(trim(username), ''), 'member_' || substring(md5(id::text) FROM 1 FOR 10))

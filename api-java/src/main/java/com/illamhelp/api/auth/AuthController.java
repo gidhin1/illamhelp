@@ -2,6 +2,7 @@ package com.illamhelp.api.auth;
 
 import com.illamhelp.api.common.AuthenticatedUser;
 import com.illamhelp.api.common.CurrentUser;
+import com.illamhelp.api.common.MemberId;
 import com.illamhelp.api.config.AppProperties;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
@@ -87,7 +88,7 @@ public class AuthController {
   }
 
   public record RegisterRequest(
-      @NotBlank @Size(min = 3, max = 64) @Pattern(regexp = "^[a-zA-Z0-9._-]+$") String username,
+      @NotBlank @Size(min = MemberId.MIN, max = MemberId.MAX) @Pattern(regexp = MemberId.FORMAT) String username,
       @NotBlank @Size(min = 8, max = 128)
           @Pattern(regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).+$",
               message = "must include at least one uppercase letter, one lowercase letter, and one number") String password,

@@ -10,7 +10,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
@@ -117,6 +119,58 @@ class PeopleSearchHttpTest extends MemberHttpContract {
       assertThat(body(token, "/people/members?q=p08_peer_1").at("/items/0/action").asText()).isEqualTo("connected");
       assertThat(body(token, "/people/members?q=p08_peer_4").at("/items/0/action").asText()).isEqualTo("requested");
     } finally { clean(ids); }
+  }
+
+  @Test
+  @DisplayName("TC-PRF-008-A Only selected services appear in worker searches, including on a saved page")
+  void indexesOnlyCurrentOfferings() throws Exception {
+    List<UUID> ids = new ArrayList<>();
+    String owner = "illamhelp-member-android", viewer = "illamhelp-member-ios";
+    try {
+      identity(seed(ids, "offers_viewer", "Viewer"), viewer);
+      UUID household = seed(ids, "offers_owner", "Asha");
+      identity(household, owner);
+      database.update("UPDATE profiles SET city='Pune' WHERE user_id=?", household);
+      assertOfferings(owner, viewer, List.of());
+      for (var services : List.of(List.of("cooking"), List.of("cooking", "housekeeping"), List.of("housekeeping"))) {
+        saveOfferings(owner, services);
+        assertOfferings(owner, viewer, services);
+      }
+
+      // The closer worker takes the first slot so the owner's ID is still in the saved window.
+      UUID closer = seed(ids, "offers_closer", "Sita");
+      database.update("UPDATE profiles SET city='Mumbai',service_categories=ARRAY['housekeeping'] WHERE user_id=?", closer);
+      String path = "/people/workers?q=housekeeping&area=Mumbai&widerArea=Pune";
+      var first = body(viewer, path + "&limit=1");
+      assertThat(first.get("items").findValuesAsText("userId")).containsExactly("offers_closer");
+      assertThat(first.get("nextCursor").isTextual()).isTrue();
+      saveOfferings(owner, List.of());
+      assertOfferings(owner, viewer, List.of());
+      assertThat(body(viewer, path + "&cursor=" + first.get("nextCursor").asText()).get("items")).isEmpty();
+      assertThat(body(viewer, path).get("items").findValuesAsText("userId")).containsExactly("offers_closer");
+    } finally { clean(ids); }
+  }
+
+  private void saveOfferings(String owner, List<String> services) throws Exception {
+    String token = body(owner, "/profiles/me").get("editToken").asText();
+    var payload = Map.of("editToken", token, "serviceCategories", services);
+    var result = patch(owner, "/profiles/me", json.writeValueAsString(payload));
+    assertThat(result.statusCode()).as(result.body()).isEqualTo(200);
+  }
+
+  private void assertOfferings(String owner, String viewer, List<String> services) throws Exception {
+    JsonNode expected = json.valueToTree(services);
+    assertThat(body(owner, "/profiles/me").get("serviceCategories")).isEqualTo(expected);
+    var member = body(viewer, "/people/members?q=offers_owner").at("/items/0");
+    assertThat(member.get("userId").asText()).isEqualTo("offers_owner");
+    assertThat(member.get("serviceCategories")).isEqualTo(expected);
+    String path = "/people/workers?area=Pune";
+    var local = body(viewer, path).get("items").findValuesAsText("userId");
+    assertThat(local.contains("offers_owner")).isEqualTo(!services.isEmpty());
+    for (String service : List.of("housekeeping", "cooking", "elder_care", "child_care")) {
+      var matches = body(viewer, path + "&q=" + service).get("items").findValuesAsText("userId");
+      assertThat(matches.contains("offers_owner")).as(service).isEqualTo(services.contains(service));
+    }
   }
 
   @Test

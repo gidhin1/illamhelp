@@ -344,6 +344,7 @@ it("TC-LNG-004-E clears both passwords on tab changes and invalidates earlier su
 
 it.each([
   [{ username: "ab" }, "memberIdError"], [{ password: "lowercase" }, "passwordError"],
+  [{ username: "a".repeat(65) }, "memberIdError"], [{ username: "abK" }, "memberIdError"],
   [{ legalAccepted: false }, "acceptError"]
 ])("TC-LNG-004-E validates direct registration before a request (%s)", async (change, key) => {
   await act(async () => {

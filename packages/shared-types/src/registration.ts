@@ -12,7 +12,11 @@ export interface RegistrationRequest<Source extends "web" | "mobile"> {
   acceptanceSource: Source;
 }
 
-// Direct registration has a different member ID limit from hosted profile setup.
+// Validate before lowercasing. Some non-ASCII characters fold to ASCII.
+export function isMemberId(value: string): boolean {
+  return /^[a-zA-Z0-9._-]{3,64}$/.test(value.trim());
+}
+
 interface RegistrationFields {
   firstName: string;
   lastName: string;
@@ -35,7 +39,7 @@ export function registrationProblem(form: RegistrationFields) {
       domain.split(".").some(label => !label || label.startsWith("-") || label.endsWith("-"))) {
     return "emailError";
   }
-  if (!/^[a-zA-Z0-9._-]{3,64}$/.test(form.username.trim())) return "memberIdError";
+  if (!isMemberId(form.username)) return "memberIdError";
   const phone = form.phone.trim();
   if (phone && !/^[+0-9][0-9 -]{7,19}$/.test(phone)) return "phoneError";
   const password = form.password;

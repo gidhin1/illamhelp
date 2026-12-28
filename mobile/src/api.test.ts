@@ -43,6 +43,7 @@ import {
   reportSafety,
   requestAccountDeletion,
   requestConsentAccess,
+  requestConnection,
   resolveConsentRequest,
   revokeConsent,
   searchPeople,
@@ -585,6 +586,22 @@ describe("mobile API client", () => {
     expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
     await expect(reply).rejects.toThrow("Profile save interrupted.");
     expect(trackEvent).not.toHaveBeenCalled();
+  });
+
+  it.each([40, 41, 64])("TC-IDN-004-A keeps the full %i-character member ID through invitation and contact checks", async length => {
+    const ownerUserId = "-" + "a".repeat(length - 2) + ".";
+    const send = vi.fn().mockResolvedValueOnce(jsonResponse({ id: "pair" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "request" }))
+      .mockResolvedValueOnce(jsonResponse({ allowed: false }));
+    vi.stubGlobal("fetch", send);
+    const result = { targetUserId: ownerUserId, displayName: "Private name" };
+    await requestConnection(result, "token", "search");
+    await requestConsentAccess({ ownerUserId, connectionId: "pair", requestedFields: ["phone"], purpose: "Arrange visit" }, "token");
+    await canViewConsent({ ownerUserId, field: "phone" }, "token");
+    expect(send.mock.calls[0][0]).toBe("http://localhost:4000/api/connections/request");
+    expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ targetUserId: ownerUserId });
+    expect(JSON.parse(send.mock.calls[1][1].body).ownerUserId).toBe(ownerUserId);
+    expect(JSON.parse(send.mock.calls[2][1].body)).toEqual({ ownerUserId, field: "phone" });
   });
 
   it("serializes consent and media mutations with bearer auth", async () => {

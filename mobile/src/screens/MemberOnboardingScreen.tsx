@@ -1,4 +1,5 @@
 import { onboardingRecovery } from "@illamhelp/shared-types/messages/onboardingRecovery";
+import { isMemberId } from "@illamhelp/shared-types/registration";
 import type { JSX } from "react";
 import { useRef, useState } from "react";
 import { Modal, ScrollView, Text, View } from "react-native";
@@ -62,13 +63,13 @@ function SetupForm({ busy, error, status, onSubmit, onCancel, copy, block }: Set
     if (!setupCopy(status)) return block();
     if (firstName.trim().length < 2) {
       setFieldError(copy.firstNameError);
-    } else if (!/^[a-zA-Z0-9._-]{3,40}$/.test(username.trim())) {
+    } else if (!isMemberId(username)) {
       setFieldError(copy.usernameError);
     } else if (!accepted) {
       setFieldError(copy.acceptError);
     } else {
       setFieldError(null);
-      void onSubmit({ firstName: firstName.trim(), lastName: lastName.trim() || undefined, username: username.trim() });
+      void onSubmit({ firstName: firstName.trim(), lastName: lastName.trim() || undefined, username: username.trim().toLowerCase() });
     }
   }
 
@@ -79,7 +80,7 @@ function SetupForm({ busy, error, status, onSubmit, onCancel, copy, block }: Set
         autoComplete="given-name" editable={!busy} testID="setup-first-name" />
       <InputField label={copy.lastName} value={lastName} onChangeText={setLastName} maxLength={80}
         autoComplete="family-name" editable={!busy} testID="setup-last-name" />
-      <InputField label={copy.username} value={username} onChangeText={setUsername} maxLength={40}
+      <InputField wrapLabel label={copy.username} value={username} onChangeText={setUsername}
         autoCapitalize="none" autoComplete="username" editable={!busy} testID="setup-username" />
       <Text style={styles.cardBodyMuted}>{copy.usernameHint}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

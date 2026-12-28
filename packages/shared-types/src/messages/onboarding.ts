@@ -5,7 +5,7 @@ export const onboarding = {
   firstName: "First name",
   lastName: "Last name (optional)",
   username: "Public username",
-  usernameHint: "Use 3–40 characters from A–Z, a–z, 0–9, dots, underscores and hyphens.",
+  usernameHint: "We save your username in lowercase. Use 3–64 characters from A–Z, a–z, 0–9, dots, underscores and hyphens.",
   readTerms: "Read Terms",
   readPrivacy: "Read Privacy Policy",
   accept: "I accept the Terms and Privacy Policy.",
@@ -19,7 +19,7 @@ export const onboarding = {
   accessDenied: "We couldn’t finish this profile. Sign out and check which account you’re using.",
   checkDetails: "Check your details. If the policies changed, reopen profile setup to review them.",
   firstNameError: "Enter at least two characters for your first name.",
-  usernameError: "For your username, use 3–40 characters from A–Z, a–z, 0–9, dots, underscores and hyphens.",
+  usernameError: "For your username, use 3–64 characters from A–Z, a–z, 0–9, dots, underscores and hyphens.",
   acceptError: "Accept the Terms and Privacy Policy to finish your profile.",
   expired: "Your session expired. Sign in again to finish your profile.",
   close: "Close"

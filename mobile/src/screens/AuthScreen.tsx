@@ -323,7 +323,7 @@ export function AuthScreen({
             <View style={styles.stackSmall}>
               <InputField wrapLabel label={copy.memberId} value={registerForm.username} editable={!busy}
                 onChangeText={(value) => setRegisterForm({ ...registerForm, username: value })}
-                autoComplete="username" textContentType="username" maxLength={64} testID="auth-register-username" />
+                autoComplete="username" textContentType="username" testID="auth-register-username" />
               <Text style={styles.cardBodyMuted}>{copy.memberIdHint}</Text>
             </View>
             <InputField wrapLabel label={copy.phone} value={registerForm.phone} editable={!busy}

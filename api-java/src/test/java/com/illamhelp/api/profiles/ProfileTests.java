@@ -63,9 +63,7 @@ class ProfileTests {
     service.upsertFromRegistration("u", " First ", " Last ", "me@example.com", "+974 5555 1234");
 
     verify(repository).updateMaskedContact("u", "m***@example.com", "****1234");
-    verify(repository).upsertRegistrationProfile(
-        org.mockito.ArgumentMatchers.eq("u"), org.mockito.ArgumentMatchers.eq("First"), org.mockito.ArgumentMatchers.eq("Last"),
-        any(String[].class), any(byte[].class), any(byte[].class));
+    verify(repository).upsertRegistrationProfile(eq("u"), eq("First"), eq("Last"), any(byte[].class), any(byte[].class));
   }
 
   @Test
@@ -76,8 +74,7 @@ class ProfileTests {
     ArgumentCaptor<byte[]> phone = ArgumentCaptor.forClass(byte[].class);
 
     service.upsertFromRegistration("u", "First", "Last", "me@example.com", "+974 5555 1234");
-    verify(repository).upsertRegistrationProfile(eq("u"), eq("First"), eq("Last"), any(String[].class),
-        email.capture(), phone.capture());
+    verify(repository).upsertRegistrationProfile(eq("u"), eq("First"), eq("Last"), email.capture(), phone.capture());
     ProfileRepository.ProfileRow row = mock(ProfileRepository.ProfileRow.class);
     mockDefaultProfileRow(row);
     when(row.getPiiEmailEncrypted()).thenReturn(email.getValue());
@@ -322,8 +319,7 @@ class ProfileTests {
     var phone = ArgumentCaptor.forClass(byte[].class);
     service(repository, mock(ConsentService.class))
         .upsertFromRegistration("u", "First", "Last", "email@example.com", "5555");
-    verify(repository).upsertRegistrationProfile(eq("u"), eq("First"), eq("Last"), any(String[].class),
-        email.capture(), phone.capture());
+    verify(repository).upsertRegistrationProfile(eq("u"), eq("First"), eq("Last"), email.capture(), phone.capture());
     when(row.getPiiEmailEncrypted()).thenReturn(email.getValue());
     when(row.getPiiPhoneEncrypted()).thenReturn(phone.getValue());
     return row;

@@ -8,7 +8,7 @@
 
 | Detailed register | Built | Partial | Required | Decision | Future | Total |
 |---|---:|---:|---:|---:|---:|---:|
-| [Membership](membership.md) | 36 | 13 | 7 | 4 | 1 | 61 |
+| [Membership](membership.md) | 38 | 12 | 6 | 4 | 1 | 61 |
 | [Marketplace](marketplace.md) | 55 | 5 | 6 | 4 | 2 | 72 |
 | [Trust and staff](trust-operations.md) | 35 | 13 | 8 | 4 | 1 | 61 |
 | [Screens and shared controls](screens.md) | 63 | 11 | 0 | 0 | 0 | 74 |
@@ -16,7 +16,7 @@
 | [Service quality](service-quality.md) | 16 | 22 | 10 | 8 | 1 | 57 |
 | [Governance](governance.md) | 1 | 13 | 21 | 7 | 0 | 42 |
 | [Language access](languages.md) | 0 | 3 | 0 | 1 | 0 | 4 |
-| **Detailed rows** | **210** | **86** | **56** | **28** | **5** | **385** |
+| **Detailed rows** | **212** | **85** | **55** | **28** | **5** | **385** |
 
 Rows include controls, workflows and screen checks at different levels of detail. Several apply to the same capability. Counts cannot be used as a completion percentage. The nine business outcomes, twelve owner decisions, eight future opportunities, gate register and cases below sit outside this count.
 

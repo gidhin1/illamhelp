@@ -181,7 +181,7 @@ function People({ token, me }: { token: string; me: string }) {
     try {
       let message: string;
       if (action === "request") {
-        const row = await requestConnection({ targetUserId: id }, token);
+        const row = await requestConnection({ targetUserId: id }, token, "search");
         message = row.status === "accepted" ? "You’re already connected." :
           row.requestedByUserId === me ? "Connection request sent." : "This member has already invited you to connect.";
       } else {

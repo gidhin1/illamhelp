@@ -13,7 +13,7 @@ export interface E2eUser {
   userType: "seeker" | "provider" | "both";
 }
 
-const MEMBER_ID_PATTERN = /\b[a-z0-9._-]{3,40}\b/i;
+const MEMBER_ID_PATTERN = /^[a-zA-Z0-9._-]{3,64}$/;
 
 export function makeUser(type: E2eUser["userType"]): E2eUser {
   const id = randomBytes(6).toString("hex");

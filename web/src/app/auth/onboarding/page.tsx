@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CURRENT_LEGAL_VERSIONS } from "@illamhelp/shared-types";
 import { onboarding } from "@illamhelp/shared-types/messages/onboarding";
 import { onboardingRecovery, readOnboarding } from "@illamhelp/shared-types/messages/onboardingRecovery";
+import { isMemberId } from "@illamhelp/shared-types/registration";
 import { AnalyticsConsentBanner } from "@/components/analytics/AnalyticsConsentBanner";
 import { SectionHeader } from "@illamhelp/ui-web/section-header";
 import { clearHostedMarker, CONFIRMED_LOGIN_HEADER, hostedSessionMarker } from "@/lib/member-session";
@@ -88,6 +89,8 @@ export default function MemberOnboardingPage(): JSX.Element {
     if (login !== hostedSessionMarker()) return window.location.replace("/auth/login?signin=retry");
     const data = new FormData(event.currentTarget);
     if (!accepted || !data.has("acceptedPolicies") || !event.currentTarget.checkValidity()) return;
+    const username = String(data.get("username") ?? "").trim();
+    if (!isMemberId(username)) return setError(copy.usernameError);
     setSaving(true);
     setError(null);
     try {
@@ -95,7 +98,7 @@ export default function MemberOnboardingPage(): JSX.Element {
         method: "POST",
         headers: { "Content-Type": "application/json", [CONFIRMED_LOGIN_HEADER]: login },
         body: JSON.stringify({
-          username: String(data.get("username") ?? "").trim(),
+          username: username.toLowerCase(),
           firstName: String(data.get("firstName") ?? "").trim(),
           lastName: String(data.get("lastName") ?? "").trim(),
           acceptedTermsVersion: status.termsVersion,
@@ -169,7 +172,7 @@ export default function MemberOnboardingPage(): JSX.Element {
               <div className="field">
                 <label className="field-label" htmlFor="username">{copy.username}</label>
                 <input id="username" required name="username" autoComplete="username" autoCapitalize="none" spellCheck={false}
-                  minLength={3} maxLength={40} pattern={"[A-Za-z0-9._\\-]{3,40}"} aria-describedby="username-hint" />
+                  aria-describedby="username-hint" />
                 <span id="username-hint" className="field-hint">{copy.usernameHint}</span>
               </div>
               <div>

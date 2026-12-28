@@ -40,7 +40,7 @@ tests {
 script:post-response {
   const userType = res.body.userType;
   const userId = res.body.userId;
-  const publicUserId = res.body.publicUserId || userId;
+  const publicUserId = res.body.publicUserId;
   const accessToken = res.body.accessToken;
   const refreshToken = res.body.refreshToken;
 

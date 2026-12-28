@@ -1,3 +1,5 @@
+import { isMemberId } from "./registration";
+
 export const SAFETY_REASONS = [
   { value: "harassment", label: "Harassment or abuse" },
   { value: "fraud", label: "Scam or fraud" },
@@ -21,7 +23,7 @@ const referenceId = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 // Validate format only. A block or removal must never prevent a filing.
 export function safetySubjectError(type: SafetySubjectType, id: string): string {
   if (type === "member") {
-    return /^[a-zA-Z0-9._-]{3,64}$/.test(id.trim())
+    return isMemberId(id)
       ? "" : "Use 3 to 64 letters, numbers, dots, underscores or hyphens.";
   }
   return referenceId.test(id.trim()) ? "" : "Enter the full 36-character ID, including the hyphens.";

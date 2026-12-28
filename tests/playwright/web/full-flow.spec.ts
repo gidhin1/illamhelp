@@ -628,7 +628,7 @@ const pairTest = test.extend<{ seekerPage: Page; providerPage: Page }>({
 pairTest("web UI full flow: auth -> jobs -> connections -> consent TC-CON-006-A TC-PRF-006-A TC-CON-009-A", async ({ seekerPage, providerPage }) => {
   test.setTimeout(75_000);
   const seeker = makeUser("seeker");
-  seeker.username = seeker.username.padEnd(40, "x");
+  seeker.username = seeker.username.padEnd(64, "x");
   const provider = makeUser("provider");
 
   const shortId = Date.now().toString(36).slice(-4);

@@ -90,6 +90,14 @@ For TC-QAQ-003-B run [the packaged rehearsal](../../tests/overload/rehearse.py) 
 
 For each [operation](mutation-recovery.md), record the original intended action, observed state after recovery and count of durable effects without private request or response data. Distinguish disconnection before sending from a lost reply after commit. Test role removal or sign-out before reconciliation. Record missing variants as open.
 
+## Member IDs and explicit service listings
+
+Use a fresh workspace stack with the same issuer and storage setup as [API validation](#api-validation-and-uncertain-actions). Include the configured disposable issuer when checking sign-in by email. Confirm which fixtures ran and record skips.
+
+- **TC-IDN-004-A** · Run `RegistrationRecoveryHttpTest`, `ConnectionRecoveryHttpTest`, `DashboardContactHttpTest` and `ApiBoundaryHttpTest`. Exercise the lower and upper ID limits, invalid characters, case-insensitive lookup, UUID-shaped public handles and the complete invite, accept, share, check and block sequence. The registration class raises only its own loopback test quota. Run the normal admission tests separately. Confirm the hosted member proxy permits a leading dot on a valid public profile read while rejecting malformed paths. For Bruno, use `providerPublicUserId` for invitation, profile and consent calls.
+- **TC-PRF-008-A** · Run `RegistrationRecoveryHttpTest`, `ProfileSharingHttpTest`, `PeopleSearchHttpTest`, `ProfileTests` and `DiscoverRankingHttpTest`. Check both signup paths and a retry. An empty profile cannot appear in worker searches. Save an offering, change it, clear it, and check both a fresh query and a continuation. Verify the member stays available for permitted exact lookup. Try editing a city next to a service containing a comma.
+- Run the [web](../../tests/playwright/web/smoke-suite.spec.ts) and [mobile](../../tests/playwright/mobile/mobile-smoke.spec.ts) smoke tests filtered to `TC-PRF-008-A`. A malformed quoted name should prevent saving. Confirm deleting the last offering clears the profile. Exercise the contact grant journeys using 64 characters on web and 41 on mobile. Check direct registration and hosted setup at 64 and 65 characters on both phones, including after the field loses focus. Record synthetic, live-service and physical-device evidence separately.
+
 ## Interrupted account cleanup
 
 Use the fresh, disposable [workspace fixture](../../scripts/with-workspace-fixtures.sh). It provides PostgreSQL, scoped object storage, NATS and OpenSearch. Do not aim this exercise at an existing account or bucket.

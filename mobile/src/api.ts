@@ -667,22 +667,20 @@ export function listConnectionsPage(accessToken: string, cursor?: string): Promi
 }
 
 export function requestConnection(
-  payload: { targetUserId?: string; targetQuery?: string },
-  accessToken: string
+  { targetUserId }: { targetUserId: string },
+  accessToken: string,
+  source: "profile" | "search" = "profile"
 ): Promise<ConnectionRecord> {
   const trackEvent = captureAnalytics();
   return apiRequest<ConnectionRecord>(
     "/connections/request",
     {
       method: "POST",
-      body: JSON.stringify(payload)
+      body: JSON.stringify({ targetUserId })
     },
     accessToken
   ).then((connection) => {
-    trackEvent("connection_requested", {
-      surface: "mobile",
-      source: payload.targetUserId ? "profile" : "search"
-    });
+    trackEvent("connection_requested", { surface: "mobile", source });
     return connection;
   });
 }

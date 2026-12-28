@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { parseServiceCategories } from "@illamhelp/shared-types";
 
 import type { ProfileRecord } from "./api";
 import {
   asError,
   buildProfileForm,
   formatBytes,
-  parseServiceCategories,
   shouldForceSignOut,
   validateJobPayload
 } from "./utils";
@@ -31,7 +31,7 @@ describe("mobile screen utilities", () => {
       locationText: "Kochi",
       visibility: "connections_only"
     })).toBeNull();
-    expect(parseServiceCategories(" plumber, electrician, , cleaner ")).toEqual([
+    expect(parseServiceCategories(" plumber, electrician, , cleaner ", [])).toEqual([
       "plumber",
       "electrician",
       "cleaner"

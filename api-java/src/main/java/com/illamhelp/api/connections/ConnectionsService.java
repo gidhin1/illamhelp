@@ -42,15 +42,8 @@ public class ConnectionsService {
   }
 
   @Transactional
-  public ConnectionRecord request(String requesterUserId, ConnectionRequestInput input) {
-    String target = input.targetUserId();
-    if (target == null || target.isBlank()) {
-      target = input.targetQuery();
-    }
-    if (target == null || target.isBlank()) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "Provide targetUserId or targetQuery");
-    }
-    String targetUserId = resolveInternalUserId(target);
+  public ConnectionRecord request(String requesterUserId, String targetHandle) {
+    String targetUserId = resolveInternalUserId(targetHandle);
     if (requesterUserId.equals(targetUserId)) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Requester and target cannot be the same user");
     }
@@ -79,7 +72,7 @@ public class ConnectionsService {
 
   @Transactional
   public BlockReceipt blockMember(String actor, String handle) {
-    String target = connectionRepository.findMember(handle.trim(), null);
+    String target = connectionRepository.findMember(handle);
     if (target == null) throw unavailable();
     if (actor.equals(target)) throw new ApiException(HttpStatus.BAD_REQUEST, "You cannot block yourself.");
 
@@ -176,9 +169,7 @@ public class ConnectionsService {
   }
 
   private String resolveInternalUserId(String identifier) {
-    String key = identifier.trim();
-    String internal = key.matches("(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}") ? key : null;
-    String id = connectionRepository.findMember(key, internal);
+    String id = connectionRepository.findMember(identifier);
     if (id == null) throw unavailable();
     return id;
   }
@@ -197,9 +188,6 @@ public class ConnectionsService {
   private String encodeCursor(ConnectionRecord row) {
     String value = row.requestedAt() + CURSOR_SEPARATOR + row.id();
     return Base64.getUrlEncoder().withoutPadding().encodeToString(value.getBytes(StandardCharsets.UTF_8));
-  }
-
-  public record ConnectionRequestInput(String targetUserId, String targetQuery) {
   }
 
   record BlockReceipt(String id) implements CommandReceipts.Resource {}
