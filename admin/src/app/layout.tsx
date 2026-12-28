@@ -1,3 +1,4 @@
+import { staffTools } from "@illamhelp/shared-types/messages/staffTools";
 import { staffNavigation } from "@illamhelp/shared-types/messages/staffNavigation";
 import { BrandProvider, ThemeInit } from "@illamhelp/ui-web/theme";
 import { AppRouterCacheProvider } from "@mui/material-nextjs/v16-appRouter";
@@ -21,7 +22,7 @@ const spaceGrotesk = Space_Grotesk({
 
 export const metadata: Metadata = {
   title: staffNavigation.brand,
-  description: "Admin and support operations console for IllamHelp"
+  description: staffTools.description
 };
 
 export default function RootLayout({ children }: { children: ReactNode }): React.JSX.Element {

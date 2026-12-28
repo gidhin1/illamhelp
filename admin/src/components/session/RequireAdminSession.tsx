@@ -1,6 +1,8 @@
 "use client";
 
-import { Fragment } from "react";
+import { useState, type SyntheticEvent } from "react";
+import { staffToolsRecovery } from "@illamhelp/shared-types/messages/staffToolsRecovery";
+import { staffWordingReady } from "@/lib/staff-wording";
 import { LinkButton } from "@/components/ui/LinkButton";
 
 import { Button, Card } from "@/components/ui/primitives";
@@ -8,13 +10,40 @@ import { Button, Card } from "@/components/ui/primitives";
 import { useSession } from "./SessionProvider";
 import { accessFeedback, readStaffCopy, StaffRecovery } from "./staff-copy";
 
+function StaffWorkspace({ children, signOut }: { children: React.JSX.Element; signOut: () => void }) {
+  const [blocked, setBlocked] = useState(false);
+  if (blocked || !staffWordingReady()) {
+    return (
+      <Card className="stack" style={{ margin: "var(--spacing-xl)" }}>
+        <h1>{staffToolsRecovery.title}</h1>
+        <p role="alert">{staffToolsRecovery.details}</p>
+        <div className="section-actions">
+          <Button type="button" onClick={() => window.location.reload()}>{staffToolsRecovery.reload}</Button>
+          <Button type="button" variant="secondary" onClick={signOut}>{staffToolsRecovery.signOut}</Button>
+        </div>
+      </Card>
+    );
+  }
+
+  // Dialog events bubble through React even when the dialog uses a portal.
+  // Unmount the entire review, including any confirmation and private drafts.
+  function checkWording(event: SyntheticEvent) {
+    if (staffWordingReady()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setBlocked(true);
+  }
+  return <div style={{ display: "contents" }} onClickCapture={checkWording}
+    onSubmitCapture={checkWording}>{children}</div>;
+}
+
 export function RequireAdminSession({ children }: { children: React.JSX.Element }): React.JSX.Element {
   const { loginId, loading, user, error, hasAdminAccess, refreshUser, signOut } = useSession();
 
   // A wording problem must not restart a verified review. A new operator or role must.
   if (!loading && user && hasAdminAccess) {
     const workspace = JSON.stringify([loginId, user.userId, [...user.roles].sort()]);
-    return <Fragment key={workspace}>{children}</Fragment>;
+    return <StaffWorkspace key={workspace} signOut={signOut}>{children}</StaffWorkspace>;
   }
 
   const copy = readStaffCopy();

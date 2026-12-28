@@ -20,8 +20,14 @@ class LanguageInventoryTest(unittest.TestCase):
         setup = [m for m in messages if m["context"].startswith((
             "onboarding.", "onboardingRecovery.", "registration.", "registrationRecovery.", "nativeWelcome.",
             "identity.", "identityRecovery.", "nativeIdentityRecovery.", "staff.", "staffRecovery.", "issuer.",
-            "navigation.", "staffNavigation."))]
+            "navigation.", "staffNavigation.", "staffAudit.", "staffDashboard.", "staffModeration.",
+            "staffVerification.", "staffTools.", "staffToolsRecovery."))]
         self.assertTrue(all(m["risk"] == "critical" and m["disposition"] == "review" for m in setup))
+        for message in setup:
+            if message["context"].startswith("staff") and not message["context"].startswith(
+                    ("staff.", "staffRecovery.", "staffNavigation.")):
+                self.assertEqual(message["owner"], "Staff tools")
+                self.assertEqual(tuple(message["screens"]), inventory.message_screens(message["context"]))
         by_key = {m["context"]: m["screens"] for m in setup}
         self.assertEqual(len(setup), len(by_key))
         for key, expected in {
@@ -32,6 +38,34 @@ class LanguageInventoryTest(unittest.TestCase):
             "navigation.systemTheme": ["SCR-053"],
             "navigation.privacyPolicy": ["SCR-002", "SCR-035", "SCR-036", "SCR-037", "SCR-038", "SCR-069"],
             "staffNavigation.verificationShort": ["SCR-039"],
+            "staffToolsRecovery.signOut": ["SCR-039"],
+            "staffTools.notFound": ["SCR-048"],
+            "staffTools.memberChanged": ["SCR-047"],
+            "staffTools.visible": ["SCR-041", "SCR-047"],
+            "staffTools.queueFailed": ["SCR-042", "SCR-044"],
+            "staffTools.restart": ["SCR-042", "SCR-044", "SCR-047"],
+            "staffTools.rejectVerification": ["SCR-046"],
+            "staffTools.previewFailed": ["SCR-074"],
+            "staffAudit.sharedBy": ["SCR-047"],
+            "staffDashboard.decisions.one": ["SCR-041"],
+            "staffDashboard.decisions.other": ["SCR-041"],
+            "staffModeration.queueCount.one": ["SCR-042"],
+            "staffModeration.queueCount.other": ["SCR-042"],
+            "staffModeration.detailUnconfirmed": ["SCR-042"],
+            "staffModeration.detailAudio": ["SCR-043"],
+            "staffModeration.detailPreviewAlt": ["SCR-043", "SCR-074"],
+            "staffModeration.profileMedia": ["SCR-042", "SCR-043"],
+            "staffModeration.contactDetails": ["SCR-042", "SCR-043", "SCR-046"],
+            "staffModeration.detailReason": ["SCR-046"],
+            "staffModeration.detailApproved": ["SCR-046"],
+            "staffVerification.documents.one": ["SCR-044"],
+            "staffVerification.documents.other": ["SCR-044"],
+            "staffVerification.unconfirmed": ["SCR-044"],
+            "staffVerification.utilityBill": ["SCR-044", "SCR-045"],
+            "staffVerification.notesHint": ["SCR-045"],
+            "staffVerification.previewDescription": ["SCR-045", "SCR-074"],
+            "staffVerification.approveEffect": ["SCR-046"],
+            "staffVerification.rejectedReceipt": ["SCR-046"],
             "identity.verificationError": ["SCR-006", "SCR-049"],
             "identity.expired": ["SCR-003", "SCR-006", "SCR-039", "SCR-040", "SCR-049"],
             "identity.requiredTitle": ["SCR-003"],
@@ -110,7 +144,6 @@ class LanguageInventoryTest(unittest.TestCase):
     def test_shared_labels_and_protocol_exclusions(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            (base / "server").mkdir()
             examples = {
                 "Labels.tsx": '<Panel ariaLabel="Access history" titleId="dialog-id" eyebrow="Account" '
                               'pickerLabel="Choose photos" cameraLabel="Take a photo" '
@@ -121,15 +154,24 @@ class LanguageInventoryTest(unittest.TestCase):
                                          'throw new Error("Internal identity failure");',
                 "ui-errors.ts": 'const fallback = "Request failed"; '
                                 'const pairs = [["Invalid credentials", "Check your details."]];',
+                "admin/src/lib/api.ts": 'throw new Error("Missing media receipt"); '
+                                        'throw new Error("New staff error");',
+                "admin/src/components/session/SessionProvider.tsx":
+                    'throw new Error("useSession must be used within SessionProvider"); '
+                    '<Panel title="Missing media receipt" />;',
+                "web/src/lib/api.ts": 'throw new Error("Invalid verification queue");',
             }
             for name, source in examples.items():
+                (base / name).parent.mkdir(parents=True, exist_ok=True)
                 (base / name).write_text(source, encoding="utf-8")
             records = inventory.client_records([str(base / name) for name in examples])
         self.assertEqual({r.text for r in records if r.kind == "protocol"},
-                         {"openid email profile", "Internal identity failure", "Request failed", "Invalid credentials"})
+                         {"openid email profile", "Internal identity failure", "Request failed", "Invalid credentials",
+                          "Missing media receipt", "useSession must be used within SessionProvider"})
         self.assertEqual({r.text for r in records if r.kind != "protocol"},
                          {"Access history", "Account", "Choose photos", "Take a photo", "Add document",
-                          "Add file", "Upload", "Actor → Target", "Uploading...", "Below 50%", "Check your details."})
+                          "Add file", "Upload", "Actor → Target", "Uploading...", "Below 50%", "Check your details.",
+                          "Missing media receipt", "New staff error", "Invalid verification queue"})
 
     def test_extract_only_generated_permission_fields_when_present(self):
         with tempfile.TemporaryDirectory() as directory:

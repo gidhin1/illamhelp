@@ -26,6 +26,15 @@ function purpose(node) {
     }
     if (ts.isCallExpression(p) || ts.isNewExpression(p)) {
       const call = p.expression.getText().split(".").pop();
+      // Internal assertions use the packaged staff errors at the UI boundary.
+      // Exclude only these exact, thrown literals, never new errors or visible labels.
+      if (ts.isNewExpression(p) && p.expression.getText() === "Error" && ts.isThrowStatement(p.parent) &&
+          ts.isStringLiteral(node) && p.arguments?.[0] === node) {
+        if (("/" + file).endsWith("/admin/src/lib/api.ts") &&
+            ["Missing media receipt", "Invalid verification queue", "Missing verification receipt"].includes(node.text)) return "protocol";
+        if (("/" + file).endsWith("/admin/src/components/session/SessionProvider.tsx") &&
+            node.text === "useSession must be used within SessionProvider") return "protocol";
+      }
       // Only the callback route's response and retry page reach the browser.
       if (file.endsWith("/server/member-auth.ts") && (call === "Error" || call === "super")) return "protocol";
       if (/^(?:Error|.*Error|alert|confirm|setHint|setNotice|setMessage|setFeedback|Response)$/.test(call)) return "feedback";

@@ -413,17 +413,20 @@ test("admin verifications page supports filter and refresh interactions", async 
 
   await expect(page.getByRole("heading", { name: /Review verification requests/i })).toBeVisible();
 
+  const status = page.getByRole("group", { name: "Verification status", exact: true });
   const filters = ["Pending", "Under review", "Approved", "Rejected", "All statuses"];
   for (const filter of filters) {
-    await page.getByRole("button", { name: new RegExp(filter, "i") }).first().click();
+    const button = status.getByRole("button", { name: filter, exact: true });
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
   }
 
   await waitForAnyVisible(
     [
       page.getByRole("heading", { name: "Verification queue" }),
-      page.getByRole("table").first(),
+      page.getByRole("region", { name: "Verification requests", exact: true }),
       page.getByText("No verification requests").first(),
-      page.getByText("Loading...").first()
+      page.getByText("Loading verification requests...", { exact: true })
     ],
     10_000
   );
@@ -462,7 +465,7 @@ test("signed-in member cannot access operations pages", async ({ browser }) => {
     await adminPage.getByLabel("Password").fill(member.password);
     await adminPage.getByLabel("Authenticator code").fill("000000");
     await adminPage.getByRole("main").getByRole("button", { name: "Sign in" }).click();
-    await expect(adminPage.getByRole("alert")).toBeVisible();
+    await expect(adminPage.getByRole("main").getByRole("alert")).toBeVisible();
 
     for (const route of ["/moderation", "/verifications", "/audit"]) {
       await adminPage.goto(`${adminBaseUrl}${route}`);
@@ -538,7 +541,7 @@ for (const outcome of verificationOutcomes) {
         await verificationRequest.click();
       }
       const reviewPanel = adminPage.getByTestId("verification-review-panel");
-      await expect(reviewPanel.getByText(memberUserId).first()).toBeVisible();
+      await expect(reviewPanel.getByText(memberUserId, { exact: true })).toBeVisible();
       await reviewPanel.getByRole("button", { name: "Preview document", exact: true }).click();
       await expect(reviewPanel.getByRole("img", { name: "Private verification document preview" }))
         .toHaveJSProperty("naturalWidth", 1);
@@ -710,15 +713,15 @@ for (const [media, decision] of [["profile", "approved"], ["job", "approved"], [
       if (verifyVisual) {
         const evidence = adminPage.getByRole("region", { name: "Screening results" });
         await expect(evidence.getByText("Video visual check", { exact: true })).toBeVisible();
-        await expect(evidence.getByText(/Visual detector Falconsai · [a-f0-9]{7}/)).toBeVisible();
-        await expect(evidence.getByText(/Frames checked for explicit imagery [1-4]/)).toBeVisible();
+        await expect(evidence.getByText(/^Visual detector \u2068Falconsai · [a-f0-9]{7}\u2069$/)).toBeVisible();
+        await expect(evidence.getByText(/^Frames checked for explicit imagery [1-4]$/)).toBeVisible();
       }
       if (speechFixture) {
         const evidence = adminPage.getByRole("region", { name: "Screening results" });
         await expect(evidence.getByText("No malware detected", { exact: true })).toBeVisible();
         await expect(evidence.getByText("Possible spoken contact details", { exact: true })).toBeVisible();
-        await expect(evidence.getByText(/Listen near \d+\.\d{2}s/)).toBeVisible();
-        await expect(evidence.getByText("Speech detector whisper.cpp", { exact: true })).toBeVisible();
+        await expect(evidence.getByText(/^Listen near \u2068\d{1,2}\.\d{2}\u2069s$/)).toBeVisible();
+        await expect(evidence.getByText("Speech detector \u2068whisper.cpp\u2069", { exact: true })).toBeVisible();
         await expect(evidence).not.toContainText(/call me at|987[\s.-]*654[\s.-]*3210/i);
       }
       if (viewerPage) {
@@ -890,10 +893,13 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
           const dashboard = page.getByTestId("dashboard-pending-list");
           const totals = page.getByText(/^(?:\d+|Unavailable)(?:Total items|Pending|Approved|Rejected)$/);
           const counts = ["108Total items", "106Pending", "1Approved", "1Rejected"];
+          const ids = dashboard.getByText(/^Media ID:/).locator("bdi");
           const filter = dashboard.getByRole("searchbox", { name: "Filter the 5 oldest uploads" });
           const checkSummary = async () => {
             await expect(totals).toHaveText(counts);
             await expect(filter).toHaveValue("");
+            await expect(page.getByText("106 items need a human decision.", { exact: true })).toBeVisible();
+            await expect(dashboard.getByRole("listitem").first()).toContainText("\u2068Photo\u2069 · \u2068profile\u2069");
             await expect(dashboard.getByText(/^Media ID:/)).toHaveText(
               [1, 2, 3, 4, 5].map(index => `Media ID: ${fixtureId(200, index)}`)
             );
@@ -955,6 +961,8 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
             await expect(dashboard.getByText(/^Media ID:/)).toHaveCount(0);
             await expect(filter).toHaveCount(0);
             await expect(page.getByText("No pending media reviews")).toHaveCount(0);
+            await expect(page.getByRole("link", { name: "Review pending media" })).toHaveCount(0);
+            await expect(page.getByRole("link", { name: "Open moderation queue" })).toHaveAttribute("href", "/moderation");
             await fits();
           } finally {
             await page.context().setOffline(false);
@@ -974,17 +982,19 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
             await gotoAdminHome(page);
             await checkSummary();
           }
-          const firstIds = await dashboard.getByText(/^Media ID:/).allTextContents();
+          await expect(ids).toHaveText([1, 2, 3, 4, 5].map(index => fixtureId(200, index)));
+          const firstIds = await ids.allTextContents();
           await page.getByRole("link", { name: "Review pending media" }).click();
           for (const [index, id] of firstIds.entries()) {
             await expect(uploads.getByRole("button").nth(index)).toHaveAttribute("data-testid",
-              `moderation-review-${id.replace(/^Media ID: /, "")}`);
+              `moderation-review-${id}`);
           }
         });
 
         test(`TC-SCR-042-A protected media${variant}`, async () => {
           await start();
           await page.getByRole("link", { name: "Review pending media" }).click();
+          await expect(page).toHaveURL(adminBaseUrl + "/moderation");
           const uploads = page.getByRole("region", { name: "Moderation queue" });
           const closeCompact = async () => {
             if (width < 1024) await page.getByRole("button", { name: "Back to queue", exact: true }).click();
@@ -997,6 +1007,9 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
           await search.fill("staffqa");
           await expect(count).toHaveText("Showing 100 of 106 uploads");
           await expect(row(1)).toBeVisible();
+          await expect(row(1)).toContainText("Media ID: \u2068f0000200...0001\u2069");
+          await expect(row(1)).toContainText("\u2068Profile media\u2069 · \u2068Photo\u2069");
+          await expect(row(1)).toContainText("Human review pending");
           await expect(row(106)).toHaveCount(0);
           await page.getByRole("button", { name: "Load more uploads" }).click();
           await expect(count).toHaveText("Showing 106 of 106 uploads");

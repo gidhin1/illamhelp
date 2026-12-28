@@ -333,6 +333,9 @@ input, textarea, select {
 
 /* Header */
 .top-header {
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  overflow-wrap: anywhere;
   position: sticky;
   top: 0;
   background: var(--bg);
@@ -347,6 +350,10 @@ input, textarea, select {
 /* UI Primitives */
 /* Buttons */
 .button {
+  min-width: 0;
+  max-width: 100%;
+  text-align: center;
+  overflow-wrap: anywhere;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -585,7 +592,7 @@ input, textarea, select {
 
 .data-table th, .data-table td {
   padding: var(--spacing-sm) var(--spacing-md);
-  text-align: left;
+  text-align: start;
   border-bottom: 1px solid var(--line);
   line-height: 1.4;
   vertical-align: top;
@@ -687,6 +694,8 @@ input, textarea, select {
 }
 
 .admin-workbench-shell {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: var(--spacing-xl);
 }
 
@@ -707,6 +716,10 @@ input, textarea, select {
   justify-content: space-between;
   align-items: flex-start;
   gap: var(--spacing-lg);
+}
+
+.admin-workbench-header > * {
+  min-width: 0;
 }
 
 .admin-workbench-header h2 {
@@ -733,7 +746,6 @@ input, textarea, select {
 .admin-next-title {
   color: var(--ink);
   font-weight: 700;
-  text-transform: capitalize;
 }
 
 .admin-next-meta {
@@ -1005,7 +1017,7 @@ input, textarea, select {
   border-bottom: 1px solid var(--line);
   background: transparent;
   color: var(--ink);
-  text-align: left;
+  text-align: start;
   overflow-wrap: anywhere;
   cursor: pointer;
   transition:
@@ -1023,6 +1035,10 @@ input, textarea, select {
 .verification-queue-item.selected {
   background: var(--surface-hover);
   box-shadow: inset 3px 0 0 var(--brand);
+}
+
+[dir="rtl"] :is(.admin-review-list-item, .verification-queue-item).selected {
+  box-shadow: inset -3px 0 0 var(--brand);
 }
 
 .admin-review-detail-panel {
@@ -1369,8 +1385,13 @@ input, textarea, select {
 }
 
 .admin-review-page .admin-review-queue-tools {
-  align-items: end;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+}
+
+.admin-review-page .admin-review-queue-tools :is(label, .MuiFormHelperText-root) {
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 
 .admin-review-page .admin-review-queue-tools input {
@@ -1383,11 +1404,6 @@ input, textarea, select {
 
 .admin-review-page :is(.verification-queue-row, .admin-review-list-row) {
   flex-flow: row wrap;
-}
-
-.admin-review-page :is(.verification-queue-row, .admin-review-detail-header) strong,
-#verification-review-title {
-  text-transform: capitalize;
 }
 
 .admin-review-page .verification-evidence-grid {
@@ -1473,6 +1489,14 @@ input, textarea, select {
 }
 
 @media (max-width: 480px) {
+  .admin-review-page .admin-review-queue-tools {
+    padding-inline: var(--spacing-sm);
+  }
+
+  .admin-review-page .admin-review-queue-tools select {
+    padding-left: var(--spacing-sm);
+  }
+
   .admin-review-page .admin-review-topbar,
   .admin-review-page .admin-review-detail-panel {
     padding-inline: var(--spacing-md);
@@ -1505,7 +1529,11 @@ input, textarea, select {
 }
 
 .audit-timeline .data-table th {
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.audit-timeline .timeline-member-summary {
+  border-color: color-mix(in srgb, var(--brand) 36%, var(--line));
 }
 
 .admin-queue-health strong {
@@ -1519,6 +1547,10 @@ input, textarea, select {
   .admin-queue-health,
   .audit-timeline .timeline-search-form {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .top-header {
+    position: static;
   }
 
   .admin-workbench-shell,
