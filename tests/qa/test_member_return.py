@@ -1,4 +1,5 @@
 """TC-LNG-004-A. Verify local callback fixture boundaries without accounts or network access."""
+import json
 import os
 from pathlib import Path
 import sys
@@ -67,3 +68,17 @@ class MemberReturnTest(unittest.TestCase):
         self.assertNotIn("WEB_AUTH_CLIENT_SECRET", second.kwargs["env"])
         self.assertEqual(first.kwargs["input"], fixture.PROVISION.read_bytes())
         self.assertIn(b"private-marker", second.kwargs["input"])
+
+    def test_recovery_only_uses_the_fixture_smtp_endpoint(self):  # TC-LNG-004-A
+        client = {"WEB_AUTH_ORIGIN": "http://localhost:8181", "WEB_AUTH_CLIENT_SECRET": "private-marker",
+                  "KEYCLOAK_SMTP_CONFIG": "never pass external settings"}
+        with patch.dict(os.environ, KEYCLOAK_SMTP_CONFIG="inherited"), patch.object(fixture.subprocess, "run") as run:
+            fixture.provision("issuer", client, "member", "private-marker", recovery=True)
+        setup, account = run.call_args_list
+        self.assertEqual(json.loads(setup.kwargs["env"]["KEYCLOAK_SMTP_CONFIG"]), {
+            "from": "noreply@example.test", "host": "127.0.0.1", "port": "1025",
+            "auth": "false", "ssl": "false", "starttls": "false"
+        })
+        self.assertNotIn("KEYCLOAK_SMTP_CONFIG", account.kwargs["env"])
+        self.assertEqual(json.loads(account.kwargs["input"])["email"], "member@example.test")
+        self.assertNotIn("private-marker", str(setup.args) + str(account.args))

@@ -17,22 +17,51 @@ function contract() {
   assert.ok(issuer.includes("doLogIn=" + english.identity.signIn + "\n"));
   assert.ok(issuer.includes("usernameOrEmail=" + english.identity.username + "\n"));
   assert.ok(issuer.includes("languages=" + english.issuer.languageMenu + "\n"));
+  assert.ok(issuer.includes("missingUsernameMessage=" + english.identity.missingUser + "\n"));
+  for (const property of ["expiredActionMessage", "expiredActionTokenNoSessionMessage", "expiredActionTokenSessionExistsMessage"]) {
+    assert.ok(issuer.includes(property + "=" + english.issuer.invalidLink + "\n"));
+  }
+  for (const key of Object.keys(english.issuer)) {
+    const incomplete = structuredClone(english);
+    delete incomplete.issuer[key];
+    assert.throws(() => compile(incomplete, incomplete, "en-IN"), /missing issuer instructions/);
+  }
+  const unmapped = { ...english, issuer: { ...english.issuer, extra: "Unmapped" } };
+  assert.throws(() => compile(unmapped, unmapped, "en-IN"), /issuer keys/);
+  const broken = structuredClone(english);
+  delete broken.issuer;
+  assert.throws(() => compile(broken, broken, "en-IN"), /issuer/);
+  for (const checkEmail of ["Account {username}", "Reset\\nextra=leaked", "Reset\nextra=leaked", "{0}", ""]) {
+    const unsafe = { ...english, issuer: { ...english.issuer, checkEmail } };
+    assert.throws(() => compile(unsafe, unsafe, "en-IN"), /rejected/);
+  }
+  const quoted = { ...english, issuer: { ...english.issuer, passwordMismatch: "Passwords don't match." } };
+  assert.ok(compile(quoted, quoted, "en-IN").get(login + "/messages/messages_en.properties")
+    .includes("notMatchPasswordMessage=Passwords don''t match.\n"));
   const source = digest(english);
   const fixture = pseudo(english, "rtl");
   compile(english, fixture, "ur-IN");
   assert.throws(() => checkLocale(english, { locale: "ur-IN", source, messages: fixture }, "ur-IN"), /synthetic/);
   const sample = { identity: { signIn: "Sign in", username: "Username", password: "Password", reset: "Reset", create: "Register",
-    invalidCredentials: "Check your details" }, identityRecovery: { title: "Unavailable" },
-    issuer: { languageMenu: "Languages" } };
+    missingUser: "Enter a username", invalidCredentials: "Check your details" }, identityRecovery: { title: "Unavailable" },
+    issuer: english.issuer };
   const messages = { identity: { signIn: "साइन इन करें", username: "उपयोगकर्ता नाम", password: "पासवर्ड",
-    reset: "रीसेट करें", create: "खाता बनाएँ", invalidCredentials: "अपनी जानकारी जाँचें" },
-    identityRecovery: { title: "उपलब्ध नहीं है" }, issuer: { languageMenu: "भाषाएँ" } };
+    reset: "रीसेट करें", create: "खाता बनाएँ", missingUser: "उपयोगकर्ता नाम लिखें", invalidCredentials: "अपनी जानकारी जाँचें" },
+    identityRecovery: { title: "उपलब्ध नहीं है" }, issuer: {
+      languageMenu: "भाषाएँ", resetTitle: "पासवर्ड रीसेट करें", resetInstructions: "अपना नाम या ईमेल लिखें।",
+      continueAction: "आगे बढ़ें", backToSignIn: "साइन इन पर लौटें", checkEmail: "अपना ईमेल देखें।",
+      mailUnavailable: "बाद में फिर कोशिश करें।", choosePassword: "नया पासवर्ड चुनें", newPassword: "नया पासवर्ड",
+      confirmPassword: "पासवर्ड की पुष्टि करें", passwordMismatch: "दोनों पासवर्ड एक जैसे होने चाहिए।",
+      signOutOthers: "दूसरे डिवाइस से साइन आउट करें", passwordChanged: "पासवर्ड बदल गया है।",
+      invalidLink: "यह लिंक अब काम नहीं करता। नया लिंक पाने के लिए ऐप पर लौटें।"
+    } };
   const hi = checkLocale(sample, { locale: "hi-IN", source: digest(sample), messages }, "hi-IN");
   assert.throws(() => checkLocale(sample, { locale: "hi-IN", source: digest(sample), messages,
     unreviewed: "extra" }, "hi-IN"), /rejected/);
   validate({ demo: { brand: "Use Google with IllamHelp" } },
     { demo: { brand: "IllamHelp पर Google का उपयोग करें" } }, "hi-IN");
   assert.match(hi.get(login + "/messages/messages_hi.properties"), /languages=भाषाएँ/);
+  assert.match(hi.get(login + "/messages/messages_hi.properties"), /emailForgotTitle=पासवर्ड रीसेट करें/);
   // Preserve conjunct controls, combining marks and valid supplementary characters in actual output.
   const joined = "क्\u200Dष क्\u200Cष 📩";
   const joinedCopy = { ...messages, identity: { ...messages.identity, signIn: joined } };

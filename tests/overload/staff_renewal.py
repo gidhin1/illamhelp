@@ -9,8 +9,8 @@ import shutil
 import subprocess
 import tempfile
 
-from issuer_login import OPTIONAL_REALM, check_login
-from member_return import check_member_return, require_production_web
+from issuer_login import OPTIONAL_REALM, check_login, check_recovery
+from member_return import check_container, check_member_return, require_production_web
 from rehearse import POSTGRES, REDIS, docker, free_port, probe, stop, wait_until
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,7 +33,23 @@ def start(cleanup, image, port, *args, secrets_env=None, command=()):
     return cid, address
 
 
-def run(jar, measure_bearer=False, member_return=False):
+def capture_mail(cleanup, issuer):
+    # The mail catcher shares only the temporary issuer's network namespace.
+    # Publish its read API on an ephemeral loopback port. Never publish SMTP.
+    mailbox = docker("port", issuer, "8025/tcp")
+    check_container(issuer, mailbox, 8025)
+    chart = (ROOT / "charts/illamhelp-local-infra/values.yaml").read_text()
+    image, = re.findall(r"^  image: (axllent/mailpit:\S+@sha256:[a-f0-9]{64})$", chart, re.M)
+    cid = docker("run", "--rm", "-d", "--label", "illamhelp.fixture=staff-renewal",
+                 "--network", "container:" + issuer, "-e", "MP_SMTP_BIND_ADDR=127.0.0.1:1025", image)
+    if not re.fullmatch(r"[0-9a-f]{64}", cid):
+        raise RuntimeError("Expected a fresh mail catcher")
+    cleanup.callback(docker, "stop", cid)
+    return mailbox
+
+
+def run(jar, measure_bearer=False, member_return=False, member_recovery=False):
+    member_return = member_return or member_recovery
     if member_return:
         require_production_web()
     if (not jar.is_file() or not os.environ.get("DOCKER_HOST", "unix://").startswith("unix://") or
@@ -57,6 +73,8 @@ def run(jar, measure_bearer=False, member_return=False):
         for filename in ("theme.properties", "messages/messages_en.properties"):
             target = f"/opt/keycloak/themes/illamhelp/login/{filename}"
             mounts.extend(["--mount", f"type=bind,src={THEME / filename},dst={target},readonly"])
+        if member_recovery:
+            mounts.extend(["-p", "127.0.0.1::8025"])
         issuer, address = start(cleanup, image, 8080, "-e", "KC_BOOTSTRAP_ADMIN_USERNAME=fixture-admin", *mounts,
                                 secrets_env={"KC_BOOTSTRAP_ADMIN_PASSWORD": secrets.token_hex(24)},
                                 command=("start-dev",))
@@ -80,7 +98,8 @@ def run(jar, measure_bearer=False, member_return=False):
                         "-s", 'supportedLocales=["en","de"]', "--server", "http://localhost:8080"],
                        stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, check=True, timeout=30)
         check_login(issuer_port, messages, optional=True)
-        print("Issuer login theme and all six English labels passed across two fixture realms.")
+        check_recovery(issuer_port, messages)
+        print("Issuer login and recovery forms passed across two fixture realms.")
         password = secrets.token_hex(24)
         db, pg = start(cleanup, POSTGRES, 5432, "--label", f"illamhelp.staff-issuer={issuer}",
                        secrets_env={"POSTGRES_PASSWORD": password})
@@ -106,7 +125,8 @@ def run(jar, measure_bearer=False, member_return=False):
 
         wait_until(ready, 60)
         if member_return:
-            check_member_return(issuer, address, redis_id, redis, port)
+            mailbox = capture_mail(cleanup, issuer) if member_recovery else None
+            check_member_return(issuer, address, redis_id, redis, port, mailbox=mailbox)
         # Use a separate disposable MFA identity for each source of revocation.
         for source in ("application", "issuer"):
             fixture = dict(env, STAFF_ROLE_SOURCE=source)
@@ -141,5 +161,7 @@ if __name__ == "__main__":
                         help="Measure the time from issuer role removal until the old bearer receives 401")
     parser.add_argument("--member-return", action="store_true",
                         help="Check the hosted login callback with a production web build and a disposable member")
+    parser.add_argument("--member-recovery", action="store_true",
+                        help="Include member return and a password reset through a disposable local Mailpit inbox")
     args = parser.parse_args()
-    run(args.jar.resolve(), args.measure_bearer, args.member_return)
+    run(args.jar.resolve(), args.measure_bearer, args.member_return, args.member_recovery)

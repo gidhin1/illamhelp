@@ -20,6 +20,8 @@ STAGES = {
     "login theme", "decline analytics", "password link", "issuer redirect", "issuer form",
     "authorization callback", "return to setup", "return to jobs", "return to deletion", "profile setup",
     "profile confirmation", "sign out before setup", "authenticated Discover", "loopback isolation",
+    "empty mailbox", "reset entry", "reset instructions", "reset feedback", "reset confirmation",
+    "reset delivery", "password change", "password mismatch", "consumed link", "previous password",
 }
 
 
@@ -39,12 +41,19 @@ def check_container(cid, address, port):
         raise RuntimeError("Expected a disposable loopback container")
 
 
-def provision(issuer, client, username, password):
+def provision(issuer, client, username, password, *, recovery=False):
     # Reuse the authenticated bootstrap context. Pass generated secrets only by environment or stdin.
     local = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG")
              if k in os.environ}
-    subprocess.run(["docker", "exec", "-i", "-e", "WEB_AUTH_ORIGIN", "-e", "WEB_AUTH_CLIENT_SECRET",
-                    issuer, "/bin/bash", "-s"], env={**local, **client}, input=PROVISION.read_bytes(),
+    settings = {key: client[key] for key in ("WEB_AUTH_ORIGIN", "WEB_AUTH_CLIENT_SECRET")}
+    if recovery:
+        settings["KEYCLOAK_SMTP_CONFIG"] = json.dumps({
+            "from": "noreply@example.test", "host": "127.0.0.1", "port": "1025",
+            "auth": "false", "ssl": "false", "starttls": "false"
+        })
+    flags = [part for key in settings for part in ("-e", key)]
+    subprocess.run(["docker", "exec", "-i", *flags, issuer, "/bin/bash", "-s"],
+                   env={**local, **settings}, input=PROVISION.read_bytes(),
                    stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=90, check=True)
     account = dict(username=username, enabled=True, email=username + "@example.test", emailVerified=True,
                    firstName="Fixture", lastName="Member",
@@ -58,7 +67,7 @@ def browser(env):
     with subprocess.Popen(["node", "tests/overload/member_return.mjs"], env=env, cwd=ROOT,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as test:
         try:
-            output, errors = test.communicate(timeout=120)
+            output, errors = test.communicate(timeout=180 if "ILLAMHELP_RETURN_MAILBOX" in env else 120)
         finally:
             if test.poll() is None:
                 os.killpg(test.pid, signal.SIGKILL)
@@ -68,7 +77,7 @@ def browser(env):
         raise RuntimeError(f"Member return failed during {stage if stage in STAGES else 'browser check'}.")
 
 
-def check_member_return(issuer, address, redis_id, redis, api_port):
+def check_member_return(issuer, address, redis_id, redis, api_port, *, mailbox=None):
     require_production_web()
     if (not os.environ.get("DOCKER_HOST", "unix://").startswith("unix://") or
             not docker("context", "inspect", "--format", '{{(index .Endpoints "docker").Host}}').startswith("unix://")):
@@ -85,8 +94,14 @@ def check_member_return(issuer, address, redis_id, redis, api_port):
     base = {name: os.environ[name] for name in ("PATH", "HOME") if name in os.environ}
     web = dict(base, **client, WEB_AUTH_ISSUER=realm, WEB_AUTH_REDIS_URL=f"redis://{redis}",
                WEB_AUTH_API_URL=f"http://127.0.0.1:{api_port}/api", NEXT_TELEMETRY_DISABLED="1")
+    runner = dict(base, ILLAMHELP_RETURN_ORIGIN=origin, ILLAMHELP_RETURN_ISSUER=realm,
+                  ILLAMHELP_RETURN_USER=username, ILLAMHELP_RETURN_PASSWORD=password)
+    if mailbox is not None:
+        check_container(issuer, mailbox, 8025)
+        web["WEB_AUTH_PASSWORD_RESET"] = "true"
+        runner["ILLAMHELP_RETURN_MAILBOX"] = "http://" + mailbox
     try:
-        provision(issuer, client, username, password)
+        provision(issuer, client, username, password, recovery=mailbox is not None)
         server = subprocess.Popen(["node", "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1",
                                    "-p", str(port)], cwd=WEB, env=web, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.STDOUT)
@@ -100,10 +115,11 @@ def check_member_return(issuer, address, redis_id, redis, api_port):
 
     try:
         wait_until(ready, 40)
-        browser(dict(base, ILLAMHELP_RETURN_ORIGIN=origin, ILLAMHELP_RETURN_ISSUER=realm,
-                     ILLAMHELP_RETURN_USER=username, ILLAMHELP_RETURN_PASSWORD=password))
+        browser(runner)
     except (OSError, HTTPException, subprocess.SubprocessError):
         raise RuntimeError("Member return failed during browser check.") from None
     finally:
         stop(server)
     print(PASSED.decode())
+    if mailbox is not None:
+        print("Hosted password recovery passed on Chromium and WebKit with local mail capture.")

@@ -2,6 +2,19 @@
 
 ## Language readiness
 
+### Hosted password recovery
+
+**28 December 2026 · LNG-001 and LNG-004** · [Wording contract](../language/messages.md#hosted-recovery-wording) · [Rehearsal](automation.md#hosted-password-recovery)
+
+| Check | Local observation |
+|---|---|
+| TC-LNG-004-A issuer | The compiler produced 23 English properties. The read-only checks verified the theme and six sign-in controls across two fresh realms, then five reset form labels and the intended form targets. Eleven Compose and Helm checks passed. |
+| TC-LNG-004-A web | Chromium at 1440 in light and WebKit at 320 in dark exercised the actual member reset entry, empty input, matching and unknown accounts, one local email per reset, mismatched passwords, a successful change and reuse of the link. Known and unknown requests showed identical text. Both used links returned HTTP 400 with guidance on requesting a new link. The previous password failed and the new password opened authenticated Discover. |
+| TC-LNG-004-A mobile rendering | The visible Pixel 10 emulator and iPhone 17e simulator showed the empty form in both themes at 411 × 845 and 390 × 763 CSS pixels. All five strings matched and the field and controls fit. The local relay supplied the rendered form and assets to read-only Android WebView and iPhone WKWebView probes. No phone submission occurred. Both original apps were restored. Android needed a relaunch to refresh its light appearance. |
+| TC-LNG-001-A | The English inventory now covers 74 screens, 180 sources and 14 channels with 2,693 candidates, 1,799 distinct strings, 65 templates and approximately 9,400 words. |
+
+The tests used disposable accounts and a local mail catcher. External mail, timed expiry, recovery limits, signed device handoffs, native iPhone recovery and independent language review remain open. No language was enabled.
+
 ### Longer labels and right-to-left forms
 
 **28 December 2026 · LNG-001 and LNG-004** · [Form layout checks](../language/messages.md#form-layout-checks) · [Test instructions](automation.md#form-layout-checks)
