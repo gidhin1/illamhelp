@@ -100,7 +100,7 @@ bash scripts/with-workspace-fixtures.sh mvn -o -ntp -B -f api-java/pom.xml \
 ```
 
 - **TC-ACC-005-A** · Pause one [worker](../../api-java/src/test/java/com/illamhelp/api/auth/DeletionCheckpointIntegrationTest.java) inside storage. Refuse a second claim before expiry. Expire the fixture lease, let a second worker encounter an outage, then release the first. Require the one-minute retry schedule, unchanged checkpoint and a single confirmed identity removal. A current token alone cannot complete either sweep out of order.
-- **TC-ACC-005-B** · During a [paused issuer lookup](../../api-java/src/test/java/com/illamhelp/api/auth/DeletionUploadWindowIntegrationTest.java), reserve an upload, then finish the HTTP deletion. Require a queue timestamp after reservation, denied profile access and the exact 16-minute deadline. Use the signed ticket after the first pass and make only that queue entry due. Confirm the second pass removes the late upload, preserves a neighbouring key and clears the subject ID. The token decoder and issuer are simulated. The database and object store are real. The fixture advances the schedule without waiting 16 minutes.
+- **TC-ACC-005-B** · During a [paused issuer lookup](../../api-java/src/test/java/com/illamhelp/api/auth/DeletionUploadWindowIntegrationTest.java), reserve an upload, then finish the HTTP deletion. Require a queue timestamp after reservation, denied profile access and the exact 16-minute deadline. Use the signed ticket after the first pass and make only that queue entry due. Confirm the second pass removes the late upload, preserves a neighbouring key and clears the subject ID. The token decoder and issuer are simulated. The database and object store are real. The fixture advances the schedule without waiting 16 minutes. Separately run the mixed search and storage outage case on PostgreSQL. Require two sweeps of 17 keys, no second identity deletion and no completion until all search receipts arrive. Advance only the synthetic account’s timestamps.
 - **TC-REL-004-A and TC-REL-007-A** · Use [controlled storage replies](../../api-java/src/test/java/com/illamhelp/api/storage/VersionErasureTest.java) and [search receipts](../../api-java/src/test/java/com/illamhelp/api/jobs/JobsSearchServiceTest.java) to exercise incomplete acknowledgements. Compare with [scoped version removal](../../api-java/src/test/java/com/illamhelp/api/storage/DirectUploadContractTest.java) and [live projection replay](../../api-java/src/test/java/com/illamhelp/api/events/OutboxRelayIntegrationTest.java). Confirm deployed search credentials can read metadata on each concrete target before rollout.
 
 ## Workload isolation
@@ -360,6 +360,23 @@ Use the [maintenance procedure](../privacy/profile-keys.md) for the operator che
 The traceability generator links explicit IDs in Playwright test names (including paired actors), individual component tests (including `mobile/tests/*.test.mjs`), JUnit display names and annotated QA tests. Put the ID in the individual title. Component tests can put a literal data table above the title. A suite heading alone cannot establish coverage. A multi-case journey still requires review of the individual outcomes. Automatic results intake accepts only an unambiguous case ID.
 
 ## Staff backlog and media safety
+
+### Video duration and retry recovery
+
+Run from the repository root with installed dependencies, Docker, FFmpeg and ffprobe. The [fixture runner](../../scripts/with-workspace-fixtures.sh) supplies isolated database and storage services. Set `ILLAMHELP_PHOTO_SMOKE_CLAMD_PORT` to the disposable local ClamAV port for real malware scanning. Without it the duration test substitutes a clean scan. Record that distinction and inspect skips before accepting the result.
+
+```sh
+VIDEO_FFMPEG_EXECUTABLE="$(command -v ffmpeg)" \
+VIDEO_FFPROBE_EXECUTABLE="$(command -v ffprobe)" \
+  bash scripts/with-workspace-fixtures.sh mvn -o -ntp -B -f api-java/pom.xml \
+  -Dtest=MediaLifecycleIntegrationTest,MediaDerivativeEncoderTest,MediaModerationServiceTest,ClamAvMediaScannerTest,VideoContentScannerTest test
+bash scripts/with-workspace-fixtures.sh --clients corepack pnpm -r test
+```
+
+- **TC-MOD-002-A, TC-MOD-007-A** · Generate MP4 sources at 59, 60 and 61 seconds. The first two should reach staff review. At 61 seconds, confirm one terminal technical decision for a profile at 60 fps, a job at 1 fps and a private verification document at 1 fps. Check a short video with a long subtitle, incomplete decoding, contradictory timing, source replacement and lease loss. None may cause a false duration rejection.
+- **TC-MOD-011-A** · Replay completion and poll again. Require one rejection alert, persistent trim guidance, no appeal, no review copy and no public access. Reopen each owner screen. In Verify, check both a document ready to submit and an active request. Leave the request status unchanged. While pending or under review, explain that replacement is available when the request shows “Needs changes”. Keep replacement controls hidden until resubmission is allowed. Check the staff reason label separately. Use a different member to confirm that the private evidence remains inaccessible.
+
+### Staff review checks
 
 For TC-MED-017-A, include FFmpeg and ffprobe in the storage-backed lifecycle run. Check that the tagged photo, tagged movie and visible address cases all ran. For TC-MOD-011-A, run the [admin browser suite](../../tests/playwright/admin/admin-e2e.spec.ts) with `-g TC-MOD-011-A --retries=0` on a fresh local stack with working media processing and staff MFA. Check both owner histories after reload, the empty approved galleries and one matching alert each. The normal fixture has no audio. A speech fixture requires a separate run. Run [the mobile component checks](../../mobile/tests/media-feedback.test.mjs) with `corepack pnpm --dir mobile exec vitest run tests/media-feedback.test.mjs`. Repeat the owner journey on signed Android and iPhone builds to verify real restart and layout behaviour.
 

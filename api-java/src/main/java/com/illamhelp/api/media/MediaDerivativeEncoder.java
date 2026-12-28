@@ -6,6 +6,7 @@ import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -38,6 +39,8 @@ class MediaDerivativeEncoder {
   }
 
   record Derivative(Path path, String contentType, long size, String sha256) {}
+
+  static final class SourceVideoTooLong extends IOException {}
 
   // Caller owns the returned file and must remove it with the private scan directory.
   Derivative encode(Path source, String contentType) throws IOException {
@@ -137,7 +140,9 @@ class MediaDerivativeEncoder {
     var format = info.path("format");
     double duration = format.path("duration").asDouble(Double.NaN);
     String family = "video/webm".equals(contentType) ? "matroska" : "mov";
-    if (!format.path("format_name").asText().startsWith(family) || !(duration > 0 && duration <= (encoded ? 60.1 : 60))) {
+    String name = format.path("format_name").asText();
+    if (!(name.equals(family) || name.startsWith(family + ",")) || !Double.isFinite(duration)
+        || duration <= 0 || (encoded && duration > 60.1)) {
       throw new IOException("Unsupported video format or duration");
     }
     boolean video = false, audio = false;
@@ -148,7 +153,8 @@ class MediaDerivativeEncoder {
       if ("video".equals(type) && stream.path("disposition").path("attached_pic").asInt() == 0) {
         long w = stream.path("width").asInt(), h = stream.path("height").asInt();
         frames = stream.path("nb_frames").asInt();
-        if (video || w < 2 || h < 2 || w * h > MAX_VIDEO_PIXELS || frames > 3600 ||
+        if (video || codec.isBlank() || "unknown".equals(codec) || w < 2 || h < 2 || w * h > MAX_VIDEO_PIXELS ||
+            frames < 0 ||
             (encoded && (!"h264".equals(codec) || frames < 1 || stream.findValue("rotation") != null))) {
           throw new IOException("Unsupported video stream");
         }
@@ -164,7 +170,39 @@ class MediaDerivativeEncoder {
       }
     }
     if (!video) throw new IOException("Missing video stream");
+    if (!encoded && duration > 60) {
+      // A readable header alone can survive truncation. Check the bounded source
+      // decode without retaining any frames or producing an owner-visible copy.
+      byte[] progress = VideoContentScanner.run(List.of(ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error",
+          "-nostats", "-stats_period", "10", "-progress", "pipe:1",
+          "-xerror", "-abort_on", "empty_output_stream", "-err_detect", "explode", "-protocol_whitelist", "file",
+          "-format_whitelist", "mov,matroska,webm", "-max_alloc", "67108864", "-threads", "1",
+          "-max_pixels", Integer.toString(MAX_VIDEO_PIXELS), "-i", file.toString(), "-map", "0:V:0", "-map", "0:a:0?",
+          "-t", "61", "-frames:v", "3601", "-f", "null", "-"), 55, true);
+      verifyDecodedOverrun(progress);
+      throw new SourceVideoTooLong();
+    }
+    if (frames > 3600) throw new IOException("Unsupported frame count for review");
     return new Movie(duration, audio, frames);
+  }
+
+  // Ignore a long subtitle track or a stale container duration. Only the final
+  // progress record from the mapped picture/sound streams can confirm an overrun.
+  private static void verifyDecodedOverrun(byte[] progress) throws IOException {
+    long endMicros = -1;
+    boolean finished = false;
+    for (String line : new String(progress, StandardCharsets.US_ASCII).lines().toList()) {
+      if (finished || !line.matches("[a-zA-Z0-9_]+=.*")) throw new IOException("Invalid video progress");
+      if (line.startsWith("progress=")) {
+        if (line.equals("progress=continue")) endMicros = -1;
+        else if (line.equals("progress=end")) finished = true;
+        else throw new IOException("Unknown video progress state");
+      } else if (line.startsWith("out_time_us=")) {
+        if (endMicros != -1) throw new IOException("Ambiguous video timing");
+        endMicros = line.matches("out_time_us=[0-9]{1,9}") ? Long.parseLong(line.substring("out_time_us=".length())) : 0;
+      }
+    }
+    if (!finished || endMicros <= 60_000_000) throw new IOException("Unconfirmed video duration");
   }
 
   private void video(Path source, String contentType, Path output) throws IOException {

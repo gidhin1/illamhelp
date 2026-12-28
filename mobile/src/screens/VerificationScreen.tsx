@@ -1,6 +1,9 @@
 import { useMediaUploader } from "../media-upload";
 import type { JSX } from "react";
-import { mustRecheckMutation, readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes, verificationPrivacy, verificationStatus } from "@illamhelp/shared-types";
+import {
+  mustRecheckMutation, readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes,
+  verificationDocumentsForStatus, verificationPrivacy, verificationStatus, verificationVideoRejection
+} from "@illamhelp/shared-types";
 
 import {
   formatDate,
@@ -80,10 +83,12 @@ export function VerificationScreen({
         getMyVerification(accessToken),
         listVerificationDocumentsPage(accessToken)
       ]);
+      const files = await verificationDocumentsForStatus(documentsPage, record,
+        cursor => listVerificationDocumentsPage(accessToken, cursor), () => read === revision.current);
       if (read !== revision.current) return;
       setVerification(record);
       setReuseDocuments(false);
-      setDocumentMediaAssets(documentsPage.items.filter((item) => item.purpose === "verification_document"));
+      setDocumentMediaAssets(files.filter((item) => item.purpose === "verification_document"));
     } catch (requestError) {
       if (read !== revision.current) return;
       setVerification(null);
@@ -215,7 +220,7 @@ export function VerificationScreen({
         ...previous.filter((item) => item.id !== completed.id)
       ]);
       setPickedDocumentFile(null);
-      setDocumentSuccess("Document uploaded. Submit your request when you’re ready.");
+      if (completed.state !== "rejected") setDocumentSuccess("Document uploaded. Submit your request when you’re ready.");
     } catch (requestError) {
       if (read !== revision.current) return;
       if (shouldForceSignOut(requestError)) {
@@ -235,6 +240,7 @@ export function VerificationScreen({
   }, [accessToken, documentUploading, loadError, loading, onSessionInvalid, pickedDocumentFile, submitting, uploadMedia]);
 
   const status = verification ? verificationStatus(verification.status) : null;
+  const videoRejection = verificationVideoRejection(documentMediaAssets, verification);
 
   return (
     <ScrollView
@@ -254,7 +260,7 @@ export function VerificationScreen({
       {verification && status ? (
         <SectionCard variant="review" title="Current status">
           <StatusLabel label={status.label} tone={status.tone} testID="verification-status" />
-          <Text style={styles.cardBodyMuted}>{status.detail}</Text>
+          <Text style={styles.cardBodyMuted}>{status.detail}{!canSubmitNew && videoRejection ? " " + videoRejection : null}</Text>
           <Text style={styles.dataMeta}>Document type: {verificationDocumentLabel(verification.documentType)}</Text>
           <Text style={styles.dataMeta}>Submitted: {formatDate(verification.createdAt)}</Text>
           {verification.reviewerNotes ? (
@@ -295,7 +301,7 @@ export function VerificationScreen({
               pickedFiles={pickedDocumentFile ? [pickedDocumentFile] : []}
               pendingItems={[]}
               uploading={documentUploading}
-              error={documentError}
+              error={documentError ?? (pickedDocumentFile ? null : videoRejection)}
               success={documentSuccess}
               testID="verification-document-upload"
               onPick={() => void onPickDocument()}

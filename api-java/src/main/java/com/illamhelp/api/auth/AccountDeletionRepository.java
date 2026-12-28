@@ -86,8 +86,9 @@ public class AccountDeletionRepository {
     return lease("""
         SELECT t.bucket, t.object_key FROM account_deletions d JOIN account_deletion_targets t USING (subject_hash)
         WHERE d.subject_hash=:hash AND d.lease_token=:token AND d.lease_until>clock_timestamp()
-          AND (t.bucket,t.object_key) > (coalesce(d.cursor_bucket,''),coalesce(d.cursor_key,''))
-        ORDER BY t.bucket,t.object_key LIMIT 16
+          AND (t.bucket='',t.bucket,t.object_key) >
+              (coalesce(d.cursor_bucket='',false),coalesce(d.cursor_bucket,''),coalesce(d.cursor_key,''))
+        ORDER BY (t.bucket=''),t.bucket,t.object_key LIMIT 16
         """, work).query((rs, row) -> new Target(rs.getString(1), rs.getString(2))).list();
   }
 
@@ -127,9 +128,27 @@ public class AccountDeletionRepository {
           AND identity_erased AND NOT first_pass_finished
           AND NOT EXISTS (
             SELECT 1 FROM account_deletion_targets t WHERE t.subject_hash=d.subject_hash
-              AND (t.bucket,t.object_key) > (coalesce(d.cursor_bucket,''),coalesce(d.cursor_key,''))
+              AND (t.bucket='',t.bucket,t.object_key) >
+                  (coalesce(d.cursor_bucket='',false),coalesce(d.cursor_bucket,''),coalesce(d.cursor_key,''))
           )
         """, work).update();
+  }
+
+  // Only a failed search write can use this transition. Keep every target for the
+  // final pass, including the failed search write. Never defer storage or identity.
+  public boolean resumeStorageAfterSearchFailure(Work work) {
+    return lease("""
+        UPDATE account_deletions d SET first_pass_finished=true, cursor_bucket=NULL, cursor_key=NULL,
+          lease_token=NULL, lease_until=NULL, available_at=clock_timestamp()
+        WHERE subject_hash=:hash AND lease_token=:token AND lease_until>clock_timestamp()
+          AND identity_erased AND NOT first_pass_finished
+          AND requested_at + interval '16 minutes' <= clock_timestamp()
+          AND NOT EXISTS (
+            SELECT 1 FROM account_deletion_targets t WHERE t.subject_hash=d.subject_hash AND t.bucket<>''
+              AND (t.bucket,t.object_key) > (coalesce(d.cursor_bucket,''),coalesce(d.cursor_key,''))
+              AND d.cursor_bucket IS DISTINCT FROM ''
+          )
+        """, work).update() == 1;
   }
 
   public void complete(Work work) {

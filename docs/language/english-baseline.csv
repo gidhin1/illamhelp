@@ -43,7 +43,7 @@ api-java/src/main/java/com/illamhelp/api/media/MediaAutomatedModerationWorker.ja
 api-java/src/main/java/com/illamhelp/api/media/MediaController.java,SCR-022 SCR-029 SCR-031 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-071 SCR-072,API media,critical,1,5c281ac24cd90b4cb548b8e42aeae54bae997d3a737df02a464837bcc432eb7c
 api-java/src/main/java/com/illamhelp/api/media/MediaModerationService.java,SCR-022 SCR-029 SCR-031 SCR-032 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-066 SCR-071 SCR-072,API media,critical,15,75c813d0e8e92da76c3647efd14a3f6935bc1ba1a1dec7eff116e4f1a0391170
 api-java/src/main/java/com/illamhelp/api/media/MediaMutationService.java,SCR-022 SCR-029 SCR-031 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-071 SCR-072,API media,critical,8,8d883dd6a39d31f8b2406af6225f0aaabaa848bf53364e617af6628bde9ae000
-api-java/src/main/java/com/illamhelp/api/media/MediaService.java,SCR-022 SCR-029 SCR-031 SCR-032 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-066 SCR-071 SCR-072,API media,critical,32,8e0268293024e601a43046b1700ea559f1c7f47fc18ce3b56d5dd334a226275f
+api-java/src/main/java/com/illamhelp/api/media/MediaService.java,SCR-022 SCR-029 SCR-031 SCR-032 SCR-042 SCR-043 SCR-046 SCR-061 SCR-064 SCR-065 SCR-066 SCR-071 SCR-072,API media,critical,33,85732d413f17bcd0ceb568572d3a52d5dc127dc0992d585988737b2c6ea26751
 api-java/src/main/java/com/illamhelp/api/notifications/NotificationService.java,SCR-032 SCR-066,API notifications,critical,3,8842ebccafd88fcb1fd878edc4f34ef5c50f4a13d0d81ecb19f4d275aed82252
 api-java/src/main/java/com/illamhelp/api/profiles/ProfileContacts.java,SCR-025 SCR-028 SCR-063 SCR-064,API profiles,critical,1,96fb4f7732fd5a74b2f822bbf7354fbcc1dda2c17c2cedcc9c3362ae1e8a2d9a
 api-java/src/main/java/com/illamhelp/api/profiles/ProfilesService.java,SCR-028 SCR-029 SCR-030 SCR-056 SCR-064,API profiles,critical,10,b617dd274ba4fb1aa3acdc8e7bf5f5c3af84c444ce245cbb6c6d555ab915d947
@@ -121,7 +121,7 @@ packages/shared-types/src/messages/registrationRecovery.ts,SCR-007 SCR-050,Share
 packages/shared-types/src/messages/staff.ts,SCR-039 SCR-040,Shared clients,critical,19,88faa2489e2ec852f8f3e69aa2c95efb20dbfa29b72699156f342303f7f76742
 packages/shared-types/src/messages/staffAudit.ts,SCR-047,Staff tools,critical,68,63a6f91fc6caf2f62cec4fe0a2b12e4c02241fac86f98e45f1087c240ee6efc8
 packages/shared-types/src/messages/staffDashboard.ts,SCR-041,Staff tools,critical,48,b1de09c8092b5b846de49646ee43e2876a51d56616f70bdab67df26ec3b11bfd
-packages/shared-types/src/messages/staffModeration.ts,SCR-042 SCR-043 SCR-046 SCR-074,Staff tools,critical,160,3adda8d134d27b3e70cfab8e342c53a5bcf6ebbaf325e21c183d8f26bd1502dd
+packages/shared-types/src/messages/staffModeration.ts,SCR-042 SCR-043 SCR-046 SCR-074,Staff tools,critical,161,3de93dabf0f4c48608117d219c29009b508ec2ee8c1bf690475d007b79effe6a
 packages/shared-types/src/messages/staffNavigation.ts,SCR-039,Staff web,critical,15,3f727669efcd6e0e25743060f68d10fc21e471a3e38bde9fc04ca0ee860a9149
 packages/shared-types/src/messages/staffRecovery.ts,SCR-039 SCR-040,Shared clients,critical,4,09151db2684c2403b901af6879d2cd39ce720abd1880d996f2405d94e136c768
 packages/shared-types/src/messages/staffTools.ts,SCR-039 SCR-040 SCR-041 SCR-042 SCR-043 SCR-044 SCR-045 SCR-046 SCR-047 SCR-048 SCR-074,Staff tools,critical,30,0f703a6afe3ece979e61fafbfb8b78683197c347f32729e135ba59ce4ce3b57d
@@ -132,7 +132,7 @@ packages/shared-types/src/profile-edit.ts,SCR-028 SCR-064,Shared clients,critica
 packages/shared-types/src/safety.ts,SCR-023 SCR-030 SCR-035 SCR-055 SCR-056 SCR-069,Trust and safety,critical,31,ad2ea2d6742e21ceb9fed7598ec5a802787370dfe38227cae475f48d9b2a05fe
 packages/shared-types/src/settings-ui.ts,SCR-033 SCR-034 SCR-067 SCR-068,Shared clients,critical,4,60b630b26bc5ad1ede20db8f6ab34aa609b79a61d9b5226c6ea92a2c9c2d22d7
 packages/shared-types/src/ui-errors.ts,SCR-003 SCR-006 SCR-007 SCR-013 SCR-019 SCR-021 SCR-023 SCR-025 SCR-028 SCR-031 SCR-033 SCR-039 SCR-040 SCR-046 SCR-049 SCR-052 SCR-055 SCR-057 SCR-061 SCR-063 SCR-064 SCR-065 SCR-067 SCR-071,Shared clients,critical,80,a03b7a03685f0a7bd1e901e185c337e46f8e174ba10e1a4dc7ff78308ebb731b
-packages/shared-types/src/verification-ui.ts,SCR-031 SCR-044 SCR-045 SCR-046 SCR-065,Shared clients,critical,17,45c4e704c9c8ca8b94adfc99dd74081520bd4585d506023fbd4e0620d0e719d7
+packages/shared-types/src/verification-ui.ts,SCR-031 SCR-044 SCR-045 SCR-046 SCR-065,Shared clients,critical,19,e2646eed1c2151793061e2b4440f0efded298de1408d7079b8f2508ac8e0eaa0
 packages/ui-web/src/DataTable.tsx,SCR-020 SCR-024 SCR-027 SCR-032 SCR-042 SCR-044 SCR-047 SCR-073,Shared clients,critical,4,d5c4d9d20970751ca11cdd4b9ad54d0741ff74190c018e4f624ffe62165851b9
 packages/ui-web/src/Dialog.tsx,SCR-014 SCR-046 SCR-074,Shared clients,critical,0,2d9891c1e7c5459e4f84c18a12f6c2260e73f20f39670397ebb35f81c7217589
 web/src/app/(mui)/auth/register/RegisterForm.tsx,SCR-007,Member web,critical,0,9fd7cd6a6fce6ba7dcff40683d8d82a25547286533e0c926804f5faeaa876700

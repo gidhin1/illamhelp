@@ -5,7 +5,10 @@ import { contactRequestStatusLabel, contactShareStatus, formatContactDecisionTim
 import { validateApplicationMessage } from "../src/job-application";
 import { canEmailLegalContact, filterFaqEntries, legalSectionId } from "../src/legal-ui";
 import { formatUiError } from "../src/ui-errors";
-import { checkVerificationUpload, readyVerificationDocuments, verificationStatus } from "../src/verification-ui";
+import {
+  checkVerificationUpload, readyVerificationDocuments, verificationDocumentsForStatus, verificationStatus, verificationVideoRejection
+} from "../src/verification-ui";
+import { videoTooLongRejection } from "../../media-client/test/fixture";
 import type { JobDto } from "../src/index";
 
 describe("member workflow contracts", () => {
@@ -112,6 +115,39 @@ describe("member workflow contracts", () => {
     ], { createdAt: cutoff, documentMediaIds: ["earlier"] }, false).readyDocuments).toEqual([file]);
     expect(verificationStatus("rejected").label).toBe("Needs changes");
     expect(verificationStatus("constructor").tone).toBe("info");
+  });
+
+  it("TC-VER-003-A keeps private video feedback scoped to the latest unsubmitted document", () => {
+    const video = {
+      id: "private", kind: "video", purpose: "verification_document", createdAt: "2026-06-15T12:00:00Z",
+      ...videoTooLongRejection
+    };
+    const request = { status: "rejected", createdAt: "2026-06-15 11:59:59.920112+00", documentMediaIds: ["previous"] };
+    expect(verificationVideoRejection([{ ...video, id: "ticket", state: "uploaded" }, video], request))
+      .toBe(video.rejectionMessage);
+    for (const change of [
+      { status: "approved" }, { status: "pending" }, { status: "under_review" },
+      { createdAt: video.createdAt }, { createdAt: "2026-06-16T00:00:00Z" }, { createdAt: "" },
+      { documentMediaIds: [video.id] }
+    ]) expect(verificationVideoRejection([video], { ...request, ...change })).toBeNull();
+    for (const change of [
+      { purpose: "profile" }, { kind: "image" }, { state: "approved" },
+      { rejectionReasonCode: "other" }, { rejectionMessage: null }
+    ]) expect(verificationVideoRejection([{ ...video, ...change }], null)).toBeNull();
+  });
+
+  it("TC-VER-003-A stops private attachment lookups on cancellation, stale cursors and completed requests", async () => {
+    const file = { id: "one", purpose: "verification_document", createdAt: "2026-06-15T12:00:00Z", state: "rejected" };
+    const page = { items: [file], nextCursor: "cursor" };
+    const request = { documentMediaIds: ["two"], status: "pending" };
+    const unexpected = async () => { throw new Error("Unexpected page read"); };
+    expect(await verificationDocumentsForStatus(page, null, unexpected, () => true)).toEqual([file]);
+    expect(await verificationDocumentsForStatus(page, request, unexpected, () => false)).toEqual([]);
+    expect(await verificationDocumentsForStatus(page, { ...request, status: "rejected" }, unexpected, () => true)).toEqual([file]);
+    expect(await verificationDocumentsForStatus(page, { ...request, documentMediaIds: [file.id] }, unexpected, () => true))
+      .toEqual([file]);
+    await expect(verificationDocumentsForStatus(page, request, async () => page, () => true))
+      .rejects.toThrow("Couldn’t confirm verification status.");
   });
 
   it("TC-VER-003-A requires explicit reuse even if a previous attachment appears newer than the request", () => {

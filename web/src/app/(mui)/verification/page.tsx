@@ -1,6 +1,9 @@
 "use client";
 
-import { formatUiError, mustRecheckMutation, readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes, verificationPrivacy, verificationStatus } from "@illamhelp/shared-types";
+import {
+    formatUiError, mustRecheckMutation, readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes,
+    verificationDocumentsForStatus, verificationPrivacy, verificationStatus, verificationVideoRejection
+} from "@illamhelp/shared-types";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -71,10 +74,12 @@ function VerificationContent(): JSX.Element {
                 getMyVerification(accessToken),
                 listVerificationDocumentsPage(accessToken)
             ]);
+            const files = await verificationDocumentsForStatus(documents, result,
+                cursor => listVerificationDocumentsPage(accessToken, cursor), () => id === readId.current);
             if (id !== readId.current) return;
             setVerification(result);
             setReuseDocuments(false);
-            setDocumentMedia(documents.items);
+            setDocumentMedia(files);
         } catch (err) {
             if (id !== readId.current) return;
             setVerification(null);
@@ -160,7 +165,7 @@ function VerificationContent(): JSX.Element {
                 accessToken, () => { completing = true; });
             setDocumentMedia((previous) => [completed, ...previous.filter((item) => item.id !== completed.id)]);
             clearFile();
-            setSuccess("Document uploaded. Submit your request when you’re ready.");
+            if (completed.state !== "rejected") setSuccess("Document uploaded. Submit your request when you’re ready.");
         } catch (err) {
             if (completing && mustRecheckMutation(err)) {
                 clearFile();
@@ -180,6 +185,8 @@ function VerificationContent(): JSX.Element {
     }
 
     const status = verification ? verificationStatus(verification.status) : null;
+    const videoRejection = verificationVideoRejection(documentMedia, verification);
+    const uploadError = error ?? (documentFile ? null : videoRejection);
 
     return (
         <PageShell>
@@ -196,7 +203,7 @@ function VerificationContent(): JSX.Element {
                                     <h2 className="verification-status-heading">
                                         Current status <StatusLabel tone={status.tone}>{status.label}</StatusLabel>
                                     </h2>
-                                    <p>{status.detail}</p>
+                                    <p>{status.detail}{!canSubmitNew && videoRejection ? " " + videoRejection : null}</p>
                                     <dl className="grid two verification-request-details">
                                         <div><dt>Document type</dt><dd>{verificationDocumentLabel(verification.documentType)}</dd></div>
                                         <div><dt>Submitted</dt><dd>{formatDate(verification.createdAt)}</dd></div>
@@ -225,7 +232,7 @@ function VerificationContent(): JSX.Element {
                                         <div className="stack verification-step">
                                             <h3>2. Upload your document</h3>
                                             <p className="muted-text" id="verification-file-hint">{verificationPrivacy} Choose a photo or video of the document.</p>
-                                            {error ? <Banner tone="error">{error}</Banner> : null}
+                                            {uploadError ? <Banner tone="error">{uploadError}</Banner> : null}
                                             {success ? <Banner tone="success">{success}</Banner> : null}
                                             <div className="job-action-row">
                                                 <FilePicker label="Choose private verification document" inputRef={fileInput} accept="image/*,video/*" secondary disabled={uploading || submitting} aria-describedby="verification-file-hint" onChange={(event) => {

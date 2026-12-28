@@ -3,6 +3,7 @@ package com.illamhelp.api.jobs;
 import com.illamhelp.api.config.AppProperties;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -54,9 +55,22 @@ public class JobsSearchService {
   List<String> projectionTargets() {
     ensureIndex();
     // Resolve targets before each write. A rebuild registers its shadow before taking a snapshot.
-    Map<?,?> targets = client.get().uri(url("_alias/"+alias()+"-targets")).headers(this::authorize)
-        .retrieve().body(Map.class);
-    if (targets==null || targets.isEmpty()) throw new IllegalStateException("Missing search targets");
+    String targetAlias = alias() + "-targets";
+    var response = client.get().uri(url("_alias/" + targetAlias)).headers(this::authorize)
+        .retrieve().toEntity(Map.class);
+    Map<?, ?> targets = response.getBody();
+    if (response.getStatusCode().value() != 200 || targets == null || targets.isEmpty()) {
+      throw new IllegalStateException("Missing search targets");
+    }
+    // Match the concrete index names accepted by job-search-rebuild.py.
+    var concrete = Pattern.compile(Pattern.quote(alias()) + "-[a-z0-9_-]+");
+    for (var entry : targets.entrySet()) {
+      if (!(entry.getKey() instanceof String index) || !concrete.matcher(index).matches() || targetAlias.equals(index)
+          || !(entry.getValue() instanceof Map<?, ?> metadata) || !(metadata.get("aliases") instanceof Map<?, ?> aliases)
+          || !(aliases.get(targetAlias) instanceof Map<?, ?>)) {
+        throw new IllegalStateException("Invalid search target registration");
+      }
+    }
     return targets.keySet().stream().map(String.class::cast).toList();
   }
 
@@ -104,13 +118,18 @@ public class JobsSearchService {
     return ((Number) value).longValue();
   }
 
+  private void checkAlias() {
+    var response = client.head().uri(url("_alias/" + alias())).headers(this::authorize).retrieve().toBodilessEntity();
+    if (response.getStatusCode().value() != 200) throw new IllegalStateException("Unconfirmed search alias");
+  }
+
   private synchronized void ensureIndex() {
     if (initialized) return;
     try {
-      client.head().uri(url("_alias/"+alias())).headers(this::authorize).retrieve().toBodilessEntity();
+      checkAlias();
     } catch (HttpClientErrorException.NotFound absent) {
       try {
-        client.put().uri(url(alias()+"-initial")).headers(this::authorize).body(Map.of(
+        var created = client.put().uri(url(alias()+"-initial")).headers(this::authorize).body(Map.of(
             "aliases",Map.of(alias(),Map.of(),alias()+"-targets",Map.of()),
             "settings",Map.of("number_of_shards",1,"number_of_replicas",0),
             "mappings",Map.of("dynamic","strict","properties",Map.of(
@@ -118,10 +137,11 @@ public class JobsSearchService {
                 "title",Map.of("type","text"),"location_label",Map.of("type","text"),
                 "status",Map.of("type","keyword"),"created_at",Map.of("type","date")))))
             .retrieve().toBodilessEntity();
+        if (created.getStatusCode().value() != 200) throw new IllegalStateException("Unconfirmed search initialization");
       } catch (HttpClientErrorException.BadRequest race) {
         if (!race.getResponseBodyAsString().contains("resource_already_exists_exception")) throw race;
-        client.head().uri(url("_alias/"+alias())).headers(this::authorize).retrieve().toBodilessEntity();
       }
+      checkAlias();
     }
     initialized = true;
   }

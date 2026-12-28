@@ -428,6 +428,77 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
   }
 
   @ParameterizedTest
+  @DisplayName("TC-MOD-002-A TC-MOD-007-A TC-MOD-011-A Only verified overlong videos receive one technical rejection")
+  @CsvSource({"profile,59,1", "job,60,1", "profile,61,60", "job,61,1", "verification_document,61,1"})
+  void enforcesSourceVideoDuration(String purpose, int seconds, int fps, @TempDir Path directory) throws Exception {
+    assumeTrue(Files.isExecutable(Path.of(FFMPEG)) && Files.isExecutable(Path.of(FFPROBE)), "FFmpeg tools required");
+    var path = directory.resolve("upload.mp4");
+    VideoContentScanner.run(List.of(FFMPEG, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+        "color=c=red:s=96x64:r=" + fps + ":d=" + seconds, "-an", "-c:v", "libx264", path.toString()), 15, false);
+    byte[] source = Files.readAllBytes(path);
+    String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(source));
+    UUID job = null;
+    if ("job".equals(purpose)) {
+      job = UUID.randomUUID();
+      database.update("""
+          INSERT INTO jobs(id,seeker_user_id,title,category,description,location_text,visibility)
+          VALUES (?,?,'Repair a tap','Plumbing','Repair','Pune','public')
+          """, job, owner);
+    }
+    var file = media.uploadTicket(owner.toString(), new MediaService.UploadTicketInput(
+        "video", "video/mp4", (long) source.length, hash, "sample.mp4", job == null ? null : job.toString(), purpose));
+    String id = file.mediaId();
+    String etag = upload(file, source);
+    media.complete(owner.toString(), id, etag);
+    if (CLAMD_PORT == null) {
+      org.mockito.Mockito.doReturn(new ClamAvMediaScanner.Screening(ClamAvMediaScanner.Result.CLEAN))
+          .when(scanner).scan(org.mockito.ArgumentMatchers.any());
+    }
+    assertThat(worker.processNext().technicalApproved()).isOne();
+    var outcome = worker.processNext();
+    var asset = media.listMine(owner.toString(), 25, null).items().getFirst();
+    assertThat(worker.processNext().selected()).isFalse();
+    assertOriginalPrivate(URI.create(file.uploadUrl().split("[?]")[0]));
+    assertThat(media.listProfileMedia(viewer(owner), ownerName, 25, null).items()).isEmpty();
+    if (job != null) assertThat(media.listJobMedia(viewer(stranger), job.toString(), 25, null).items()).isEmpty();
+    if (seconds <= 60) {
+      assertThat(outcome.aiCompleted()).isOne();
+      assertThat(asset.state()).isEqualTo("human_review_pending");
+      assertThat(asset.rejectionReasonCode()).isNull();
+      assertThat(reviews.getModerationDetails(staff.toString(), id, null).media().previewUrl()).contains("versionId=");
+      assertThat(count("SELECT count(*) FROM notifications WHERE user_id=?", owner)).isZero();
+      return;
+    }
+    String reason = "technical_video_too_long";
+    String message = "This video is longer than 60 seconds. Trim it to 60 seconds or less and upload it again.";
+    assertThat(outcome.technicalRejected()).isOne();
+    assertThat(asset.state()).isEqualTo("rejected");
+    assertThat(asset.rejectionReasonCode()).isEqualTo(reason);
+    assertThat(asset.rejectionMessage()).isEqualTo(message);
+    assertThat(asset.appealEligible()).isFalse();
+    assertThat(media.complete(owner.toString(), id, etag).rejectionReasonCode()).isEqualTo(reason);
+    assertThatThrownBy(() -> media.requestReview(owner.toString(), id))
+        .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status().value()).isEqualTo(409));
+    assertThat(count("""
+        SELECT count(*) FROM moderation_jobs WHERE media_asset_id=?::uuid AND stage='ai_review'
+          AND status='rejected' AND reason_code=? AND completed_at IS NOT NULL
+        """, id, reason)).isOne();
+    assertThat(count("SELECT count(*) FROM moderation_jobs WHERE media_asset_id=?::uuid AND stage='human_review'", id)).isZero();
+    assertThat(count("""
+        SELECT count(*) FROM media_assets WHERE id=?::uuid AND review_key IS NULL AND screened_sha256 IS NULL
+          AND moderation_reason_codes=ARRAY[?::text]
+        """, id, reason)).isOne();
+    if ("verification_document".equals(purpose)) {
+      assertThat(media.listVerificationDocuments(owner.toString(), 25, null).items().getFirst().rejectionMessage())
+          .isEqualTo(message);
+      assertThatThrownBy(() -> reviews.getModerationDetails(staff.toString(), id, null)).isInstanceOf(ApiException.class);
+    } else {
+      assertThat(reviews.getModerationDetails(staff.toString(), id, null).media().previewUrl()).isEmpty();
+    }
+    singleMediaAlert(id, reason, message);
+  }
+
+  @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void incompleteScreeningAndReplayPreservePrivateJobAndVerificationAudiences(boolean limitExceeded) throws Exception {
     UUID job=UUID.randomUUID();

@@ -22,8 +22,9 @@ public class JobSearchProjection {
     // A single MVCC snapshot couples the content to its fence, including after deletion.
     var state = db.sql("""
         SELECT revision,document::text FROM job_search_projection WHERE job_id=:id
-        """).param("id",id).query((rs,row) -> new State(rs.getLong(1),rs.getString(2))).optional();
-    state.ifPresent(snapshot -> search.writeProjection(targets, id.toString(), snapshot.revision(), snapshot.document()));
+        """).param("id",id).query((rs,row) -> new State(rs.getLong(1),rs.getString(2))).optional()
+        .orElseThrow(() -> new IllegalStateException("Missing job search projection"));
+    search.writeProjection(targets, id.toString(), state.revision(), state.document());
   }
 
   private record State(long revision, String document) {}

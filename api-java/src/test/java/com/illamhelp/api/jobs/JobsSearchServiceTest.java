@@ -3,10 +3,19 @@ package com.illamhelp.api.jobs;
 import static com.illamhelp.api.TestFixtures.properties;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
+import com.illamhelp.api.config.AppProperties;
+import com.illamhelp.api.config.ClientConfig;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,12 +37,115 @@ class JobsSearchServiceTest {
   private static final String CONFLICT = """
       {"error":{"type":"version_conflict_engine_exception","index":"jobs-live"},"status":409}
       """;
+  private static final String TARGETS = """
+      {"jobs-live":{"aliases":{"jobs-targets":{}}},"jobs-shadow":{"aliases":{"jobs-targets":{}}}}
+      """;
+  private static final String REPLAY = """
+      {"_index":"jobs-live","_id":"job","_version":8,"found":true}
+      """;
 
   private final RestClient.Builder builder = RestClient.builder();
   private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
   private final JobsSearchService service = new JobsSearchService(properties(), builder);
 
   @AfterEach void verifyRequests() { server.verify(); }
+
+  @ParameterizedTest
+  @ValueSource(ints = {200, 202, 302})
+  @DisplayName("TC-REL-007-A Retry unconfirmed index creation without restarting the service")
+  void keepsInitializationRetryableUntilAliasExists(int status) {
+    String alias = "http://localhost:9200/_alias/jobs";
+    server.expect(requestTo(alias)).andExpect(method(HttpMethod.HEAD)).andRespond(withStatus(HttpStatus.NOT_FOUND));
+    server.expect(requestTo("http://localhost:9200/jobs-initial")).andExpect(method(HttpMethod.PUT))
+        .andRespond(withStatus(HttpStatus.valueOf(status)));
+    if (status == 200) {
+      server.expect(requestTo(alias)).andExpect(method(HttpMethod.HEAD)).andRespond(withStatus(HttpStatus.NOT_FOUND));
+    }
+    expectTargets(200, TARGETS);
+    assertThatThrownBy(service::projectionTargets).isInstanceOf(RuntimeException.class);
+    assertThat(service.projectionTargets()).containsExactlyInAnyOrder("jobs-live", "jobs-shadow");
+  }
+
+  private void expectTargets(int status, String body) {
+    server.expect(requestTo("http://localhost:9200/_alias/jobs")).andExpect(method(HttpMethod.HEAD))
+        .andRespond(withSuccess());
+    server.expect(requestTo("http://localhost:9200/_alias/jobs-targets")).andExpect(method(HttpMethod.GET))
+        .andRespond(withStatus(HttpStatus.valueOf(status)).contentType(MediaType.APPLICATION_JSON).body(body));
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {202, 302, 307})
+  @DisplayName("TC-REL-007-A Only a successful alias lookup identifies the projection targets")
+  void rejectsUnconfirmedTargetDiscovery(int status) {
+    expectTargets(status, TARGETS);
+    assertThatThrownBy(service::projectionTargets).isInstanceOf(IllegalStateException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"{}", "{\"jobs-live\":{}}", "{\"jobs-live\":{\"aliases\":{\"jobs\":{}}}}",
+      "{\"jobs-live\":{\"aliases\":{\"jobs-targets\":{}}},\"jobs-shadow\":{\"aliases\":{\"jobs-targets\":false}}}",
+      "{\"jobs-targets\":{\"aliases\":{\"jobs-targets\":{}}}}", "{\"jobs-*/x\":{\"aliases\":{\"jobs-targets\":{}}}}"})
+  @DisplayName("TC-REL-007-A Every concrete target must belong to the write alias")
+  void rejectsInvalidTargetRegistrations(String body) {
+    expectTargets(200, body);
+    assertThatThrownBy(service::projectionTargets).isInstanceOf(IllegalStateException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @DisplayName("TC-ACC-005-B The production search client accepts only direct alias and replay confirmations")
+  void verifiesSearchReadsAtTheirOriginalEndpoint(boolean redirect) throws IOException {
+    var http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 1);
+    var followed = new AtomicInteger();
+    var reads = new AtomicInteger();
+    http.createContext("/", exchange -> {
+      try (exchange) {
+        if (exchange.getRequestMethod().equals("HEAD")) {
+          exchange.sendResponseHeaders(200, -1);
+          return;
+        }
+        boolean write = exchange.getRequestMethod().equals("PUT");
+        String path = exchange.getRequestURI().getPath();
+        if (write) {
+          exchange.getRequestBody().readAllBytes();
+        } else if (path.startsWith("/redirected/")) {
+          followed.incrementAndGet();
+        } else {
+          reads.incrementAndGet();
+          if (redirect) {
+            exchange.getResponseHeaders().set("Location", "/redirected" + path);
+            exchange.sendResponseHeaders(302, -1);
+            return;
+          }
+        }
+        String body = write ? CONFLICT : path.endsWith("/jobs-targets") ? TARGETS : REPLAY;
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(write ? 409 : 200, bytes.length);
+        exchange.getResponseBody().write(bytes);
+      }
+    });
+    http.start();
+    try {
+      var config = mock(AppProperties.class);
+      when(config.openSearchUrl()).thenReturn("http://127.0.0.1:" + http.getAddress().getPort());
+      when(config.openSearchIndexJobs()).thenReturn("jobs");
+      when(config.openSearchTimeoutMs()).thenReturn(3000);
+      var search = new JobsSearchService(config, new ClientConfig().jobSearchClient(config));
+      if (redirect) {
+        assertThatThrownBy(search::projectionTargets).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> search.writeProjection(List.of("jobs-live"), "job", 8, TOMBSTONE))
+            .isInstanceOf(IllegalStateException.class);
+      } else {
+        assertThat(search.projectionTargets()).containsExactlyInAnyOrder("jobs-live", "jobs-shadow");
+        search.writeProjection(List.of("jobs-live"), "job", 8, TOMBSTONE);
+      }
+      assertThat(reads.get()).isEqualTo(2);
+      assertThat(followed.get()).isZero();
+    } finally {
+      http.stop(0);
+    }
+  }
 
   @ParameterizedTest
   @ValueSource(strings = {"jobs-shadow", "jobs-live"})

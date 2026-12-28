@@ -146,10 +146,10 @@ public class StorageService {
       var objects = new ArrayList<ObjectIdentifier>();
       boolean quarantine = bucket.equals(properties.minioQuarantineBucket());
       for (var version : page.versions()) {
-        if (key.equals(version.key())) objects.add(eraseTarget(key, version.versionId(), quarantine));
+        if (matchesListedKey(key, version.key())) objects.add(eraseTarget(key, version.versionId(), quarantine));
       }
       for (var marker : page.deleteMarkers()) {
-        if (key.equals(marker.key())) objects.add(eraseTarget(key, marker.versionId(), false));
+        if (matchesListedKey(key, marker.key())) objects.add(eraseTarget(key, marker.versionId(), false));
       }
       // The exact key sorts before longer keys that share its prefix.
       if (objects.isEmpty()) return true;
@@ -166,6 +166,13 @@ public class StorageService {
     } catch (NoSuchBucketException alreadyDeleted) {
       return true;
     }
+  }
+
+  private static boolean matchesListedKey(String key, String listed) {
+    if (listed == null || listed.isBlank() || !listed.startsWith(key)) {
+      throw new IllegalStateException("Storage returned an invalid key in the version listing");
+    }
+    return key.equals(listed);
   }
 
   private static ObjectIdentifier eraseTarget(String key, String version, boolean allowUnversioned) {

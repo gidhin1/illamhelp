@@ -101,7 +101,7 @@ class AccountDeletionCleanupTest {
     var worker = new AccountDeletionWorker(repository, keycloak, search, storage);
     var first = new Work("tombstone", user, false, lease, false);
     var second = new Work("tombstone", user, true, UUID.randomUUID(), true);
-    List<Target> targets = List.of(new Target("", user.toString()), new Target("private", "test.mp4"));
+    List<Target> targets = List.of(new Target("private", "test.mp4"), new Target("", user.toString()));
     when(repository.claim()).thenReturn(Optional.of(first), Optional.of(second), Optional.empty());
     when(repository.targets(any())).thenReturn(targets);
     when(repository.identityErased(first)).thenReturn(true);
@@ -114,11 +114,11 @@ class AccountDeletionCleanupTest {
 
     var operations = inOrder(repository, keycloak, search, storage);
     operations.verify(keycloak).deleteIdentity(user);
-    operations.verify(search).refresh(user);
     operations.verify(storage).eraseVersionPage("private", "test.mp4");
+    operations.verify(search).refresh(user);
     operations.verify(repository).finishFirstPass(first);
-    operations.verify(search).refresh(user);
     operations.verify(storage).eraseVersionPage("private", "test.mp4");
+    operations.verify(search).refresh(user);
     operations.verify(repository).complete(second);
     verify(keycloak).deleteIdentity(user);
   }

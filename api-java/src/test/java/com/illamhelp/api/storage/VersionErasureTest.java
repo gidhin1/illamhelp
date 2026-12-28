@@ -38,6 +38,13 @@ class VersionErasureTest {
   @AfterEach void stop() { server.stop(0); }
 
   private void respond(boolean truncated, String acknowledgement, String firstVersion) {
+    respondWithListing(truncated, acknowledgement, """
+        <Version><Key>test/object</Key>%s</Version>
+        <DeleteMarker><Key>test/object</Key><VersionId>beta</VersionId></DeleteMarker>
+        """.formatted(firstVersion));
+  }
+
+  private void respondWithListing(boolean truncated, String acknowledgement, String entries) {
     server.createContext("/", exchange -> {
       try (exchange) {
         boolean list = exchange.getRequestMethod().equals("GET");
@@ -45,10 +52,9 @@ class VersionErasureTest {
         String xml = list ? """
             <ListVersionsResult>
               <IsTruncated>%s</IsTruncated>
-              <Version><Key>test/object</Key>%s</Version>
-              <DeleteMarker><Key>test/object</Key><VersionId>beta</VersionId></DeleteMarker>
+              %s
             </ListVersionsResult>
-            """.formatted(truncated, firstVersion) : "<DeleteResult>" + acknowledgement + "</DeleteResult>";
+            """.formatted(truncated, entries) : "<DeleteResult>" + acknowledgement + "</DeleteResult>";
         byte[] data = xml.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/xml");
         exchange.sendResponseHeaders(200, data.length);
@@ -56,6 +62,28 @@ class VersionErasureTest {
       }
     });
     server.start();
+  }
+
+  @ParameterizedTest
+  @DisplayName("TC-ACC-005-A An unidentifiable listing must never confirm erasure")
+  @ValueSource(strings = {
+      "<Version><VersionId>a</VersionId></Version>",
+      "<DeleteMarker><VersionId>b</VersionId></DeleteMarker>",
+      "<Version><Key> </Key><VersionId>a</VersionId></Version>",
+      "<DeleteMarker><Key>unrelated</Key><VersionId>b</VersionId></DeleteMarker>"})
+  void rejectsInvalidKeysBeforeAnyDeletion(String entry) {
+    respondWithListing(false, ACK, entry);
+    assertThatThrownBy(() -> storage.eraseVersionPage("fixture", KEY))
+        .isInstanceOf(IllegalStateException.class).hasMessageNotContaining(KEY);
+    assertThat(deleteBody.get()).isNull();
+  }
+
+  @Test
+  @DisplayName("TC-ACC-005-A A longer key sharing the prefix is never an erasure target")
+  void preservesAdjacentKeys() {
+    respondWithListing(false, "", "<Version><Key>test/object-extra</Key><VersionId>a</VersionId></Version>");
+    assertThat(storage.eraseVersionPage("fixture", KEY)).isTrue();
+    assertThat(deleteBody.get()).isNull();
   }
 
   @Test

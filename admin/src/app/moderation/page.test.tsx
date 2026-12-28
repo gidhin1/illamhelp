@@ -89,6 +89,32 @@ it("TC-LNG-004-A TC-LNG-004-B renders known checks, counts, and time hints witho
   expect(text).toContain(copy.detailUnavailable);
   expect(text).not.toMatch(/private-marker|spoken_contact_candidate|human_review_pending|ai_review/);
   expect(host.querySelector('option[value="policy_contact_details"]')?.textContent).toBe(copy.contactDetails);
+  expect(host.querySelector('option[value="technical_video_too_long"]')).toBeNull();
+});
+
+it("TC-MOD-007-A names an overlong video in the rejected queue and processing history without offering a decision", async () => {
+  const reasonCode = "technical_video_too_long";
+  const rejected: ModerationQueueItem = {
+    ...item, moderationJobId: "scan", stage: "ai_review", status: "rejected", mediaState: "rejected", reasonCode
+  };
+  vi.mocked(listModerationQueue).mockResolvedValue({ items: [rejected], limit: 100, total: 1, nextCursor: null });
+  vi.mocked(getModerationDetails).mockResolvedValue({
+    media: { ...details.media, state: "rejected", moderationReasonCodes: [reasonCode], previewUrl: "" },
+    moderationJobs: [{ ...job, id: "scan", stage: "ai_review", status: "rejected", reasonCode, details: {} }]
+  });
+  const filter = host.querySelector<HTMLSelectElement>('[data-testid="moderation-status-filter"]')!;
+  await act(async () => {
+    filter.value = "rejected";
+    filter.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  const label = "Video longer than 60 seconds";
+  expect(host.querySelector('[data-testid="moderation-review-upload"]')?.textContent).toContain(label);
+  await click("moderation-review-upload");
+  expect(host.querySelector(".admin-review-job-log-row")?.textContent).toContain(label);
+  expect(host.textContent).not.toContain(reasonCode);
+  expect(host.querySelector('[data-testid="moderation-approve"]')).toBeNull();
+  expect(host.querySelector('[data-testid="moderation-reject"]')).toBeNull();
 });
 
 it("TC-LNG-004-A keeps detail errors private and permits a retry", async () => {

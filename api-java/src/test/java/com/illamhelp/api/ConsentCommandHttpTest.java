@@ -332,7 +332,12 @@ class ConsentCommandHttpTest extends MemberHttpContract {
       @Autowired PlatformTransactionManager transactions, @Autowired ConnectionsService connections) throws Exception {
     String path = "/consent/" + requestId() + "/grant";
     if (!block) {
-      assertThat(send(OWNER, path, timedApproval(Instant.now().minusSeconds(60))).statusCode()).isEqualTo(400);
+      // Use the same authority as expiry validation and the post-lock check below.
+      // A suspended laptop can temporarily skew the Docker VM and host clocks.
+      Instant expired = database.queryForObject("SELECT clock_timestamp() - interval '1 minute'",
+          java.sql.Timestamp.class).toInstant();
+      assertThat(send(OWNER, path, timedApproval(expired)).statusCode()).isEqualTo(400);
+      assertNoApproval();
     }
     try (var pool = Executors.newSingleThreadExecutor()) {
       var pending = new TransactionTemplate(transactions).execute(status -> {

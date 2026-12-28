@@ -241,6 +241,68 @@ class DeletionCheckpointIntegrationTest extends MemberHttpContract {
     }
   }
 
+  @Test
+  @DisplayName("TC-ACC-005-B A search outage cannot hold late uploads past the second sweep")
+  void bothStoragePassesProgressWhileSearchRemainsUnavailable() {
+    UUID owner = UUID.randomUUID(), firstJob = new UUID(0, 1), job = new UUID(0, 2);
+    String hash = owner.toString();
+    var identity = mock(KeycloakAuthService.class);
+    var search = mock(JobSearchProjection.class);
+    var storage = mock(StorageService.class);
+    var offline = new AtomicBoolean(true);
+    doAnswer(call -> {
+      if (offline.get()) throw new IllegalStateException("search offline");
+      return null;
+    }).when(search).refresh(job);
+    when(storage.eraseVersionPage(anyString(), anyString())).thenReturn(true);
+    var worker = new AccountDeletionWorker(deletions, identity, search, storage);
+    database.update("INSERT INTO account_deletions(subject_hash,user_id) VALUES(?,?)", hash, owner);
+    try {
+      database.update("""
+          INSERT INTO account_deletion_targets(subject_hash,bucket,object_key)
+          SELECT ?, 'private', 'key-'||n FROM generate_series(1,17) n
+          """, hash);
+      database.update("INSERT INTO account_deletion_targets(subject_hash,bucket,object_key) VALUES(?,'',?),(?,'',?)",
+          hash, firstJob.toString(), hash, job.toString());
+      worker.process();
+      verify(storage, times(16)).eraseVersionPage(eq("private"), anyString());
+      worker.process();
+      verify(storage, times(17)).eraseVersionPage(eq("private"), anyString());
+      verify(search).refresh(job);
+      assertThat(deletions.claim()).isEmpty();
+      assertThat(cursor(hash)).isEqualTo(firstJob.toString());
+      assertThat(count(hash)).isEqualTo(19);
+      due(hash);
+      worker.process();
+      verify(storage, times(17)).eraseVersionPage(eq("private"), anyString());
+      // Advance only the synthetic ticket window. The search service is still down.
+      database.update("""
+          UPDATE account_deletions SET requested_at=clock_timestamp()-interval '17 minutes',
+            available_at=clock_timestamp() WHERE subject_hash=?
+          """, hash);
+      for (int claim = 0; claim < 3; claim++) worker.process();
+      verify(storage, times(34)).eraseVersionPage(eq("private"), anyString());
+      assertThat(count(hash)).isOne();
+      assertThat(database.queryForObject("""
+          SELECT completed_at IS NULL AND user_id=? AND lease_token IS NULL AND available_at>clock_timestamp()
+          FROM account_deletions WHERE subject_hash=?
+          """, Boolean.class, owner, hash)).isTrue();
+      offline.set(false);
+      due(hash);
+      worker.process();
+      assertThat(count(hash)).isZero();
+      assertThat(database.queryForObject("""
+          SELECT completed_at IS NOT NULL AND user_id IS NULL FROM account_deletions WHERE subject_hash=?
+          """, Boolean.class, hash)).isTrue();
+      verify(identity).deleteIdentity(owner);
+      verify(storage, times(34)).eraseVersionPage(eq("private"), anyString());
+      verify(search, times(2)).refresh(firstJob);
+      verify(search, times(5)).refresh(job);
+    } finally {
+      database.update("DELETE FROM account_deletions WHERE subject_hash=?", hash);
+    }
+  }
+
   private String cursor(String hash) {
     return database.queryForObject("SELECT cursor_key FROM account_deletions WHERE subject_hash=?",String.class,hash);
   }

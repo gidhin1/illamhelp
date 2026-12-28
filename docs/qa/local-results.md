@@ -1,5 +1,27 @@
 # Local verification record
 
+## Cycle 1 — Account cleanup and video duration
+
+**28 December 2026** · [Deletion procedure](automation.md#interrupted-account-cleanup) · [Video procedure](automation.md#video-duration-and-retry-recovery)
+
+The final offline Maven verification passed **560 tests with zero skipped** and all coverage checks. It used a fresh schema, disposable services, a local issuer, ClamAV, FFmpeg and ffprobe. A separate clean build matched the tested API package byte for byte. Independent design and post-implementation reviews covered the sensitive changes.
+
+| Check | Local observation |
+|---|---|
+| TC-ACC-005-A and B | After integrating both recovery commits, the new outage test failed with zero storage calls. With storage ordered first, the same PostgreSQL queue test made 34 calls across two passes over 17 keys. The first of two projections succeeded, the second stayed pending and the identity was removed once. The queue retained one target until search recovered. Separate tests covered late uploads, short truncated pages, missing receipts, retry deadlines and stale leases. |
+| TC-REL-004-A and TC-REL-007-A | Tests rejected incomplete acknowledgements, wrong keys, redirects, missing projection heads and invalid alias registrations. Unconfirmed initialization was retried. Search recovery required a matching write receipt or a confirmed current revision on the same target. |
+| TC-MOD-002-A, TC-MOD-003-B and TC-MOD-007-A | The real WebM encoder checks accepted 59 and 60 seconds and identified a 61-second source. The MP4 worker tests sent 59 and 60 seconds to staff review. At 61 seconds a 60 fps profile, a 1 fps job and a 1 fps private verification video each received one technical rejection and one alert. Replay produced no further processing, preview or policy appeal. Scanner outages, a lost lease and changed source bytes could not produce that verdict. |
+| TC-MOD-011-A and Verify | All 965 client tests passed with the Redis fixture available. Media transport contributed 14, shared types 133, mobile 297, admin 138 and member web 383. Workspace lint and type checks passed. |
+| Member web | Playwright passed 20 checks against the Verify page in desktop Chromium and mobile-width WebKit, both themes. Before submission, while pending and during review, a single warning identified the relevant video. Only the eight active-request checks showed when replacement becomes available. The warning cleared after replacement or approval. The harness used local fonts, synthetic sessions and media responses. No horizontal overflow or page errors appeared. |
+| Android and iPhone | Twelve English checks passed in visible simulators across light and dark. The trim message appeared before submission and during a pending request with a second-page attachment. Only the pending case explained when replacement becomes available. The warning disappeared after approval. The first synthetic transport attempt did not load reliably. The passing runs supplied synthetic owner reads directly to the existing screen and restored both QA hosts and appearance settings. These runs exercised display state only. |
+| Catalogue and language | The register covers 453 BRD identifiers, 701 cases and 26 controls. 124 cases link to named automated assertions. Inventory recorded 2,574 candidates, 1,850 distinct strings and 115 templates. Only the English source catalogue was checked across 30 namespaces. Privacy register checks and 219 QA, five media and four capacity tests passed. |
+
+The first caption test assumed a 62-second subtitle would make MP4 report 62 seconds. In the local scanner image, MP4 reported the two seconds of actual picture while WebM included the subtitle. The revised regression checks both files. WebM exercises the inconclusive timing path and MP4 produces a short copy without captions. All 36 encoder tests passed in isolation.
+
+An intermediate run recorded a clock jump and a consent expiry test accepted a timestamp that was meant to be in the past. The test now derives that timestamp from the database clock, retains the refusal assertion and checks for unwanted side effects. All 14 consent HTTP checks passed on rerun. The superseded run was stopped after overlapping local workloads timed out during video fixture creation.
+
+The outage test used controlled storage and search responses and moved only fixture deadlines. Live provider erasure, deployed search permissions, signed-device uploads, language approval and rollout remain separate checks. Existing databases were left intact.
+
 ## Language readiness
 
 ### Discover and job details

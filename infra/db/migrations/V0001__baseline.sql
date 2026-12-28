@@ -745,6 +745,10 @@ CREATE TABLE account_deletion_targets (
   PRIMARY KEY (subject_hash, bucket, object_key)
 );
 
+-- Empty buckets identify search projections. Page storage first even for large job histories.
+CREATE INDEX account_deletion_sweep_idx ON account_deletion_targets
+  (subject_hash, (bucket = ''), bucket, object_key);
+
 -- The poster and assigned provider are handled by the calling query.
 CREATE FUNCTION job_audience_allows(poster uuid, viewer uuid, audience job_visibility)
 RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$

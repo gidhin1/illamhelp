@@ -1,6 +1,7 @@
 package com.illamhelp.api.events;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -92,6 +93,8 @@ class OutboxRelayIntegrationTest {
     when(props.openSearchIndexJobs()).thenReturn(index);
     var search = new JobsSearchService(props,RestClient.builder());
     projection = new JobSearchProjection(jdbc,search);
+    assertThatThrownBy(() -> projection.refresh(UUID.randomUUID()))
+        .isInstanceOf(IllegalStateException.class).hasMessage("Missing job search projection");
     db.update("INSERT INTO users(id,username,role) VALUES (?,'relay_fixture','both')", owner);
     var tx = new TransactionTemplate(new DataSourceTransactionManager(data));
     tx.executeWithoutResult(status -> { post(UUID.randomUUID()); status.setRollbackOnly(); });
