@@ -55,7 +55,7 @@ export function interpolate(locale: string, text: string, args: MessageArguments
     if (!owns(args, key)) return unavailable();
     used.add(key);
     const value = args[key];
-    if (key === "count") {
+    if (key === "count" || key === "shown") {
       const raw = String(integer(value));
       return digits === latin ? raw : raw.replace(/[0-9]/g, digit => digits[Number(digit)]);
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import { formatUiError } from "@illamhelp/shared-types";
+import { staffDashboard as copy } from "@illamhelp/shared-types/messages/staffDashboard";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -16,20 +16,36 @@ import {
   EmptyState,
 } from "@/components/ui/primitives";
 import {
-  ModerationQueueItem,
+  formatDate,
+  formatStaffNumber,
+  formatUiError,
+  type ModerationQueueItem,
   listModerationQueue
 } from "@/lib/api";
 
 const previewSize = 5;
 const summaryTimeoutMs = 8_000;
 
-function formatQueuedDate(value: string): string {
-  return new Intl.DateTimeFormat("en", {
-    day: "numeric",
-    month: "short",
-    hour: "numeric",
-    minute: "2-digit"
-  }).format(new Date(value));
+function mediaSummary(item: ModerationQueueItem) {
+  const state = {
+    uploaded: copy.uploaded,
+    scanning: copy.scanning,
+    ai_reviewed: copy.screened,
+    human_review_pending: copy.human,
+    approved: copy.approved,
+    rejected: copy.rejected,
+    appeal_pending: copy.appealPending,
+    appeal_resolved: copy.appealResolved
+  };
+  const kind = item.kind === "image" ? copy.photo : item.kind === "video" ? copy.video : copy.unknownFile;
+  const purpose = item.purpose === "profile" ? copy.profile : item.purpose === "job" ? copy.job
+    : item.purpose === "verification_document" ? copy.verification : copy.unknownPurpose;
+  return {
+    id: item.mediaId,
+    state: Object.hasOwn(state, item.mediaState) ? state[item.mediaState] : copy.unknownState,
+    title: copy.summary({ kind, purpose }),
+    queued: copy.queued({ date: formatDate(item.moderationCreatedAt) })
+  };
 }
 
 function DashboardContent(): React.JSX.Element {
@@ -73,8 +89,8 @@ function DashboardContent(): React.JSX.Element {
         if (!cancelled) {
           setSummary(null);
           setError(signal.aborted
-            ? "Uploads took too long to load. Check your connection and retry."
-            : formatUiError(requestError, "Couldn’t load uploads. Refresh the queue to try again."));
+            ? copy.timeout
+            : formatUiError(requestError, copy.loadError));
         }
         controller.abort();
       } finally {
@@ -89,22 +105,17 @@ function DashboardContent(): React.JSX.Element {
     };
   }, [accessToken, revision]);
 
-  const pendingItems = (summary?.items ?? []).map(item => ({
-    id: item.mediaId,
-    state: item.mediaState.replaceAll("_", " "),
-    title: `${item.kind === "image" ? "Photo" : "Video"} · ${item.purpose.replaceAll("_", " ")}`,
-    queued: formatQueuedDate(item.moderationCreatedAt)
-  }));
-  const unavailable = error ? "Unavailable" : "Loading…";
+  const pendingItems = (summary?.items ?? []).map(mediaSummary);
+  const unavailable = error ? copy.unavailable : copy.loading;
   const nextItem = pendingItems[0] ?? null;
 
   return (
     <div className="stack" style={{ gap: 0 }}>
       {/* Sticky Header */}
       <div className="top-header">
-        <h1 className="display-title" style={{ fontSize: "1.5rem" }}>Review work</h1>
+        <h1 className="display-title" style={{ fontSize: "1.5rem" }}>{copy.title}</h1>
         <div className="section-actions">
-           <Link className="button secondary" href="/moderation">Review uploads</Link>
+           <Link className="button secondary" href="/moderation">{copy.uploads}</Link>
         </div>
       </div>
 
@@ -115,7 +126,7 @@ function DashboardContent(): React.JSX.Element {
             <Button type="button" variant="secondary" onClick={() => {
               setError(null);
               setRevision((current) => current + 1);
-            }}>Retry dashboard</Button>
+            }}>{copy.retry}</Button>
           </div>
         ) : null}
 
@@ -124,90 +135,94 @@ function DashboardContent(): React.JSX.Element {
             <Card variant="review" className="stack admin-workbench-primary">
               <div className="admin-workbench-header">
                 <div>
-                  <span className="pill">Uploads to review</span>
-                  <h2>Review the oldest uploads first.</h2>
-                  <p className="muted-text">Open the queue to review uploads and record decisions.</p>
+                  <span className="pill">{copy.waiting}</span>
+                  <h2>{copy.oldest}</h2>
+                  <p className="muted-text">{copy.instructions}</p>
                 </div>
-                <Link className="button" href="/moderation">Open moderation queue</Link>
+                <Link className="button" href="/moderation">{copy.openQueue}</Link>
               </div>
 
               {!summary ? <p role="status" className="muted-text">{unavailable}</p> : nextItem ? (
                 <div className="admin-next-review-card">
                   <div>
                     <div className="admin-next-title">{nextItem.title}</div>
-                    <div className="admin-review-id">Media ID: {nextItem.id}</div>
+                    <div className="admin-review-id">{copy.mediaId} <bdi>{nextItem.id}</bdi></div>
                   </div>
                   <div className="admin-next-meta">
                     <span className="pill">{nextItem.state}</span>
-                    <span className="muted-text">Queued {nextItem.queued}</span>
+                    <span className="muted-text">{nextItem.queued}</span>
                   </div>
                 </div>
               ) : (
                 <EmptyState
-                  title="No pending media reviews"
-                  body="Uploads appear here when automated checks send them for review."
+                  title={copy.empty}
+                  body={copy.emptyHint}
                 />
               )}
             </Card>
 
             <Card variant="summary" className="stack admin-workbench-side">
-              <h3>Media queue</h3>
+              <h3>{copy.mediaQueue}</h3>
               <div className="admin-queue-health">
                 <div>
-                  <strong>{summary?.total ?? unavailable}</strong>
-                  <span>Total items</span>
+                  <strong>{summary ? formatStaffNumber(summary.total) : unavailable}</strong>
+                  <span>{copy.total}</span>
                 </div>
                 <div>
-                  <strong data-testid="dashboard-pending-count">{summary?.pending ?? unavailable}</strong>
-                  <span>Pending</span>
+                  <strong data-testid="dashboard-pending-count">{summary ? formatStaffNumber(summary.pending) : unavailable}</strong>
+                  <span>{copy.pending}</span>
                 </div>
                 <div>
-                  <strong>{summary?.approved ?? unavailable}</strong>
-                  <span>Approved</span>
+                  <strong>{summary ? formatStaffNumber(summary.approved) : unavailable}</strong>
+                  <span>{copy.approved}</span>
                 </div>
                 <div>
-                  <strong>{summary?.rejected ?? unavailable}</strong>
-                  <span>Rejected</span>
+                  <strong>{summary ? formatStaffNumber(summary.rejected) : unavailable}</strong>
+                  <span>{copy.rejected}</span>
                 </div>
               </div>
-              <div><Link href="/moderation" className="button ghost">View media queue</Link></div>
-              <div><Link href="/verifications" className="button ghost">Review verification requests</Link></div>
+              <div><Link href="/moderation" className="button ghost">{copy.viewQueue}</Link></div>
+              <div><Link href="/verifications" className="button ghost">{copy.reviewVerification}</Link></div>
             </Card>
           </div>
 
-          <div className="grid two" style={{ alignItems: "start" }} aria-label="Operations actions">
+          <div className="grid two" style={{ alignItems: "start" }} aria-label={copy.operations}>
             <Card variant="action" className="stack">
               <div>
-                 <h3>Pending review queue</h3>
+                 <h3>{copy.pendingTitle}</h3>
                  <p className="muted-text">
-                   {!summary ? unavailable : summary.pending > 0 ? `${summary.pending} item${summary.pending === 1 ? " needs" : "s need"} a human decision.` : "No uploads are waiting for a staff decision."}
+                   {!summary ? unavailable : summary.pending > 0 ? copy.decisions({ count: summary.pending }) : copy.noDecisions}
                  </p>
               </div>
               <div className="admin-pending-list" data-testid="dashboard-pending-list">
-                <VisibleRows rows={pendingItems} label={`Filter the ${previewSize} oldest uploads`}
-                  placeholder="Media ID, type or purpose" fields={item => [item.id, item.title, item.queued]}>
+                <VisibleRows rows={pendingItems} label={copy.filter({ count: previewSize })}
+                  hint={copy.filterHint} fields={item => [item.id, item.title, item.queued]}>
                   {items => items.length > 0 && (
                     <ul className="admin-pending-rows">
                       {items.map(item => (
                         <li key={item.id} className="admin-pending-item">
                           <strong>{item.title}</strong>
-                          <div className="admin-review-id">Media ID: {item.id}</div>
-                          <span className="muted-text">Queued {item.queued}</span>
+                          <div className="admin-review-id">{copy.mediaId} <bdi>{item.id}</bdi></div>
+                          <span className="muted-text">{item.queued}</span>
                         </li>
                       ))}
                     </ul>
                   )}
                 </VisibleRows>
               </div>
-              <Link href="/moderation" className="button secondary" style={{ marginTop: 8, width: "100%" }}>Review pending media</Link>
+              {/* The rows move this link as they load. Keep the independent
+                  queue links above available even when totals are unknown. */}
+              {summary && summary.pending > 0 ? (
+                <Link href="/moderation" className="button secondary" style={{ marginTop: 8, width: "100%" }}>{copy.reviewPending}</Link>
+              ) : null}
             </Card>
 
             <Card variant="action" className="stack">
-              <h3>Search contact sharing and account activity</h3>
+              <h3>{copy.searchTitle}</h3>
               <p className="muted-text">
-                Use a member ID to check who requested contact details and when access changed.
+                {copy.searchHint}
               </p>
-              <Link href="/audit" className="button secondary" style={{ marginTop: 8, width: "100%" }}>Search member activity</Link>
+              <Link href="/audit" className="button secondary" style={{ marginTop: 8, width: "100%" }}>{copy.search}</Link>
             </Card>
           </div>
 

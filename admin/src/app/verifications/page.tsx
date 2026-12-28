@@ -1,12 +1,14 @@
 "use client";
 
-import { formatUiError, mustRecheckMutation } from "@illamhelp/shared-types";
+import { mustRecheckMutation } from "@illamhelp/shared-types";
+import { staffVerification } from "@illamhelp/shared-types/messages/staffVerification";
 
 import { ActionControl } from "@illamhelp/ui-web";
 
 import { useCallback, useRef, useState } from "react";
 import { useStaffQueue } from "@/components/ui/useStaffQueue";
 import { hasPreview } from "@/lib/review";
+import { staffWordingReady } from "@/lib/staff-wording";
 
 import { PageShell } from "@/components/PageShell";
 import { BackToQueue, ReviewConfirmation, ReviewReceipt, useReviewWorkspace, type ReviewDecision } from "@/components/ui/ReviewWorkspace";
@@ -25,6 +27,7 @@ import {
 } from "@/components/ui/primitives";
 import {
     formatDate,
+    formatUiError,
     getModerationDetails,
     listVerifications,
     ModerationDetails,
@@ -33,11 +36,11 @@ import {
 } from "@/lib/api";
 
 const STATUS_OPTS = [
-  { value: "pending", label: "Pending" },
-  { value: "under_review", label: "Under review" },
-  { value: "approved", label: "Approved" },
-  { value: "rejected", label: "Rejected" },
-  { value: "", label: "All statuses" }
+  { value: "pending", label: staffVerification.pending },
+  { value: "under_review", label: staffVerification.underReview },
+  { value: "approved", label: staffVerification.approved },
+  { value: "rejected", label: staffVerification.rejected },
+  { value: "", label: staffVerification.all }
 ];
 
 type VerificationSortOrder = "oldest" | "newest";
@@ -47,7 +50,7 @@ function shortId(value: string): string {
 }
 
 function statusLabel(status: VerificationRecord["status"]): string {
-    return STATUS_OPTS.find((option) => option.value === status)?.label ?? status;
+    return STATUS_OPTS.find((option) => option.value === status)?.label ?? staffVerification.unknownStatus;
 }
 
 function statusColor(status: VerificationRecord["status"]): string {
@@ -58,7 +61,16 @@ function statusColor(status: VerificationRecord["status"]): string {
 }
 
 function documentTypeLabel(documentType: string): string {
-    return documentType.replaceAll("_", " ");
+    // The API accepts free text. Never print an unrecognized type from an upload.
+    switch (documentType) {
+        case "government_id": return staffVerification.governmentId;
+        case "professional_certification": return staffVerification.professionalCertificate;
+        case "business_license": return staffVerification.businessLicence;
+        case "utility_bill": return staffVerification.utilityBill;
+        case "identity": return staffVerification.identity;
+        case "passport": return staffVerification.passport;
+        default: return staffVerification.otherDocument;
+    }
 }
 
 const requestKey = (item: VerificationRecord) => item.id;
@@ -101,7 +113,7 @@ function VerificationsContent(): React.JSX.Element {
     }
 
     const onPreviewDocument = async (mediaId: string): Promise<void> => {
-        if (!accessToken || !selectedRequest?.documentMediaIds.includes(mediaId)) return;
+        if (!staffWordingReady() || !accessToken || !selectedRequest?.documentMediaIds.includes(mediaId)) return;
         const request = ++previewRequest.current;
         setPreview(null);
         setRejectedFile(false);
@@ -110,26 +122,26 @@ function VerificationsContent(): React.JSX.Element {
         setPreviewError(null);
         try {
             const details = await getModerationDetails(mediaId, accessToken, selectedRequest.id);
-            if (request !== previewRequest.current) return;
+            if (request !== previewRequest.current || !staffWordingReady()) return;
             if (details.media.id !== mediaId || details.media.ownerUserId !== selectedRequest.userId ||
                 details.media.purpose !== "verification_document") {
-                setPreviewError("The document changed. Refresh the queue and reopen the request.");
+                setPreviewError(staffVerification.changed);
                 return;
             }
             if (details.media.state === "rejected") {
                 setRejectedFile(true);
-                setPreviewError("This document failed screening. Ask the applicant to submit a new copy in your decision notes.");
+                setPreviewError(staffVerification.screeningFailed);
                 return;
             }
             if (details.media.state !== "approved" || !hasPreview(details.media, mediaId, true)) {
-                setPreviewError("This document has no safe preview. Check the request again when screening is complete.");
+                setPreviewError(staffVerification.unavailable);
                 return;
             }
             setPreview(details);
         } catch (err) {
             if (request === previewRequest.current) {
                 setPreview(null);
-                setPreviewError(formatUiError(err, "Couldn’t open this document. Select Preview document to try again."));
+                setPreviewError(formatUiError(err, staffVerification.previewError));
             }
         } finally {
             if (request === previewRequest.current) setPreviewLoadingId(null);
@@ -141,7 +153,7 @@ function VerificationsContent(): React.JSX.Element {
         notes: string,
         nextDecision: ReviewDecision
     ): Promise<void> => {
-        if (!accessToken || writing.current || actionLoading || selectedRequest?.id !== requestId) return;
+        if (!staffWordingReady() || !accessToken || writing.current || actionLoading || selectedRequest?.id !== requestId) return;
         if (nextDecision === "approved" ? !allDocumentsSeen : !canReject) return;
         writing.current = true;
         setActionLoading(true);
@@ -165,10 +177,10 @@ function VerificationsContent(): React.JSX.Element {
             if (mustRecheckMutation(err)) {
                 clearReview();
                 setReviewNotesById({});
-                setQueueNotice(formatUiError(err, "We couldn’t confirm your decision. Check the request’s status before reviewing it again."));
+                setQueueNotice(formatUiError(err, staffVerification.unconfirmed));
                 queue.refresh();
             } else {
-                setDecisionError(formatUiError(err, "Check your decision and notes before trying again."));
+                setDecisionError(formatUiError(err, staffVerification.retry));
             }
         } finally {
             writing.current = false;
@@ -211,9 +223,9 @@ function VerificationsContent(): React.JSX.Element {
              <div className="stack admin-review-page" data-review-open={workspace.open}>
                <div className="admin-review-topbar">
                  <div className="admin-review-title-block">
-                    <h1 className="display-title admin-review-title">Review verification requests</h1>
+                    <h1 className="display-title admin-review-title">{staffVerification.title}</h1>
                  </div>
-                 <div className="admin-review-segmented review-queue-filters" role="group" aria-label="Verification status">
+                 <div className="admin-review-segmented review-queue-filters" role="group" aria-label={staffVerification.filter}>
                     {STATUS_OPTS.map((opt) => (
                         <ActionControl
                           key={opt.value}
@@ -234,51 +246,50 @@ function VerificationsContent(): React.JSX.Element {
                                 <Card variant="summary" className="verification-queue-panel admin-review-panel stack" style={{ padding: 0, overflow: "hidden" }}>
                                     <div className="verification-panel-header admin-review-panel-header">
                                       <div>
-                                        <h2 id="verification-queue-title" tabIndex={-1}>Verification queue</h2>
+                                        <h2 id="verification-queue-title" tabIndex={-1}>{staffVerification.queue}</h2>
                                         <p className="muted-text" data-testid="verification-queue-count" role="status">
-                                          {queue.total !== undefined ? `Showing ${items.length} of ${queue.total} ${queue.total === 1 ? "request" : "requests"}` : null}
+                                          {queue.total !== undefined ? staffVerification.showing({ shown: items.length, count: queue.total }) : null}
                                         </p>
                                       </div>
                                       <Button type="button" variant="ghost" disabled={loading || actionLoading} onClick={() => { clearReview(); queue.refresh(); }}>
-                                        Refresh queue
+                                        {staffVerification.refresh}
                                       </Button>
                                     </div>
                                     <div className="admin-review-queue-tools">
-                                      <Field label="Find applicant">
+                                      <Field label={staffVerification.find} hint={staffVerification.searchHint}>
                                         <TextInput
                                           data-testid="verification-queue-search"
                                           value={queueSearch}
                                           disabled={actionLoading}
                                           maxLength={100}
                                           onChange={(event) => { clearReview(); setQueueSearch(event.target.value); }}
-                                          placeholder="Member or request ID, document type"
                                         />
                                       </Field>
-                                      <Field label="Order">
+                                      <Field label={staffVerification.order}>
                                         <SelectInput
                                           data-testid="verification-sort-order"
                                           value={queueSortOrder}
                                           disabled={actionLoading}
                                           onChange={(event) => { clearReview(); setQueueSortOrder(event.target.value as VerificationSortOrder); }}
                                         >
-                                          <option value="oldest">Oldest first</option>
-                                          <option value="newest">Newest first</option>
+                                          <option value="oldest">{staffVerification.oldest}</option>
+                                          <option value="newest">{staffVerification.newest}</option>
                                         </SelectInput>
                                       </Field>
                                     </div>
                                     {queueNotice ? <Banner tone="error">{queueNotice}</Banner> : null}
                                     {error ? <Banner tone="error">{error}</Banner> : null}
                                     {loading ? (
-                                        <div style={{ padding: "var(--spacing-xl)", textAlign: "center" }}><p className="muted-text">Loading verification requests...</p></div>
+                                        <div style={{ padding: "var(--spacing-xl)", textAlign: "center" }}><p className="muted-text">{staffVerification.loading}</p></div>
                                     ) : !items.length && !error ? (
                                         <div style={{ padding: "var(--spacing-xl)" }}>
                                           <EmptyState
-                                              title="No verification requests"
-                                              body={queueSearch ? "Clear your search or choose another status." : "Choose another status or refresh the queue."}
+                                              title={staffVerification.empty}
+                                              body={queueSearch ? staffVerification.emptySearch : staffVerification.emptyStatus}
                                           />
                                         </div>
                                     ) : (
-                                        <div className="verification-queue-list admin-review-list-group" role="region" aria-label="Verification requests">
+                                        <div className="verification-queue-list admin-review-list-group" role="region" aria-label={staffVerification.requests}>
                                               {items.map((item) => {
                                                 const selected = selectedRequest?.id === item.id;
                                                 return (
@@ -301,15 +312,17 @@ function VerificationsContent(): React.JSX.Element {
                                                       <strong>{documentTypeLabel(item.documentType)}</strong>
                                                       <span className="pill" style={{ color: statusColor(item.status) }}>{statusLabel(item.status)}</span>
                                                     </span>
-                                                    <span className="verification-queue-id">Member ID: {item.userId}</span>
-                                                    <span className="muted-text">{item.documentMediaIds.length} private {item.documentMediaIds.length === 1 ? "document" : "documents"} · {formatDate(item.createdAt)}</span>
+                                                    <span className="verification-queue-id">{staffVerification.memberId} <bdi dir="ltr">{item.userId}</bdi></span>
+                                                    <span className="muted-text">{staffVerification.documents({
+                                                      count: item.documentMediaIds.length, date: formatDate(item.createdAt)
+                                                    })}</span>
                                                   </ActionControl>
                                                 );
                                               })}
                                           {nextCursor ? (
                                             <div className="queue-page-actions">
                                               <Button type="button" variant="secondary" disabled={queue.loadingMore || actionLoading} onClick={queue.loadMore}>
-                                                {queue.loadingMore ? "Loading…" : "Load more requests"}
+                                                {queue.loadingMore ? staffVerification.loadingMore : staffVerification.loadMore}
                                               </Button>
                                             </div>
                                           ) : null}
@@ -320,56 +333,60 @@ function VerificationsContent(): React.JSX.Element {
                                 <Card as="section" id="verification-review" aria-labelledby="verification-review-title" variant="review" className="verification-review-panel admin-review-panel admin-review-detail-panel stack" data-testid="verification-review-panel">
                                   <BackToQueue onClick={backToQueue} />
                                   <div className="admin-review-detail-header">
-                                    <h2 id="verification-review-title" tabIndex={-1}>{selectedRequest ? documentTypeLabel(selectedRequest.documentType) : "Verification details"}</h2>
+                                    <h2 id="verification-review-title" tabIndex={-1}>{selectedRequest ? documentTypeLabel(selectedRequest.documentType) : staffVerification.details}</h2>
                                     {selectedRequest ? <span className="pill" style={{ color: statusColor(selectedRequest.status) }}>{statusLabel(selectedRequest.status)}</span> : null}
                                   </div>
-                                  {receipt ? <ReviewReceipt>Verification {receipt.status} successfully.</ReviewReceipt> : null}
+                                  {receipt ? <ReviewReceipt>
+                                    {receipt.status === "approved" ? staffVerification.approvedReceipt : staffVerification.rejectedReceipt}
+                                  </ReviewReceipt> : null}
                                   {selectedRequest ? (
                                     <>
-                                      <div className="verification-facts" aria-label="Verification request details">
+                                      <div className="verification-facts" aria-label={staffVerification.facts}>
                                         <div>
-                                          <span className="muted-text">Applicant</span>
-                                          <strong>Member {shortId(selectedRequest.userId)}</strong>
-                                          <span className="verification-queue-id">{selectedRequest.userId}</span>
+                                          <span className="muted-text">{staffVerification.applicant}</span>
+                                          <strong>{staffVerification.member({ id: shortId(selectedRequest.userId) })}</strong>
+                                          <bdi dir="ltr" className="verification-queue-id">{selectedRequest.userId}</bdi>
                                         </div>
                                         <div>
-                                          <span className="muted-text">Request</span>
+                                          <span className="muted-text">{staffVerification.request}</span>
                                           <strong>{formatDate(selectedRequest.createdAt)}</strong>
-                                          <span className="verification-queue-id">{selectedRequest.id}</span>
+                                          <bdi dir="ltr" className="verification-queue-id">{selectedRequest.id}</bdi>
                                         </div>
                                         {selectedRequest.reviewedAt ? (
                                           <div>
-                                            <span className="muted-text">Reviewed</span>
+                                            <span className="muted-text">{staffVerification.reviewed}</span>
                                             <strong>{formatDate(selectedRequest.reviewedAt)}</strong>
                                           </div>
                                         ) : null}
                                       </div>
 
                                       {selectedRequest.notes ? (
-                                        <Banner tone="info"><strong>Applicant note</strong><br />{selectedRequest.notes}</Banner>
+                                        <Banner tone="info"><strong>{staffVerification.applicantNote}</strong><br /><bdi>{selectedRequest.notes}</bdi></Banner>
                                       ) : null}
 
                                       <div className="stack">
                                         <div>
-                                          <h3>Private documents</h3>
-                                          <p className="muted-text">Use these files only to review this request. They stay private after approval.</p>
+                                          <h3>{staffVerification.privateDocuments}</h3>
+                                          <p className="muted-text">{staffVerification.privacy}</p>
                                         </div>
                                         {previewError ? <Banner tone="error">{previewError}</Banner> : null}
                                         {selectedRequest.documentMediaIds.length === 0 ? (
-                                          <Banner tone="error">No private documents are attached to this verification request.</Banner>
+                                          <Banner tone="error">{staffVerification.noDocuments}</Banner>
                                         ) : (
                                           <div className="verification-evidence-grid">
                                             {selectedRequest.documentMediaIds.map((mediaId, index) => {
                                               const details = preview?.media.id === mediaId ? preview : null;
                                               return (
                                                 <div key={mediaId} className="verification-document-preview">
-                                                  <strong>Document {index + 1}{seen.includes(mediaId) ? " · Previewed" : ""}</strong>
-                                                  <span className="verification-queue-id">{mediaId}</span>
+                                                  <strong>{seen.includes(mediaId)
+                                                    ? staffVerification.previewed({ count: index + 1 })
+                                                    : staffVerification.document({ count: index + 1 })}</strong>
+                                                  <bdi dir="ltr" className="verification-queue-id">{mediaId}</bdi>
                                                   {details && previewLoadingId !== mediaId ? (
                                                     <div data-testid={`verification-document-preview-${mediaId}`}>
                                                       <ReviewMediaPreview
                                                         media={details.media}
-                                                        alt="Private verification document preview"
+                                                        alt={staffVerification.previewDescription}
                                                         onReady={() => setSeen((current) => current.includes(mediaId) ? current : [...current, mediaId])}
                                                         onFailure={() => setSeen((current) => current.filter((id) => id !== mediaId))}
                                                       />
@@ -381,9 +398,9 @@ function VerificationsContent(): React.JSX.Element {
                                                     disabled={previewLoadingId !== null}
                                                     onClick={() => void onPreviewDocument(mediaId)}
                                                   >
-                                                    {previewLoadingId === mediaId ? "Loading preview…" : details ? "Refresh preview" : "Preview document"}
+                                                    {previewLoadingId === mediaId ? staffVerification.previewLoading : details ? staffVerification.previewRefresh : staffVerification.previewOpen}
                                                   </Button>
-                                                  {details ? <Button type="button" variant="ghost" onClick={closePreview}>Close preview</Button> : null}
+                                                  {details ? <Button type="button" variant="ghost" onClick={closePreview}>{staffVerification.previewClose}</Button> : null}
                                                 </div>
                                               );
                                             })}
@@ -393,34 +410,35 @@ function VerificationsContent(): React.JSX.Element {
 
                                       {selectedIsComplete ? (
                                         <div className="admin-review-form stack">
-                                          <h3>Recorded decision</h3>
-                                          <p>{selectedRequest.reviewerNotes || "No decision note was recorded."}</p>
+                                          <h3>{staffVerification.recorded}</h3>
+                                          <p>{selectedRequest.reviewerNotes ? <bdi>{selectedRequest.reviewerNotes}</bdi> : staffVerification.noNote}</p>
                                         </div>
                                       ) : (
                                         <div className="admin-review-form stack">
-                                          <h3>Record a decision</h3>
-                                          <Field label="Decision notes" hint="To reject, write at least 8 characters explaining what the applicant needs to fix. The applicant can read the note.">
+                                          <h3>{staffVerification.decision}</h3>
+                                          <Field label={staffVerification.notes} hint={staffVerification.notesHint}>
                                             <TextArea
+                                              dir="auto"
                                               maxLength={1000}
                                               value={selectedReviewNotes}
                                               disabled={actionLoading}
                                               onChange={(event) => setReviewNotesById((previous) => ({ ...previous, [selectedRequest.id]: event.target.value }))}
-                                              placeholder="Add a decision note"
+                                              placeholder={staffVerification.placeholder}
                                             />
                                           </Field>
                                           <div className="verification-decision-actions">
                                             <Button type="button" data-testid={`verification-approve-${selectedRequest.id}`} disabled={actionLoading || !allDocumentsSeen} onClick={() => { setDecisionError(null); setDecision("approved"); }}>
-                                              Approve verification
+                                              {staffVerification.approve}
                                             </Button>
                                             <Button type="button" variant="secondary" data-testid={`verification-reject-${selectedRequest.id}`} disabled={actionLoading || !canReject} onClick={() => { setDecisionError(null); setDecision("rejected"); }}>
-                                              Reject verification
+                                              {staffVerification.reject}
                                             </Button>
                                           </div>
-                                          {!selectedHasDocuments ? <p className="field-error">A private document is required before you can record a decision.</p> :
-                                            !allDocumentsSeen && !rejectedFile ? <p className="muted-text">Preview every document before recording a decision.</p> : null}
+                                          {!selectedHasDocuments ? <p className="field-error">{staffVerification.required}</p> :
+                                            !allDocumentsSeen && !rejectedFile ? <p className="muted-text">{staffVerification.previewRequired}</p> : null}
                                         </div>
                                       )}
-                                      {receipt ? <Button type="button" variant="secondary" className="review-receipt-back" onClick={backToQueue}>Return to queue</Button> : null}
+                                      {receipt ? <Button type="button" variant="secondary" className="review-receipt-back" onClick={backToQueue}>{staffVerification.returnToQueue}</Button> : null}
                                       <ReviewConfirmation
                                         decision={decision}
                                         subject="verification"
@@ -429,16 +447,16 @@ function VerificationsContent(): React.JSX.Element {
                                         onConfirm={() => { if (decision) void onReview(selectedRequest.id, selectedReviewNotes, decision); }}
                                       >
                                         <p>{decision === "rejected"
-                                          ? "The applicant will see your reason and can submit a new request."
-                                          : "This marks the member as verified. Their documents stay private."}</p>
-                                        {selectedReviewNotes.trim() ? <p className="review-confirm-note">{selectedReviewNotes.trim()}</p> : null}
+                                          ? staffVerification.rejectEffect
+                                          : staffVerification.approveEffect}</p>
+                                        {selectedReviewNotes.trim() ? <p className="review-confirm-note" dir="auto">{selectedReviewNotes.trim()}</p> : null}
                                         {decisionError ? <Banner tone="error">{decisionError}</Banner> : null}
                                       </ReviewConfirmation>
                                     </>
                                   ) : (
                                     <EmptyState
-                                      title="Select a verification request"
-                                      body="Choose a request from the queue to review private documents and record a decision."
+                                      title={staffVerification.select}
+                                      body={staffVerification.instructions}
                                     />
                                   )}
                                 </Card>

@@ -1,12 +1,14 @@
 "use client";
 
-import { formatUiError, mustRecheckMutation } from "@illamhelp/shared-types";
+import { mustRecheckMutation } from "@illamhelp/shared-types";
+import { staffModeration as copy } from "@illamhelp/shared-types/messages/staffModeration";
 
 import { ActionControl } from "@illamhelp/ui-web";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStaffQueue } from "@/components/ui/useStaffQueue";
 import { hasPreview } from "@/lib/review";
+import { staffWordingReady } from "@/lib/staff-wording";
 
 import { PageShell } from "@/components/PageShell";
 import { BackToQueue, ReviewConfirmation, ReviewReceipt, useReviewWorkspace, type ReviewDecision } from "@/components/ui/ReviewWorkspace";
@@ -27,6 +29,9 @@ import {
   ModerationDetails,
   ModerationProcessResult,
   ModerationQueueItem,
+  formatDate,
+  formatStaffNumber,
+  formatUiError,
   getModerationDetails,
   listModerationQueue,
   processModerationQueue,
@@ -41,74 +46,127 @@ function shortId(value: string): string {
   return value.length > 12 ? `${value.slice(0, 8)}...${value.slice(-4)}` : value;
 }
 
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat("en", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit"
-  }).format(new Date(value));
-}
-
 function purposeLabel(purpose: ModerationQueueItem["purpose"]): string {
-  return purpose === "profile" ? "Profile media" : "Job media";
+  if (purpose === "profile") return copy.profileMedia;
+  return purpose === "job" ? copy.jobMedia : copy.unknownStatus;
 }
 
 const reviewReasons = [
-  { value: "policy_contact_details", label: "Contact details" },
-  { value: "policy_private_information", label: "Private information" },
-  { value: "policy_prohibited_content", label: "Prohibited content" },
-  { value: "policy_unrelated_media", label: "Unrelated media" }
+  { value: "policy_contact_details", label: copy.contactDetails },
+  { value: "policy_private_information", label: copy.privateInformation },
+  { value: "policy_prohibited_content", label: copy.prohibitedContent },
+  { value: "policy_unrelated_media", label: copy.unrelatedMedia }
 ];
 
-function stateLabel(value: string): string {
-  if (value === "appeal_pending") return "Appeal pending";
-  if (value === "human_review_pending") return "Human review pending";
-  const label = value.replaceAll("_", " ");
-  return label.charAt(0).toUpperCase() + label.slice(1);
+type ReviewState = ModerationQueueItem["mediaState" | "stage" | "status"];
+const stateLabels: Record<ReviewState, string> = {
+  pending: copy.pending,
+  running: copy.running,
+  approved: copy.approved,
+  rejected: copy.rejected,
+  error: copy.error,
+  uploaded: copy.uploaded,
+  scanning: copy.scanning,
+  ai_reviewed: copy.aiReviewed,
+  human_review_pending: copy.humanReviewPending,
+  appeal_pending: copy.appealPending,
+  appeal_resolved: copy.appealResolved,
+  technical_validation: copy.detailTechnical,
+  ai_review: copy.detailAutomatic,
+  human_review: copy.detailHuman
+};
+
+function stateLabel(value: ReviewState): string {
+  return Object.hasOwn(stateLabels, value) ? stateLabels[value] : copy.unknownStatus;
 }
 
-function screeningLabel(value: string): string {
-  const labels: Record<string, string> = {
-    clean: "No malware detected",
-    unverified: "File checksum could not be verified",
-    decoded: "Photo decoded",
-    animated_photo: "Animation needs review",
-    format_mismatch: "File format mismatch",
-    technical_photo_format_mismatch: "File format mismatch",
-    malware_detected: "Malware detected",
-    no_candidate: "No contact details flagged",
-    contact_candidate: "Possible contact details",
-    ambiguous_number: "Number needs review",
-    not_run: "Check not run",
-    disabled: "Check not run",
-    unavailable: "Check unavailable",
-    scanner_unavailable: "Scanner unavailable",
-    no_candidate_in_sample: "No contact details flagged in sampled frames",
-    incomplete_frame_check: "Frame check incomplete",
-    outside_screening_limits: "Video exceeds screening limits",
-    audio_not_checked: "Audio track found. Listen during review.",
-    no_audio_stream: "No audio track found",
-    silent_audio: "Decoded audio is silent",
-    multiple_audio_tracks: "Multiple audio tracks. Check each track.",
-    unsupported_audio_language: "Audio language needs review",
-    speech_unconfirmed: "Speech could not be confirmed",
-    spoken_contact_candidate: "Possible spoken contact details",
-    spoken_number_needs_review: "Spoken number needs review",
-    no_contact_in_transcript: "No contact details flagged in transcript",
-    possible_explicit_imagery: "Possible explicit imagery",
-    no_visual_candidate: "No explicit imagery flagged",
-    incomplete_visual_check: "Visual check incomplete",
-    below_50: "Below 50%",
-    "50_to_89": "50% to below 90%",
-    "90_or_above": "90% or higher",
-    no_scene_sample: "No scene change sampled",
-    scene_sampled: "Scene change sampled",
-    scene_already_sampled: "Scene change covered by a spaced sample",
-    scene_timestamp_unavailable: "Scene timestamp unavailable"
+const reasons = new Map<string, string>([
+  ...reviewReasons.map(({ value, label }) => [value, label] as const),
+  ["technical_photo_format_mismatch", copy.formatMismatch],
+  ["technical_size_out_of_bounds", copy.unsupportedSize],
+  ["technical_unsupported_content_type", copy.unsupportedType],
+  ["malware_detected", copy.malwareDetected],
+  ["scanner_unavailable", copy.scannerUnavailable],
+  ["processing_error", copy.processingError]
+]);
+
+// A future code or malformed scanner field must never expose raw evidence.
+const screeningLabels = new Map<string, string>([
+  ["clean", copy.detailClean],
+  ["unverified", copy.detailUnverified],
+  ["decoded", copy.detailDecoded],
+  ["undecodable", copy.detailUndecodable],
+  ["dimensions_out_of_bounds", copy.detailDimensions],
+  ["animated_photo", copy.detailAnimated],
+  ["format_mismatch", copy.formatMismatch],
+  ["malware_detected", copy.malwareDetected],
+  ["no_candidate", copy.detailNoContact],
+  ["contact_candidate", copy.detailPossibleContact],
+  ["ambiguous_number", copy.detailAmbiguousNumber],
+  ["not_run", copy.detailNotRun],
+  ["disabled", copy.detailNotRun],
+  ["unavailable", copy.detailUnavailable],
+  ["scanner_unavailable", copy.scannerUnavailable],
+  ["no_candidate_in_sample", copy.detailNoContactInSample],
+  ["incomplete_frame_check", copy.detailIncompleteFrames],
+  ["outside_screening_limits", copy.detailScreeningLimits],
+  ["audio_not_checked", copy.detailAudioNotChecked],
+  ["no_audio_stream", copy.detailNoAudio],
+  ["silent_audio", copy.detailSilentAudio],
+  ["multiple_audio_tracks", copy.detailMultipleTracks],
+  ["unsupported_audio_language", copy.detailUnsupportedLanguage],
+  ["speech_unconfirmed", copy.detailSpeechUnconfirmed],
+  ["spoken_contact_candidate", copy.detailSpokenContact],
+  ["spoken_number_needs_review", copy.detailSpokenNumber],
+  ["no_contact_in_transcript", copy.detailNoSpokenContact],
+  ["possible_explicit_imagery", copy.detailExplicit],
+  ["no_visual_candidate", copy.detailNoExplicit],
+  ["incomplete_visual_check", copy.detailVisualIncomplete],
+  ["below_50", copy.detailLowScore],
+  ["50_to_89", copy.detailMediumScore],
+  ["90_or_above", copy.detailHighScore],
+  ["no_scene_sample", copy.detailNoScene],
+  ["scene_sampled", copy.detailScene],
+  ["scene_already_sampled", copy.detailSceneCovered],
+  ["scene_timestamp_unavailable", copy.detailSceneTimeUnavailable]
+]);
+
+type Evidence = ModerationDetails["moderationJobs"][number]["details"];
+
+// The scanner emits up to four sample times and a single speech hint, in seconds.
+function screeningHints(evidence: Evidence) {
+  const hints: string[] = [];
+  const count = (value: unknown, label: (args: { count: number }) => string) => {
+    if (value === undefined) return;
+    hints.push(typeof value === "string" && /^[0-4]$/.test(value)
+      ? label({ count: Number(value) }) : copy.detailUnavailable);
   };
-  return labels[value] ?? stateLabel(value);
+  const detector = (value: unknown, allowed: RegExp, label: (args: { name: string }) => string) => {
+    if (value === undefined) return;
+    hints.push(typeof value === "string" && allowed.test(value) ? label({ name: value }) : copy.detailUnavailable);
+  };
+  const time = (value: string) => /^\d{1,2}\.\d{2}$/.test(value) && Number(value) <= 60
+    ? formatStaffNumber(Number(value), 2) : null;
+  const flags = (value: unknown, label: (args: { times: string }) => string) => {
+    if (value === undefined) return;
+    const times = typeof value === "string" ? value.split(",", 5).map(time) : [];
+    hints.push(times.length > 0 && times.length <= 4 && times.every((entry) => entry !== null)
+      ? label({ times: times.map((entry) => copy.detailSeconds({ time: entry })).join(", ") })
+      : copy.detailUnavailable);
+  };
+
+  count(evidence.videoFrameCount, copy.detailSampleCount);
+  count(evidence.videoVisualFrameCount, copy.detailVisualCount);
+  flags(evidence.videoVisualFlaggedSeconds, copy.detailVisualFlags);
+  detector(evidence.visualDetector, /^Falconsai · [0-9a-f]{7}$/, copy.detailVisualDetector);
+  flags(evidence.videoFlaggedSeconds, copy.detailFrameFlags);
+  if (evidence.videoAudioFlaggedSeconds !== undefined) {
+    const value = typeof evidence.videoAudioFlaggedSeconds === "string" ? time(evidence.videoAudioFlaggedSeconds) : null;
+    hints.push(value ? copy.detailListen({ time: value }) : copy.detailUnavailable);
+  }
+  detector(evidence.videoAudioDetector, /^whisper\.cpp$/, copy.detailSpeechDetector);
+  detector(evidence.contactDetector, /^tesseract eng\+mal$/, copy.detailTextDetector);
+  return hints;
 }
 
 const mediaKey = (item: ModerationQueueItem) => item.mediaId;
@@ -154,13 +212,17 @@ function ModerationContent(): React.JSX.Element {
       try {
         const result = await getModerationDetails(selectedMediaId, accessToken);
         if (result.media.id !== selectedMediaId || result.media.purpose === "verification_document") {
-          throw new Error("The upload changed. Refresh the queue.");
+          if (!cancelled) {
+            setDetails(null);
+            setDetailError(copy.detailChanged);
+          }
+          return;
         }
         if (!cancelled) setDetails(result);
       } catch (requestError) {
         if (!cancelled) {
           setDetails(null);
-          setDetailError(formatUiError(requestError, "Couldn’t load this upload. Try loading the details again."));
+          setDetailError(formatUiError(requestError, copy.detailLoadFailed));
         }
       } finally {
         if (!cancelled) setLoadingDetails(false);
@@ -218,7 +280,7 @@ function ModerationContent(): React.JSX.Element {
   }
 
   async function onProcessPending(): Promise<void> {
-    if (!accessToken || writing.current || queue.loading || queue.error) return;
+    if (!staffWordingReady() || !accessToken || writing.current || queue.loading || queue.error) return;
 
     writing.current = true;
     setBanner(null);
@@ -230,7 +292,7 @@ function ModerationContent(): React.JSX.Element {
       refreshQueue();
     } catch (requestError) {
       if (mustRecheckMutation(requestError)) refreshQueue();
-      setBanner({ tone: "error", message: formatUiError(requestError, "We couldn’t confirm which checks ran. Check the queue before starting another batch.") });
+      setBanner({ tone: "error", message: formatUiError(requestError, copy.queueRunFailed) });
     } finally {
       writing.current = false;
       setSubmitting(false);
@@ -238,7 +300,7 @@ function ModerationContent(): React.JSX.Element {
   }
 
   async function onReview(nextDecision: ReviewDecision): Promise<void> {
-    if (!accessToken || !selectedMediaId || writing.current || submitting || !canReview || !reviewedSha256) return;
+    if (!staffWordingReady() || !accessToken || !selectedMediaId || writing.current || submitting || !canReview || !reviewedSha256) return;
     if (nextDecision === "rejected" && !reviewReasons.some((reason) => reason.value === reasonCode)) return;
 
     writing.current = true;
@@ -265,9 +327,9 @@ function ModerationContent(): React.JSX.Element {
     } catch (requestError) {
       if (mustRecheckMutation(requestError)) {
         refreshQueue();
-        setBanner({ tone: "error", message: formatUiError(requestError, "We couldn’t confirm your decision. Check the upload’s status before reviewing it again.") });
+        setBanner({ tone: "error", message: formatUiError(requestError, copy.detailUnconfirmed) });
       } else {
-        setDecisionError(formatUiError(requestError, "Check your decision and notes before trying again."));
+        setDecisionError(formatUiError(requestError, copy.detailDecisionFailed));
       }
     } finally {
       writing.current = false;
@@ -279,16 +341,16 @@ function ModerationContent(): React.JSX.Element {
     (typeof job.details?.malwareCheck === "string" || job.reasonCode === "malware_detected" ||
       job.reasonCode === "technical_photo_format_mismatch")).at(-1);
   const screeningChecks = [
-    ["Malware", screening?.reasonCode === "malware_detected" ? "malware_detected" : screening?.details.malwareCheck],
-    ["Photo format", screening?.reasonCode === "technical_photo_format_mismatch"
+    ["malwareCheck", copy.detailMalware, screening?.reasonCode === "malware_detected" ? "malware_detected" : screening?.details.malwareCheck],
+    ["photoValidation", copy.detailPhotoFormat, screening?.reasonCode === "technical_photo_format_mismatch"
       ? "format_mismatch" : screening?.details.photoValidation],
-    ["Visible contact details", screening?.details.contactCheck],
-    ["Photo visual check", screening?.details.visualCheck],
-    ["Sampled video frames", screening?.details.videoFrames],
-    ["Video visual check", screening?.details.videoVisualCheck],
-    ["Visual model score band", screening?.details.visualConfidence],
-    ["Scene changes", screening?.details.videoSceneCheck],
-    ["Video audio", screening?.details.videoAudio]
+    ["contactCheck", copy.detailContact, screening?.details.contactCheck],
+    ["visualCheck", copy.detailPhotoVisual, screening?.details.visualCheck],
+    ["videoFrames", copy.detailFrames, screening?.details.videoFrames],
+    ["videoVisualCheck", copy.detailVideoVisual, screening?.details.videoVisualCheck],
+    ["visualConfidence", copy.detailConfidence, screening?.details.visualConfidence],
+    ["videoSceneCheck", copy.detailScenes, screening?.details.videoSceneCheck],
+    ["videoAudio", copy.detailAudio, screening?.details.videoAudio]
   ] as const;
 
   const awaitingReview = selectedItem?.status === "pending" && details?.moderationJobs.some((job) =>
@@ -303,11 +365,12 @@ function ModerationContent(): React.JSX.Element {
     <div className="stack admin-review-page" data-review-open={workspace.open}>
       <div className="admin-review-topbar">
         <div className="admin-review-title-block">
-           <h1 className="display-title admin-review-title">Review photos and videos</h1>
+
+          <h1 className="display-title admin-review-title">{copy.queueTitle}</h1>
         </div>
         <div className="admin-review-actions review-queue-filters">
            <Button type="button" variant="secondary" data-testid="moderation-process-pending" disabled={submitting || queue.loading || !!queue.error} onClick={() => void onProcessPending()}>
-             Run automated checks
+             {copy.queueRun}
            </Button>
         </div>
       </div>
@@ -317,8 +380,12 @@ function ModerationContent(): React.JSX.Element {
         {processingResult && (
            <div className="review-queue-filters" style={{ marginBottom: "var(--spacing-md)" }}>
              <Banner tone={processingResult.errors ? "error" : "success"}>
-               Selected: {processingResult.selected}, Processed: {processingResult.processed}, Errors: {processingResult.errors}.
-               {processingResult.errors ? " Some checks failed. Run automated checks again when the uploads are eligible for retry." : ""}
+               {copy.queueResults({
+                 selected: formatStaffNumber(processingResult.selected),
+                 processed: formatStaffNumber(processingResult.processed),
+                 errors: formatStaffNumber(processingResult.errors)
+               })}
+               {processingResult.errors ? <> {copy.queueRetryChecks}</> : null}
              </Banner>
            </div>
         )}
@@ -327,61 +394,60 @@ function ModerationContent(): React.JSX.Element {
           <Card variant="summary" className="stack admin-review-panel review-queue-panel" style={{ padding: 0 }}>
             <div className="admin-review-panel-header">
                <div>
-                  <h2 id="moderation-queue-title" tabIndex={-1}>Media queue</h2>
+                  <h2 id="moderation-queue-title" tabIndex={-1}>{copy.queueHeading}</h2>
                   <p role="status" data-testid="moderation-queue-count" className="muted-text">
-                    {queue.total !== undefined ? `Showing ${queue.items.length} of ${queue.total} ${queue.total === 1 ? "upload" : "uploads"}` : null}
+                    {queue.total !== undefined ? copy.queueCount({ shown: queue.items.length, count: queue.total }) : null}
                   </p>
                </div>
-               <Button type="button" variant="ghost" disabled={queue.loading || submitting} onClick={refreshQueue}>Refresh queue</Button>
+               <Button type="button" variant="ghost" disabled={queue.loading || submitting} onClick={refreshQueue}>{copy.queueRefresh}</Button>
             </div>
             <div className="admin-review-queue-tools">
-               <Field label="Status">
+               <Field label={copy.queueStatus}>
                    <SelectInput disabled={submitting} data-testid="moderation-status-filter" value={statusFilter} onChange={(e) => filterQueue(e.target.value)}>
                      {statusOptions.map((opt) => <option key={opt} value={opt}>{stateLabel(opt)}</option>)}
                    </SelectInput>
                </Field>
-              <Field label="Purpose">
+              <Field label={copy.queuePurpose}>
                 <SelectInput data-testid="moderation-purpose-filter" disabled={submitting} value={purpose} onChange={(event) => {
                   clearReview();
                   setPurpose(event.target.value as typeof purpose);
                 }}>
-                  <option value="">All purposes</option>
-                  <option value="profile">Profile media</option>
-                  <option value="job">Job media</option>
+                  <option value="">{copy.queueAllPurposes}</option>
+                  <option value="profile">{copy.profileMedia}</option>
+                  <option value="job">{copy.jobMedia}</option>
                 </SelectInput>
               </Field>
-              <Field label="Search queue">
+              <Field label={copy.queueSearch} hint={copy.queueSearchHint}>
                 <TextInput
                   data-testid="moderation-queue-search"
                   value={queueSearch}
                   disabled={submitting}
                   onChange={(event) => { clearReview(); setQueueSearch(event.target.value); }}
-                  placeholder="Member or media ID"
                   maxLength={160}
                 />
               </Field>
-              <Field label="Order">
+              <Field label={copy.queueOrder}>
                 <SelectInput
                   data-testid="moderation-sort-order"
                   value={queueSortOrder}
                   disabled={submitting}
                   onChange={(event) => { clearReview(); setQueueSortOrder(event.target.value as QueueSortOrder); }}
                 >
-                  <option value="oldest">Oldest first</option>
-                  <option value="newest">Newest first</option>
+                  <option value="oldest">{copy.queueOldest}</option>
+                  <option value="newest">{copy.queueNewest}</option>
                 </SelectInput>
               </Field>
             </div>
 
             <div className="admin-review-list-wrap">
               {queue.loading ? (
-                <div role="status" className="admin-review-loading">Loading queue...</div>
+                <div role="status" className="admin-review-loading">{copy.queueLoading}</div>
               ) : !queue.items.length && !queue.error ? (
                 <div className="admin-review-loading">
-                  <EmptyState title="No items found" body="Change the filter, clear your search, or run automated checks." />
+                  <EmptyState title={copy.queueEmpty} body={copy.queueEmptyHint} />
                 </div>
               ) : (
-                <div className="admin-review-list admin-review-list-group" role="region" aria-label="Moderation queue">
+                <div className="admin-review-list admin-review-list-group" role="region" aria-label={copy.queueRegion}>
                   {queue.items.map((item) => (
                     <ActionControl
                       key={item.mediaId}
@@ -393,12 +459,16 @@ function ModerationContent(): React.JSX.Element {
                       onClick={(event) => openReview(item, event.currentTarget)}
                     >
                       <span className="admin-review-list-row">
-                        <strong>{item.ownerDisplayName || `Member ${shortId(item.ownerUserId)}`}</strong>
+                        <strong>{item.ownerDisplayName ? <bdi>{item.ownerDisplayName}</bdi> : copy.member({ id: shortId(item.ownerUserId) })}</strong>
                         <span className="pill">{stateLabel(item.mediaState)}</span>
                       </span>
-                      {item.reasonCode ? <span className="muted-text">{screeningLabel(item.reasonCode)}</span> : null}
-                      <span className="admin-review-id">Media ID: {shortId(item.mediaId)}</span>
-                      <span className="muted-text">{purposeLabel(item.purpose)} · {item.kind === "image" ? "Photo" : "Video"} · {formatDate(item.moderationCreatedAt)}</span>
+                      {item.reasonCode ? <span className="muted-text">{reasons.get(item.reasonCode) ?? copy.unknownReason}</span> : null}
+                      <span className="admin-review-id">{copy.queueMediaId({ id: shortId(item.mediaId) })}</span>
+                      <span className="muted-text">{copy.queueSummary({
+                        purpose: purposeLabel(item.purpose),
+                        kind: item.kind === "image" ? copy.queuePhoto : copy.queueVideo,
+                        date: formatDate(item.moderationCreatedAt)
+                      })}</span>
                     </ActionControl>
                   ))}
                 </div>
@@ -407,7 +477,7 @@ function ModerationContent(): React.JSX.Element {
               {queue.nextCursor ? (
                 <div className="queue-page-actions">
                   <Button type="button" variant="secondary" onClick={queue.loadMore} disabled={queue.loadingMore || submitting}>
-                    {queue.loadingMore ? "Loading…" : "Load more uploads"}
+                    {queue.loadingMore ? copy.queueLoadingMore : copy.queueLoadMore}
                   </Button>
                 </div>
               ) : null}
@@ -417,154 +487,131 @@ function ModerationContent(): React.JSX.Element {
           <Card as="section" id="moderation-review" tabIndex={-1} aria-labelledby="moderation-review-title" variant="review" className="stack admin-review-panel admin-review-detail-panel" data-testid="moderation-details-panel">
             <BackToQueue onClick={backToQueue} />
             <div className="admin-review-detail-header">
-              <h2 id="moderation-review-title" tabIndex={-1}>{details ? (details.media.kind === "image" ? "Review photo" : "Review video") : "Review details"}</h2>
+              <h2 id="moderation-review-title" tabIndex={-1}>{details ? (details.media.kind === "image" ? copy.detailPhoto : copy.detailVideo) : copy.detailTitle}</h2>
               {details ? <span className="pill">{stateLabel(details.media.state)}</span> : null}
             </div>
-            {receipt ? <ReviewReceipt>{receipt === "approved" ? "Media approved." : "Media rejected."}</ReviewReceipt> : null}
+            {receipt ? <ReviewReceipt>{receipt === "approved" ? copy.detailApproved : copy.detailRejected}</ReviewReceipt> : null}
             {detailError ? (
               <div className="stack">
                 <Banner tone="error">{detailError}</Banner>
-                <Button type="button" variant="secondary" onClick={refreshDetails}>Retry details</Button>
+                <Button type="button" variant="secondary" onClick={refreshDetails}>{copy.detailRetry}</Button>
               </div>
             ) : null}
-            {loadingDetails && !details ? <p role="status" className="muted-text">Loading upload…</p> : null}
+            {loadingDetails && !details ? <p role="status" className="muted-text">{copy.detailLoading}</p> : null}
             {!loadingDetails && !details && !detailError ? (
-                <EmptyState title="Select an upload" body="Choose an upload to see its evidence, checks and review history." />
+                <EmptyState title={copy.detailEmpty} body={copy.detailEmptyHint} />
             ) : details ? (
               <div className="stack" style={{ gap: "var(--spacing-lg)" }}>
-                <div className="admin-review-facts" data-testid="moderation-media-summary" aria-label="Media review details">
+                <div className="admin-review-facts" data-testid="moderation-media-summary" aria-label={copy.detailSummary}>
                   <div>
-                    <span className="muted-text">Member details</span>
-                    <strong>{selectedItem?.ownerDisplayName || `Member ${shortId(details.media.ownerUserId)}`}</strong>
-                    <span>Owner ID: {details.media.ownerUserId}</span>
+                    <span className="muted-text">{copy.detailMember}</span>
+                    <strong>{selectedItem?.ownerDisplayName
+                      ? <bdi>{selectedItem.ownerDisplayName}</bdi>
+                      : copy.member({ id: shortId(details.media.ownerUserId) })}</strong>
+                    <span>{copy.detailOwnerId({ id: details.media.ownerUserId })}</span>
                   </div>
                   <div>
-                    <span className="muted-text">File access</span>
+                    <span className="muted-text">{copy.detailFileAccess}</span>
                     <strong>{purposeLabel(details.media.purpose)}</strong>
-                    <span>Approval follows existing access rules</span>
+                    <span>{copy.detailAccessHint}</span>
                   </div>
                   <div>
-                    <span className="muted-text">Media file</span>
-                    <strong>{(details.media.fileSizeBytes / 1024).toFixed(1)} KB</strong>
-                    <span>{details.media.contentType}</span>
-                    <span className="admin-review-id">{details.media.id}</span>
+                    <span className="muted-text">{copy.detailFile}</span>
+                    <strong>{copy.detailSize({ size: formatStaffNumber(details.media.fileSizeBytes / 1024, 1) })}</strong>
+                    <bdi>{details.media.contentType}</bdi>
+                    <bdi className="admin-review-id">{details.media.id}</bdi>
                   </div>
                 </div>
 
                 {screening ? (
                   <section className="stack" aria-labelledby="moderation-screening-title">
-                    <h3 id="moderation-screening-title">Screening results</h3>
+                    <h3 id="moderation-screening-title">{copy.detailScreening}</h3>
                     <dl className="admin-screening-results">
-                      {screeningChecks.map(([label, result]) => typeof result === "string" ? (
-                        <div key={label}><dt>{label}</dt><dd>{screeningLabel(result)}</dd></div>
+                      {screeningChecks.map(([key, label, result]) => typeof result === "string" ? (
+                        <div key={key}><dt>{label}</dt><dd>{screeningLabels.get(result) ?? copy.detailUnavailable}</dd></div>
                       ) : null)}
                     </dl>
-                    {typeof screening.details.videoFrameCount === "string" ? (
-                      <p className="muted-text">Frames sampled {screening.details.videoFrameCount}</p>
-                    ) : null}
-                    {typeof screening.details.videoVisualFrameCount === "string" ? (
-                      <p className="muted-text">Frames checked for explicit imagery {screening.details.videoVisualFrameCount}</p>
-                    ) : null}
-                    {typeof screening.details.videoVisualFlaggedSeconds === "string" ? (
-                      <p className="muted-text">
-                        Visual flags near {screening.details.videoVisualFlaggedSeconds.split(",").map((time) => `${time}s`).join(", ")}
-                      </p>
-                    ) : null}
-                    {typeof screening.details.visualDetector === "string" ? (
-                      <p className="muted-text">Visual detector {screening.details.visualDetector}</p>
-                    ) : null}
-                    {typeof screening.details.videoFlaggedSeconds === "string" ? (
-                      <p className="muted-text">
-                        Frames flagged at {screening.details.videoFlaggedSeconds.split(",").map((time) => `${time}s`).join(", ")}
-                      </p>
-                    ) : null}
-                    {typeof screening.details.videoAudioFlaggedSeconds === "string" ? (
-                      <p className="muted-text">Listen near {screening.details.videoAudioFlaggedSeconds}s</p>
-                    ) : null}
-                    {typeof screening.details.videoAudioDetector === "string" ? (
-                      <p className="muted-text">Speech detector {screening.details.videoAudioDetector}</p>
-                    ) : null}
-                    {typeof screening.details.contactDetector === "string" ? (
-                      <p className="muted-text">Text detector {screening.details.contactDetector}</p>
-                    ) : null}
+                    {screeningHints(screening.details).map((hint, index) => (
+                      <p className="muted-text" key={index}>{hint}</p>
+                    ))}
                   </section>
                 ) : null}
 
                 <section className="stack" aria-labelledby="media-evidence-title" data-testid="moderation-media-preview">
-                  <h3 id="media-evidence-title">Upload evidence</h3>
+                  <h3 id="media-evidence-title">{copy.detailEvidence}</h3>
                   {!previewAvailable && !loadingDetails ? (
-                    <Banner tone="info">No safe preview is available. Check the screening results and refresh when the file is ready.</Banner>
-                  ) : showPreview && loadingDetails ? <p role="status" className="muted-text">Loading preview…</p> : showPreview ? (
+                    <Banner tone="info">{copy.detailPreviewUnavailable}</Banner>
+                  ) : showPreview && loadingDetails ? <p role="status" className="muted-text">{copy.detailPreviewLoading}</p> : showPreview ? (
                     <div className="admin-review-preview">
                       <ReviewMediaPreview
                         key={detailRevision}
                         media={details.media}
-                        alt="Upload preview"
+                        alt={copy.detailPreviewAlt}
                         testIdPrefix="moderation-preview"
                         onReady={() => setReviewedSha256(details.media.checksumSha256)}
                         onFailure={() => setReviewedSha256("")}
                       />
                     </div>
-                  ) : <p className="muted-text">Open the file to inspect it before deciding.</p>}
+                  ) : <p className="muted-text">{copy.detailInspectHint}</p>}
                   <div className="review-preview-actions">
                     <Button type="button" variant="secondary" disabled={loadingDetails} onClick={() => {
                       setShowPreview(previewAvailable);
                       refreshDetails();
-                    }}>{loadingDetails ? "Refreshing…" : !previewAvailable ? "Refresh details" : showPreview ? "Refresh preview" : "Preview upload"}</Button>
-                    {showPreview ? <Button type="button" variant="ghost" onClick={() => setShowPreview(false)}>Close preview</Button> : null}
+                    }}>{loadingDetails ? copy.detailRefreshing : !previewAvailable ? copy.detailRefresh : showPreview ? copy.detailRefreshPreview : copy.detailPreview}</Button>
+                    {showPreview ? <Button type="button" variant="ghost" onClick={() => setShowPreview(false)}>{copy.detailClosePreview}</Button> : null}
                   </div>
                 </section>
 
                 {awaitingReview ? (
                   <div className="stack admin-review-form">
-                    <h3>{details.media.state === "appeal_pending" ? "Decide owner appeal" : "Record a decision"}</h3>
+                    <h3>{details.media.state === "appeal_pending" ? copy.detailDecideAppeal : copy.detailDecide}</h3>
                     {details.media.state === "appeal_pending" ? (
-                      <p className="muted-text">The owner requested another review. The upload stays hidden until approved.</p>
+                      <p className="muted-text">{copy.detailAppealHint}</p>
                     ) : null}
-                    <Field label="Rejection reason" hint="Required to reject this upload.">
+                    <Field label={copy.detailRejectionReason} hint={copy.detailReasonRequired}>
                       <SelectInput data-testid="moderation-reason-code" value={reasonCode} onChange={(event) => setReasonCode(event.target.value)}>
-                        <option value="">Choose a reason</option>
+                        <option value="">{copy.detailChooseReason}</option>
                         {reviewReasons.map((reason) => <option key={reason.value} value={reason.value}>{reason.label}</option>)}
                       </SelectInput>
                     </Field>
-                    <Field label="Moderator notes" hint="Optional. These notes are for staff.">
-                      <TextArea data-testid="moderation-notes" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Add a review note" />
+                    <Field label={copy.detailNotes} hint={copy.detailNotesHint}>
+                      <TextArea data-testid="moderation-notes" dir="auto" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={copy.detailNotesPlaceholder} />
                     </Field>
                     <div className="admin-review-decision-actions">
                       <Button type="button" data-testid="moderation-approve" disabled={submitting || !canReview} onClick={() => { setDecisionError(null); setDecision("approved"); }}>
-                        Approve upload
+                        {copy.detailApprove}
                       </Button>
                       <Button type="button" variant="secondary" data-testid="moderation-reject" disabled={submitting || !canReview || !reasonCode} onClick={() => { setDecisionError(null); setDecision("rejected"); }}>
-                        Reject upload
+                        {copy.detailReject}
                       </Button>
                     </div>
                   </div>
                 ) : (
                   <div className="stack admin-review-form">
-                    <h3>{recordedReview ? "Recorded decision" : "Review status"}</h3>
-                    <p>{recordedReview ? stateLabel(recordedReview.status) : "There is no pending manual review for this upload."}</p>
-                    {typeof recordedNote === "string" && recordedNote ? <p>{recordedNote}</p> : null}
+                    <h3>{recordedReview ? copy.detailRecorded : copy.detailStatus}</h3>
+                    <p>{recordedReview ? stateLabel(recordedReview.status) : copy.detailNoPendingReview}</p>
+                    {typeof recordedNote === "string" && recordedNote ? <p dir="auto">{recordedNote}</p> : null}
                   </div>
                 )}
 
                 <div className="stack" style={{ gap: "8px" }}>
-                  <h3 style={{ fontSize: "0.9rem", color: "var(--muted)" }}>Processing history</h3>
+                  <h3 style={{ fontSize: "0.9rem", color: "var(--muted)" }}>{copy.detailHistory}</h3>
                   {details.moderationJobs.map((job) => (
                     <div key={job.id} className="admin-review-job-log-row">
                       <div>
-                        <div style={{ fontWeight: 600, color: "var(--ink)", textTransform: "capitalize" }}>{job.details?.source === "owner_appeal" ? "Owner appeal" : job.stage === "ai_review"
+                        <div style={{ fontWeight: 600, color: "var(--ink)" }}>{job.details?.source === "owner_appeal" ? copy.detailOwnerAppeal : job.stage === "ai_review"
                           ? job.details?.screeningStatus === "human_review_required"
-                            ? "Routed to human review"
-                            : job.details?.aiScores ? "Historical simulated scores" : stateLabel(job.stage)
+                            ? copy.detailRouted
+                            : job.details?.aiScores ? copy.detailSimulated : stateLabel(job.stage)
                           : stateLabel(job.stage)}</div>
-                        {job.reasonCode ? <div className="muted-text">{screeningLabel(job.reasonCode)}</div> : null}
+                        {job.reasonCode ? <div className="muted-text">{reasons.get(job.reasonCode) ?? copy.unknownReason}</div> : null}
                       </div>
-                      <span className="pill" style={{ padding: "2px 8px" }}>{job.status}</span>
+                      <span className="pill" style={{ padding: "2px 8px" }}>{stateLabel(job.status)}</span>
                     </div>
                   ))}
                 </div>
 
-                {receipt ? <Button type="button" variant="secondary" className="review-receipt-back" onClick={backToQueue}>Return to queue</Button> : null}
+                {receipt ? <Button type="button" variant="secondary" className="review-receipt-back" onClick={backToQueue}>{copy.detailReturn}</Button> : null}
                 <ReviewConfirmation
                   decision={decision}
                   subject="upload"
@@ -573,10 +620,10 @@ function ModerationContent(): React.JSX.Element {
                   onConfirm={() => { if (decision) void onReview(decision); }}
                 >
                   <p>{decision === "rejected"
-                    ? "The upload will stay hidden and the owner will be notified."
-                    : "People who already have access will be able to view this upload."}</p>
-                  {decision === "rejected" ? <p><strong>Reason</strong> {reviewReasons.find((reason) => reason.value === reasonCode)?.label}</p> : null}
-                  {notes.trim() ? <p className="review-confirm-note">{notes.trim()}</p> : null}
+                    ? copy.detailRejectEffect
+                    : copy.detailApproveEffect}</p>
+                  {decision === "rejected" ? <p><strong>{copy.detailReason}</strong> {reviewReasons.find((reason) => reason.value === reasonCode)?.label}</p> : null}
+                  {notes.trim() ? <p className="review-confirm-note" dir="auto">{notes.trim()}</p> : null}
                   {decisionError ? <Banner tone="error">{decisionError}</Banner> : null}
                 </ReviewConfirmation>
               </div>

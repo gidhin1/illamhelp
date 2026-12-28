@@ -28,11 +28,18 @@ describe("staff list filters", () => {
   function render(count: number, page = 1) {
     act(() => root.render(
       <VisibleRows key={page} rows={rows.slice(0, count)} label="Filter this page"
-        placeholder="Name" fields={row => [row.label]}>
-        {items => items.map(item => <p key={item.label}>{item.label}</p>)}
+        hint="Name" fields={row => [row.label]}>
+        {items => items.map(item => <p data-row key={item.label}>{item.label}</p>)}
       </VisibleRows>
     ));
   }
+
+  it("keeps the search hint available after typing", () => {
+    render(5);
+    filter("pump");
+    const id = host.querySelector("input")!.getAttribute("aria-describedby")!;
+    expect(document.getElementById(id)?.textContent).toBe("Name");
+  });
 
   function filter(term: string) {
     const input = host.querySelector("input")!;
@@ -46,7 +53,7 @@ describe("staff list filters", () => {
   it("TC-UXQ-004-A offers a labelled search only from the fifth visible row", () => {
     render(4);
     expect(host.querySelector("input")).toBeNull();
-    expect(host.querySelectorAll("p")).toHaveLength(4);
+    expect(host.querySelectorAll("[data-row]")).toHaveLength(4);
     render(5);
     const input = host.querySelector("input[type=search]");
     expect(input?.id).toBeTruthy();
@@ -58,7 +65,7 @@ describe("staff list filters", () => {
   it("preserves order, matches only displayed fields, and returns focus on clear", () => {
     render(5);
     filter(" PUMP ");
-    expect(Array.from(host.querySelectorAll("p"), row => row.textContent)).toEqual(["Pump", "Water pump"]);
+    expect(Array.from(host.querySelectorAll("[data-row]"), row => row.textContent)).toEqual(["Pump", "Water pump"]);
     expect(host.textContent).toContain("2 of 5 shown");
     filter("വീട്");
     expect(host.textContent).toContain("1 of 5 shown");

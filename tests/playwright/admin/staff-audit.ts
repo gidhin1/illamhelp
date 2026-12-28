@@ -1,5 +1,11 @@
 import { expect, type Page } from "@playwright/test";
 
+// Formatted fields are isolated from the surrounding text. Whole counts in
+// the local filter remain plain digits, even alongside a formatted range.
+function rangeLabel(first: number, last: number | "[0-9]+") {
+  return `\u2068${first}\u2069–\u2068${last}\u2069 · \u206810\u2069 per page · \u2068100\u2069 per request`;
+}
+
 // TC-SCR-047-A uses the staff_review fixture and only the signed-in portal.
 export async function checkAuditScope(
   page: Page,
@@ -27,8 +33,8 @@ export async function checkAuditScope(
 
   await lookup("staffqa000");
   await expect(summary.getByRole("heading")).toHaveText("staffqa000");
-  await expect(summary).toContainText(/Role:\s*both/i);
-  await expect(summary).toContainText(/Member since \d/);
+  await expect(summary).toContainText("Role: Both");
+  await expect(summary).toContainText(/Member since \u2068\d[^\u2068\u2069]+\u2069/);
   const requests = page.getByTestId("timeline-access-requests");
   const requestFilter = requests.getByRole("searchbox", { name: "Filter requests on this page" });
   const grants = page.getByTestId("timeline-consent-grants");
@@ -44,7 +50,7 @@ export async function checkAuditScope(
     const newer = section.getByRole("button", { name: `Newer ${label}` });
     const range = section.getByRole("status");
     const filter = section.getByRole("searchbox", { name: `Filter ${label} on this page` });
-    await expect(range).toHaveText("1–10 · 10 per page · 100 per request");
+    await expect(range).toHaveText(rangeLabel(1, 10));
     await expect(newer).toBeDisabled();
     // The oldest appointment is on a later page. A local miss must leave paging usable.
     await filter.fill("Confirm appointment 001");
@@ -61,7 +67,7 @@ export async function checkAuditScope(
     while (await older.isEnabled()) {
       await older.click();
       start += 10;
-      await expect(range).toHaveText(new RegExp(`^${start}–[0-9]+ · 10 per page · 100 per request$`));
+      await expect(range).toHaveText(new RegExp(`^${rangeLabel(start, "[0-9]+")}$`));
       if (start === 11) await expect(filter).toHaveValue("");
     }
     expect(start).toBeGreaterThanOrEqual(101);
@@ -71,13 +77,19 @@ export async function checkAuditScope(
     await expect(oldest).toContainText("staffqa001");
     await expect(oldest).toContainText("staffqa000");
     await expect(oldest).toContainText(label === "events" ? "consent_grant_created" : "phone");
-    if (label === "grants") {
-      await expect(oldest).toContainText("Shared with:");
+    if (label === "requests") {
+      await expect(oldest).toContainText("Requester: \u2068staffqa001\u2069");
+      await expect(oldest).toContainText("Details owner: \u2068staffqa000\u2069");
+    } else if (label === "grants") {
+      await expect(oldest).toContainText("Shared by: \u2068staffqa000\u2069");
+      await expect(oldest).toContainText("Shared with: \u2068staffqa001\u2069");
       await expect(oldest).toContainText("expired");
+    } else {
+      await expect(oldest).toContainText("staffqa000 → staffqa001");
     }
     await expect(oldest).toContainText(dateTime);
     for (; start > 91; start -= 10) await newer.click();
-    await expect(range).toHaveText("91–100 · 10 per page · 100 per request");
+    await expect(range).toHaveText(rangeLabel(91, 100));
   }
   // Scrolling a record under the pinned heading must not mix its text with the title.
   const title = page.getByRole("heading", { name: "Contact sharing and account activity", exact: true });
@@ -100,10 +112,12 @@ export async function checkAuditScope(
   await expect(events.getByRole(rows).filter({ hasText: "member_timeline_viewed" }).first())
     .toContainText(`→ ${longId}`);
   await lookup("staffqa_missing_member");
-  await expect(page.getByRole("alert")).toBeVisible();
+  const feedback = page.getByRole("main").getByRole("alert");
+  await expect(feedback).toBeVisible();
+  await expect(feedback).toHaveText("Couldn’t load member activity. Check the ID and try again.");
   await expect(summary).toHaveCount(0);
   for (const [key] of sections) await expect(page.getByTestId(`timeline-${key}`)).toHaveCount(0);
   await lookup("staffqa000");
   await expect(requestFilter).toHaveValue("");
-  await expect(requests.getByRole("status")).toHaveText("1–10 · 10 per page · 100 per request");
+  await expect(requests.getByRole("status")).toHaveText(rangeLabel(1, 10));
 }

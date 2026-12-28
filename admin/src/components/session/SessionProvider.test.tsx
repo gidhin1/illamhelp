@@ -5,6 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { identity } from "@illamhelp/shared-types/messages/identity";
 import { staff } from "@illamhelp/shared-types/messages/staff";
 import { staffRecovery } from "@illamhelp/shared-types/messages/staffRecovery";
+import { staffTools } from "@illamhelp/shared-types/messages/staffTools";
+import { staffToolsRecovery } from "@illamhelp/shared-types/messages/staffToolsRecovery";
+import { staffDashboard } from "@illamhelp/shared-types/messages/staffDashboard";
+import { staffAudit } from "@illamhelp/shared-types/messages/staffAudit";
+import { staffModeration } from "@illamhelp/shared-types/messages/staffModeration";
+import { staffVerification } from "@illamhelp/shared-types/messages/staffVerification";
 import { ApiRequestError, authMe, listModerationQueue, listVerifications, logoutStaff, refreshStaff, staffExpiry, type AuthenticatedUser, type AuthSessionResponse } from "@/lib/api";
 import { rpcResponse } from "../../../../packages/media-client/test/fixture";
 import { SessionProvider, useSession } from "./SessionProvider";
@@ -120,6 +126,63 @@ describe("staff account boundaries", () => {
     } finally {
       Object.assign(staff, { signOut });
     }
+  });
+
+  it.each([
+    { name: "tools", messages: staffTools, change: { approve: "private-marker" } },
+    { name: "dashboard", messages: staffDashboard, change: { instructions: "" } },
+    { name: "audit", messages: staffAudit, change: { search: undefined } },
+    { name: "uploads", messages: staffModeration, change: { queueCount: () => "private-marker" } },
+    { name: "verification", messages: staffVerification, change: { approveEffect: "private-marker" } },
+  ])("TC-LNG-004-C refuses to open the staff workspace with altered $name wording but allows sign-out", async ({ messages, change }) => {
+    const original = { ...messages };
+    try {
+      Object.assign(messages, change);
+      saveSession(loginA);
+      vi.mocked(authMe).mockResolvedValue(staffA);
+      await act(async () => root.render(<SessionProvider><Screen /></SessionProvider>));
+      expect(host.textContent).toContain(staffToolsRecovery.title);
+      expect(host.querySelector('[role="alert"]')?.textContent).toBe(staffToolsRecovery.details);
+      expect(host.textContent).not.toMatch(/private-marker|reviewer-a|Open preview|Decide/);
+      const buttons = [...host.querySelectorAll("button")];
+      expect(buttons.map(item => item.textContent)).toEqual([staffToolsRecovery.reload, staffToolsRecovery.signOut]);
+      act(() => buttons[1].click());
+      expect(readSession()).toBeNull();
+      expect(logoutStaff).toHaveBeenCalledExactlyOnceWith(loginA.refreshToken);
+    } finally {
+      Object.assign(messages, original);
+    }
+  });
+
+  it.each(["click", "submit"])("TC-LNG-004-C blocks a %s after a formatter changes and discards the draft", async action => {
+    const submit = vi.fn();
+    const { visible } = staffTools;
+    saveSession(loginA);
+    vi.mocked(authMe).mockResolvedValue(staffA);
+    const screen = () => <SessionProvider><RequireAdminSession>
+      <div><Review /><form onSubmit={submit} /></div>
+    </RequireAdminSession></SessionProvider>;
+    await act(async () => root.render(screen()));
+    act(() => host.querySelector("button")!.click());
+    expect(host.textContent).toContain("private draft");
+    try {
+      Object.assign(staffTools, { visible: () => "private-marker" });
+      act(() => {
+        if (action === "click") host.querySelectorAll("button")[1].click();
+        else host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      expect(submit).not.toHaveBeenCalled();
+      expect(decision).not.toHaveBeenCalled();
+      expect(host.textContent).not.toMatch(/private draft|reviewer-a|private-marker/);
+      expect(host.textContent).toContain(staffToolsRecovery.title);
+    } finally {
+      Object.assign(staffTools, { visible });
+    }
+    // Restoring a module in place cannot revive a confirmation or a draft.
+    await act(async () => root.render(screen()));
+    expect(host.textContent).toContain(staffToolsRecovery.reload);
+    expect(host.textContent).not.toMatch(/private draft|reviewer-a/);
+    expect(logoutStaff).not.toHaveBeenCalled();
   });
 
   it("TC-SES-002-B explains staff role withdrawal during renewal without exposing private details", async () => {

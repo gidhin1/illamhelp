@@ -1,3 +1,4 @@
+import { staffTools, staffLocale } from "@illamhelp/shared-types/messages/staffTools";
 import { createSessionExpiry, safeResponseMessage } from "@illamhelp/shared-types";
 import { createMediaClient, type ModerationDetails, type ModerationProcessResult, type ModerationQueuePage } from "@illamhelp/media-client";
 
@@ -254,15 +255,42 @@ export function fetchMemberTimeline(
   );
 }
 
+const staffDate = new Intl.DateTimeFormat(staffLocale, {
+  year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit"
+});
+
 export function formatDate(iso: string | null): string {
-  if (!iso) {
-    return "-";
-  }
+  if (!iso) return staffTools.dateMissing;
   const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) {
-    return iso;
+  return Number.isNaN(parsed.getTime()) ? staffTools.dateMissing : staffDate.format(parsed);
+}
+
+export function formatStaffNumber(value: number, precision = 0): string {
+  if (!Number.isFinite(value)) return staffTools.numberMissing;
+  return value.toLocaleString(staffLocale, {
+    minimumFractionDigits: precision, maximumFractionDigits: precision, useGrouping: false
+  });
+}
+
+// Staff errors can contain document IDs or internal evidence. Select only
+// packaged instructions using known status and code pairs.
+export function formatUiError(error: unknown, fallback: string): string {
+  if (!(error instanceof Error)) return fallback;
+  const status = "statusCode" in error ? error.statusCode : "status" in error ? error.status : undefined;
+  const code = "code" in error ? error.code : undefined;
+  switch (status) {
+    case 400: return code === "PAGE_RESTART_REQUIRED" ? staffTools.restart : staffTools.invalid;
+    case 422: return staffTools.invalid;
+    case 401: return staffTools.expired;
+    case 403: return code === "STAFF_ACCESS_UNAVAILABLE" ? staffTools.staffAccess : staffTools.denied;
+    case 404: return staffTools.missing;
+    case 409:
+    case 410:
+    case 412: return code === "PAGE_RESTART_REQUIRED" ? staffTools.restart : staffTools.changed;
+    case 413: return staffTools.tooLarge;
+    case 429: return staffTools.slowDown;
+    default: return fallback;
   }
-  return parsed.toLocaleString();
 }
 
 // --- Verification ---

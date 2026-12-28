@@ -1,5 +1,5 @@
-import { formatUiError } from "@illamhelp/shared-types";
-import type { CursorPageResponse } from "./api";
+import { staffTools } from "@illamhelp/shared-types/messages/staffTools";
+import { formatUiError, type CursorPageResponse } from "./api";
 import { appendRows, mustClearRows } from "./review";
 
 export type QueueLoader<T> = (cursor?: string) => Promise<CursorPageResponse<T>>;
@@ -39,7 +39,7 @@ export function createStaffQueue<T>(rowKey: (item: T) => string) {
         if (id !== generation) return;
         receive({
           page: mustClearRows(err) ? undefined : previous,
-          error: formatUiError(err, "Couldn’t load the queue. Try again.")
+          error: formatUiError(err, staffTools.queueFailed)
         });
       }
     }, search && !previous ? 250 : 0);

@@ -52,6 +52,9 @@ JS
     fi
     if [[ -n ${ILLAMHELP_STAFF_FIXTURE_ID:-} ]]; then
       export NEXT_PUBLIC_API_BASE_URL="$PW_ADMIN_API_BASE_URL"
+      # This fixture owns REST and MFA only. Exercise media recovery without
+      # ever sending disposable staff credentials to a developer's proxy.
+      export NEXT_PUBLIC_MEDIA_GRPC_WEB_URL=http://127.0.0.1:1
     fi
     corepack pnpm --filter @illamhelp/web --filter @illamhelp/admin run build
     corepack pnpm exec playwright test -c tests/playwright/playwright.language.config.ts \
@@ -63,15 +66,21 @@ JS
         out="$scratch/$sample-staff-$browser"
         if ! PW_LANGUAGE_STAFF=1 bash "$STAFF_LAYOUT_WRAPPER" corepack pnpm exec playwright test \
           -c tests/playwright/playwright.language.config.ts --project "staff-$browser" \
-          --output "$out" >/dev/null 2>&1; then
-          echo "Staff navigation failed for $sample in $browser" >&2
+          --output "$out" >"$scratch/staff.log" 2>&1; then
+          echo "Staff layout failed for $sample in $browser" >&2
+          # Show source coordinates only. A matcher or stack argument can
+          # include credentials or member details.
+          grep -Eo 'Selected queue labels must fit at (320|1440)px on (moderation|verifications)' "$scratch/staff.log" >&2 || true
+          grep -Eo '(staff-navigation\.spec|navigation-layout)\.ts:[0-9]+:[0-9]+' "$scratch/staff.log" | sort -u >&2 || true
           exit 1
         fi
         dest="$report/$sample-staff-$browser"
         mkdir "$dest"
         for scheme in light dark; do
           for width in 320 1440; do
-            cp "$out"/*/"staff-navigation-$scheme-$width.png" "$dest/"
+            for screen in navigation dashboard moderation verifications audit; do
+              cp "$out"/*/"staff-$screen-$scheme-$width.png" "$dest/"
+            done
           done
         done
         echo "Staff navigation passed for $sample in $browser"

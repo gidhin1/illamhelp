@@ -1,4 +1,4 @@
-# Shared messages for accounts, navigation and alerts
+# Shared messages for accounts, navigation, staff tools and alerts
 
 [Language requirements](../brd/languages.md) · [English reference](inventory.md) · [Independent review](terminology.md) · [Test designs](../qa/cases/languages.md)
 
@@ -24,6 +24,12 @@ Edit [en-IN.json](../../packages/shared-types/messages/en-IN.json) once. Use com
 | onboardingRecovery | Member web, Android and iPhone | Recovery when setup text cannot be checked, sign-out and account deletion access |
 | navigation | Member web, Android and iPhone | Tab labels, drawer links, personal list titles, theme choices, spoken actions and links between help and policy pages |
 | staffNavigation | Staff web | Admin title, full and compact destinations, role labels, help links and skip link |
+| staffDashboard | Staff web | Dashboard summary, queue totals and recovery actions |
+| staffModeration | Staff web | Upload filters, screening evidence, appeals and decisions |
+| staffVerification | Staff web | Request status, private previews and document decisions |
+| staffAudit | Staff web | Member lookup, sharing history, activity and paging |
+| staffTools | Staff web | Filters, confirmation, status feedback, previews and missing pages |
+| staffToolsRecovery | Staff web | Independent reload and sign-out instructions |
 | alertBadge | Member navigation and unread status | Spoken alert counts, count unavailable |
 | alerts | Member inbox on web and native | Filters, read actions, destinations, errors and empty results |
 | deletion | Member web, Android and iPhone | Effects, confirmation, cancellation and request status |
@@ -59,6 +65,12 @@ Check the [local reset rehearsal](../qa/automation.md#hosted-password-recovery) 
 The shared route registry owns order, placement, IDs, icons and destinations. Translate the display label and spoken action in context. For example, the Jobs tab stays selected while the drawer shows Posted by me and the header shows My Jobs. Use the full staff link name even when the bottom bar shows a shorter label. Keep the independent staff sign-out instructions usable if access wording fails validation.
 
 Theme controls display System, Dark and Light. Their saved values remain `system`, `dark` and `light`. On native screens the spoken names include “theme”. Test right-to-left drawer placement, swipe direction and text alignment separately. Changing a help or policy link label does not change the document or its consent receipt.
+
+## Staff review and audit
+
+Translate instructions, known states and actions. Keep server filter values, opaque IDs, detector names, member notes and audit evidence intact. Isolate inserted text from the surrounding reading direction. Date and decimal displays use the staff catalogue locale. Keep unknown values separate from verified outcomes. A missing date must never appear as the current time. Use only recognised response codes and safe local recovery text for errors.
+
+The [staff workspace](../../admin/src/components/session/RequireAdminSession.tsx) checks five feature groups before showing private work and again on clicks and submissions, including dialogs. A mismatch replaces the workspace with separate recovery instructions and discards previews and unsent decisions. This cannot undo a request already sent. Reopen the queue and check the current receipt before trying again. The comparison detects a change within the loaded build. It cannot prove that an internally consistent build matches external approval.
 
 ## Form layout checks
 
@@ -136,7 +148,7 @@ The compiler compares source and translation after normalising compatibility cha
 
 ## Contract and safe failure
 
-- The English file is grouped by feature and key. Keep canonical two-space JSON with a final newline. A plural message has a branch for each cardinal category returned by the target language. Use `{count}` for a nonnegative safe integer. Choose the branch using the original number. Format the number separately without changing its value. The formatter uses the same integer rules on the web and on devices that lack plural or number formatting APIs. Both inbox and navigation reject malformed counts before rendering and allow a retry.
+- The English file is grouped by feature and key. Keep canonical two-space JSON with a final newline. A plural message has a branch for each cardinal category returned by the target language. Use `{count}` for a nonnegative safe integer. In queue summaries, `{shown}` is a second nonnegative safe integer. It never selects the plural form. Choose the branch using the original number. Format the number separately without changing its value. The formatter uses the same integer rules on the web and on devices that lack plural or number formatting APIs. Both inbox and navigation reject malformed counts before rendering and allow a retry.
 - Additional controlled inputs must bind the exact allowlisted locale, a digest of the parsed English reference and a matching `messages` object. The [compiler](../../scripts/language_messages.mjs) checks these as candidates. Keep drafts and real review evidence in restricted storage. Only reviewed publication material may enter build inputs. The compiler currently emits English delivery files only. The envelope accepts exactly `locale`, `source` and `messages`. Preserve the spelling and occurrence count of `IllamHelp`, `Google`, `Facebook` and the standalone confirmation command `DELETE` when reordering a sentence.
 - Use plain text. Do not supply raw HTML, URLs as actions or translated code. Compose interactive links in application components with their own accessible labels. The [formatter](../../packages/shared-types/src/messages/format.ts) inserts values once and isolates mixed-script names. Test in real reading order before enabling RTL.
 - Missing imports and keys fail compilation. Missing required source text prevents generation. Invalid counts, missing branches and parameters raise a fixed diagnostic without member input. Never interpret that as a successful transaction, empty count or grant. An incomplete language must remain unavailable. Check the complete selected resource and review record before enabling sensitive operations at deployment. The pilot does not implement live language switching or a runtime policy service.

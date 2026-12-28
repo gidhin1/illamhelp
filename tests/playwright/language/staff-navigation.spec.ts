@@ -4,6 +4,7 @@ import { checkBounds, labelFor } from "./navigation-layout";
 
 test("TC-LNG-004-C staff navigation keeps full names and leaves the final control reachable",
   async ({ page, baseURL }, info) => {
+    info.setTimeout(90_000);
     const { app, sample } = info.project.metadata;
     if (app !== "admin" || !baseURL || new URL(baseURL).hostname !== "127.0.0.1") throw new Error("Use the isolated admin build");
     const label = labelFor(sample);
@@ -36,15 +37,59 @@ test("TC-LNG-004-C staff navigation keeps full names and leaves the final contro
           await signOut.click({ trial: true });
           continue;
         }
-        for (const [name, href, short] of [
-          ["Dashboard", "/", "Dashboard"], ["Moderation", "/moderation", "Moderation"],
-          ["Verifications", "/verifications", "Verification"], ["Audit contact sharing", "/audit", "Audit"]
+        for (const [name, href, short, heading, action, screen] of [
+          ["Dashboard", "/", "Dashboard", "Review work", "Retry dashboard", "dashboard"],
+          ["Moderation", "/moderation", "Moderation", "Review photos and videos", "Refresh queue", "moderation"],
+          ["Verifications", "/verifications", "Verification", "Review verification requests", "Refresh queue", "verifications"],
+          ["Audit contact sharing", "/audit", "Audit", "Contact sharing and account activity", "Search", "audit"]
         ]) {
           // The desktop brand also links home. Select the actual tab by its text.
           const link = nav.getByRole("link", { name: label(name) }).filter({ hasText: label(mobile ? short : name) });
           await expect(link).toHaveAttribute("href", href);
-          if (href === "/audit") await expect(link).toHaveAttribute("aria-current", "page");
-          await link.click({ trial: true });
+          await link.click();
+          const main = page.getByRole("main");
+          await expect(main.getByRole("heading", { level: 1, name: label(heading) })).toBeVisible();
+          await expect(link).toHaveAttribute("aria-current", "page");
+          const control = main.getByRole("button", { name: label(action) });
+          if (screen === "audit") {
+            await expect(control).toBeDisabled();
+            await expect(main.getByText(label("Search member activity"))).toBeVisible();
+          } else {
+            await expect(control).toBeEnabled();
+            if (screen === "dashboard") {
+              await expect(main.getByRole("link", { name: label("Review pending media") })).toHaveCount(0);
+              await expect(main.getByRole("link", { name: label("Open moderation queue") })).toHaveAttribute("href", "/moderation");
+            }
+            if (screen === "verifications") {
+              await expect(main.getByText(label("No verification requests"))).toBeVisible();
+            }
+            if (screen === "moderation") {
+              await expect(main.getByText(label("Couldn’t load the queue. Try again."))).toBeVisible();
+              await expect(main.getByTestId("moderation-process-pending")).toBeDisabled();
+              await expect(main.getByTestId("moderation-queue-search")).toHaveAccessibleDescription(label("Member or media ID"));
+            }
+          }
+          await page.evaluate(() => { window.scrollTo({ top: 0, behavior: "instant" }); });
+          await checkBounds(main);
+          // Native select controls can crop their display value without
+          // increasing the box's scrollWidth. Never print the actual value.
+          const clipped = await main.locator("select").evaluateAll(controls => {
+            const ctx = document.createElement("canvas").getContext("2d")!;
+            return controls.flatMap((el, index) => {
+              const select = el as HTMLSelectElement;
+              if (!select.clientWidth) return [];
+              const css = getComputedStyle(select);
+              ctx.font = [css.fontWeight, css.fontSize, css.fontFamily].join(" ");
+              const width = ctx.measureText(select.selectedOptions[0].text).width;
+              const space = select.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+              return width > space + 1 ? [index] : [];
+            });
+          });
+          expect(clipped, `Selected queue labels must fit at ${width}px on ${screen}`).toEqual([]);
+          await page.screenshot({
+            path: info.outputPath(`staff-${screen}-${colorScheme}-${width}.png`),
+            animations: "disabled", mask: [nav.locator("bdi")]
+          });
         }
         await expect(signOut).toHaveText(label("Sign out"));
         await checkBounds(nav);

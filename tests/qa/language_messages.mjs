@@ -10,6 +10,7 @@ const ts = require(require.resolve("typescript", { paths: ["./web"] }));
 const english = load("packages/shared-types/messages/en-IN.json");
 const generated = compile(english, english, "en-IN");
 const login = "charts/illamhelp-local-infra/files/keycloak/themes/illamhelp/login";
+const staffWorkspaces = ["staffDashboard", "staffTools", "staffAudit", "staffModeration", "staffVerification"];
 
 function contract() {
   assert.equal(generated.get(login + "/theme.properties"), "parent=keycloak.v2\n");
@@ -117,6 +118,9 @@ function contract() {
     m => m.deletion.webTitle = "IllamHelp IllamHelp",
     m => delete m.staff, m => delete m.identity.password, m => m.identity.unused = "extra",
     m => m.alerts.unread = "{name}", m => m.alerts.unread = "{count} {count}",
+    m => m.staffTools.visible = "{count} of {count}",
+    m => m.staffModeration.queueCount.one = "Showing {shown} upload",
+    m => m.staffVerification.showing.other = "Showing {displayed} of {count} requests",
     m => m.alerts.unread = "{count} {extra}", m => delete m.alertBadge.description.one,
     m => m.alertBadge.description.few = "{count}", m => m.identity.password = "<b>example</b>",
     m => m.identity.password = "Unclosed {example", m => m.identity.password = "%s",
@@ -209,20 +213,41 @@ function integers() {
     const fixture = pseudo(english, "long");
     fixture.alertBadge.description = forms;
     fixture.alerts.unread = "read {count}";
+    fixture.staffTools.visible = "total {count} / visible {shown}";
+    fixture.staffVerification.showing = { one: "one {count} / {shown}", other: "other {count} / {shown}" };
+    fixture.staffModeration.queueCount = { one: "one {shown} / {count}", other: "other {shown} / {count}" };
     exercise(compile(english, fixture, locale), get => {
       try {
         globalThis.Intl = undefined;
         const { alertBadge } = get("alertBadge");
         const { alerts } = get("alerts");
+        const { visible } = get("staffTools").staffTools;
+        const { showing } = get("staffVerification").staffVerification;
+        const { queueCount } = get("staffModeration").staffModeration;
         const { cardinal, interpolate } = get("format");
         for (const count of samples) {
           const digits = numbers.format(count);
           assert.equal(alertBadge.description({ count }), rules.select(count) + " " + digits, locale);
           assert.equal(alerts.unread({ count }), "read " + digits, locale);
+          // Plural selection follows the total, even when just one row is visible.
+          for (const shown of [Math.min(count, 1), count]) {
+            const rows = numbers.format(shown);
+            assert.equal(visible({ shown, count }), "total " + digits + " / visible " + rows, locale);
+            assert.equal(showing({ shown, count }), rules.select(count) + " " + digits + " / " + rows, locale);
+            assert.equal(queueCount({ shown, count }), rules.select(count) + " " + rows + " / " + digits, locale);
+          }
         }
-        for (const count of [-1, 0.25, Infinity, NaN, 2 ** 53, "1", null, undefined]) {
+        const invalid = [-1, 0.25, Infinity, NaN, 2 ** 53, "1", null, undefined];
+        for (const count of invalid) {
           assert.throws(() => alertBadge.description({ count }), /^Error: MESSAGE_UNAVAILABLE$/);
           assert.throws(() => alerts.unread({ count }), /^Error: MESSAGE_UNAVAILABLE$/);
+        }
+        for (const render of [visible, showing, queueCount]) {
+          for (const args of [
+            { count: 2 }, { shown: 1 }, { count: 2, shown: 1, extra: "private-marker" },
+            Object.assign(Object.create({ shown: 1 }), { count: 2 }),
+            ...invalid.flatMap(value => [{ count: 2, shown: value }, { count: value, shown: 1 }])
+          ]) assert.throws(() => render(args), /^Error: MESSAGE_UNAVAILABLE$/);
         }
         for (const bad of ["__proto__", "constructor", "en", "en-US", "mr-IN-u-nu-latn", "ar-IN", null]) {
           assert.throws(() => cardinal(bad, forms, { count: 1 }), /^Error: MESSAGE_UNAVAILABLE$/);
@@ -236,6 +261,24 @@ function integers() {
 }
 
 function sensitive() {
+  exercise(generated, get => {
+    for (const name of staffWorkspaces) {
+      const current = get(name)[name];
+      const { matchesPackagedText } = get(name);
+      assert.equal(matchesPackagedText(current), true);
+      for (const invalid of [null, undefined, "", [], {}, { ...current, extra: "private-marker" }]) {
+        assert.equal(matchesPackagedText(invalid), false);
+      }
+      for (const [key, message] of Object.entries(current)) {
+        const incomplete = { ...current };
+        delete incomplete[key];
+        assert.equal(matchesPackagedText(incomplete), false);
+        // A different formatter cannot inherit the trust of the generated one.
+        const replacement = typeof message === "function" ? args => message(args) : "private-marker";
+        assert.equal(matchesPackagedText({ ...current, [key]: replacement }), false);
+      }
+    }
+  });
   for (const [name, reader, changed] of [
     ["deletion", "readDeletion", "webBookings"], ["onboarding", "readOnboarding", "accept"],
     ["registration", "readRegistration", "accept"], ["identity", "readIdentity", "password"],
@@ -276,8 +319,16 @@ function stress() {
       }
       for (const namespace of Object.keys(english)) {
         assert.deepEqual(Object.keys(get(namespace)[namespace]), Object.keys(english[namespace]));
-        for (const value of Object.values(get(namespace)[namespace])) {
-          const text = typeof value === "string" ? value : value({ count: 21 });
+        if (staffWorkspaces.includes(namespace)) {
+          assert.equal(get(namespace).matchesPackagedText(get(namespace)[namespace]), true);
+          assert.equal(get(namespace).matchesPackagedText(english[namespace]), false);
+        }
+        for (const [key, value] of Object.entries(get(namespace)[namespace])) {
+          const source = english[namespace][key];
+          const template = typeof source === "string" ? source : source.other;
+          const args = Object.fromEntries(Array.from(template.matchAll(/\{([a-z][A-Za-z0-9]*)\}/g),
+            ([, name]) => [name, name === "count" ? 21 : name === "shown" ? 3 : "علی A-1"]));
+          const text = typeof value === "string" ? value : value(args);
           assert.match(text, direction === "long" ? /ø+⟧$/ : /^اختبار ⟦/);
           assert.doesNotMatch(text, /[{}]/);
         }

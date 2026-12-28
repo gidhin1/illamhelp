@@ -1,11 +1,14 @@
 import { rpcAsset, rpcPage, rpcResponse } from "../../../packages/media-client/test/fixture";
-import { formatUiError, mustRecheckMutation } from "@illamhelp/shared-types";
+import { mustRecheckMutation } from "@illamhelp/shared-types";
+import { staffTools } from "@illamhelp/shared-types/messages/staffTools";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   authMe,
   fetchMemberTimeline,
   formatDate,
+  formatUiError,
+  formatStaffNumber,
   listModerationQueue,
   listVerifications,
   login,
@@ -288,8 +291,40 @@ describe("admin API client", () => {
     expect(formatUiError(failure, "Sign in again.")).toBe("Contact your administrator to check your staff access.");
   });
 
-  it("formats missing and invalid dates defensively", () => {
-    expect(formatDate(null)).toBe("-");
-    expect(formatDate("not-a-date")).toBe("not-a-date");
+  it("TC-LNG-004-A maps verification paging feedback from the response status and code, never its prose", async () => {
+    const transport = vi.fn();
+    vi.stubGlobal("fetch", transport);
+    for (const [status, code, expected] of [
+      [400, "PAGE_RESTART_REQUIRED", staffTools.restart],
+      [400, "UNKNOWN", staffTools.invalid],
+      [401, "PAGE_RESTART_REQUIRED", staffTools.expired],
+      [403, "UNKNOWN", staffTools.denied],
+      [404, "UNKNOWN", staffTools.missing],
+      [409, "UNKNOWN", staffTools.changed],
+      [413, "UNKNOWN", staffTools.tooLarge],
+      [422, "UNKNOWN", staffTools.invalid],
+      [429, "UNKNOWN", staffTools.slowDown],
+      [503, "STAFF_ACCESS_UNAVAILABLE", staffTools.queueFailed],
+    ] as const) {
+      transport.mockResolvedValueOnce(jsonResponse({ code, message: "private-marker" }, status));
+      const error = await listVerifications({ cursor: "stale" }, "test-token").catch(failure => failure);
+      expect(error).toMatchObject({ statusCode: status });
+      expect(formatUiError(error, staffTools.queueFailed)).toBe(expected);
+    }
+    expect(formatUiError(new Error("private-marker"), staffTools.queueFailed)).toBe(staffTools.queueFailed);
+    expect(formatUiError("private-marker", staffTools.queueFailed)).toBe(staffTools.queueFailed);
+  });
+
+  it("TC-LNG-004-B formats staff dates and numbers and replaces invalid values with packaged labels", () => {
+    expect(formatDate(null)).toBe(staffTools.dateMissing);
+    expect(formatDate("private-diagnostic")).toBe(staffTools.dateMissing);
+    const date = formatDate("2026-01-15T12:30:00+05:30");
+    expect(date).toContain("2026");
+    expect(date).toBe(formatDate("2026-01-15T07:00:00Z"));
+    expect(formatStaffNumber(0, 2)).toBe("0.00");
+    expect(formatStaffNumber(1000.25, 1)).toBe("1000.3");
+    for (const invalid of [Infinity, -Infinity, NaN]) {
+      expect(formatStaffNumber(invalid)).toBe(staffTools.numberMissing);
+    }
   });
 });

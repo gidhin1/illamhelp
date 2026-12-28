@@ -152,8 +152,74 @@ def shared_records():
                     yield Record(path, number, f"{context}.{form}", text)
 
 
+def staff_tool_screens(namespace, key):
+    """Map staff wording to the queue, review, confirmation or evidence surface where it appears."""
+    if namespace == "staffAudit":
+        return ("SCR-047",)
+    if namespace == "staffDashboard":
+        return ("SCR-041",)
+    if namespace == "staffToolsRecovery":
+        # The access gate replaces the protected work area, including any open dialog.
+        return ("SCR-039",)
+    if namespace == "staffModeration":
+        if key.startswith("queue") or key == "detailUnconfirmed":
+            return ("SCR-042",)
+        if key in {"detailApproved", "detailRejected", "detailReturn", "detailDecisionFailed",
+                   "detailRejectEffect", "detailApproveEffect", "detailReason"}:
+            return ("SCR-046",)
+        if key == "detailPreviewAlt":
+            return ("SCR-043", "SCR-074")
+        if key.startswith("detail"):
+            return ("SCR-043",)
+        if key in {"contactDetails", "privateInformation", "prohibitedContent", "unrelatedMedia"}:
+            return ("SCR-042", "SCR-043", "SCR-046")
+        # The queue and the selected upload's history share statuses and reasons.
+        return ("SCR-042", "SCR-043")
+    if namespace == "staffVerification":
+        if key in {"title", "filter", "all", "queue", "showing", "refresh", "find", "searchHint", "order",
+                   "oldest", "newest", "loading", "empty", "emptySearch", "emptyStatus", "requests", "memberId",
+                   "documents", "loadingMore", "loadMore", "unconfirmed"}:
+            return ("SCR-044",)
+        if key in {"pending", "underReview", "approved", "rejected", "unknownStatus", "governmentId",
+                   "professionalCertificate", "businessLicence", "utilityBill", "identity", "passport", "otherDocument"}:
+            return ("SCR-044", "SCR-045")
+        if key in {"approvedReceipt", "rejectedReceipt", "returnToQueue", "rejectEffect", "approveEffect", "retry"}:
+            return ("SCR-046",)
+        if key == "previewDescription":
+            return ("SCR-045", "SCR-074")
+        return ("SCR-045",)
+    if key == "description":
+        return ("SCR-039", "SCR-040", "SCR-041", "SCR-042", "SCR-044", "SCR-047", "SCR-048")
+    if key in {"notFound", "checkAddress", "dashboard"}:
+        return ("SCR-048",)
+    if key in {"back", "approveUpload", "rejectUpload", "approveVerification", "rejectVerification",
+               "cancel", "approve", "reject"}:
+        return ("SCR-046",)
+    if key in {"noPreview", "previewFailed"}:
+        return ("SCR-074",)
+    if key == "queueFailed":
+        return ("SCR-042", "SCR-044")
+    if key == "memberChanged":
+        return ("SCR-047",)
+    if key in {"visible", "clear", "noMatches"}:
+        return ("SCR-041", "SCR-047")
+    if key == "numberMissing":
+        return ("SCR-041", "SCR-042", "SCR-043", "SCR-047")
+    if key == "dateMissing":
+        return ("SCR-041", "SCR-042", "SCR-044", "SCR-045", "SCR-047")
+    if key == "restart":
+        return ("SCR-042", "SCR-044", "SCR-047")
+    if key in {"invalid", "expired", "denied", "staffAccess", "missing", "changed", "tooLarge", "slowDown"}:
+        return ("SCR-041", "SCR-042", "SCR-043", "SCR-044", "SCR-045", "SCR-046", "SCR-047")
+    raise ValueError(f"Review staff tool screen for {namespace}.{key}")
+
+
 def message_screens(context):
     """Narrow shared messages to the screens where a reviewer will find them."""
+    namespace, _, message = context.partition(".")
+    if namespace in {"staffTools", "staffToolsRecovery", "staffDashboard", "staffModeration",
+                     "staffVerification", "staffAudit"}:
+        return staff_tool_screens(namespace, message.partition(".")[0])
     if context.startswith("navigation."):
         key = context.split(".", 1)[1]
         if key in {"appearance", "explore", "systemTheme", "darkTheme", "lightTheme"}:

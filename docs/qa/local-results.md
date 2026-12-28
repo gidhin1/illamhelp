@@ -2,6 +2,20 @@
 
 ## Language readiness
 
+### Staff review and audit
+
+**28 December 2026 · LNG-001 and LNG-004** · [Wording and evidence](../language/messages.md#staff-review-and-audit) · [Setup](automation.md#language-readiness) · [Cases](cases/languages.md)
+
+| Check | Local observation |
+|---|---|
+| TC-LNG-001-A | 74 screens, 183 sources and 14 channels. The inventory found 2,685 candidates, 1,836 distinct strings, 96 templates and approximately 9,503 words. Product and QA reconciliation remains open. |
+| TC-LNG-004-A and TC-LNG-004-B | Six staff namespaces added 380 keys. The English catalogue compiled with 24 namespaces. Tests separated shown and total counts, including malformed arguments and all eleven digit and plural configurations without device formatting APIs. Invalid dates and unexpected error text did not appear as evidence. |
+| TC-LNG-004-C | Chromium and WebKit passed 36 English, 32 expanded and 32 mirrored signed-out checks. Six separate staff MFA journeys covered navigation at 320, 768 and 1440 CSS pixels and all four workspaces at the narrow and wide widths in both themes. Expanded filter hints initially clipped. Persistent hints and wider rows passed the new selected-value width check. |
+| TC-SCR-041-A, TC-SCR-042-A, TC-SCR-044-A, TC-SCR-047-A | A populated English fixture passed 48 read-only browser cases across Chromium, WebKit and containerised Firefox at 390 and 1366 CSS pixels in both themes. WebKit had missed a moving dashboard link while results loaded. The pending link now appears only with confirmed work. Offline retry, counts, private previews, filtering, pagination and switching members passed. |
+| TC-LNG-004-E and TC-SCR-046-A | Component checks rejected altered instructions during a review, cleared private drafts and previews, blocked new writes and left reload and sign-out available. A mismatched audit response cleared prior history. The two staff role removal and replay checks passed separately. |
+
+The final populated and role checks ran separately from the extended API suite after an earlier overlapping run lost a database connection and an identity probe failed. The layout fixture used unavailable media and empty verification states. The populated fixture used real local storage, synthetic uploads, documents and member histories. Decision submission was tested in components. These observations cover staff web only. The English review bundle is a candidate. The ten translations, independent approvals and deployed evidence remain outstanding.
+
 ### Member and staff navigation
 
 **28 December 2026 · LNG-001 and LNG-004** · [Wording contract](../language/messages.md#navigation-wording) · [Layout checks](automation.md#form-layout-checks)
