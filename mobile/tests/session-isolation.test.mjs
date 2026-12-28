@@ -4,12 +4,14 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../App";
 import { CURRENT_LEGAL_VERSIONS } from "@illamhelp/shared-types";
+import { identity as signInCopy } from "@illamhelp/shared-types/messages/identity";
+import { nativeIdentity } from "@illamhelp/shared-types/messages/nativeIdentity";
 import { onboarding } from "@illamhelp/shared-types/messages/onboarding";
 import { registration } from "@illamhelp/shared-types/messages/registration";
 import { registrationRecovery } from "@illamhelp/shared-types/messages/registrationRecovery";
 import { trackEvent } from "../src/analytics";
 import { ApiRequestError, authMe, completeMemberOnboarding, login, logoutSession, memberOnboarding, refreshSession, register } from "../src/api";
-import { nativeSession, restoreHostedSession, revokeHostedSession, saveHostedRefresh, startHostedAuth } from "../src/hosted-auth";
+import { createHostedRenewal, nativeSession, restoreHostedSession, revokeHostedSession, saveHostedRefresh, startHostedAuth } from "../src/hosted-auth";
 
 // Render the real session owner. Host stubs expose the same screen callbacks
 // that the native controls call, including callbacks retained after logout.
@@ -17,6 +19,7 @@ const host = vi.hoisted(() => ({
   wrap: ({ children }) => children,
   platform: { OS: "ios" },
   auth: vi.fn(() => null),
+  recovery: vi.fn(() => null),
   setup: vi.fn(() => null),
   signedIn: vi.fn(() => null),
   appState: vi.fn(),
@@ -33,7 +36,7 @@ vi.mock("expo-status-bar", () => ({ StatusBar: () => null }));
 vi.mock("expo-crypto", () => ({}));
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
 vi.mock("../src/navigation/AppNavigator", () => ({ AppNavigator: host.signedIn }));
-vi.mock("../src/screens/AuthScreen", () => ({ AuthScreen: host.auth }));
+vi.mock("../src/screens/AuthScreen", () => ({ AuthScreen: host.auth, SignInRecovery: host.recovery }));
 vi.mock("../src/screens/MemberOnboardingScreen", () => ({ MemberOnboardingScreen: host.setup }));
 vi.mock("../src/theme-context", () => ({
   AppThemeProvider: host.wrap, useThemePreference: () => ({}),
@@ -43,6 +46,7 @@ vi.mock("../src/AnalyticsConsentBanner", () => ({ AnalyticsConsentBanner: () => 
 vi.mock("../src/analytics", () => ({ resetAnalytics: vi.fn(), trackEvent: vi.fn(), identifyAnalyticsUser: vi.fn() }));
 vi.mock("../src/hosted-auth", () => ({
   get hostedAndroidAuth() { return host.platform.OS === "android" ? {} : null; },
+  createHostedRenewal: vi.fn(() => vi.fn()),
   nativeSession: vi.fn(), restoreHostedSession: vi.fn(), revokeHostedSession: vi.fn(), saveHostedRefresh: vi.fn(), startHostedAuth: vi.fn()
 }));
 vi.mock("../src/api", () => ({
@@ -62,6 +66,8 @@ const draft = {
   password: "Example7Value", legalAccepted: true
 };
 const original = { ...registration };
+const originalSignIn = { ...signInCopy };
+const originalNative = { ...nativeIdentity };
 const job = "eaa127d1-c2ad-41fb-b57f-a729473c101a";
 let root;
 let deliverInitialUrl;
@@ -88,8 +94,74 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   Object.assign(registration, original);
+  Object.assign(signInCopy, originalSignIn);
+  Object.assign(nativeIdentity, originalNative);
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it.each([
+  [401, undefined, "invalidCredentials"],
+  [429, "RATE_LIMITED", "rateLimited"],
+  [403, "REGISTRATION_INCOMPLETE", "incomplete"],
+  [503, "REGISTRATION_INCOMPLETE", "signInError"]
+])("TC-LNG-004-E selects safe sign-in guidance for %i", async (status, code, key) => {
+  login.mockRejectedValueOnce(new ApiRequestError("private-marker", status, code));
+  await act(() => auth().onLogin());
+  expect(auth().error).toBe(originalSignIn[key]);
+  expect(host.signedIn).not.toHaveBeenCalled();
+});
+
+it.each(["missing", "blank", "changed"])("TC-LNG-004-E blocks %s sign-in instructions at submission", async (state) => {
+  const submit = auth().onLogin;
+  if (state === "missing") Reflect.deleteProperty(signInCopy, "password");
+  else nativeIdentity.instructions = state === "blank" ? " " : "private-marker";
+  await act(submit);
+  expect(login).not.toHaveBeenCalled();
+  const recovery = host.recovery.mock.lastCall[0];
+  expect(recovery.busy).toBe(false);
+  await act(async () => recovery.onRetry());
+  expect(login).not.toHaveBeenCalled();
+  Object.assign(signInCopy, originalSignIn);
+  Object.assign(nativeIdentity, originalNative);
+  await act(async () => recovery.onRetry());
+  expect(auth().loginForm).toEqual({ username: "", password: "" });
+  expect(auth().registerForm.legalAccepted).toBe(false);
+  await act(submit);
+  expect(login).not.toHaveBeenCalled();
+});
+
+it("TC-LNG-004-E recovers from a failed Android restore without exposing altered instructions", async () => {
+  host.platform.OS = "android";
+  nativeIdentity.restoreError = "private-marker";
+  restoreHostedSession.mockRejectedValueOnce(new Error("private-marker"));
+  await act(async () => root.render(h(App, { key: "restore" })));
+  const recovery = host.recovery.mock.lastCall[0];
+  expect(recovery.busy).toBe(false);
+  Object.assign(nativeIdentity, originalNative);
+  await act(async () => recovery.onRetry());
+  expect(auth().error).toBeNull();
+  expect(auth().loginForm).toEqual({ username: "", password: "" });
+  expect(host.signedIn).not.toHaveBeenCalled();
+  expect(restoreHostedSession).toHaveBeenCalledOnce();
+});
+
+it("TC-LNG-004-E cannot activate a delayed login after instructions disappear and return", async () => {
+  let confirm;
+  authMe.mockImplementationOnce(() => new Promise(resolve => { confirm = resolve; }));
+  let request;
+  await act(async () => { request = auth().onLogin(); });
+  signInCopy.password = "private-marker";
+  await act(async () => root.render(h(App)));
+  expect(host.recovery.mock.lastCall[0].busy).toBe(true);
+  Object.assign(signInCopy, originalSignIn);
+  await act(async () => {
+    confirm(identity("first"));
+    await request;
+  });
+  expect(host.signedIn).not.toHaveBeenCalled();
+  expect(logoutSession).toHaveBeenCalledExactlyOnceWith("first-refresh");
+  expect(host.recovery.mock.lastCall[0].busy).toBe(false);
 });
 
 it.each(["onLogin", "onRegister"])("TC-SES-005-B clears both form drafts and acceptance after %s", async action => {
@@ -161,6 +233,26 @@ async function afterRefusedAndroidRestore() {
     auth().setRegisterForm({ ...draft });
   });
 }
+
+it.each(["registration", "hosted"])(
+  "TC-LNG-004-E requires fresh instructions before starting Android %s", async path => {
+    await afterRefusedAndroidRestore();
+    const entry = auth();
+    const submit = () => path === "registration" ? entry.onRegister() : entry.onHosted("google");
+    nativeIdentity.instructions = "private-marker";
+    await act(submit);
+    const recovery = host.recovery.mock.lastCall[0];
+    expect(recovery.busy).toBe(false);
+    Object.assign(nativeIdentity, originalNative);
+    await act(async () => recovery.onRetry());
+    expect(auth().registerForm.legalAccepted).toBe(false);
+    await act(submit);
+    expect(register).not.toHaveBeenCalled();
+    expect(startHostedAuth).not.toHaveBeenCalled();
+    expect(host.signedIn).not.toHaveBeenCalled();
+    expect(host.setup).not.toHaveBeenCalled();
+  }
+);
 
 it("TC-LNG-004-E submits one normalized registration with the current mobile receipts", async () => {
   await act(async () => {
@@ -445,5 +537,7 @@ it("TC-LNG-004-E permits a single native setup with a current response receipt",
   await act(async () => { await Promise.all([submit(profile), submit(profile)]); });
   expect(completeMemberOnboarding).toHaveBeenCalledExactlyOnceWith("second", profile, setupStatus);
   expect(nativeSession).toHaveBeenCalledOnce();
+  expect(createHostedRenewal).toHaveBeenCalledOnce();
+  expect(createHostedRenewal.mock.calls[0][0].isCurrent()).toBe(true);
   expect(member().user.userId).toBe("second");
 });

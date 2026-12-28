@@ -13,6 +13,12 @@ Keep **username or email and password** available to members on every platform. 
 
 Current direct password exchanges, including staff authentication, use a password grant. Before release, replace it with authorization code and PKCE while retaining password access. Resolve the registration and onboarding differences below. See [membership requirements](brd/membership.md), [identity controls](brd/governance.md) and [staff provisioning](../charts/illamhelp-local-infra/files/configure-staff.sh).
 
+## Sign-in instructions
+
+Member and staff entry points [check the sign-in wording](language/messages.md#sign-in-and-recovery) before accepting credentials. If the check fails, reload on web or retry on the phone once the attempt ends. Enter fresh credentials. A delayed reply to a discarded attempt cannot open the account. Existing sessions can still sign out.
+
+Keep staff authenticator codes as six ASCII digits, including any leading zero. Never strip whitespace or shorten a pasted code. The staff portal clears the submitted password and code. A refused sign-in must not reveal which credential failed. Account setup and staff access problems have separate guidance. Before saving the staff session, confirm the operator identifiers, token subject, current role and remaining lifetime. Discard the candidate if instructions fail, verification fails or the operator leaves during the exchange.
+
 ## Hosted login wording
 
 The [shared message compiler](language/messages.md) writes the [English login resources](../charts/illamhelp-local-infra/files/keycloak/themes/illamhelp/login) used by both Compose and Helm. The theme inherits the pinned provider’s login templates. It supplies the username, password, sign-in, registration, recovery and language-menu labels. It leaves client redirects, grants, enabled languages, registration and password recovery policies unchanged. Direct app forms and issuer-hosted pages have separate rendering checks.

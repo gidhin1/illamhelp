@@ -1,4 +1,5 @@
 import { nativeIdentity } from "@illamhelp/shared-types/messages/nativeIdentity";
+import { nativeIdentityRecovery } from "@illamhelp/shared-types/messages/nativeIdentityRecovery";
 import { identity } from "@illamhelp/shared-types/messages/identity";
 import { nativeWelcome } from "@illamhelp/shared-types/messages/nativeWelcome";
 import { registration } from "@illamhelp/shared-types/messages/registration";
@@ -17,6 +18,22 @@ import { LegalHelpContent, type LegalHelpTab } from "./LegalHelpScreen";
 
 import { AppButton, Banner, InputField, SectionCard, AuthMode } from "../components";
 import { useAppTheme, useAppStyles } from "../theme-context";
+
+export function SignInRecovery({ busy, onRetry }: { busy: boolean; onRetry: () => void }): JSX.Element {
+  const styles = useAppStyles();
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <ScrollView contentContainerStyle={styles.authContainer}>
+        <SectionCard title={nativeIdentityRecovery.title}>
+          <Banner tone="error" message={nativeIdentityRecovery.details} testID="auth-error-banner" />
+          <AppButton label={nativeIdentityRecovery.retry} disabled={busy} onPress={onRetry}
+            testID="auth-retry-instructions" />
+        </SectionCard>
+        <AnalyticsConsentBanner inline />
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
 
 export interface LoginFormState {
   username: string;

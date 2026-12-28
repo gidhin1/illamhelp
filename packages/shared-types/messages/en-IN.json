@@ -19,7 +19,25 @@
     "privacy": "Privacy Policy",
     "terms": "Terms",
     "faq": "FAQ",
-    "help": "Help"
+    "help": "Help",
+    "checking": "Checking sign-in…",
+    "requiredTitle": "Sign in to continue",
+    "requiredDetails": "Sign in or create an account to continue.",
+    "unconfirmed": "We couldn’t confirm your sign-in. Sign in again.",
+    "expired": "Your session expired. Sign in again.",
+    "localSignOut": "You’re signed out here. We couldn’t confirm sign-out with the server.",
+    "renewalError": "We couldn’t renew your sign-in. Try again.",
+    "missingUser": "Enter your username or email.",
+    "missingPassword": "Enter your password.",
+    "invalidCredentials": "Check your username or email and password.",
+    "rateLimited": "Too many sign-in attempts. Wait a moment and try again.",
+    "incomplete": "Your account setup is incomplete. Contact support for help finishing it."
+  },
+  "identityRecovery": {
+    "title": "Sign-in unavailable",
+    "webDetails": "We couldn’t load the sign-in instructions. Reload this page to try again.",
+    "reload": "Reload page",
+    "signOut": "Sign out"
   },
   "registration": {
     "title": "Create account",
@@ -74,7 +92,28 @@
     "area": "Admin",
     "instructions": "Sign in with your admin or support account.",
     "authenticator": "Authenticator code",
-    "codeHint": "6-digit code"
+    "codeHint": "6-digit code",
+    "invalidCredentials": "Check your username or email, password and authenticator code. Try again.",
+    "invalidCode": "Enter the six digits from your authenticator app. Use 0–9.",
+    "checking": "Checking staff access…",
+    "unavailable": "Staff access unavailable",
+    "retry": "Retry access check",
+    "signOut": "Sign out",
+    "required": "Sign in required",
+    "requiredDetails": "Sign in with an admin or support account to continue.",
+    "adminRequired": "Admin access required",
+    "adminDetails": "Use an admin or support account to open this page.",
+    "anotherAccount": "Sign in with another account",
+    "tryLater": "Try again in a moment or sign out of this tab.",
+    "verifyFailed": "Couldn’t verify staff access. Sign in again.",
+    "contactAdmin": "Contact your administrator to check your staff access.",
+    "denied": "Access was denied. Check your staff access before continuing."
+  },
+  "staffRecovery": {
+    "title": "Staff sign-in unavailable",
+    "details": "We couldn’t load the sign-in instructions. Reload this page to try again.",
+    "reload": "Reload page",
+    "signOut": "Sign out"
   },
   "alerts": {
     "unread": "{count} unread",
@@ -118,8 +157,15 @@
   },
   "nativeIdentity": {
     "instructions": "Sign in with your username or email and password.",
-    "missingUser": "Enter your username or email.",
-    "missingPassword": "Enter your password."
+    "restoreError": "Couldn’t restore your session. Sign in again.",
+    "hostedError": "Couldn’t finish sign-in. Try again."
+  },
+  "nativeIdentityRecovery": {
+    "appTitle": "IllamHelp couldn’t open",
+    "appDetails": "Close the app and reopen it. If the problem continues, contact support.",
+    "title": "Sign-in unavailable",
+    "details": "We couldn’t load the sign-in instructions. Try again or reopen IllamHelp.",
+    "retry": "Try again"
   },
   "alertBadge": {
     "description": {

@@ -43,7 +43,10 @@ export function saveSession(session: AuthSessionResponse, loginId: string = cryp
     sessionStorage.setItem(STAFF_SESSION_KEY, JSON.stringify(stored));
     blocked = false;
   } catch (error) {
-    clearSession();
+    // A failed rotation may already have spent the old refresh grant. A rejected
+    // write for a different operator must leave the current login alone.
+    const active = readSession();
+    if (!active || active.loginId === loginId) clearSession();
     discardSession(session);
     throw error;
   }

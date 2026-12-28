@@ -1,8 +1,24 @@
 import { describe, expect, it } from "vitest";
+import { identity } from "../src/messages/identity";
 import { formatUiError, mustRecheckMutation, safeResponseMessage } from "../src/ui-errors";
 
 describe("TC-INT-004-A safe error translation", () => {
   const fallback = "Check the queue.";
+  it("TC-LNG-004-E never returns unchecked sign-in wording to other screens", () => {
+    const original = identity.incomplete;
+    const failure = Object.assign(new Error("PRIVATE"), { statusCode: 403, code: "REGISTRATION_INCOMPLETE" });
+    try {
+      for (const changed of ["PRIVATE", undefined]) {
+        Object.assign(identity, { incomplete: changed });
+        expect(formatUiError(failure, fallback)).toBe(fallback);
+        expect(formatUiError(new Error("Invalid credentials"), fallback)).toBe(fallback);
+        expect(formatUiError(new Error("Too many authentication attempts. Try again shortly."), fallback)).toBe(fallback);
+      }
+    } finally {
+      Object.assign(identity, { incomplete: original });
+    }
+    expect(formatUiError(failure, fallback)).toBe(original);
+  });
   it("TC-SES-007-A gives safe guidance without claiming remote logout succeeded", () => {
     const failure = (statusCode: number, code: string) => Object.assign(new Error("PRIVATE"), { statusCode, code });
     expect(formatUiError(failure(503, "REFRESH_UNCONFIRMED"), fallback))

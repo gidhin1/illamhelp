@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { buffer } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -116,6 +117,14 @@ function moduleSource(name, entries, locale) {
 // controls to the packaged wording. Human approval is a separate release check.
 function resourceGuard(name, entries) {
   const type = name[0].toUpperCase() + name.slice(1);
+  const signInKeys = {
+    identity: ["signIn", "username", "password", "create", "reset", "invalidCredentials"],
+    staff: ["authenticator", "codeHint", "invalidCode", "invalidCredentials"],
+    nativeIdentity: ["instructions", "restoreError", "hostedError"]
+  };
+  if (Object.hasOwn(signInKeys, name) && signInKeys[name].some(id => typeof entries[id] !== "string")) {
+    invalid("missing sign-in instructions");
+  }
   // The exact command must remain a standalone token in every script.
   if (name === "deletion" && (typeof entries.confirm !== "string" ||
       literals(entries.confirm).filter(word => word === "DELETE").length !== 1)) invalid("missing confirmation");
@@ -147,7 +156,7 @@ function resourceGuard(name, entries) {
 export function compile(reference, target, locale) {
   validate(reference, target, locale);
   const guards = new Map();
-  for (const name of ["deletion", "onboarding", "registration"]) {
+  for (const name of ["deletion", "onboarding", "registration", "identity", "staff", "nativeIdentity"]) {
     const recovery = name + "Recovery";
     if (!!target[name] !== !!target[recovery]) invalid("incomplete " + name + " resources");
     if (target[name]) guards.set(recovery, resourceGuard(name, target[name]));
@@ -210,13 +219,14 @@ function reviewDirectory(create) {
   return folder;
 }
 
-function review(reference, modules, formatter, tag, expected) {
+async function review(reference, modules, formatter, tag, expected) {
   if (!locales.includes(tag)) invalid("invalid tag");
   let messages = reference;
   let files = modules;
   if (tag !== "en-IN") {
     if (process.stdin.isTTY) invalid("supply a private catalogue on standard input");
-    const candidate = parseCatalogue(readFileSync(0));
+    // A nonblocking pipe can pause between chunks. Validate the exact bytes only after EOF.
+    const candidate = parseCatalogue(await buffer(process.stdin));
     files = checkLocale(reference, candidate, tag);
     messages = candidate.messages;
   }
@@ -238,7 +248,7 @@ function review(reference, modules, formatter, tag, expected) {
   console.log(expected ? "Review bundle matches. No release approval." : hash);
 }
 
-function main([mode = "--check", ...args]) {
+async function main([mode = "--check", ...args]) {
   const modes = new Map([["--write", 0], ["--check", 0], ["--complete", 0], ["--fingerprint", 0],
     ["--expect", 1], ["--review", 1], ["--verify-review", 2]]);
   if (!modes.has(mode)) invalid("unknown mode");
@@ -287,7 +297,7 @@ function main([mode = "--check", ...args]) {
 if (typeof import.meta.main !== "boolean") throw new Error("Message checks require Node.js 24.2 or newer.");
 if (import.meta.main) {
   try {
-    main(process.argv.slice(2));
+    await main(process.argv.slice(2));
   } catch (e) {
     console.error(e.message?.startsWith("Message catalogue rejected:") ? e.message : "Message build failed. Check source and generated files.");
     process.exitCode = 1;

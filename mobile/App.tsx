@@ -1,5 +1,8 @@
 import { identity } from "@illamhelp/shared-types/messages/identity";
+import { readIdentity } from "@illamhelp/shared-types/messages/identityRecovery";
 import { nativeIdentity } from "@illamhelp/shared-types/messages/nativeIdentity";
+import { nativeIdentityRecovery, readNativeIdentity } from "@illamhelp/shared-types/messages/nativeIdentityRecovery";
+import { signInFailure } from "@illamhelp/shared-types/sign-in";
 import { registration } from "@illamhelp/shared-types/messages/registration";
 import { readRegistration, registrationRecovery } from "@illamhelp/shared-types/messages/registrationRecovery";
 import { registrationFailure, registrationProblem } from "@illamhelp/shared-types/registration";
@@ -32,9 +35,8 @@ import {
 } from "./src/api";
 import { identifyAnalyticsUser, resetAnalytics, trackEvent } from "./src/analytics";
 import { AppThemeProvider, useAppTheme, useThemePreference } from "./src/theme-context";
-import { asError } from "./src/utils";
 import { AuthMode } from "./src/components";
-import { AuthScreen, LoginFormState, RegisterFormState } from "./src/screens/AuthScreen";
+import { AuthScreen, LoginFormState, RegisterFormState, SignInRecovery } from "./src/screens/AuthScreen";
 import { jobIdFromLink } from "./src/navigation/job-link";
 import { AppNavigator } from "./src/navigation/AppNavigator";
 import { createSessionRefresh, createSessionTracker, type SessionBinding } from "./src/session-refresh";
@@ -66,6 +68,10 @@ const initialRegisterForm: RegisterFormState = {
 
 class MemberConfirmationError extends Error {}
 
+function signInCopyAvailable(): boolean {
+  return !!readIdentity(identity) && !!readNativeIdentity(nativeIdentity);
+}
+
 function mapSessionUser(session: AuthSessionResponse): AuthenticatedUser {
   return {
     userId: session.userId,
@@ -78,33 +84,31 @@ function mapSessionUser(session: AuthSessionResponse): AuthenticatedUser {
 
 class RootErrorBoundary extends React.Component<
   { children: React.ReactNode },
-  { error: string | null }
+  { failed: boolean }
 > {
   constructor(props: { children: React.ReactNode }) {
     super(props);
-    this.state = { error: null };
+    this.state = { failed: false };
   }
 
-  static getDerivedStateFromError(error: unknown): { error: string } {
-    return {
-      error: error instanceof Error ? error.message : "Unexpected mobile render failure"
-    };
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
   }
 
-  componentDidCatch(error: unknown): void {
-    console.error("IllamHelp mobile root render failed", error);
+  componentDidCatch(): void {
+    console.error("MOBILE_RENDER_FAILED");
   }
 
   render(): React.ReactNode {
-    if (this.state.error) {
+    if (this.state.failed) {
       return (
         <SafeAreaView style={{ flex: 1, backgroundColor: "#0F0F14" }}>
           <StatusBar style="light" />
           <View style={{ flex: 1, justifyContent: "center", padding: 24, gap: 12 }}>
             <Text style={{ color: "#FFFFFF", fontSize: 28, fontWeight: "700" }}>
-              IllamHelp failed to load
+              {nativeIdentityRecovery.appTitle}
             </Text>
-            <Text style={{ color: "#B8B4C7", fontSize: 15 }}>{this.state.error}</Text>
+            <Text style={{ color: "#B8B4C7", fontSize: 15 }}>{nativeIdentityRecovery.appDetails}</Text>
           </View>
         </SafeAreaView>
       );
@@ -131,6 +135,11 @@ function AppContent(): JSX.Element {
   const [authBusy, setAuthBusy] = useState(false);
   const authInFlight = useRef(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [instructionsBlocked, setInstructionsBlocked] = useState(false);
+  const instructionsInvalidated = useRef(false);
+  // A response started before a wording failure cannot activate a login, even
+  // when the original text returns before the response does.
+  const canConfirmSignIn = useCallback(() => !instructionsInvalidated.current && signInCopyAvailable(), []);
   const [loginForm, updateLoginForm] = useState<LoginFormState>(initialLoginForm);
   const activeLogin = useRef(initialLoginForm);
   const setLoginForm = useCallback((next: LoginFormState) => {
@@ -159,10 +168,21 @@ function AppContent(): JSX.Element {
     setAuthBusy(false);
   }, []);
   const clearAuthForms = useCallback(() => {
-    setLoginForm(initialLoginForm);
-    setRegisterForm(initialRegisterForm);
+    setLoginForm({ ...initialLoginForm });
+    setRegisterForm({ ...initialRegisterForm });
     setAuthMode("login");
   }, [setLoginForm, setRegisterForm]);
+
+  // Hidden and restored forms must not share a password, consent or submit callback.
+  const blockSignIn = useCallback(() => {
+    instructionsInvalidated.current = true;
+    clearAuthForms();
+    setInstructionsBlocked(true);
+  }, [clearAuthForms]);
+  const unavailable = !session && !hostedSetup && !signInCopyAvailable();
+  useEffect(() => {
+    if (unavailable && !instructionsBlocked) blockSignIn();
+  }, [unavailable, instructionsBlocked, blockSignIn]);
 
   const [focusedJobId, setFocusedJobId] = useState<string | null>(null);
   const acceptInitialLink = useRef(true);
@@ -217,13 +237,13 @@ function AppContent(): JSX.Element {
     const receivedAt = Date.now();
     let user: AuthenticatedUser;
     if (source === "hosted") {
-      if (!credentials.userId) throw new ApiRequestError(identity.verificationError, 401);
+      if (!credentials.userId) throw new MemberConfirmationError();
       user = mapSessionUser(credentials);
     } else {
       try {
-        if (!validDirectGrant(credentials)) throw new Error();
+        if (!validDirectGrant(credentials) || !canConfirmSignIn()) throw new Error();
         user = await authMe(credentials.accessToken);
-        if (!confirmedMember(user, credentials.userId, credentials.publicUserId)) throw new Error();
+        if (!confirmedMember(user, credentials.userId, credentials.publicUserId) || !canConfirmSignIn()) throw new Error();
       } catch {
         // A new account may have an issued session even when confirmation fails.
         if (isSessionValue(credentials?.refreshToken)) void logoutSession(credentials.refreshToken).catch(() => undefined);
@@ -232,6 +252,12 @@ function AppContent(): JSX.Element {
     }
     if (source === "hosted") {
       await saveHostedRefresh(credentials.refreshToken);
+      // Restore and an already-confirmed profile setup have separate checks.
+      // A new hosted sign-in may still lose its instructions during storage.
+      if (!setup && authInFlight.current && !canConfirmSignIn()) {
+        await saveHostedRefresh();
+        throw new MemberConfirmationError();
+      }
     } else if (hostedAndroidAuth) {
       // A refused startup exchange may have left another member's grant.
       // Direct registration must not restore it on the next launch.
@@ -239,7 +265,11 @@ function AppContent(): JSX.Element {
         await saveHostedRefresh();
       } catch {
         if (credentials.refreshToken) void logoutSession(credentials.refreshToken).catch(() => undefined);
-        throw new Error("Couldn’t clear the previous sign-in. Sign in again.");
+        throw new MemberConfirmationError();
+      }
+      if (!canConfirmSignIn()) {
+        if (credentials.refreshToken) void logoutSession(credentials.refreshToken).catch(() => undefined);
+        throw new MemberConfirmationError();
       }
     }
     const binding = setup ? setup.rotate(credentials.refreshToken) : beginLogin(credentials.refreshToken);
@@ -249,7 +279,7 @@ function AppContent(): JSX.Element {
     setSession({ credentials, receivedAt, user, source, binding });
     if (setup) setHostedSetup(null);
     identifyAnalyticsUser(user.userId);
-  }, [beginLogin, clearAuthForms]);
+  }, [beginLogin, canConfirmSignIn, clearAuthForms]);
 
   useEffect(() => {
     if (!session) return;
@@ -285,7 +315,7 @@ function AppContent(): JSX.Element {
         if (!session.binding.isCurrent()) return;
         signOut();
         setAuthMode("login");
-        setAuthError("Your session expired. Sign in again.");
+        setAuthError(readIdentity(identity)?.expired ?? null);
       }
     );
     stopSessionRefresh.current = refresh.stop;
@@ -305,7 +335,7 @@ function AppContent(): JSX.Element {
       if (!cancelled && credentials) await applySession(credentials, "hosted");
     }).catch(() => {
       if (cancelled) return;
-      setAuthError("Couldn’t restore your session. Sign in again.");
+      setAuthError(readNativeIdentity(nativeIdentity)?.restoreError ?? null);
     }).finally(() => {
       if (!cancelled) setRestoring(false);
     });
@@ -313,28 +343,36 @@ function AppContent(): JSX.Element {
   }, [applySession]);
 
   const onHosted = useCallback(async (method: HostedMethod): Promise<void> => {
+    if (loginForm !== activeLogin.current || registerForm !== activeDraft.current) return;
+    if (!canConfirmSignIn()) return blockSignIn();
     if (!beginAuth()) return;
     let tokens: TokenResponse | null = null;
     try {
       tokens = await startHostedAuth(method);
       if (!tokens) return;
+      if (!canConfirmSignIn()) throw new MemberConfirmationError();
       const status = await memberOnboarding(tokens.accessToken);
+      if (!canConfirmSignIn()) throw new MemberConfirmationError();
       if (hasOnboardingReceipt(status, true)) {
-        await applySession(await nativeSession(tokens), "hosted");
+        const credentials = await nativeSession(tokens);
+        if (!canConfirmSignIn()) throw new MemberConfirmationError();
+        await applySession(credentials, "hosted");
       } else {
         // Incomplete onboarding lives only in this process. A restart must
         // never resume the previous member's login underneath it.
         await saveHostedRefresh();
+        if (!canConfirmSignIn()) throw new MemberConfirmationError();
         setHostedSetup({ tokens, status, binding: beginLogin(tokens.refreshToken) });
       }
     } catch (error) {
       void revokeHostedSession(tokens?.refreshToken);
-      setAuthError(error instanceof ApiRequestError
-        ? asError(error, identity.signInError) : "Couldn’t finish sign-in. Try again.");
+      if (!canConfirmSignIn()) return blockSignIn();
+      setAuthError(error instanceof ApiRequestError && error.status === 429
+        ? identity.rateLimited : nativeIdentity.hostedError);
     } finally {
       endAuth();
     }
-  }, [applySession, beginAuth, beginLogin, endAuth]);
+  }, [applySession, beginAuth, beginLogin, blockSignIn, canConfirmSignIn, endAuth, loginForm, registerForm]);
 
   const onCompleteSetup = useCallback(async (profile: OnboardingProfile): Promise<void> => {
     if (!hostedSetup?.binding.isCurrent()) return;
@@ -371,13 +409,14 @@ function AppContent(): JSX.Element {
 
   const onLogin = useCallback(async (): Promise<void> => {
     if (authMode !== "login" || loginForm !== activeLogin.current || authInFlight.current) return;
+    if (!canConfirmSignIn()) return blockSignIn();
     Keyboard.dismiss();
     if (!loginForm.username.trim()) {
-      setAuthError(nativeIdentity.missingUser);
+      setAuthError(identity.missingUser);
       return;
     }
     if (!loginForm.password) {
-      setAuthError(nativeIdentity.missingPassword);
+      setAuthError(identity.missingPassword);
       return;
     }
     if (!beginAuth()) return;
@@ -385,16 +424,19 @@ function AppContent(): JSX.Element {
       const session = await login(loginForm);
       await applySession(session);
     } catch (requestError) {
+      if (!canConfirmSignIn()) return blockSignIn();
       setAuthError(requestError instanceof MemberConfirmationError
-        ? identity.verificationError : asError(requestError, identity.signInError));
+        ? identity.verificationError : identity[signInFailure(requestError)]);
     } finally {
       endAuth();
     }
-  }, [applySession, authMode, beginAuth, endAuth, loginForm]);
+  }, [applySession, authMode, beginAuth, blockSignIn, canConfirmSignIn, endAuth, loginForm]);
 
   const onRegister = useCallback(async (): Promise<void> => {
     Keyboard.dismiss();
-    if (authMode !== "register" || registerForm !== activeDraft.current || !beginAuth()) return;
+    if (authMode !== "register" || registerForm !== activeDraft.current) return;
+    if (!canConfirmSignIn()) return blockSignIn();
+    if (!beginAuth()) return;
     const copy = readRegistration(registration);
     let created = false;
     try {
@@ -434,7 +476,7 @@ function AppContent(): JSX.Element {
     } finally {
       endAuth();
     }
-  }, [applySession, authMode, beginAuth, endAuth, registerForm, setRegisterForm]);
+  }, [applySession, authMode, beginAuth, blockSignIn, canConfirmSignIn, endAuth, registerForm, setRegisterForm]);
 
   if (hostedSetup) {
     return (
@@ -443,10 +485,19 @@ function AppContent(): JSX.Element {
     );
   }
 
+  if (!session && (instructionsBlocked || unavailable)) {
+    return <SignInRecovery busy={authBusy || restoring} onRetry={() => {
+      if (!signInCopyAvailable() || authInFlight.current) return;
+      instructionsInvalidated.current = false;
+      clearAuthForms();
+      setInstructionsBlocked(false);
+    }} />;
+  }
+
   if (restoring) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.surface, padding: 24 }}>
-        <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.ink }}>Checking sign-in…</Text>
+        <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.ink }}>{identity.checking}</Text>
       </SafeAreaView>
     );
   }

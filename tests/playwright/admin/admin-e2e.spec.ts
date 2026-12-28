@@ -299,6 +299,31 @@ test("admin portal auth guard blocks protected pages when signed out", async ({ 
   }
 });
 
+test("TC-LNG-004-E staff sign-in explains invalid authenticator codes before submission", async ({ page }) => {
+  await page.goto(`${adminBaseUrl}/auth/login`);
+  const form = page.getByRole("main");
+  const submit = form.getByRole("button", { name: "Sign in" });
+  const username = form.getByLabel("Username or email");
+  const password = form.getByLabel("Password");
+  const code = form.getByLabel("Authenticator code");
+  await submit.click();
+  await expect(username).toBeFocused();
+  await expect(form.getByText("Enter your username or email.", { exact: true })).toBeVisible();
+  await username.fill("staff.example");
+  await submit.click();
+  await expect(password).toBeFocused();
+  await password.fill("example-only");
+  for (const input of ["12345", "1234567", "१२३४५६"]) {
+    await code.fill(input);
+    await submit.click();
+    await expect(code).toHaveValue(input);
+    await expect(code).toBeFocused();
+    await expect(form.getByText("Enter the six digits from your authenticator app. Use 0–9.")).toBeVisible();
+    await expect(page).toHaveURL(/\/auth\/login$/);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test("admin portal login shows error for invalid credentials", async ({ page }) => {
   await page.goto(`${adminBaseUrl}/auth/login`);
   await page.getByLabel("Username or email").fill(`invalid_admin_${Date.now().toString(36)}`);
@@ -307,12 +332,11 @@ test("admin portal login shows error for invalid credentials", async ({ page }) 
   await page.getByRole("main").getByRole("button", { name: "Sign in" }).click();
 
   const errorBanner = page.getByRole("main").getByRole("alert").filter({
-    hasText: /check your username or email and password/i
+    hasText: /check your username or email, password and authenticator code/i
   });
   await expect(errorBanner).toBeVisible({ timeout: 10_000 });
-  await expect(errorBanner).toContainText(
-    /check your username or email and password/i
-  );
+  await expect(page.getByLabel("Password")).toHaveValue("");
+  await expect(page.getByLabel("Authenticator code")).toHaveValue("");
 });
 
 test("admin portal login, navigation, and sign out flow works", async ({ page }) => {

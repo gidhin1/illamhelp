@@ -19,5 +19,17 @@ export const identity = {
   privacy: "Privacy Policy",
   terms: "Terms",
   faq: "FAQ",
-  help: "Help"
+  help: "Help",
+  checking: "Checking sign-in…",
+  requiredTitle: "Sign in to continue",
+  requiredDetails: "Sign in or create an account to continue.",
+  unconfirmed: "We couldn’t confirm your sign-in. Sign in again.",
+  expired: "Your session expired. Sign in again.",
+  localSignOut: "You’re signed out here. We couldn’t confirm sign-out with the server.",
+  renewalError: "We couldn’t renew your sign-in. Try again.",
+  missingUser: "Enter your username or email.",
+  missingPassword: "Enter your password.",
+  invalidCredentials: "Check your username or email and password.",
+  rateLimited: "Too many sign-in attempts. Wait a moment and try again.",
+  incomplete: "Your account setup is incomplete. Contact support for help finishing it."
 } as const;

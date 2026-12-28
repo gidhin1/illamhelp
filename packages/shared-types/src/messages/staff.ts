@@ -3,5 +3,20 @@ export const staff = {
   area: "Admin",
   instructions: "Sign in with your admin or support account.",
   authenticator: "Authenticator code",
-  codeHint: "6-digit code"
+  codeHint: "6-digit code",
+  invalidCredentials: "Check your username or email, password and authenticator code. Try again.",
+  invalidCode: "Enter the six digits from your authenticator app. Use 0–9.",
+  checking: "Checking staff access…",
+  unavailable: "Staff access unavailable",
+  retry: "Retry access check",
+  signOut: "Sign out",
+  required: "Sign in required",
+  requiredDetails: "Sign in with an admin or support account to continue.",
+  adminRequired: "Admin access required",
+  adminDetails: "Use an admin or support account to open this page.",
+  anotherAccount: "Sign in with another account",
+  tryLater: "Try again in a moment or sign out of this tab.",
+  verifyFailed: "Couldn’t verify staff access. Sign in again.",
+  contactAdmin: "Contact your administrator to check your staff access.",
+  denied: "Access was denied. Check your staff access before continuing."
 } as const;

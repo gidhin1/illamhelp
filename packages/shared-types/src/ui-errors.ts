@@ -1,10 +1,13 @@
+import { identity } from "./messages/identity";
+import { readIdentity } from "./messages/identityRecovery";
+
 // Only reviewed copy belongs in a banner. Server details, exception text and
 // validation arrays may contain user input, transport metadata or secrets.
-const nextSteps = new Map<string, string>([
-  ["Invalid credentials", "Check your username or email and password, then try again."],
+const nextSteps = new Map<string, string | (() => string | undefined)>([
+  ["Invalid credentials", () => readIdentity(identity)?.invalidCredentials],
   ["User ID or email is already registered", "That member ID or email is already in use. Try signing in or use different details."],
   ["Account setup changed. Sign in to check your account.", "Sign in to check your account before trying to register again."],
-  ["Too many authentication attempts. Try again shortly.", "Too many sign-in attempts. Wait a moment and try again."],
+  ["Too many authentication attempts. Try again shortly.", () => readIdentity(identity)?.rateLimited],
   ["Accepted connection is required to view profile media", "Connect with this member to see their approved photos and videos."],
   ["Access request is no longer pending or an active consent grant already exists.", "This request may already be resolved or the details may already be shared. Refresh your sharing list."],
   ["You cannot view media for this job", "You don’t have access to these job photos or videos."],
@@ -50,7 +53,7 @@ const byCode = new Map<string, string>([
   ["PAYMENT_ACKNOWLEDGEMENT_ONLY", "Confirm payment without entering an amount."]
 ]);
 
-function statusOf(error: unknown): number | undefined {
+export function statusOf(error: unknown): number | undefined {
   if (!(error instanceof Error)) return undefined;
   if ("statusCode" in error && typeof error.statusCode === "number") return error.statusCode;
   if ("status" in error && typeof error.status === "number") return error.status;
@@ -73,7 +76,7 @@ export function formatUiError(error: unknown, fallback: string): string {
     return "We couldn’t confirm account setup. Try signing in. If that fails, contact support.";
   }
   if (status === 403 && code === "REGISTRATION_INCOMPLETE") {
-    return "Your account setup is incomplete. Contact support for help finishing it.";
+    return readIdentity(identity)?.incomplete ?? fallback;
   }
   if (status === 403 && code === "STAFF_ACCESS_UNAVAILABLE") {
     return "Contact your administrator to check your staff access.";
@@ -89,6 +92,7 @@ export function formatUiError(error: unknown, fallback: string): string {
   const guidance = byCode.get(code);
   if (guidance) return guidance;
   const known = typeof error.message === "string" ? nextSteps.get(error.message.trim()) : undefined;
+  if (typeof known === "function") return known() ?? fallback;
   if (known) return known;
   switch (status) {
     case 400:

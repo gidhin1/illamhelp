@@ -11,8 +11,11 @@ Edit [en-IN.json](../../packages/shared-types/messages/en-IN.json) once. Use com
 | Namespace | Consumers | Examples |
 |---|---|---|
 | identity | Member and staff web, native sign-in and selected issuer labels | Sign in, username, password, recovery, identity confirmation and provider labels |
-| staff | Staff sign-in | Staff account guidance and one-time code entry |
-| nativeIdentity | Android and iPhone | Sign-in instructions and missing credential feedback |
+| identityRecovery | Member and staff web | Reload and sign out when shared sign-in instructions are unavailable |
+| staff | Staff web | Staff account, authenticator code, role check and access recovery |
+| staffRecovery | Staff web | Reload and sign out after a staff wording failure |
+| nativeIdentity | Android and iPhone | Sign-in, session restoration and hosted sign-in feedback |
+| nativeIdentityRecovery | Android and iPhone | Retry a blocked sign-in or recover from an app startup error |
 | nativeWelcome | Android and iPhone | Signed-out welcome, privacy summary and spoken labels for registration help |
 | registration | Member web, Android and iPhone | Direct account creation fields, member ID and password rules, policies and errors |
 | registrationRecovery | Member web, Android and iPhone | Independent instructions for leaving and reopening a blocked registration |
@@ -55,11 +58,21 @@ Use a controlled workstation. Restrict access to the named reviewers for that la
 
 1. Run `node scripts/language_messages.mjs --review en-IN`. It reads the checked-in English reference. The only successful output is the SHA-256 of the exact UTF-8 review file, including its final newline.
 2. Open `reports/qa/private/language-coverage/bundles/en-IN-<digest>.json` locally. The `source` field identifies the parsed English reference. Use that value in a restricted candidate with exactly `locale`, `source` and `messages`. Use canonical two-space UTF-8 JSON with a final newline. The source value differs from the digest of the entire review file.
-3. For another locale, provide its candidate on standard input. For example, run `node scripts/language_messages.mjs --review hi-IN < "$PRIVATE_CATALOGUE"`. Use the returned digest to locate `hi-IN-<digest>.json` in the same private directory. The compiler checks the language tag and English reference, then uses the candidate for every message.
+3. For another locale, provide its candidate on standard input. Close the stream after the final newline. The tool waits for all bytes before validating the file. For example, run `node scripts/language_messages.mjs --review hi-IN < "$PRIVATE_CATALOGUE"`. Use the returned digest to locate `hi-IN-<digest>.json` in the same private directory. The compiler checks the language tag and English reference, then uses the candidate for every message.
 4. Compare the generated text in `files` with the intended meaning and the [review context](terminology.md). Each entry contains the exact text for a client module, the shared formatter, the parent theme selection or the matching issuer properties. The `target` field identifies the candidate messages. Keep the review file and a separately recorded file digest under the custodian's control. Treat all file contents as data and never run supplied code.
 5. To check the retained file against the current inputs, use the previously recorded digest. Run `node scripts/language_messages.mjs --verify-review hi-IN "$REVIEW_DIGEST" < "$PRIVATE_CATALOGUE"` or `node scripts/language_messages.mjs --verify-review en-IN "$REVIEW_DIGEST"` for English. Any byte change requires investigation. Repeating an export preserves identical evidence and refuses to replace a damaged file. Verification never creates evidence. Remove working copies under the agreed retention policy.
 
 These files let reviewers inspect generated wording before packaging. They confer no language approval and cannot prove what a deployed client or issuer renders. Continue the [independent review](terminology.md) and test the actual packages separately.
+
+## Sign-in and recovery
+
+The [member form](../../web/src/app/auth/login/LoginForm.tsx), [staff form](../../admin/src/app/auth/login/page.tsx) and [native entry](../../mobile/App.tsx) check the packaged instructions before displaying sign-in controls and before sending credentials. Each client can show recovery guidance without reading the failed resource. Web checks also cover the hosted password, reset and provider links, including provider links on registration. The direct web registration form checks its own instructions separately.
+
+On web, reload the page after a wording failure. On a phone, wait until the outstanding attempt ends and choose Try again. Start with empty drafts and no accepted registration terms. Restoring a resource must never resume a discarded attempt. Keep sign-out available to an existing account. A language error does not grant staff access.
+
+[Sign-in failures](../../packages/shared-types/src/sign-in.ts) use the status and an allowed error code. Missing fields identify the input. A refused credential exchange gives a single message without identifying which credential failed. Handle throttling, incomplete registration, lost staff access, expiry and uncertain renewal separately. Keep service details out of the message, including on the native startup error screen.
+
+Check the staff code as text. Accept exactly six ASCII digits, including leading zeros. Reject whitespace, other digit sets and extra characters before sending. Never truncate a pasted code. Clear the submitted password and code. Before storing an MFA grant, compare the returned identity with the confirmed subject and operator identifiers. Require a current staff role and remaining lifetime. Discard the candidate if the instructions fail during the check. Preserve any earlier verified login when a replacement fails.
 
 ## Direct registration
 

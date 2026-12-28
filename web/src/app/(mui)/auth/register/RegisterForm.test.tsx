@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { CURRENT_LEGAL_VERSIONS } from "@illamhelp/shared-types";
+import { identity } from "@illamhelp/shared-types/messages/identity";
+import { identityRecovery } from "@illamhelp/shared-types/messages/identityRecovery";
 import { registration } from "@illamhelp/shared-types/messages/registration";
 import { registrationRecovery } from "@illamhelp/shared-types/messages/registrationRecovery";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -23,6 +25,7 @@ vi.mock("@/components/analytics/AnalyticsConsentBanner", () => ({
 }));
 
 const copy = { ...registration };
+const signInCopy = { ...identity };
 const direct = <RegisterForm google={false} facebook={false} />;
 const draft = {
   firstName: "Test", lastName: "Member", email: "test@example.test",
@@ -40,6 +43,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  Object.assign(identity, signInCopy);
   Object.assign(registration, copy);
   session.error = "";
   vi.restoreAllMocks();
@@ -112,6 +116,19 @@ it("keeps policy links separate from consent and connects the ID and password hi
   fillDraft();
   fireEvent.submit(submit().form!);
   expect(screen.getByRole("alert").textContent).toBe(copy.acceptError);
+  expect(register).not.toHaveBeenCalled();
+});
+
+it("TC-LNG-004-E disables stale provider links independently of direct registration", () => {
+  render(<RegisterForm google facebook />);
+  const google = screen.getByRole("link", { name: signInCopy.google });
+  Reflect.deleteProperty(identity, "facebook");
+  expect(fireEvent.click(google)).toBe(false);
+  expect(screen.getByRole("alert").textContent).toBe(identityRecovery.webDetails);
+  expect(screen.queryByRole("link", { name: signInCopy.google })).toBeNull();
+  expect(screen.queryByRole("link", { name: signInCopy.facebook })).toBeNull();
+  expect(acceptance().checked).toBe(false);
+  expect(screen.getByLabelText(copy.password)).toBeDefined();
   expect(register).not.toHaveBeenCalled();
 });
 
