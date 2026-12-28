@@ -2840,6 +2840,12 @@ input, textarea, select {
   flex-wrap: wrap;
 }
 
+.profile-chip-row span,
+.profile-detail-list span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .profile-picture-lockup {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -2966,7 +2972,7 @@ input, textarea, select {
   .media-page-hero,
   .profile-story-layout,
   .profile-action-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .media-page-hero h2,

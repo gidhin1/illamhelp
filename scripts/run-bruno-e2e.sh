@@ -1,11 +1,11 @@
 #!/bin/bash
 set -euo pipefail
+umask 077
 
 on_error() {
   local exit_code=$?
   local line_no="${BASH_LINENO[0]:-unknown}"
-  local failed_command="${BASH_COMMAND:-unknown}"
-  echo "ERROR: run-bruno-e2e.sh failed (line ${line_no}): ${failed_command}" >&2
+  echo "ERROR: run-bruno-e2e.sh failed (line ${line_no})." >&2
   exit "${exit_code}"
 }
 trap on_error ERR
@@ -43,20 +43,20 @@ BRUNO_REQUIRE_ADMIN="${BRUNO_REQUIRE_ADMIN:-true}"
 json_escape_login_payload() {
   local username="$1"
   local password="$2"
-  node -e '
+  LOGIN_PASSWORD="${password}" node -e '
     const username = process.argv[1];
-    const password = process.argv[2];
-    const otp = process.argv[3] === "ADMIN" ? require(process.argv[4]).staffCode() : undefined;
+    const password = process.env.LOGIN_PASSWORD;
+    const otp = process.argv[2] === "ADMIN" ? require(process.argv[3]).staffCode() : undefined;
     process.stdout.write(JSON.stringify({ username, password, otp }));
-  ' "${username}" "${password}" "${3:-}" "${ROOT_DIR}/scripts/e2e-staff-otp.cjs"
+  ' "${username}" "${3:-}" "${ROOT_DIR}/scripts/e2e-staff-otp.cjs"
 }
 
 extract_access_token() {
   local response_body="$1"
   local token
   token="$(
-    node -e '
-      const raw = process.argv[1];
+    printf '%s' "${response_body}" | node -e '
+      const raw = require("node:fs").readFileSync(0, "utf8");
       try {
         const parsed = JSON.parse(raw);
         if (typeof parsed.accessToken === "string" && parsed.accessToken.length > 0) {
@@ -65,7 +65,7 @@ extract_access_token() {
         }
       } catch {}
       process.exit(1);
-    ' "${response_body}" 2>/dev/null || true
+    ' 2>/dev/null || true
   )"
   echo "${token}"
 }
@@ -87,8 +87,9 @@ json_escape_register_payload() {
   local username="$1"
   local email="$2"
   local password="$3"
-  node -e '
-    const [username, email, password] = process.argv.slice(1);
+  REGISTER_PASSWORD="${password}" node -e '
+    const [username, email] = process.argv.slice(1);
+    const password = process.env.REGISTER_PASSWORD;
     process.stdout.write(JSON.stringify({
       username,
       email,
@@ -100,7 +101,7 @@ json_escape_register_payload() {
       acceptedLegalAt: new Date().toISOString(),
       acceptanceSource: "web"
     }));
-  ' "${username}" "${email}" "${password}"
+  ' "${username}" "${email}"
 }
 
 auth_backoff_seconds() {
@@ -126,9 +127,9 @@ auth_request_with_retry() {
 
   for ((attempt = 1; attempt <= AUTH_MAX_ATTEMPTS; attempt += 1)); do
     raw_response="$(
-      curl -sS -X POST "${BASE_URL}${endpoint}" \
+      printf '%s' "${payload}" | curl -sS -X POST "${BASE_URL}${endpoint}" \
         -H "Content-Type: application/json" \
-        --data "${payload}" \
+        --data-binary @- \
         -w $'\n%{http_code}' || true
     )"
 
@@ -179,9 +180,8 @@ login_for_token() {
   local response_body="${raw_response%$'\n'*}"
   local status_code="${raw_response##*$'\n'}"
 
-  if [[ "${status_code}" != "200" && "${status_code}" != "201" ]]; then
+  if [[ "${status_code}" != "201" ]]; then
     echo "ERROR: ${label} login failed with HTTP ${status_code}." >&2
-    echo "Response: ${response_body}" >&2
     return 1
   fi
 
@@ -189,7 +189,6 @@ login_for_token() {
   token="$(extract_access_token "${response_body}")"
   if [[ -z "${token}" ]]; then
     echo "ERROR: ${label} login response did not include accessToken." >&2
-    echo "Response: ${response_body}" >&2
     return 1
   fi
 
@@ -203,8 +202,9 @@ register_for_token() {
   local email="$3"
   local password="$4"
 
-  if [[ -z "${username}" || -z "${email}" || -z "${password}" ]]; then
-    echo "ERROR: Missing ${label} registration fields." >&2
+  if [[ ! "${BASE_URL}" =~ ^http://(127\.0\.0\.1|localhost):[1-9][0-9]{0,4}/api$ ||
+        -z "${username}" || "${email}" != "${username}@illamhelp.test" || -z "${password}" ]]; then
+    echo "ERROR: Generated ${label} registration requires a local API and synthetic address." >&2
     return 1
   fi
 
@@ -217,22 +217,23 @@ register_for_token() {
   local response_body="${raw_response%$'\n'*}"
   local status_code="${raw_response##*$'\n'}"
 
-  if [[ "${status_code}" != "200" && "${status_code}" != "201" ]]; then
+  if [[ "${status_code}" != "202" ]]; then
     echo "ERROR: ${label} register failed with HTTP ${status_code}." >&2
-    echo "Response: ${response_body}" >&2
     return 1
   fi
 
-  local token
-  token="$(extract_access_token "${response_body}")"
-  if [[ -z "${token}" ]]; then
-    echo "ERROR: ${label} register response did not include accessToken." >&2
-    echo "Response: ${response_body}" >&2
+  if ! printf '%s' "${response_body}" | node -e '
+    try {
+      const receipt = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+      if (receipt?.code === "EMAIL_VERIFICATION_REQUIRED" && Object.keys(receipt).length === 1) process.exit(0);
+    } catch {}
+    process.exit(1);
+  '; then
+    echo "ERROR: Expected only an email verification receipt." >&2
     return 1
   fi
-
-  echo "${token}"
-  return 0
+  node "${ROOT_DIR}/tests/fixtures/verify-email.mjs" "${email}" || return 1
+  login_for_token "${label}" "${username}" "${password}"
 }
 
 if [[ ! -x "${BRU_BIN}" ]] && command -v bru >/dev/null 2>&1; then
@@ -377,7 +378,7 @@ if [[ -z "${SEEKER_TOKEN}" ]]; then
       seeker_identity="$(generate_random_identity "seeker")"
       SEEKER_USERNAME="$(printf "%s\n" "${seeker_identity}" | sed -n '1p')"
       SEEKER_PASSWORD="$(printf "%s\n" "${seeker_identity}" | sed -n '2p')"
-      SEEKER_EMAIL="${SEEKER_EMAIL:-$(printf "%s\n" "${seeker_identity}" | sed -n '3p')}"
+      SEEKER_EMAIL="$(printf "%s\n" "${seeker_identity}" | sed -n '3p')"
       SEEKER_TOKEN="$(
         register_for_token \
           "SEEKER" \
@@ -409,7 +410,7 @@ if [[ -z "${PROVIDER_TOKEN}" ]]; then
       provider_identity="$(generate_random_identity "provider")"
       PROVIDER_USERNAME="$(printf "%s\n" "${provider_identity}" | sed -n '1p')"
       PROVIDER_PASSWORD="$(printf "%s\n" "${provider_identity}" | sed -n '2p')"
-      PROVIDER_EMAIL="${PROVIDER_EMAIL:-$(printf "%s\n" "${provider_identity}" | sed -n '3p')}"
+      PROVIDER_EMAIL="$(printf "%s\n" "${provider_identity}" | sed -n '3p')"
       PROVIDER_TOKEN="$(
         register_for_token \
           "PROVIDER" \

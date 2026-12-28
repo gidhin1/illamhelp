@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { completeWebRegistration, makeUser } from "../utils/flow-helpers";
+
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
 async function currentCollector(page: Page) {
@@ -215,17 +217,9 @@ function canRegister(baseURL?: string): boolean {
 }
 
 async function registerWithConsent(page: Page, firstVisit: boolean) {
-  const name = "qa" + crypto.randomUUID().slice(0, 8);
   await page.goto("/auth/register");
   if (firstVisit) await page.getByRole("button", { name: "Allow analytics" }).click();
-  await page.getByLabel("First name").fill("Disposable");
-  await page.getByLabel("Last name").fill("Test");
-  await page.getByLabel("Email").fill(name + "@example.com");
-  await page.getByLabel("Member ID").fill(name);
-  await page.getByLabel("Password").fill("Test-" + crypto.randomUUID());
-  await page.getByLabel(/I agree to the current Terms and Conditions and Privacy Policy/i).check();
-  await page.locator("form button[type='submit']").first().click();
-  await expect(page).toHaveURL(/\/jobs\/discover$/);
+  await completeWebRegistration(page, makeUser("both"));
 }
 
 test("TC-ANA-005-A sign-out and cross-tab withdrawal retire the previous collector", async ({ page, baseURL }) => {

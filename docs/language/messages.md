@@ -130,13 +130,15 @@ The [member web form](../../web/src/app/(mui)/auth/register/RegisterForm.tsx) an
 
 [Field checks](../../packages/shared-types/src/registration.ts) return message keys. Review the stated ID and password limits against the [service contract](../../api-java/src/main/java/com/illamhelp/api/auth/AuthController.java). Preserve the character ranges A–Z, a–z and 0–9 in translations. Both entry paths accept 3–64 characters. Keep the same limit in onboarding hints, validation, recovery and test fixtures. The server remains responsible for validation and recording acceptance.
 
+After an accepted registration, show the instruction to check the inbox, open the verification link and sign in. A correct password before verification can request another link. Distinguish a successful send, a wait before retrying and a delivery failure. Do not promise access, display an email address or offer setup or deletion while the email remains unverified.
+
 Check a duplicate ID separately from an interrupted registration. When the issuer may have created the account, direct the member to try signing in and to contact support if needed. Never insert response text, contact details, credentials or session identifiers into these messages.
 
 Before activating a direct login, [compare the issued and confirmed identities](../../packages/shared-types/src/member-session.ts). If confirmation fails after registration, the account could already exist. Clear the password and agreement. Offer the sign-in check without implying that the member must register again. Keep the optional analytics choice below the web form so both policies remain accessible.
 
 ## Hosted profile setup
 
-The [member web form](../../web/src/app/auth/onboarding/page.tsx) and [native setup screen](../../mobile/src/screens/MemberOnboardingScreen.tsx) use the same complete messages. Keep both policy links, the acknowledgement and the finish action distinct. Compare all setup messages with the check in the separately generated recovery module before displaying the form and before sending it. If the wording changes, discard acceptance and stop submission. A member can still leave the session or review account deletion.
+The [member web form](../../web/src/app/auth/onboarding/page.tsx) and [native setup screen](../../mobile/src/screens/MemberOnboardingScreen.tsx) use the same complete messages. Keep both policy links, the acknowledgement and the finish action distinct. Compare all setup messages with the check in the separately generated recovery module before displaying the form and before sending it. If the wording changes, discard acceptance and stop submission. A member with a verified email can still leave the session or review account deletion.
 
 Check the Terms and Privacy identifiers returned by the service against the policies available on the client. A mismatch blocks completion. Retrying requires current instructions and an explicit choice. In each language, have a reviewer follow both links and verify the meaning of the checkbox, the public username hint, validation errors and the sign-out and recovery paths. Apply the same independent package checks as for deletion.
 

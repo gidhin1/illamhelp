@@ -89,6 +89,13 @@ class DesignTest(unittest.TestCase):
             self.assertEqual(len(cells), 6)
             self.assertTrue(all(field.strip() for field in cells))
 
+    def test_verification_barrier_covers_http_and_media(self):
+        named = qa.named_assertions(self.cases)
+        for source in ("RegistrationRecoveryHttpTest.java", "media/MediaRecoveryGrpcTest.java",
+                       "web/registration-language.spec.ts", "mobile/mobile-smoke.spec.ts"):
+            self.assertIn(source + "#L", named["TC-IDN-007-A"])
+        self.assertIn("RegistrationRecoveryHttpTest.java#L", named["TC-INT-001-H70"])
+
     def test_member_ids_and_service_listings_have_cross_client_checks(self):
         named = qa.named_assertions(self.cases)
         for source in ("RegistrationRecoveryHttpTest.java", "ConnectionRecoveryHttpTest.java",
@@ -166,6 +173,13 @@ class DesignTest(unittest.TestCase):
             self.assertEqual(count, len(selected))
             self.assertEqual(set(reqs.split()), {key[3:10] for key in selected})
             self.assertEqual(set(gates.split()), {self.cases[key].cells[7] for key in selected})
+
+    def test_recovery_inventory_counts_match_the_listed_operations(self):
+        text = (qa.QA / "mutation-recovery.md").read_text()
+        actions = re.findall(r"^\| `[A-Z]+ /api/", text, re.M)
+        self.assertIn(f"{len(actions)} active HTTP operations", text)
+        self.assertIn(f"{len(actions)} HTTP operations", (qa.BRD / "service-quality.md").read_text())
+        self.assertIn(f"{len(actions)} HTTP actions", (qa.QA / "cases/service-quality.md").read_text())
 
     def test_mutations_must_have_one_recovery_entry(self):
         writes = {"POST /api/example", "MediaService.CompleteUpload"}

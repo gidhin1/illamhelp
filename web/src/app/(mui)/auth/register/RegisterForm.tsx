@@ -4,14 +4,13 @@ import { CURRENT_LEGAL_VERSIONS } from "@illamhelp/shared-types";
 import { registration } from "@illamhelp/shared-types/messages/registration";
 import { readRegistration, registrationRecovery } from "@illamhelp/shared-types/messages/registrationRecovery";
 import { registrationFailure, registrationProblem } from "@illamhelp/shared-types/registration";
+import { verificationProblem } from "@illamhelp/shared-types/sign-in";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { PageShell } from "@/components/PageShell";
 import { IdentityRecovery, useIdentityCopy } from "@/components/session/IdentityRecovery";
 import { AnalyticsConsentBanner } from "@/components/analytics/AnalyticsConsentBanner";
-import { useSession } from "@/components/session/SessionProvider";
 import { LinkButton } from "@/components/ui/LinkButton";
 import { Banner, Button, Card, CheckboxInput, Field, SectionHeader, TextInput } from "@/components/ui/primitives";
 import { ApiRequestError, register } from "@/lib/api";
@@ -22,6 +21,7 @@ import styles from "./registration.module.css";
 
 type Providers = { google: boolean; facebook: boolean };
 type Problem = NonNullable<ReturnType<typeof registrationProblem>>;
+type Verification = NonNullable<ReturnType<typeof verificationProblem>>;
 const focusTarget = {
   firstNameError: "firstName", lastNameError: "lastName", emailError: "email", phoneError: "phone",
   memberIdError: "username", passwordError: "password", acceptError: "legalAccepted"
@@ -30,6 +30,7 @@ const focusTarget = {
 export default function RegisterForm({ google, facebook }: Providers): JSX.Element {
   const signIn = useIdentityCopy();
   const [blocked, setBlocked] = useState(false);
+  const [verification, setVerification] = useState<Verification | null>(null);
   const copy = blocked ? null : readRegistration(registration);
   // Never recover a previous draft or its consent by swapping the resource back.
   if (!copy && !blocked) setBlocked(true);
@@ -37,9 +38,16 @@ export default function RegisterForm({ google, facebook }: Providers): JSX.Eleme
   return (
     <PageShell>
       <section className={styles.shell}>
-        <SectionHeader title={copy?.title ?? registrationRecovery.title} subtitle={copy?.subtitle} />
+        <SectionHeader title={copy?.title ?? registrationRecovery.title} subtitle={verification ? undefined : copy?.subtitle} />
         <Card variant="action" className={styles.panel}>
-          {copy ? (
+          {verification ? (signIn.copy ? (
+            <div className="stack">
+              <Banner tone={verification === "verifyEmail" ? "info" : "error"}>{signIn.copy[verification]}</Banner>
+              <div className={styles.actions}>
+                <LinkButton href="/auth/login">{signIn.copy.signIn}</LinkButton>
+              </div>
+            </div>
+          ) : <IdentityRecovery />) : copy ? (
             <>
               {(google || facebook) && (signIn.copy ? (
                 <div className={styles.providers} onClickCapture={signIn.guard} onAuxClickCapture={signIn.guard}
@@ -48,7 +56,7 @@ export default function RegisterForm({ google, facebook }: Providers): JSX.Eleme
                   {facebook && <FacebookSignInLink label={signIn.copy.facebook} />}
                 </div>
               ) : <IdentityRecovery />)}
-              <RegistrationFields copy={copy} block={() => setBlocked(true)} />
+              <RegistrationFields copy={copy} block={() => setBlocked(true)} onVerification={setVerification} />
             </>
           ) : (
             <>
@@ -75,9 +83,9 @@ export default function RegisterForm({ google, facebook }: Providers): JSX.Eleme
   );
 }
 
-function RegistrationFields({ copy, block }: { copy: typeof registration; block: () => void }): JSX.Element {
-  const router = useRouter();
-  const { applyAuthSession, error: sessionError } = useSession();
+function RegistrationFields({ copy, block, onVerification }: {
+  copy: typeof registration; block: () => void; onVerification: (result: Verification) => void;
+}): JSX.Element {
   const pending = useRef(false);
   const [loading, setLoading] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -112,7 +120,7 @@ function RegistrationFields({ copy, block }: { copy: typeof registration; block:
     pending.current = true;
     setLoading(true);
     try {
-      const signedIn = await applyAuthSession(() => register({
+      await register({
         username: draft.username.toLowerCase(),
         email: draft.email,
         password: draft.password,
@@ -123,22 +131,21 @@ function RegistrationFields({ copy, block }: { copy: typeof registration; block:
         acceptedPrivacyPolicyVersion: CURRENT_LEGAL_VERSIONS.privacyPolicy,
         acceptedLegalAt: new Date().toISOString(),
         acceptanceSource: "web"
-      }));
-      if (signedIn) {
-        router.push("/jobs/discover");
-        return;
-      }
-      setFailure("unconfirmed");
+      });
+      onVerification("verifyEmail");
     } catch (error) {
+      const notice = error instanceof ApiRequestError && verificationProblem(error.statusCode, error.code);
+      if (notice) return onVerification(notice);
       setFailure(error instanceof ApiRequestError
         ? registrationFailure(error.statusCode, error.code)
         : registrationFailure());
+    } finally {
+      pending.current = false;
+      setLoading(false);
+      setAccepted(false);
+      const secret = form.elements.namedItem("password");
+      if (secret instanceof HTMLInputElement) secret.value = "";
     }
-    pending.current = false;
-    setLoading(false);
-    setAccepted(false);
-    const secret = form.elements.namedItem("password");
-    if (secret instanceof HTMLInputElement) secret.value = "";
   }
 
   const error = (key: Problem) => problem === key ? copy[key] : undefined;
@@ -182,7 +189,7 @@ function RegistrationFields({ copy, block }: { copy: typeof registration; block:
         </label>
         {problem === "acceptError" && <span className="field-error" role="alert" id="acceptance-error">{copy.acceptError}</span>}
       </div>
-      {(failure || sessionError) && <Banner tone="error">{copy[failure ?? "unconfirmed"]}</Banner>}
+      {failure && <Banner tone="error">{copy[failure]}</Banner>}
       <div className={styles.actions}>
         <Button type="submit" disabled={loading || !accepted}>{loading ? copy.creating : copy.title}</Button>
         <LinkButton href="/auth/login" variant="ghost">{copy.signInInstead}</LinkButton>

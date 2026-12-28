@@ -65,9 +65,9 @@ class RegistrationRecoveryHttpTest extends MemberHttpContract {
     database.update("DELETE FROM users WHERE id=?", id);
   }
 
-  private KeycloakAuthService.AuthSession created() {
-    return new KeycloakAuthService.AuthSession(id.toString(), name, name, "both", List.of("both"),
-        "fixture", 300L, "fixture", 600L, "Bearer", null);
+  private String created() {
+    org.mockito.Mockito.doNothing().when(issuer).sendVerification(id.toString());
+    return id.toString();
   }
 
   private void hosted(boolean verified) {
@@ -83,8 +83,9 @@ class RegistrationRecoveryHttpTest extends MemberHttpContract {
 
   private void counts(int members, int receipts) {
     assertThat(database.queryForObject("SELECT count(*) FROM users WHERE id=?", Integer.class, id)).isEqualTo(members);
+    int pending = database.queryForObject("SELECT count(*) FROM users WHERE id=? AND role='pending_email'", Integer.class, id);
     assertThat(database.queryForObject("SELECT count(*) FROM connection_search_documents WHERE user_id=?",
-        Integer.class, id)).isEqualTo(members);
+        Integer.class, id)).isEqualTo(members - pending);
     assertThat(database.queryForObject("SELECT count(*) FROM profiles WHERE user_id=?", Integer.class, id)).isEqualTo(members);
     assertThat(database.queryForObject("SELECT count(*) FROM policy_acceptances WHERE user_id=?", Integer.class, id))
         .isEqualTo(receipts);
@@ -99,8 +100,14 @@ class RegistrationRecoveryHttpTest extends MemberHttpContract {
   void registrationLeavesServicesToTheMember(String path) throws Exception {
     hosted(true);
     if (REGISTER.equals(path)) {
-      doReturn(created()).when(issuer).register(request);
-      assertThat(send(null, REGISTER, json.writeValueAsString(request), null).statusCode()).isEqualTo(201);
+      String subject = created();
+      doReturn(subject).when(issuer).register(request);
+      var receipt = send(null, REGISTER, json.writeValueAsString(request), null);
+      assertThat(receipt.statusCode()).isEqualTo(202);
+      assertThat(receipt.body()).contains("EMAIL_VERIFICATION_REQUIRED").doesNotContain("accessToken", "refreshToken", id.toString());
+      assertThat(get(WEB, "/profiles/me").statusCode()).isEqualTo(403);
+      counts(1, 2);
+      assertThat(users.signInUsername(id.toString(), List.of("both"), name, request.email())).isEqualTo(name);
     } else {
       assertThat(send(WEB, SETUP, setup(), null).statusCode()).isEqualTo(200);
     }
@@ -143,10 +150,10 @@ class RegistrationRecoveryHttpTest extends MemberHttpContract {
     hosted(true);
     var signup = new RegisterRequest(handle, request.password(), "Original", "Member", request.email(),
         null, "both", LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY, request.acceptedLegalAt(), "web");
-    doReturn(new KeycloakAuthService.AuthSession(id.toString(), expected, expected, "both", List.of("both"),
-        "fixture", 300L, "fixture", 600L, "Bearer", null)).when(issuer).register(signup);
-    assertThat(send(null, REGISTER, json.writeValueAsString(signup), null).statusCode()).isEqualTo(201);
-    assertThat(users.signInUsername(id.toString(), List.of("both"), name)).isEqualTo(expected);
+    String subject = created();
+    doReturn(subject).when(issuer).register(signup);
+    assertThat(send(null, REGISTER, json.writeValueAsString(signup), null).statusCode()).isEqualTo(202);
+    assertThat(users.signInUsername(id.toString(), List.of("both"), name, request.email())).isEqualTo(expected);
     counts(1, 2);
     cleanup();
     id = UUID.randomUUID();
@@ -154,7 +161,7 @@ class RegistrationRecoveryHttpTest extends MemberHttpContract {
     var hostedBody = json.writeValueAsString(new MemberOnboarding.Request(handle, "Recovered", "Member",
         LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY));
     assertThat(send(WEB, SETUP, hostedBody, null).statusCode()).isEqualTo(200);
-    assertThat(users.signInUsername(id.toString(), List.of("both"), name)).isEqualTo(expected);
+    assertThat(users.signInUsername(id.toString(), List.of("both"), name, request.email())).isEqualTo(expected);
     counts(1, 2);
   }
 
@@ -164,17 +171,18 @@ class RegistrationRecoveryHttpTest extends MemberHttpContract {
     String handle = name + "x".repeat(64 - name.length());
     var registration = new RegisterRequest(handle, request.password(), "Original", "Member", request.email(),
         null, "both", LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY, request.acceptedLegalAt(), "web");
-    doReturn(new KeycloakAuthService.AuthSession(id.toString(), handle, handle, "both", List.of("both"),
-        "fixture", 300L, "fixture", 600L, "Bearer", null)).when(issuer).register(registration);
-    loseReply(null, REGISTER, json.writeValueAsString(registration), null, 201);
-    assertThat(users.signInUsername(id.toString(), List.of("both"), name)).isEqualTo(handle);
+    String subject = created();
+    doReturn(subject).when(issuer).register(registration);
+    loseReply(null, REGISTER, json.writeValueAsString(registration), null, 202);
+    assertThat(users.signInUsername(id.toString(), List.of("both"), name, request.email())).isEqualTo(handle);
     counts(1, 2);
   }
 
   @DisplayName("TC-IDN-009-A Interrupted registration rolls back and only verified setup can recover it")
   @ParameterizedTest @EnumSource(Failure.class)
   void interruption(Failure stage) throws Exception {
-    doReturn(created()).doThrow(new ApiException(HttpStatus.CONFLICT, "User ID or email is already registered"))
+    String subject = created();
+    doReturn(subject).doThrow(new ApiException(HttpStatus.CONFLICT, "User ID or email is already registered"))
         .when(issuer).register(any(RegisterRequest.class));
     var failure = new DataAccessResourceFailureException("private fixture");
     if (stage == Failure.AFTER_FIRST_RECEIPT) {
@@ -200,7 +208,7 @@ class RegistrationRecoveryHttpTest extends MemberHttpContract {
     assertThat(interrupted.body()).contains("REGISTRATION_UNCONFIRMED").doesNotContain("private fixture", request.email());
     counts(0, 0);
     assertThat(send(null, REGISTER, body, null).statusCode()).isEqualTo(409);
-    assertThatThrownBy(() -> users.signInUsername(id.toString(), List.of("both"), name))
+    assertThatThrownBy(() -> users.signInUsername(id.toString(), List.of("both"), name, request.email()))
         .isInstanceOf(ApiException.class).extracting("code").isEqualTo("REGISTRATION_INCOMPLETE");
     hosted(false);
     assertThat(get(WEB, "/profiles/me").statusCode()).isEqualTo(403);
@@ -212,7 +220,7 @@ class RegistrationRecoveryHttpTest extends MemberHttpContract {
     loseReply(WEB, SETUP, setup(), null, 200);
     assertThat(send(WEB, SETUP, setup(), null).statusCode()).isEqualTo(200);
     assertThat(get(WEB, "/profiles/me").statusCode()).isEqualTo(200);
-    assertThat(users.signInUsername(id.toString(), List.of("both"), name)).isEqualTo(name);
+    assertThat(users.signInUsername(id.toString(), List.of("both"), name, request.email())).isEqualTo(name);
     counts(1, 2);
   }
 
@@ -223,7 +231,7 @@ class RegistrationRecoveryHttpTest extends MemberHttpContract {
     doAnswer(call -> {
       created.countDown();
       if (!resume.await(8, TimeUnit.SECONDS)) throw new AssertionError("Setup timeout");
-      return created();
+      return id.toString();
     }).when(issuer).register(any(RegisterRequest.class));
     hosted(true);
     String body = json.writeValueAsString(request);
@@ -245,20 +253,91 @@ class RegistrationRecoveryHttpTest extends MemberHttpContract {
   }
 
   @Test
+  @DisplayName("TC-IDN-007-A Only the registered mailbox can activate a reserved member through hosted sign-in")
+  void confirmedHostedReturn() throws Exception {
+    var subject = created();
+    doReturn(subject).when(issuer).register(request);
+    assertThat(send(null, REGISTER, json.writeValueAsString(request), null).statusCode()).isEqualTo(202);
+    assertThatThrownBy(() -> users.signInUsername(subject, List.of("both"), name, "other@example.test"))
+        .isInstanceOf(ApiException.class);
+    assertThat(database.queryForObject("SELECT count(*) FROM people_public_members WHERE user_id=?", Integer.class, id)).isZero();
+    hosted(false);
+    assertThat(get(WEB, SETUP).statusCode()).isEqualTo(403);
+    hosted(true);
+    var status = get(WEB, SETUP);
+    assertThat(status.statusCode()).isEqualTo(200);
+    assertThat(json.readTree(status.body()).path("complete").asBoolean()).isTrue();
+    assertThat(get(WEB, "/profiles/me").statusCode()).isEqualTo(200);
+    assertThat(database.queryForObject("SELECT count(*) FROM people_public_members WHERE user_id=?", Integer.class, id)).isOne();
+    counts(1, 2);
+  }
+
+  @Test
+  @DisplayName("TC-INT-001-H70 Only the unverified hosted subject can request a verification email")
+  void verificationDelivery() throws Exception {
+    String path = "/auth/member-email-verification";
+    hosted(false);
+    org.mockito.Mockito.doNothing().when(issuer).sendVerification(id.toString());
+    var sent = send(WEB, path, "{\"email\":\"unrelated@example.test\"}", null);
+    assertThat(sent.statusCode()).isEqualTo(202);
+    assertThat(sent.body()).contains("EMAIL_VERIFICATION_REQUIRED").doesNotContain("accessToken", "refreshToken", "@");
+    hosted(true);
+    assertThat(send(WEB, path, "{}", null).statusCode()).isEqualTo(403);
+    org.mockito.Mockito.verify(issuer).sendVerification(id.toString());
+    counts(0, 0);
+  }
+
+  @Test
+  @DisplayName("TC-REL-004-A A lost verification response cannot activate an account or send a second email")
+  void lostVerificationReply() throws Exception {
+    hosted(false);
+    org.mockito.Mockito.doNothing().when(issuer).sendVerification(id.toString());
+    loseReply(WEB, "/auth/member-email-verification", "{}", null, 202);
+    assertThat(get(WEB, SETUP).statusCode()).isEqualTo(403);
+    assertThat(get(WEB, "/profiles/me").statusCode()).isEqualTo(403);
+    org.mockito.Mockito.verify(issuer).sendVerification(id.toString());
+    counts(0, 0);
+  }
+
+  @Test
+  @DisplayName("TC-IDN-007-A Even completed accounts require a verified email for every member action")
+  void noUnverifiedActions() throws Exception {
+    hosted(true);
+    assertThat(send(WEB, SETUP, setup(), null).statusCode()).isEqualTo(200);
+    hosted(false);
+    for (String path : List.of("/auth/me", SETUP, "/profiles/me", "/jobs", "/notifications")) {
+      assertThat(get(WEB, path).statusCode()).as(path).isEqualTo(403);
+    }
+    assertThat(send(WEB, SETUP, setup(), null).statusCode()).isEqualTo(403);
+    assertThat(get(WEB, "/auth/me").body()).contains("EMAIL_VERIFICATION_REQUIRED");
+    var denied = send(WEB, "/auth/account-deletion", "{\"text\":\"DELETE\"}", null);
+    assertThat(denied.statusCode()).isEqualTo(403);
+    assertThat(denied.body()).contains("EMAIL_VERIFICATION_REQUIRED");
+    assertThat(send(WEB, "/connections/request", "{\"targetUserId\":\"another\"}", null).statusCode()).isEqualTo(403);
+    counts(1, 2);
+    hosted(true);
+    assertThat(get(WEB, "/profiles/me").statusCode()).isEqualTo(200);
+  }
+
+  @Test
   @EnabledIfEnvironmentVariable(named = "P12_RUNTIME_IDENTITIES", matches = "true")
   @DisplayName("TC-IDN-009-A A real issuer account alone cannot sign in or be adopted by duplicate registration")
   void issuerCreatedBeforeInterruption() throws Exception {
     assertThat(config.keycloakUrl()).matches("http://127[.]0[.]0[.]1:[0-9]+").isEqualTo(System.getenv("P12_KC"));
     assertThat(config.keycloakRealm()).isEqualTo("illamhelp");
-    id = UUID.fromString(issuer.register(request).userId());
+    id = UUID.fromString(issuer.register(request));
     try {
       String credentials = json.writeValueAsString(Map.of("username", name, "password", request.password()));
+      var unverified = send(null, "/auth/login", credentials, null);
+      assertThat(unverified.statusCode()).isEqualTo(403);
+      assertThat(unverified.body()).contains("EMAIL_VERIFICATION_REQUIRED").doesNotContain("accessToken", "refreshToken");
+      TestFixtures.verifyMailbox(request.email());
       var incomplete = send(null, "/auth/login", credentials, null);
       assertThat(incomplete.statusCode()).isEqualTo(403);
       assertThat(incomplete.body()).contains("REGISTRATION_INCOMPLETE").doesNotContain("accessToken", "refreshToken");
       assertThat(send(null, REGISTER, json.writeValueAsString(request), null).statusCode()).isEqualTo(409);
       counts(0, 0);
-      hosted(true); // Only the verified-email claim is simulated. Login and duplicate detection use the test issuer.
+      hosted(true); // Hosted bearer is simulated. Password login uses the confirmed issuer mailbox.
       assertThat(send(WEB, SETUP, setup(), null).statusCode()).isEqualTo(200);
       var login = send(null, "/auth/login", credentials, null);
       assertThat(login.statusCode()).isEqualTo(201);

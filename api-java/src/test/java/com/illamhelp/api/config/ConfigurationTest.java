@@ -27,6 +27,16 @@ import org.springframework.web.servlet.config.annotation.PathMatchConfigurer;
 
 class ConfigurationTest {
   @Test
+  void verificationMailBudgetIsScopedToOneSubject() {
+    var quotas = new RequestQuotas(properties(), null, new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+    for (int n = 0; n < 3; n++) quotas.requireVerificationMail("first");
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> quotas.requireVerificationMail("first"))
+        .isInstanceOfSatisfying(com.illamhelp.api.common.ApiException.class,
+            failure -> assertThat(failure.status().value()).isEqualTo(429));
+    quotas.requireVerificationMail("second");
+  }
+
+  @Test
   void exposesClientBeansAndPropertyRecord() {
     ClientConfig config = new ClientConfig();
 

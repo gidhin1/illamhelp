@@ -58,6 +58,7 @@ class StaffPagingHttpTest extends MemberHttpContract {
     member(id, group + name, "Reviewer");
     database.update("UPDATE users SET role='support' WHERE id=?", id);
     var jwt = Jwt.withTokenValue(name).header("alg", "test").subject(id.toString())
+        .claim("email", "verified@example.test").claim("email_verified", true)
         .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of("illamhelp-api"))
         .claim("resource_access", Map.of("illamhelp-api", Map.of("roles", List.of("support")))).build();
     when(decoder.decode(name)).thenReturn(jwt);

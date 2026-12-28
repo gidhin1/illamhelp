@@ -5,7 +5,7 @@ import secrets
 import sys
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 spec = importlib.util.spec_from_file_location("plans", Path(__file__).parents[1] / "postgres/card_growth.py")
 plans = importlib.util.module_from_spec(spec)
@@ -18,7 +18,10 @@ with patch.dict(sys.modules, {"card_growth": plans}):
 
 fixture_spec = importlib.util.spec_from_file_location("cards", Path(__file__).parents[1] / "fixtures/card_growth.py")
 fixture = importlib.util.module_from_spec(fixture_spec)
+sys.path.insert(0, str(Path(__file__).parents[1] / "fixtures"))
+import verified_member
 fixture_spec.loader.exec_module(fixture)
+sys.path.pop(0)
 
 
 class CardGrowthTest(unittest.TestCase):
@@ -42,13 +45,42 @@ class CardGrowthTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "temporary card fixture"):
                     fixture.credentials()
             fixture.os.environ["PW_LIST_QA_USER"] = name
-            with patch.object(fixture, "urlopen") as send, patch("builtins.open", side_effect=AssertionError):
-                send.return_value.__enter__.return_value.status = 201
+            with patch.object(verified_member, "HTTPConnection") as connect, \
+                    patch.object(verified_member.subprocess, "run") as verify, \
+                    patch("builtins.open", side_effect=AssertionError):
+                client = connect.return_value
+                receipt, login = Mock(status=202), Mock(status=201)
+                receipt.read.return_value = b'{"code":"EMAIL_VERIFICATION_REQUIRED"}'
+                login.read.return_value = b'{"accessToken":"test-session"}'
+                client.getresponse.side_effect = [receipt, login]
+                verify.side_effect = lambda *args, **kwargs: self.assertEqual(client.request.call_count, 1)
                 fixture.register(4011, *fixture.credentials())
-                self.assertEqual(send.call_count, 1)
-                request = send.call_args.args[0]
-                self.assertEqual(request.full_url, "http://127.0.0.1:4011/api/auth/register")
-                self.assertEqual(json.loads(request.data)["username"], name)
+                self.assertEqual(connect.call_args_list, [call("127.0.0.1", 4011, timeout=20)] * 2)
+                signup, signin = client.request.call_args_list
+                self.assertEqual(signup.args[:2], ("POST", "/api/auth/register"))
+                self.assertEqual(json.loads(signup.args[2])["username"], name)
+                self.assertEqual(json.loads(signup.args[2])["email"], name + "@example.test")
+                verify.assert_called_once_with(["node", str(Path(verified_member.__file__).with_name("verify-email.mjs")),
+                                                name + "@example.test"], check=True, timeout=45)
+                self.assertEqual(signin.args[:2], ("POST", "/api/auth/login"))
+                self.assertEqual(json.loads(signin.args[2]), {"username": name, "password": password})
+
+    def test_never_sign_in_after_unexpected_registration_or_failed_verification(self):
+        with patch.object(verified_member, "HTTPConnection") as connect, \
+                patch.object(verified_member.subprocess, "run", side_effect=RuntimeError("no delivery")) as verify:
+            client = connect.return_value
+            response = client.getresponse.return_value
+            for status, body, failure, verifies in [
+                (201, b'{"accessToken":"unverified"}', ValueError, 0),
+                (202, b'{"code":"EMAIL_VERIFICATION_REQUIRED","refreshToken":"unverified"}', ValueError, 0),
+                (202, b'{"code":"EMAIL_VERIFICATION_REQUIRED"}', RuntimeError, 1),
+            ]:
+                client.request.reset_mock()
+                response.status, response.read.return_value = status, body
+                with self.assertRaises(failure):
+                    fixture.register(4011, "qa" + secrets.token_hex(5), "synthetic")
+                self.assertEqual(client.request.call_count, 1)
+                self.assertEqual(verify.call_count, verifies)
 
     def test_shared_buffer_check_requires_the_disposable_container(self):  # TC-NFR-007-A
         with patch.dict(cache.os.environ, {}, clear=True), patch.object(cache.subprocess, "check_output") as docker:

@@ -99,6 +99,42 @@ function mockProvider(nonce: string | null) {
 }
 
 describe("hosted member sign-in", () => {
+  it.each([
+    [403, "EMAIL_VERIFICATION_REQUIRED", 202, "EMAIL_VERIFICATION_REQUIRED", "verify-email"],
+    [403, "EMAIL_VERIFICATION_REQUIRED", 503, "EMAIL_VERIFICATION_UNAVAILABLE", "email-unavailable"],
+    [403, "EMAIL_VERIFICATION_REQUIRED", 429, "RATE_LIMITED", "rate-limited"],
+    [403, "EMAIL_VERIFICATION_REQUIRED", 202, "unknown", "email-unavailable"],
+    [403, "ACCESS_DENIED", 0, "", "retry"],
+    [500, "EMAIL_VERIFICATION_REQUIRED", 0, "", "retry"]
+  ] as const)("TC-IDN-007-A rejects unverified hosted callbacks and resends only once (%#)", async (
+    status, code, delivery, deliveryCode, prompt
+  ) => {
+    const { location, callback } = await googleFlow();
+    const provider = mockProvider(location.searchParams.get("nonce")).mockReset()
+      .mockResolvedValueOnce(Response.json({
+        access_token: "access", refresh_token: "retire", id_token: "identity",
+        expires_in: 60, refresh_expires_in: 300
+      }))
+      .mockResolvedValueOnce(Response.json({ code, message: "private" }, { status }));
+    if (delivery) provider.mockResolvedValueOnce(Response.json({ code: deliveryCode }, { status: delivery }));
+    provider.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const response = await finishLogin(config(), callback());
+    expect(response.headers.get("location")).toBe(origin + "/auth/login?signin=" + prompt);
+    expect(response.cookies.has("illamhelp_member_session")).toBe(false);
+    expect(response.cookies.has(WEB_SESSION_MARKER)).toBe(false);
+    expect(fixtures.store.size).toBe(0);
+    if (delivery) {
+      const [url, init] = provider.mock.calls[2];
+      expect(url).toMatch(/\/auth\/member-email-verification$/);
+      expect(init).toMatchObject({ method: "POST", body: "{}" });
+      expect(init.headers.get("Authorization")).toBe("Bearer access");
+    }
+    expect(provider.mock.lastCall?.[0]).toMatch(/\/logout$/);
+    expect(provider.mock.lastCall?.[1].body.get("refresh_token")).toBe("retire");
+    await finishLogin(config(), callback());
+    expect(provider).toHaveBeenCalledTimes(delivery ? 4 : 3);
+  });
+
   it("TC-SES-007-A discards a login that expires while checking onboarding", async () => {
     const { location, callback } = await googleFlow();
     const now = Date.now();
@@ -162,7 +198,7 @@ describe("hosted member sign-in", () => {
     const id = response.cookies.get("illamhelp_member_session")!.value;
     expect(id).not.toBe(previous);
     expect(fixtures.store.has(previousKey)).toBe(false);
-    expect(fixtures.store.has("illamhelp:web:session:" + id)).toBe(true);
+    expect(JSON.parse(fixtures.store.get("illamhelp:web:session:" + id)!)).toMatchObject({ setupPending: true });
   });
 
   it("TC-SES-007-A a stale logout cannot revoke or erase a replacement login", async () => {

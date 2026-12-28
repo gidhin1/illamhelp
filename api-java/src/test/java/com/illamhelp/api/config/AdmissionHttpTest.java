@@ -142,6 +142,7 @@ class AdmissionHttpTest extends MemberHttpContract {
     String client = properties.keycloakClientId();
     String token = "admission-operator";
     var jwt = Jwt.withTokenValue(token).header("alg", "test").subject(staff.toString())
+        .claim("email", "verified@example.test").claim("email_verified", true)
         .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of(client))
         .claim("resource_access", Map.of(client, Map.of("roles", List.of("support")))).build();
     org.mockito.Mockito.when(decoder.decode(token)).thenReturn(jwt);

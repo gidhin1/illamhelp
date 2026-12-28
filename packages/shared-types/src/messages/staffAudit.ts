@@ -12,6 +12,7 @@ export const staffAudit = {
   emptyBody: "Enter a member ID to see their contact requests, sharing history, and recorded actions.",
   role: "Role:",
   both: "Both",
+  pendingEmail: "Waiting for email verification",
   seeker: "Seeker",
   provider: "Provider",
   admin: "Admin",

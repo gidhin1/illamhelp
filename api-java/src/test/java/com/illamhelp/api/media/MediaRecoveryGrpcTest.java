@@ -139,8 +139,22 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
   private void staffIdentity(UUID id, String token) {
     database.update("UPDATE users SET role='support' WHERE id=?", id);
     when(decoder.decode(token)).thenReturn(Jwt.withTokenValue(token).header("alg", "test").subject(id.toString())
+        .claim("email", "verified@example.test").claim("email_verified", true)
         .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of(API_CLIENT))
         .claim("resource_access", Map.of(API_CLIENT, Map.of("roles", List.of("support")))).build());
+  }
+
+  @Test
+  @DisplayName("TC-IDN-007-A A saved unverified member bearer cannot read media or request an upload")
+  void unverifiedMedia() {
+    String key = "unverified-media";
+    when(decoder.decode(key)).thenReturn(Jwt.withTokenValue(key).header("alg", "test").subject(owner.toString())
+        .claim("email", "test@example.test").claim("email_verified", false)
+        .claim("typ", "Bearer").claim("azp", WEB).audience(List.of(API_CLIENT)).build());
+    var blocked = memberRpc(key, false);
+    expect(Status.Code.PERMISSION_DENIED, () -> blocked.listMyMedia(ListMyMediaRequest.getDefaultInstance()));
+    expect(Status.Code.PERMISSION_DENIED, () -> blocked.createUploadTicket(CreateUploadTicketRequest.getDefaultInstance()));
+    assertThat(memberRpc(WEB, false).listMyMedia(ListMyMediaRequest.getDefaultInstance()).getItemsCount()).isZero();
   }
 
   @AfterEach void cleanup() throws InterruptedException {

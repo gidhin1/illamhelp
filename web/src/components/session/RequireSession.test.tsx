@@ -48,6 +48,7 @@ it("TC-LNG-004-E preserves a verified member's activity during an identity resou
 
 it.each([
   [401, "DENIED", copy.expired],
+  [403, "EMAIL_VERIFICATION_REQUIRED", copy.verifyEmail],
   [503, "REFRESH_UNCONFIRMED", copy.unconfirmed],
   [503, "SERVICE_BUSY", copy.renewalError]
 ] as const)("TC-LNG-004-A identifies a %i %s renewal failure and hides the prior view", async (status, code, expected) => {

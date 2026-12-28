@@ -7,7 +7,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   timeout: 30000,
-  use: { headless: true, screenshot: 'only-on-failure', trace: 'retain-on-failure' },
+  use: { headless: true, screenshot: 'off', trace: 'off', video: 'off' },
   reporter: [['list'], ['html', { outputFolder: './reports/migration', open: 'never' }]],
   webServer: process.env.PW_AUDIT_EXTERNAL === 'true' ? undefined : [
     { command: 'corepack pnpm --filter @illamhelp/web exec next start -H 127.0.0.1 -p 3200', url: 'http://127.0.0.1:3200', reuseExistingServer: false, cwd: '../..' },

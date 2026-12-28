@@ -30,8 +30,10 @@ export default function MemberOnboardingPage(): JSX.Element {
   const [accepted, setAccepted] = useState(false);
   const [login, setLogin] = useState<string | null>(null);
   const [blocked, setBlocked] = useState(false);
+  const [unverified, setUnverified] = useState(false);
   const copy = blocked ? null : readOnboarding(onboarding);
   const loadError = copy?.loadError;
+  const verifyEmail = copy?.verifyEmail;
   // Restoring the bundle in this tab must never restore an old acceptance.
   if (!blocked && !copy) setBlocked(true);
 
@@ -65,6 +67,15 @@ export default function MemberOnboardingPage(): JSX.Element {
         window.location.replace("/auth/login");
         return;
       }
+      if (response.status === 403 && verifyEmail) {
+        const body = await response.json().catch(() => null);
+        if (controller.signal.aborted || hostedSessionMarker() !== login) return;
+        if (body?.code === "EMAIL_VERIFICATION_REQUIRED") {
+          setUnverified(true);
+          setError(verifyEmail);
+          return;
+        }
+      }
       if (!response.ok) throw new Error();
       const setup: unknown = await response.json();
       if (controller.signal.aborted || hostedSessionMarker() !== login) return;
@@ -75,7 +86,7 @@ export default function MemberOnboardingPage(): JSX.Element {
       if (!controller.signal.aborted && hostedSessionMarker() === login) setError(loadError);
     });
     return () => controller.abort();
-  }, [login, loadError]);
+  }, [login, loadError, verifyEmail]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -111,7 +122,11 @@ export default function MemberOnboardingPage(): JSX.Element {
       if (response.status === 403) {
         const body = await response.json().catch(() => null);
         if (hostedSessionMarker() !== login) return;
-        return setError(body?.code === "EMAIL_VERIFICATION_REQUIRED" ? copy.verifyEmail : copy.accessDenied);
+        if (body?.code !== "EMAIL_VERIFICATION_REQUIRED") return setError(copy.accessDenied);
+        setUnverified(true);
+        setStatus(null);
+        setAccepted(false);
+        return setError(copy.verifyEmail);
       }
       if (response.status === 400) return setError(copy.checkDetails);
       if (!response.ok) throw new Error();
@@ -151,7 +166,7 @@ export default function MemberOnboardingPage(): JSX.Element {
           {error && (copy || error === onboardingRecovery.signOutError) && (
             <div className="banner error" role="alert">{error}</div>
           )}
-          {!copy || (!status && error) ? (
+          {unverified ? null : !copy || (!status && error) ? (
             <button type="button" className="button" onClick={() => window.location.reload()}>
               {onboardingRecovery.reload}
             </button>
@@ -197,7 +212,7 @@ export default function MemberOnboardingPage(): JSX.Element {
             <button type="button" className={`button ghost ${styles.provider}`} onClick={signOut}>
               {onboardingRecovery.signOut}
             </button>
-            <Link href="/delete-account" className={styles.help}>{onboardingRecovery.reviewDeletion}</Link>
+            {!unverified && <Link href="/delete-account" className={styles.help}>{onboardingRecovery.reviewDeletion}</Link>}
           </div>
         </div>
         <div className={styles.privacyChoice}><AnalyticsConsentBanner inline /></div>

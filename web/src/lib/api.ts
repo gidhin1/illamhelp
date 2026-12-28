@@ -1,4 +1,4 @@
-import type { RegistrationRequest } from "@illamhelp/shared-types/registration";
+import { isEmailVerificationReceipt, type EmailVerificationReceipt, type RegistrationRequest } from "@illamhelp/shared-types/registration";
 import {
   checkedJobPost, checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification, contactShareStatus,
   checkUnreadCount, memberCommands, profileEditCount, safeResponseMessage,
@@ -265,7 +265,7 @@ async function sendMemberCommand<T>(
   });
 }
 
-async function sendRequest<T>(path: string, options: RequestInit, accessToken?: string): Promise<T> {
+async function sendRequest<T>(path: string, options: RequestInit, accessToken?: string, expectedStatus?: number): Promise<T> {
   const headers = new Headers(options.headers ?? {});
   if (!headers.has("Content-Type") && options.body) {
     headers.set("Content-Type", "application/json");
@@ -297,6 +297,7 @@ async function sendRequest<T>(path: string, options: RequestInit, accessToken?: 
     throw new ApiRequestError(message, response.status, typeof payload?.code === "string" ? payload.code : undefined);
   }
 
+  if (expectedStatus !== undefined && response.status !== expectedStatus) throw new Error();
   if (response.status === 204) {
     return undefined as T;
   }
@@ -304,18 +305,19 @@ async function sendRequest<T>(path: string, options: RequestInit, accessToken?: 
   return (await response.json()) as T;
 }
 
-export function register(payload: RegistrationRequest<"web">): Promise<AuthSessionResponse> {
+export function register(payload: RegistrationRequest<"web">): Promise<EmailVerificationReceipt> {
   const trackEvent = captureAnalytics();
-  return apiRequest<AuthSessionResponse>("/auth/register", {
+  return sendRequest<unknown>("/auth/register", {
     method: "POST",
     body: JSON.stringify(payload)
-  }).then((session) => {
+  }, undefined, 202).then((receipt) => {
+    if (!isEmailVerificationReceipt(receipt)) throw new Error();
     trackEvent("signup_completed", {
       surface: "web",
       method: "password",
-      user_type: session.userType
+      user_type: "both"
     });
-    return session;
+    return receipt;
   });
 }
 

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, Locator, Page } from "@playwright/test";
+import { expectVerificationResent, submitForVerification, verifyEmail } from "./email-verification";
 
 export const UUID_PATTERN =
   /\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/i;
@@ -111,7 +112,7 @@ export async function waitForSignInRequired(page: Page): Promise<void> {
   await expect(page.getByText("Sign in required")).toBeVisible({ timeout: 10_000 });
 }
 
-export async function registerAuditMember(page: Page, origin: string): Promise<E2eUser> {
+export async function registerAuditMember(page: Page, origin: string, checkResend = false): Promise<E2eUser> {
   const user = makeUser("both");
   await page.goto(`${origin}/auth/register`);
   const main = page.getByRole("main");
@@ -121,15 +122,72 @@ export async function registerAuditMember(page: Page, origin: string): Promise<E
     await declineMemberAnalytics(page);
     analyticsChoiceHandled.add(page.context());
   }
-  await firstName.fill(user.firstName);
+  await completeWebRegistration(page, user, { checkResend });
+  return user;
+}
+
+export async function registerByUi(page: Page, user: E2eUser, origin = "/") {
+  await openSignedOutMemberHome(page, origin);
+  await page.getByRole("main").getByRole("link", { name: "Create account", exact: true }).first().click();
+  return completeWebRegistration(page, user, { phone: "+919876543210" });
+}
+
+export async function completeWebRegistration(
+  page: Page,
+  user: E2eUser,
+  { phone, checkResend = false }: { phone?: string; checkResend?: boolean } = {}
+) {
+  const main = page.getByRole("main");
+  await main.getByLabel("First name", { exact: true }).fill(user.firstName);
   await main.getByLabel("Last name (optional)", { exact: true }).fill(user.lastName);
   await main.getByLabel("Email", { exact: true }).fill(user.email);
   await main.getByLabel("Member ID", { exact: true }).fill(user.username);
+  if (phone) await main.getByLabel("Phone (optional)", { exact: true }).fill(phone);
   await main.getByLabel("Password", { exact: true }).fill(user.password);
   await main.getByLabel(/I agree to the current Terms and Conditions and Privacy Policy/i).check();
-  await main.getByRole("button", { name: "Create account", exact: true }).click();
-  await expect(page).toHaveURL(/\/jobs(?:\/discover)?$/);
-  return user;
+  await submitForVerification(page, user.email, main.getByRole("button", { name: "Create account", exact: true }));
+  await expect(main.getByRole("status")).toContainText("Check your email.");
+  await expect(main.getByLabel("Password", { exact: true })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/auth\/register$/);
+  await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
+  const signIn = main.getByRole("link", { name: "Sign in", exact: true });
+  if (checkResend) {
+    await signIn.click();
+    await expectVerificationResent(page, await fillWebLogin(page, user));
+    await expect(main.getByRole("alert")).toContainText("Check your email.");
+    await expect(main.getByLabel("Password", { exact: true })).toHaveValue("");
+    await expect(page).toHaveURL(/\/auth\/login$/);
+    await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
+  }
+  await verifyEmail(page, user.email, checkResend);
+  if (!checkResend) await signIn.click();
+  return submitWebLogin(page, user);
+}
+
+async function fillWebLogin(page: Page, user: E2eUser) {
+  const main = page.getByRole("main");
+  await main.getByLabel("Username or email", { exact: true }).fill(user.username);
+  await main.getByLabel("Password", { exact: true }).fill(user.password);
+  return main.getByRole("button", { name: "Sign in", exact: true });
+}
+
+async function submitWebLogin(page: Page, user: E2eUser) {
+  const submit = await fillWebLogin(page, user);
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith("/auth/login") && r.request().method() === "POST"),
+    submit.click()
+  ]);
+  expect(response.status()).toBe(201);
+  const { userId } = await response.json();
+  expect(userId).toMatch(UUID_PATTERN);
+  await expect(page).toHaveURL(/\/jobs\/discover$/);
+  return { userId: userId as string };
+}
+
+export async function loginByUi(page: Page, user: E2eUser, origin = "/") {
+  await openSignedOutMemberHome(page, origin);
+  await page.getByRole("main").getByRole("link", { name: "Sign in", exact: true }).first().click();
+  return submitWebLogin(page, user);
 }
 
 const analyticsChoiceHandled = new WeakSet<ReturnType<Page["context"]>>();

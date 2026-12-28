@@ -123,7 +123,7 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
       """, nativeQuery = true)
   ProfileRow profileRow(@Param("userId") String userId);
 
-  @Query(value = "SELECT id::text FROM users WHERE lower(username) = lower(:identifier) LIMIT 1", nativeQuery = true)
+  @Query(value = "SELECT id::text FROM users WHERE role <> 'pending_email' AND lower(username) = lower(:identifier) LIMIT 1", nativeQuery = true)
   String findInternalUserIdByUsername(@Param("identifier") String identifier);
 
   interface DashboardMetricsRow {

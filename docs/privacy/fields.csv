@@ -251,6 +251,7 @@ http,AuthController.LoginRequest,otp,credential
 http,AuthController.RefreshRequest,refreshToken,session
 http,AuthController.RefreshRequest,staff,session
 http,AuthController.LogoutResponse,success,session
+http,AuthController.VerificationNotice,code,account
 http,AuthController.RegisterRequest,username,account
 http,AuthController.RegisterRequest,password,credential
 http,AuthController.RegisterRequest,firstName,profile

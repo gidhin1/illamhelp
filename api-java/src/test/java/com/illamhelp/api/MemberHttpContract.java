@@ -116,6 +116,7 @@ public abstract class MemberHttpContract {
 
   protected void identity(UUID member, String clientId) {
     Jwt token = Jwt.withTokenValue(clientId).header("alg", "test").subject(member.toString())
+        .claim("email", "verified@example.test").claim("email_verified", true)
         .claim("typ", "Bearer").claim("azp", clientId).audience(List.of(apiProperties.keycloakClientId())).build();
     when(decoder.decode(clientId)).thenReturn(token);
   }

@@ -47,6 +47,7 @@ import {
   resolveConsentRequest,
   revokeConsent,
   searchPeople,
+  sendMemberVerification,
   setApplicantShortlisted,
   updateMyProfile
 } from "./api";
@@ -491,10 +492,14 @@ describe("mobile API client", () => {
   });
 
   it("serializes mobile policy acceptance during registration", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ accessToken: "token" }));
+    const receipt = { code: "EMAIL_VERIFICATION_REQUIRED" };
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(receipt, 202))
+      .mockResolvedValueOnce(jsonResponse(receipt, 200))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: "token" }, 202))
+      .mockResolvedValueOnce(jsonResponse({ ...receipt, refreshToken: "token" }, 202));
     vi.stubGlobal("fetch", fetchMock);
 
-    await register({
+    const payload = {
       username: "member",
       email: "member@example.com",
       password: "StrongPass#2026",
@@ -503,7 +508,9 @@ describe("mobile API client", () => {
       acceptedPrivacyPolicyVersion: "2026-06-14",
       acceptedLegalAt: "2026-06-14T12:00:00Z",
       acceptanceSource: "mobile"
-    });
+    } as const;
+    await expect(register(payload)).resolves.toEqual(receipt);
+    for (let bad = 0; bad < 3; bad++) await expect(register(payload)).rejects.toThrow();
 
     expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/auth/register");
     expect(fetchMock.mock.calls[0][1]).toMatchObject({
@@ -519,6 +526,19 @@ describe("mobile API client", () => {
         acceptanceSource: "mobile"
       })
     });
+  });
+
+  it("requests a verification email for the authenticated member without sending a mailbox", async () => {
+    const send = vi.fn().mockResolvedValueOnce(jsonResponse({ code: "EMAIL_VERIFICATION_REQUIRED" }, 202))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: "private" }, 202))
+      .mockResolvedValueOnce(jsonResponse({ code: "EMAIL_VERIFICATION_UNAVAILABLE" }, 503));
+    vi.stubGlobal("fetch", send);
+    await sendMemberVerification("candidate");
+    expect(send.mock.calls[0][0]).toMatch(/\/auth\/member-email-verification$/);
+    expect(send.mock.calls[0][1]).toMatchObject({ method: "POST", body: "{}" });
+    expect(send.mock.calls[0][1].headers.get("Authorization")).toBe("Bearer candidate");
+    await expect(sendMemberVerification("candidate")).rejects.toThrow();
+    await expect(sendMemberVerification("candidate")).rejects.toMatchObject({ status: 503, code: "EMAIL_VERIFICATION_UNAVAILABLE" });
   });
 
   it("normalizes connection lists and encodes page cursors", async () => {

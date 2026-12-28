@@ -1,5 +1,22 @@
 # Local verification record
 
+## Cycle 2 — Email verification before member access
+
+**28 December 2026** · [Identity contract](../brd/membership.md) · [Test procedure](automation.md#api-validation-and-uncertain-actions) · [Verification cases](cases/membership.md)
+
+The final API run passed **586 tests with zero skipped** and all coverage checks. The tested JAR matched a clean offline rebuild byte for byte. The earlier service-listing results below predate the email requirement. Password registration returned a 202 verification notice with no session. Signing in before verification requested a second email and returned 403. Opening the new link in the disposable Keycloak realm enabled fresh sign-in. No member action is allowed before verification, including setup, app recovery and deletion.
+
+| Check | Local observation |
+|---|---|
+| TC-IDN-007-A and TC-INT-001-H70 | Used a fresh PostgreSQL schema. Tests checked pending directory exclusion, matching the reserved subject and mailbox, missing and false proof, denial after prior setup, media denial, resend limits, delivery failure, staff sign-in and renewal. Dropping a resend reply left the subject unregistered and produced no duplicate delivery. Hosted proof and client sessions used controlled credentials. |
+| Client regression | Lint, type checks and 1,051 tests passed across media, shared types, mobile, staff and member web. The hosted renewal tests covered a refused replacement and concurrent logout using local Redis. |
+| Browser verification | Three Chromium journeys passed on member web and three on Expo Web. Both used Keycloak, an isolated Mailpit inbox and real confirmation links. Fixed the confirmation selector to recognize the issuer’s leading arrow. The long member ID stayed within the shared profile at 390 pixels after correcting grid and chip wrapping. Both service-editing and sharing journeys passed. |
+| Staff and media | Bruno passed 42 requests and 84 tests. The first isolated setup lacked the private document fixture and a later run lacked a screening worker. Restoring the test PNG and running the worker with ClamAV allowed the real screening path to complete. |
+| Native notice | The actual sign-in screen rendered the complete verification notice and controls in English at default type size on iPhone Simulator and Android Emulator in both themes. These four views used an isolated offline host. Its Android status icons were pale. Full native login and physical devices remain unverified. |
+| Traceability | 453 BRD IDs, 702 cases, 26 controls, 127 cases linked to named assertions and 747 data fields. The QA, media and capacity suites passed 224, five and four checks respectively. The interface register covers 70 HTTP routes, 11 RPCs and four browser handlers. |
+
+The temporary accounts, mailboxes and credential files belonged only to the test runs. A disposable local inbox does not qualify hosted delivery, link expiry, replay or account switching. Previously issued proof may last to token expiry plus clock tolerance. A Redis outage limits resend counting to each process. Identity release approval remains pending.
+
 ## Cycle 2 — Service listings and member IDs
 
 **28 December 2026** · [Procedure](automation.md#member-ids-and-explicit-service-listings) · [Membership requirements](../brd/membership.md) · [Cases](cases/membership.md)

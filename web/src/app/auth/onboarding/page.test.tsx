@@ -147,8 +147,22 @@ it("requires explicit acceptance and sends only the displayed policy references 
   });
 });
 
+it.each(["GET", "POST"])("blocks profile setup and deletion after an unverified %s without resending", async method => {
+  const controls = method === "POST" ? await openSetup() : null;
+  send.mockResolvedValueOnce(Response.json({ code: "EMAIL_VERIFICATION_REQUIRED" }, { status: 403 }));
+  if (controls) {
+    fireEvent.click(controls.acceptance);
+    fireEvent.click(controls.finish);
+  } else render(<MemberOnboardingPage />);
+  expect((await screen.findByRole("alert")).textContent).toBe(original.verifyEmail);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("link", { name: onboardingRecovery.reviewDeletion })).toBeNull();
+  expect(screen.getByRole("button", { name: onboardingRecovery.signOut })).toBeDefined();
+  expect(send).toHaveBeenCalledTimes(controls ? 2 : 1);
+  expect(replace).not.toHaveBeenCalled();
+});
+
 it.each([
-  [403, { code: "EMAIL_VERIFICATION_REQUIRED" }, original.verifyEmail],
   [403, { code: "ACCESS_DENIED", message: "private-marker" }, original.accessDenied],
   [409, {}, original.usernameTaken],
   [400, {}, original.checkDetails],

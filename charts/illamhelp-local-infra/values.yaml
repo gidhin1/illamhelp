@@ -60,7 +60,8 @@ keycloak:
   resources:
     requests: { cpu: 100m, memory: 384Mi }
     limits: { cpu: "1", memory: 768Mi }
-# Private local-stage mail capture. Hosted staging uses its managed SMTP relay.
+# make k8s-up enables private capture for kind. For a managed relay leave it
+# disabled and supply KEYCLOAK_SMTP_CONFIG via keycloak.memberWebSecretName.
 mailpit:
   enabled: false
   image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721

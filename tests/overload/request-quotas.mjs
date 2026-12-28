@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+import { verifyFixtureEmail } from "../fixtures/verify-email.mjs";
 import { CURRENT_LEGAL_VERSIONS } from "../../packages/shared-types/src/legal.ts";
 import { createMediaClient, GrpcWebError } from "../../packages/media-client/src/index.ts";
 
@@ -15,18 +16,24 @@ function loopback(name) {
 
 async function register(api) {
   const username = "quota_" + randomBytes(6).toString("hex");
-  const response = await fetch(api + "/api/auth/register", {
+  const email = username + "@example.test";
+  const password = randomBytes(24).toString("hex") + "A1z";
+  const send = (action, fields) => fetch(api + "/api/auth/" + action, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(30_000),
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      username, email: username + "@example.test", password: randomBytes(24).toString("hex") + "A1z",
-      firstName: "Local", lastName: "Member", acceptedLegalAt: new Date().toISOString(),
-      acceptedTermsVersion: CURRENT_LEGAL_VERSIONS.terms,
-      acceptedPrivacyPolicyVersion: CURRENT_LEGAL_VERSIONS.privacyPolicy, acceptanceSource: "web"
-    })
+    body: JSON.stringify(fields)
   });
-  assert.equal(response.status, 201, "Registration failed");
-  const { accessToken } = await response.json();
+  const response = await send("register", {
+    username, email, password,
+    firstName: "Local", lastName: "Member", acceptedLegalAt: new Date().toISOString(),
+    acceptedTermsVersion: CURRENT_LEGAL_VERSIONS.terms,
+    acceptedPrivacyPolicyVersion: CURRENT_LEGAL_VERSIONS.privacyPolicy, acceptanceSource: "web"
+  });
+  assert.equal(response.status, 202, "Registration failed");
+  await verifyFixtureEmail(email, await response.json());
+  const login = await send("login", { username, password });
+  assert.equal(login.status, 201, "Verified login failed");
+  const { accessToken } = await login.json();
   assert.ok(accessToken);
   return accessToken;
 }
@@ -70,7 +77,7 @@ async function checkHttp(replicas, first, other) {
     }
   }
   const groups = [
-    ["/auth/login", 10], ["/auth/register", 8], // two registrations already consumed
+    ["/auth/login", 8], ["/auth/register", 8], // two registrations and two verified logins already consumed
     ["/jobs", 30], ["/connections/request", 30], ["/consent/request-access", 30],
     ["/jobs/discover", 120]
   ];
@@ -96,6 +103,7 @@ async function verify() {
   const second = loopback("QUOTA_SECOND_API");
   assert.notEqual(api, second);
   loopback("P12_KC");
+  loopback("P12_MAILPIT");
   const storage = loopback("P12_S3");
   const edges = [loopback("NEXT_PUBLIC_MEDIA_GRPC_WEB_URL"), loopback("QUOTA_SECOND_GRPC_WEB")];
   assert.notEqual(edges[0], edges[1]);

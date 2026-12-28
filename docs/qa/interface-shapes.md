@@ -86,6 +86,7 @@ HTTP UnreadCountResponse {unreadCount={format="int32", type="integer"}}
 HTTP UpdateProfileRequest {alternatePhone={maxLength=20, minLength=8, pattern="^[+0-9][0-9\\s-]{7,19}$", type="string"}, area={maxLength=80, minLength=0, type="string"}, city={maxLength=80, minLength=0, type="string"}, clearFields={items={minLength=1, type="string"}, maxItems=7, minItems=0, type="array"}, editToken!={maxLength=36, minLength=0, type="string"}, email={format="email", maxLength=120, minLength=0, type="string"}, firstName={maxLength=80, minLength=2, type="string"}, fullAddress={maxLength=240, minLength=5, type="string"}, lastName={maxLength=80, minLength=0, type="string"}, phone={maxLength=20, minLength=8, pattern="^[+0-9][0-9\\s-]{7,19}$", type="string"}, serviceCategories={items="string", maxItems=20, minItems=0, type="array"}, sharingToken={maxLength=128, minLength=0, type="string"}}
 HTTP UpdatedCountResponse {updated={format="int32", type="integer"}}
 HTTP VerificationListRequest {cursor="string", limit={format="int32", maximum=100, minimum=1, type="integer"}, newestFirst="boolean", query={maxLength=100, minLength=0, type="string"}, status={pattern="pending|under_review|approved|rejected", type="string"}}
+HTTP VerificationNotice {code="string"}
 HTTP VerificationPage {items={items="VerificationRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string", total={format="int64", type="integer"}}
 HTTP VerificationRecord {createdAt="string", documentMediaIds={items="string", type="array"}, documentType="string", id="string", notes="string", reviewedAt="string", reviewerNotes="string", reviewerUserId="string", status="string", updatedAt="string", userId="string"}
 HTTP VerificationReviewRequest {decision!={minLength=1, pattern="approved|rejected", type="string"}, notes={maxLength=1000, minLength=0, pattern="[^\\p{Cs}\\x00]*", type="string"}}
@@ -165,9 +166,10 @@ Route POST /api/admin/oversight/verifications/{id}/review {body!={application/js
 Route POST /api/auth/account-deletion {body!={application/json="Confirmation"}, response.202={*/*="Receipt"}}
 Route POST /api/auth/login {body!={application/json="LoginRequest"}, response.201={*/*="AuthSession"}}
 Route POST /api/auth/logout {body!={application/json="RefreshRequest"}, response.201={*/*="LogoutResponse"}}
+Route POST /api/auth/member-email-verification {response.202={*/*="VerificationNotice"}}
 Route POST /api/auth/member-onboarding {body!={application/json="Request"}, response.200={*/*="Status"}}
 Route POST /api/auth/refresh {body!={application/json="RefreshRequest"}, response.201={*/*="AuthSession"}}
-Route POST /api/auth/register {body!={application/json="RegisterRequest"}, response.201={*/*="AuthSession"}}
+Route POST /api/auth/register {body!={application/json="RegisterRequest"}, response.202={*/*="VerificationNotice"}}
 Route POST /api/connections/request {body!={application/json="ConnectionRequest"}, header.Idempotency-Key!="string", response.201={*/*="ConnectionRecord"}}
 Route POST /api/connections/{id}/accept {header.Idempotency-Key!="string", path.id!="string", response.201={*/*="ConnectionRecord"}}
 Route POST /api/connections/{id}/block {header.Idempotency-Key!="string", path.id!="string", response.201={*/*="ConnectionRecord"}}

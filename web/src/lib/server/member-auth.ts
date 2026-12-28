@@ -3,6 +3,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "redis";
+import { confirmedMember, isSessionValue } from "@illamhelp/shared-types";
+import { verificationProblem } from "@illamhelp/shared-types/sign-in";
+import { isEmailVerificationReceipt } from "@illamhelp/shared-types/registration";
 import { CONFIRMED_LOGIN_HEADER, WEB_SESSION_MARKER } from "../member-session";
 
 const CLIENT_ID = "illamhelp-member-web";
@@ -43,6 +46,7 @@ interface LoginFlow { verifier: string; nonce: string; returnTo?: "/delete-accou
 interface Session {
   marker: string;
   renewing?: string;
+  setupPending?: boolean;
   accessToken: string;
   refreshToken: string;
   accessExpires: number;
@@ -199,9 +203,26 @@ export async function finishLogin(config: Config, request: NextRequest) {
     const subject = await verifyIdentity(config, token.id_token, nonce);
     if (decodeJwt(session.accessToken).sub !== subject) throw new Error("Session subject mismatch.");
     const status = await apiFetch("/auth/member-onboarding", session.accessToken);
-    if (!status.ok) throw new Error("Member session denied.");
+    if (!status.ok) {
+      const body = await status.json().catch(() => null);
+      const problem = verificationProblem(status.status, body?.code);
+      if (problem === "verifyEmail") {
+        // The callback consumes a single-use flow. Background reads never send mail.
+        const resend = await apiFetch("/auth/member-email-verification", session.accessToken, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: "{}"
+        });
+        const receipt: unknown = await resend.json().catch(() => null);
+        const target = new URL("/auth/login", config.origin);
+        target.searchParams.set("signin", resend.status === 202 && isEmailVerificationReceipt(receipt) ? "verify-email"
+          : resend.status === 429 ? "rate-limited" : "email-unavailable");
+        if (returnTo === "/delete-account") target.searchParams.set("next", returnTo);
+        failure.headers.set("Location", target.href);
+      }
+      throw new Error("Member session denied.");
+    }
     const { complete } = await status.json();
     if (typeof complete !== "boolean") throw new Error("Invalid onboarding response.");
+    if (!complete) session.setupPending = true;
     // Verification and onboarding may have outlasted the issuer's grant.
     if (session.expires <= Date.now()) throw new Error("Sign-in expired.");
     const sessionId = randomId();
@@ -320,6 +341,22 @@ function beforeExchange(error: unknown) {
     && (cause.code === "ECONNREFUSED" || cause.code === "ENOTFOUND" || cause.code === "EAI_AGAIN");
 }
 
+async function verifyRotation(previous: Session, candidate: Session) {
+  // The API authenticates the new bearer and checks its verified email.
+  // Decoding only binds the reply to the subject of the original login.
+  const subject = decodeJwt(previous.accessToken).sub;
+  if (!isSessionValue(subject) || decodeJwt(candidate.accessToken).sub !== subject) return false;
+  const path = previous.setupPending ? "/auth/member-onboarding" : "/auth/me";
+  // Leave time for Redis settlement after the five-second issuer timeout.
+  const response = await apiFetch(path, candidate.accessToken, { signal: AbortSignal.timeout(2000) });
+  if (response.status !== 200) return false;
+  const result = await response.json();
+  if (!previous.setupPending) return confirmedMember(result, subject);
+  if (typeof result?.complete !== "boolean") return false;
+  if (!result.complete) candidate.setupPending = true;
+  return true;
+}
+
 export async function sessionAccessToken(config: Config, request: NextRequest) {
   const login = requestedSession(request);
   if (!login) return null;
@@ -356,7 +393,11 @@ export async function sessionAccessToken(config: Config, request: NextRequest) {
         });
         const token = await response.json();
         if (typeof token?.refresh_token === "string") replacement = token.refresh_token;
-        updated = parseSession(token, session);
+        const candidate = parseSession(token, session);
+        // Do not read the profile for an abandoned or replaced reservation.
+        // The atomic settlement below checks ownership again after the read.
+        if (candidate.expires > Date.now() && await store.get(lock) === owner && await store.get(key) === reserved
+            && await verifyRotation(session, candidate)) updated = candidate;
       } catch (error) {
         // Connection failures before dispatch leave the grant usable. A lost
         // or malformed reply can mean the issuer already consumed it.
@@ -367,7 +408,7 @@ export async function sessionAccessToken(config: Config, request: NextRequest) {
       }
       // A late token cannot extend the original login. Retire only this
       // reservation, using the same ownership check as an incomplete reply.
-      if (updated && updated.expires <= Date.now()) updated = undefined;
+      if (updated && (updated.expires <= Date.now() || updated.accessExpires <= Date.now())) updated = undefined;
       const settled = await store.eval(settleRefresh, {
         keys: [key, lock], arguments: [reserved, owner, updated ? JSON.stringify(updated) : "", updated ? String(updated.expires) : "0"]
       });
@@ -403,6 +444,6 @@ export function apiFetch(path: string, accessToken: string, init?: RequestInit) 
   const headers = new Headers(init?.headers);
   headers.set("Authorization", `Bearer ${accessToken}`);
   return fetch(`${origin}${path}`, {
-    ...init, headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000)
+    ...init, headers, cache: "no-store", redirect: "error", signal: init?.signal ?? AbortSignal.timeout(15000)
   });
 }

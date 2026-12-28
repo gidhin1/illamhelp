@@ -1,6 +1,6 @@
 import { requireJobWording } from "@illamhelp/shared-types/job-wording";
 import { jobNative, matchesPackagedText } from "@illamhelp/shared-types/messages/jobNative";
-import type { RegistrationRequest } from "@illamhelp/shared-types/registration";
+import { isEmailVerificationReceipt, type EmailVerificationReceipt, type RegistrationRequest } from "@illamhelp/shared-types/registration";
 import {
   checkedJobPost, checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification,
   checkUnreadCount, contactShareStatus, memberCommands, profileEditCount, safeResponseMessage,
@@ -331,7 +331,7 @@ async function sendMemberCommand<T>(
   });
 }
 
-async function sendRequest<T>(path: string, options: RequestInit, accessToken?: string): Promise<T> {
+async function sendRequest<T>(path: string, options: RequestInit, accessToken?: string, expectedStatus?: number): Promise<T> {
   const headers = new Headers(options.headers ?? {});
   if (!headers.has("Content-Type") && options.body) {
     headers.set("Content-Type", "application/json");
@@ -366,6 +366,7 @@ async function sendRequest<T>(path: string, options: RequestInit, accessToken?: 
         ? payload.code : undefined;
       throw new ApiRequestError(safeResponseMessage(payload, response.status), response.status, code);
     }
+    if (expectedStatus !== undefined && response.status !== expectedStatus) throw new Error();
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   } catch (error) {
@@ -380,19 +381,27 @@ async function sendRequest<T>(path: string, options: RequestInit, accessToken?: 
   }
 }
 
-export function register(payload: RegistrationRequest<"mobile">): Promise<AuthSessionResponse> {
+export function register(payload: RegistrationRequest<"mobile">): Promise<EmailVerificationReceipt> {
   const trackEvent = captureAnalytics();
-  return apiRequest<AuthSessionResponse>("/auth/register", {
+  return sendRequest<unknown>("/auth/register", {
     method: "POST",
     body: JSON.stringify(payload)
-  }).then((session) => {
+  }, undefined, 202).then((receipt) => {
+    if (!isEmailVerificationReceipt(receipt)) throw new Error();
     trackEvent("signup_completed", {
       surface: "mobile",
       method: "password",
-      user_type: session.userType
+      user_type: "both"
     });
-    return session;
+    return receipt;
   });
+}
+
+export async function sendMemberVerification(accessToken: string): Promise<void> {
+  const receipt = await sendRequest<unknown>("/auth/member-email-verification", {
+    method: "POST", body: "{}"
+  }, accessToken, 202);
+  if (!isEmailVerificationReceipt(receipt)) throw new Error();
 }
 
 export function login(payload: {

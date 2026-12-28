@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 
 import { checkAuditScope } from "./staff-audit";
 import { checkVerificationScope } from "./staff-verification";
-import { openSignedOutMemberHome, E2eUser, makeUser, parseMemberId } from "../utils/flow-helpers";
+import { loginByUi, registerByUi, makeUser, parseMemberId } from "../utils/flow-helpers";
 
 const adminBaseUrl = process.env.PW_ADMIN_BASE_URL ?? "http://localhost:3103";
 const webBaseUrl = process.env.PW_WEB_BASE_URL ?? "http://localhost:3000";
@@ -30,74 +30,6 @@ function readAdminPortalUser(): AdminPortalUser {
   return { username, password };
 }
 
-function isAuthRateLimitedError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-  return message.includes("http 429") || message.includes("too many authentication attempts");
-}
-
-async function waitForAuthRateLimitBackoff(page: Page, attempt: number): Promise<void> {
-  const waitMs = Math.min(20_000, 2_500 * attempt);
-  await page.waitForTimeout(waitMs);
-}
-
-async function waitForAuthResponse(
-  page: Page,
-  path: string,
-  method: string
-): Promise<import("@playwright/test").Response | null> {
-  try {
-    return await page.waitForResponse(
-      (response) =>
-        response.url().includes(path) && response.request().method() === method,
-      { timeout: 8_000 }
-    );
-  } catch {
-    return null;
-  }
-}
-
-
-type AuthSession = {
-  userId: string;
-  accessToken: string;
-};
-
-async function assertAuthResponse(
-  responsePromise: Promise<import("@playwright/test").Response | null>,
-  action: "register" | "login"
-): Promise<AuthSession> {
-  const response = await responsePromise;
-  if (!response) {
-    throw new Error(`Auth ${action} request was not fired from UI.`);
-  }
-  if (response.ok()) {
-    return (await response.json()) as AuthSession;
-  }
-
-  let payloadText = "";
-  try {
-    const payload = (await response.json()) as { message?: string | string[]; error?: string };
-    if (Array.isArray(payload.message)) {
-      payloadText = payload.message.join(", ");
-    } else if (typeof payload.message === "string") {
-      payloadText = payload.message;
-    } else if (typeof payload.error === "string") {
-      payloadText = payload.error;
-    }
-  } catch {
-    payloadText = await response.text();
-  }
-
-  throw new Error(
-    `Auth ${action} failed with HTTP ${response.status()}: ${payloadText || "unknown error"}`
-  );
-}
-
-async function gotoWebHome(page: Page): Promise<void> {
-  await page.goto(webBaseUrl);
-  await expect(page.getByRole("link", { name: /IllamHelp/i }).first()).toBeVisible();
-}
-
 async function gotoAdminHome(page: Page): Promise<void> {
   await page.goto(adminBaseUrl, { waitUntil: "domcontentloaded" });
 }
@@ -107,84 +39,6 @@ async function signOutIfVisible(page: Page): Promise<void> {
   if (await signOut.isVisible()) {
     await signOut.click();
   }
-}
-
-async function resetWebBrowserSession(page: Page): Promise<void> {
-  await openSignedOutMemberHome(page, webBaseUrl);
-}
-async function openWebAuthEntry(page: Page, mode: "register" | "login"): Promise<void> {
-  await gotoWebHome(page);
-  const analyticsChoice = page.getByRole("complementary", { name: "Analytics privacy choice" });
-  if (await analyticsChoice.isVisible()) {
-    await analyticsChoice.getByRole("button", { name: "Decline analytics" }).click();
-  }
-  if (mode === "register") {
-    await page.getByRole("main").getByRole("link", { name: "Create account", exact: true }).first().click();
-    await expect(page.getByLabel("First name")).toBeVisible();
-    return;
-  }
-
-  await page.getByRole("main").getByRole("link", { name: "Sign in", exact: true }).first().click();
-  await expect(page.getByLabel("Username or email")).toBeVisible();
-}
-
-async function registerWebUser(page: Page, user: E2eUser): Promise<AuthSession> {
-  for (let attempt = 1; attempt <= 8; attempt += 1) {
-    await resetWebBrowserSession(page);
-    await openWebAuthEntry(page, "register");
-
-    await page.getByLabel("First name").fill(user.firstName);
-    await page.getByLabel("Last name").fill(user.lastName);
-    await page.getByLabel("Email").fill(user.email);
-    await page.getByLabel("Member ID").fill(user.username);
-    await page.getByLabel("Phone (optional)").fill("+919876543210");
-    await page.getByLabel("Password").fill(user.password);
-    await page.getByLabel(/I agree to the current Terms and Conditions and Privacy Policy/i).check();
-
-    const responsePromise = waitForAuthResponse(page, "/auth/register", "POST");
-    await page.locator("form button[type='submit']").first().click();
-
-    try {
-      const session = await assertAuthResponse(responsePromise, "register");
-      await expect(page).toHaveURL(/\/jobs\/discover$/);
-      return session;
-    } catch (error) {
-      if (attempt < 8 && isAuthRateLimitedError(error)) {
-        await waitForAuthRateLimitBackoff(page, attempt);
-        continue;
-      }
-      throw error;
-    }
-  }
-
-  throw new Error("Register flow did not complete.");
-}
-
-async function loginWebUser(page: Page, user: E2eUser): Promise<AuthSession> {
-  for (let attempt = 1; attempt <= 8; attempt += 1) {
-    await resetWebBrowserSession(page);
-    await openWebAuthEntry(page, "login");
-
-    await page.getByLabel("Username or email").fill(user.username);
-    await page.getByLabel("Password").fill(user.password);
-
-    const responsePromise = waitForAuthResponse(page, "/auth/login", "POST");
-    await page.locator("form button[type='submit']").first().click();
-
-    try {
-      const session = await assertAuthResponse(responsePromise, "login");
-      await expect(page).toHaveURL(/\/jobs\/discover$/);
-      return session;
-    } catch (error) {
-      if (attempt < 8 && isAuthRateLimitedError(error)) {
-        await waitForAuthRateLimitBackoff(page, attempt);
-        continue;
-      }
-      throw error;
-    }
-  }
-
-  throw new Error("Login flow did not complete.");
 }
 
 async function clickWebNav(page: Page, label: string): Promise<void> {
@@ -459,7 +313,7 @@ test("signed-in member cannot access operations pages", async ({ browser }) => {
   const adminPage = await browser.newPage();
 
   try {
-    await registerWebUser(memberPage, member);
+    await registerByUi(memberPage, member, webBaseUrl);
     await adminPage.goto(`${adminBaseUrl}/auth/login`);
     await adminPage.getByLabel("Username or email").fill(member.username);
     await adminPage.getByLabel("Password").fill(member.password);
@@ -506,7 +360,7 @@ for (const outcome of verificationOutcomes) {
     const adminPage = await browser.newPage(narrow ? { viewport: { width: 390, height: 844 } } : {});
 
     try {
-      const memberSession = await registerWebUser(memberPage, member);
+      const memberSession = await registerByUi(memberPage, member, webBaseUrl);
       const memberUserId = memberSession.userId;
 
       await clickWebNav(memberPage, "Verify");
@@ -599,7 +453,7 @@ for (const outcome of verificationOutcomes) {
       await expect(adminPage.getByTestId("verification-sort-order")).toHaveValue("newest");
 
       await signOutIfVisible(memberPage);
-      await loginWebUser(memberPage, member);
+      await loginByUi(memberPage, member, webBaseUrl);
 
       await clickWebNav(memberPage, "Alerts");
       await expect(memberPage.getByText(outcome.notification, { exact: true })).toBeVisible({ timeout: 10_000 });
@@ -658,7 +512,7 @@ for (const [media, decision] of [["profile", "approved"], ["job", "approved"], [
     const viewerPage = speechFixture ? await browser.newPage() : undefined;
 
     try {
-      await registerWebUser(memberPage, member);
+      await registerByUi(memberPage, member, webBaseUrl);
       await clickWebNav(memberPage, "Profile");
       const memberIdText = await memberPage.getByTestId("profile-user-id").innerText();
       const memberId = parseMemberId(memberIdText, `${media} video owner`);
@@ -725,7 +579,7 @@ for (const [media, decision] of [["profile", "approved"], ["job", "approved"], [
         await expect(evidence).not.toContainText(/call me at|987[\s.-]*654[\s.-]*3210/i);
       }
       if (viewerPage) {
-        await registerWebUser(viewerPage, makeUser("both"));
+        await registerByUi(viewerPage, makeUser("both"), webBaseUrl);
         await clickWebNav(viewerPage, "Profile");
         await openApprovedProfileMedia(viewerPage, memberId);
         await expect(viewerPage.getByText("Connect with this member to see their approved photos and videos.")).toBeVisible();
@@ -818,7 +672,7 @@ test("member requests review of an automatically rejected photo", async ({ brows
   const memberPage = await browser.newPage();
   const adminPage = await browser.newPage();
   try {
-    await registerWebUser(memberPage, member);
+    await registerByUi(memberPage, member, webBaseUrl);
     await clickWebNav(memberPage, "Profile");
     await memberPage.getByLabel("Choose photos or videos").setInputFiles({
       name: "format-check.jpg",

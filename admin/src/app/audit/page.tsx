@@ -35,6 +35,7 @@ import { appendTimeline, checkTimelineMember, mustClearRows, TimelineMemberChang
 // Contact field and status codes have labels. Filter on those same labels.
 const memberIdExample = "member_abc123";
 const roleLabels = new Map([
+  ["pending_email", staffAudit.pendingEmail],
   ["both", staffAudit.both],
   ["seeker", staffAudit.seeker],
   ["provider", staffAudit.provider],

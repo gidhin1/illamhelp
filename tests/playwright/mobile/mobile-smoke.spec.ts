@@ -1,5 +1,6 @@
 import { expect, Page, test } from "@playwright/test";
-import { fillRegister, openRegister, registerAccount } from "../utils/mobile-registration";
+import { makeUser } from "../utils/flow-helpers";
+import { completeMobileRegistration, fillRegister, openRegister, registerAccount } from "../utils/mobile-registration";
 
 async function openPostedJobs(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open navigation menu" }).click();
@@ -18,8 +19,10 @@ test("mobile registration validates a short user id in the UI", async ({ page })
   await expect(page.getByLabel("Member ID")).toHaveValue("ab");
 });
 
-test("mobile registration opens authenticated navigation and supports sign out", async ({ page }) => {
-  await registerAccount(page);
+test("TC-IDN-007-A mobile registration blocks sign-in until email verification, then supports navigation and sign out", async ({ page }) => {
+  test.setTimeout(30_000);
+  await openRegister(page);
+  await completeMobileRegistration(page, makeUser("both"), { checkResend: true });
   await expect(page.getByRole("button", { name: "Home" })).toBeVisible();
   await expect(page.getByTestId("tab-jobs-discover")).toBeVisible();
   await expect(page.getByTestId("tab-privacy")).toBeVisible();

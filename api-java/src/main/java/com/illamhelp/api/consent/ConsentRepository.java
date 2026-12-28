@@ -181,7 +181,7 @@ public interface ConsentRepository extends JpaRepository<ConsentGrantEntity, UUI
   @Query(value = "SELECT username FROM users WHERE id = cast(:userId as uuid)", nativeQuery = true)
   String findUsername(@Param("userId") String userId);
 
-  @Query(value = "SELECT id::text FROM users WHERE lower(username) = lower(:identifier) LIMIT 1", nativeQuery = true)
+  @Query(value = "SELECT id::text FROM users WHERE role <> 'pending_email' AND lower(username) = lower(:identifier) LIMIT 1", nativeQuery = true)
   String findUserIdByUsername(@Param("identifier") String identifier);
 
   interface ConnectionForConsentRow {

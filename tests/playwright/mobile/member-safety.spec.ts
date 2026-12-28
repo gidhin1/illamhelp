@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { devices, expect, test, webkit, type Page } from "@playwright/test";
-import { UUID_PATTERN } from "../utils/flow-helpers";
-import { fillRegister, openRegister } from "../utils/mobile-registration";
+import { makeUser, UUID_PATTERN } from "../utils/flow-helpers";
+import { completeMobileRegistration, openRegister } from "../utils/mobile-registration";
 
 // Keep even synthetic receipt references out of video, screenshots and traces.
 test.use({ trace: "off", screenshot: "off", video: "off" });
@@ -16,9 +16,7 @@ async function signUpAndOpenHelp(page: Page) {
   await close.click();
   // The sliding policy dialog keeps focus until it unmounts on WebKit.
   await expect(close).toHaveCount(0);
-  await fillRegister(page);
-  await page.getByTestId("auth-register-legal-acceptance").click();
-  await page.getByRole("button", { name: "Create account" }).tap();
+  await completeMobileRegistration(page, makeUser("both"), { tap: true });
   await page.getByTestId("app-drawer-toggle").click();
   await page.getByTestId("drawer-nav-help").click();
   await expect(page.getByTestId("app-drawer-scrim")).toHaveCount(0);

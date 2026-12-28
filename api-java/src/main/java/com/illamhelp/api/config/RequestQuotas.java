@@ -36,6 +36,12 @@ public final class RequestQuotas {
     this.metrics = metrics;
   }
 
+  public void requireVerificationMail(String subject) {
+    if (!consume("verify-email", "member:" + subject, 15 * 60_000L, 3)) {
+      throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "Check your inbox or try again later.", "RATE_LIMITED");
+    }
+  }
+
   public void requireMediaWrite(MediaWrite action, String member) {
     // A burst of ticket requests must not prevent completing an upload already
     // in progress, or requesting a review of a previous decision.

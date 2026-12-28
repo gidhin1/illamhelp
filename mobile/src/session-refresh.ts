@@ -50,7 +50,7 @@ export function createSessionRefresh(
   requestRefresh: (refreshToken: string) => Promise<AuthSessionResponse>,
   isRejected: (error: unknown) => boolean,
   onRefresh: (session: AuthSessionResponse) => void,
-  onExpire: () => void
+  onExpire: (error?: unknown) => void
 ) {
   const lifetimeMs = session.expiresIn * 1_000;
   const expiresAt = receivedAt + lifetimeMs;
@@ -107,7 +107,7 @@ export function createSessionRefresh(
       if (stopped) return;
       if (isRejected(error) || Date.now() >= expiresAt) {
         stop();
-        onExpire();
+        onExpire(error);
       } else {
         retrying = true;
         nextCheckAt = Math.min(Date.now() + retryDelayMs, expiresAt);

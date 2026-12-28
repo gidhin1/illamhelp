@@ -79,14 +79,16 @@ class MemberOnboardingTest {
             assertThat(error.code()).isEqualTo("EMAIL_VERIFICATION_REQUIRED"));
     when(profiles.existsByUserId(memberId)).thenReturn(true);
     when(policies.hasCurrentAcceptance(memberId)).thenReturn(true);
-    assertThat(onboarding.complete(unverified, request).complete()).isTrue();
+    assertThatThrownBy(() -> onboarding.complete(unverified, request)).isInstanceOf(ApiException.class);
+    assertThatThrownBy(() -> onboarding.status(unverified)).isInstanceOf(ApiException.class);
+    assertThat(onboarding.allowsApiAccess(unverified)).isFalse();
     verifyNoInteractions(profileService);
   }
 
   @Test
   void unusableEmailDoesNotPromptForVerificationOrWriteProfile() {
     when(users.lockMember(memberId)).thenReturn(Optional.of(new UserEntity()));
-    for (String email : List.of(" ", "a".repeat(121))) {
+    for (String email : List.of(" ", "a".repeat(121), "x@@test", "a b@example.test")) {
       var token = token("illamhelp-member-web", "Bearer").claim("email", email)
           .claim("email_verified", false).build();
       assertThatThrownBy(() -> onboarding.complete(token, request))
@@ -96,6 +98,19 @@ class MemberOnboardingTest {
           });
     }
     verifyNoInteractions(profileService);
+  }
+
+  @Test
+  void malformedOrMissingVerificationClaimNeverStartsAResend() {
+    for (Object claim : List.of("true", "false", 1, 0)) {
+      Jwt jwt = token("illamhelp-member-ios", "Bearer").claim("email_verified", claim).build();
+      assertThatThrownBy(() -> onboarding.status(jwt)).isInstanceOfSatisfying(ApiException.class,
+          error -> assertThat(error.code()).isNull());
+      assertThatThrownBy(() -> onboarding.verificationSubject(jwt)).isInstanceOf(ApiException.class);
+    }
+    Jwt missing = token("illamhelp-member-ios", "Bearer").claims(values -> values.remove("email_verified")).build();
+    assertThat(onboarding.allowsApiAccess(missing)).isFalse();
+    assertThatThrownBy(() -> onboarding.status(missing)).isInstanceOf(ApiException.class);
   }
 
   @Test

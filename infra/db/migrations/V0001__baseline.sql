@@ -3,7 +3,7 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
-CREATE TYPE user_role AS ENUM ('both', 'seeker', 'provider', 'admin', 'support');
+CREATE TYPE user_role AS ENUM ('both', 'seeker', 'provider', 'admin', 'support', 'pending_email');
 CREATE TYPE job_status AS ENUM (
   'posted',
   'accepted',
@@ -474,7 +474,7 @@ BEGIN
          coalesce(p.service_categories, '{}'::text[])
   FROM users u
   LEFT JOIN profiles p ON p.user_id = u.id
-  WHERE u.id = target_user_id
+  WHERE u.id = target_user_id AND u.role <> 'pending_email'
   ON CONFLICT (user_id) DO UPDATE SET
     display_name = EXCLUDED.display_name,
     location_label = EXCLUDED.location_label,
@@ -499,7 +499,7 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER trg_connection_search_users
-  AFTER INSERT OR UPDATE OF username ON users
+  AFTER INSERT OR UPDATE OF username, role ON users
   FOR EACH ROW EXECUTE FUNCTION refresh_connection_search_for_user_change();
 CREATE TRIGGER trg_connection_search_profiles
   AFTER INSERT OR UPDATE OF first_name, last_name, city, area, service_categories OR DELETE ON profiles

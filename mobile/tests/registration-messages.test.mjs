@@ -39,7 +39,7 @@ vi.mock("../src/theme-context", () => ({
 vi.mock("../src/components", async importOriginal => ({
   ...await importOriginal(),
   SectionCard: ({ title, subtitle, children }) => h("section", null, title, subtitle, children),
-  Banner: ({ message }) => h("span", { role: "alert" }, message)
+  Banner: ({ message, tone, testID }) => h("span", { id: testID, role: tone === "error" ? "alert" : "status" }, message)
 }));
 vi.mock("../src/screens/HostedAuthButtons", () => ({ HostedAuthButtons: () => "Provider options" }));
 vi.mock("../src/AnalyticsConsentBanner", () => ({ AnalyticsConsentBanner: () => "Analytics choice" }));
@@ -84,6 +84,15 @@ function unavailable() {
   expect(document.querySelector("input,[role=checkbox],#auth-register-submit")).toBeNull();
   expect(submit).not.toHaveBeenCalled();
 }
+
+it("TC-IDN-007-A shows the verification instructions with an empty password sign-in form", async () => {
+  await show({ mode: "login", checkEmail: true });
+  expect(field("auth-verification-banner").textContent).toBe(identity.verifyEmail);
+  expect(field("auth-login-password").value).toBe("");
+  expect(field("auth-login-submit").textContent).toBe(identity.signIn);
+  expect(field("auth-register-submit")).toBeNull();
+  expect(field("auth-register-legal-acceptance")).toBeNull();
+});
 
 it.each(["missing", "blank", "stale"])("TC-LNG-004-E blocks %s registration copy and keeps login available", async kind => {
   if (kind === "missing") Reflect.deleteProperty(registration, "accept");

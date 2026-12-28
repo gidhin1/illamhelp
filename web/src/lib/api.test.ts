@@ -377,10 +377,14 @@ describe("web API client", () => {
   });
 
   it("serializes policy acceptance during registration", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ accessToken: "token" }));
+    const receipt = { code: "EMAIL_VERIFICATION_REQUIRED" };
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(receipt, 202))
+      .mockResolvedValueOnce(jsonResponse(receipt, 200))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: "token" }, 202))
+      .mockResolvedValueOnce(jsonResponse({ ...receipt, refreshToken: "token" }, 202));
     vi.stubGlobal("fetch", fetchMock);
 
-    await register({
+    const payload = {
       username: "member",
       email: "member@example.com",
       password: "StrongPass#2026",
@@ -389,7 +393,9 @@ describe("web API client", () => {
       acceptedPrivacyPolicyVersion: "2026-06-14",
       acceptedLegalAt: "2026-06-14T12:00:00Z",
       acceptanceSource: "web"
-    });
+    } as const;
+    await expect(register(payload)).resolves.toEqual(receipt);
+    for (let bad = 0; bad < 3; bad++) await expect(register(payload)).rejects.toThrow();
 
     expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/auth/register");
     expect(fetchMock.mock.calls[0][1]).toMatchObject({

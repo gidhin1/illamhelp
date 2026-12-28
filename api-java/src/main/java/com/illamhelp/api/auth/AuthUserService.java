@@ -14,17 +14,25 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuthUserService {
   private final UserRepository userRepository;
 
-  public AuthUserService(UserRepository userRepository) {
+  private final MemberOnboarding onboarding;
+
+  public AuthUserService(UserRepository userRepository, MemberOnboarding onboarding) {
+    this.onboarding = onboarding;
     this.userRepository = userRepository;
   }
 
+  void requireVerificationSubject(String subject) {
+    onboarding.requireEligibleIdentity(subject);
+  }
+
   @Transactional
-  public String signInUsername(String userId, List<String> roles, String publicUserId) {
+  public String signInUsername(String userId, List<String> roles, String publicUserId, String verifiedEmail) {
     UUID subject = UUID.fromString(userId);
     userRepository.lockIdentity(subject);
     if (userRepository.isDeleted(subject)) throw new ApiException(HttpStatus.UNAUTHORIZED, "This account was deleted.");
     String role = CurrentUser.staffRole(roles);
     if (role == null) {
+      onboarding.confirmPending(subject, verifiedEmail);
       // A password alone must never provision a member after interrupted setup.
       if (!userRepository.activeMember(subject, LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY)) {
         throw new ApiException(HttpStatus.FORBIDDEN,

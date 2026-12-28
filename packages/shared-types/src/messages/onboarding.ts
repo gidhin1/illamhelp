@@ -15,7 +15,7 @@ export const onboarding = {
   loadError: "We couldn’t load your profile setup. Refresh this page to try again.",
   saveError: "We couldn’t save your profile. Try again.",
   usernameTaken: "That username is taken. Choose another.",
-  verifyEmail: "Verify your email, then sign in again to finish your profile.",
+  verifyEmail: "Sign out and check your email. Open the verification link, then sign in again.",
   accessDenied: "We couldn’t finish this profile. Sign out and check which account you’re using.",
   checkDetails: "Check your details. If the policies changed, reopen profile setup to review them.",
   firstNameError: "Enter at least two characters for your first name.",

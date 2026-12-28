@@ -33,13 +33,11 @@ body:json {
 }
 
 tests {
-  test("auth register returns 201", function () {
-    expect(res.getStatus()).to.equal(201);
+  test("auth register returns 202", function () {
+    expect(res.getStatus()).to.equal(202);
   });
 
-  test("auth register returns token and user info", function () {
-    expect(res.body.userId).to.be.a("string");
-    expect(res.body.accessToken).to.be.a("string");
-    expect(res.body.userType).to.be.oneOf(["seeker", "provider", "both"]);
+  test("auth register requires email confirmation and issues no session", function () {
+    expect(res.body).to.deep.equal({ code: "EMAIL_VERIFICATION_REQUIRED" });
   });
 }

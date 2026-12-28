@@ -75,6 +75,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
 
   private Jwt staffToken(String token, String client, String resource, String role) {
     Jwt jwt = Jwt.withTokenValue(token).header("alg", "test").subject(staff.toString())
+        .claim("email", "verified@example.test").claim("email_verified", true)
         .claim("typ", "Bearer").claim("azp", client).audience(List.of(API_CLIENT))
         .claim("resource_access", Map.of(resource, Map.of("roles", List.of(role)))).build();
     when(decoder.decode(token)).thenReturn(jwt);

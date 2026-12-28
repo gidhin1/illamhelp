@@ -26,7 +26,7 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
   @Query(value = """
       SELECT EXISTS (
         SELECT FROM users u JOIN profiles p ON p.user_id=u.id
-        WHERE u.id=:id AND u.role NOT IN ('admin','support')
+        WHERE u.id=:id AND u.role IN ('both','seeker','provider')
           AND NOT EXISTS (SELECT FROM account_deletions WHERE subject_hash=encode(digest(cast(:id AS text),'sha256'),'hex'))
           AND EXISTS (SELECT FROM policy_acceptances WHERE user_id=u.id AND document_type='terms' AND version=:terms)
           AND EXISTS (SELECT FROM policy_acceptances WHERE user_id=u.id AND document_type='privacy_policy' AND version=:privacy)
@@ -46,6 +46,17 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
       FOR SHARE
       """, nativeQuery = true)
   String lockStaffRole(@Param("id") UUID id);
+
+  @Modifying
+  @Query(value = "INSERT INTO users (id,role,username) VALUES (:id,'pending_email',:name) ON CONFLICT DO NOTHING", nativeQuery = true)
+  int reserveMember(@Param("id") UUID id, @Param("name") String name);
+
+  @Query(value = "SELECT EXISTS (SELECT FROM users WHERE id=:id AND role='pending_email')", nativeQuery = true)
+  boolean pendingEmail(@Param("id") UUID id);
+
+  @Modifying
+  @Query(value = "UPDATE users SET role='both',updated_at=now() WHERE id=:id AND role='pending_email'", nativeQuery = true)
+  int confirmMember(@Param("id") UUID id);
 
   @Modifying
   @Query(value = """

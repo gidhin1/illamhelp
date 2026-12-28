@@ -12,6 +12,15 @@ export interface RegistrationRequest<Source extends "web" | "mobile"> {
   acceptanceSource: Source;
 }
 
+export interface EmailVerificationReceipt {
+  code: "EMAIL_VERIFICATION_REQUIRED";
+}
+
+export function isEmailVerificationReceipt(value: unknown): value is EmailVerificationReceipt {
+  return !!value && typeof value === "object" && Object.keys(value).length === 1 &&
+    "code" in value && value.code === "EMAIL_VERIFICATION_REQUIRED";
+}
+
 // Validate before lowercasing. Some non-ASCII characters fold to ASCII.
 export function isMemberId(value: string): boolean {
   return /^[a-zA-Z0-9._-]{3,64}$/.test(value.trim());

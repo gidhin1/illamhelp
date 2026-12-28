@@ -53,17 +53,32 @@ spec:
             - |
               set -euo pipefail
               {{- if .Values.keycloak.memberWebSecretName }}
-              # Optional references allow Android alone. A named Secret must
-              # still provide one complete client before realm setup begins.
-              if [[ -n "${WEB_AUTH_ORIGIN:-}" || -n "${WEB_AUTH_CLIENT_SECRET:-}" || -n "${KEYCLOAK_SMTP_CONFIG:-}" ]]; then
+              # A named Secret may configure web, Android or SMTP independently.
+              if [[ -n "${WEB_AUTH_ORIGIN:-}" || -n "${WEB_AUTH_CLIENT_SECRET:-}" ]]; then
                 if [[ ! "${WEB_AUTH_ORIGIN:-}" =~ [^[:space:]] || ! "${WEB_AUTH_CLIENT_SECRET:-}" =~ [^[:space:]] ]]; then
-                  echo "Member web and SMTP setup require both WEB_AUTH_ORIGIN and WEB_AUTH_CLIENT_SECRET." >&2
+                  echo "Member web setup requires both WEB_AUTH_ORIGIN and WEB_AUTH_CLIENT_SECRET." >&2
                   exit 1
                 fi
-              elif [[ -z "${ANDROID_AUTH_REDIRECT_URI:-}" ]]; then
-                echo "The configured member Secret must supply web settings or ANDROID_AUTH_REDIRECT_URI." >&2
+              elif [[ -z "${ANDROID_AUTH_REDIRECT_URI:-}" && -z "${KEYCLOAK_SMTP_CONFIG:-}" ]]; then
+                echo "The configured member Secret must supply web, Android or SMTP settings." >&2
                 exit 1
               fi
+              if [[ -n "${KEYCLOAK_SMTP_CONFIG:-}" ]]; then
+                for field in host from; do
+                  setting="\"$field\""'[[:space:]]*:[[:space:]]*"[^"[:space:]]+"'
+                  if [[ ! "$KEYCLOAK_SMTP_CONFIG" =~ $setting ]]; then
+                    echo "SMTP configuration requires a host and sender." >&2
+                    exit 1
+                  fi
+                done
+              fi
+              {{- end }}
+              {{- if .Values.mailpit.enabled }}
+              if [[ -n "${KEYCLOAK_SMTP_CONFIG:-}" ]]; then
+                echo "Configure either private Mailpit or an SMTP relay." >&2
+                exit 1
+              fi
+              KEYCLOAK_SMTP_CONFIG='{"from":"noreply@example.test","host":"{{ include "illamhelp-local-infra.fullname" . }}-mailpit","port":"1025","ssl":"false","starttls":"false","auth":"false"}'
               {{- end }}
               if [[ -n "${ANDROID_AUTH_REDIRECT_URI:-}" && ! "$ANDROID_AUTH_REDIRECT_URI" =~ ^https://[a-zA-Z0-9.-]+/auth/android/callback$ ]]; then
                 echo "Expected an HTTPS Android App Link ending in /auth/android/callback" >&2

@@ -37,7 +37,6 @@ const reuseExistingServer = process.env.PW_REUSE_EXISTING_SERVERS
   : !process.env.CI;
 const headless = process.env.PW_HEADLESS === "true";
 const browserChannel = process.env.PW_BROWSER_CHANNEL;
-const video = process.env.PW_VIDEO === "off" ? "off" as const : "retain-on-failure" as const;
 
 process.env.PW_ADMIN_BASE_URL = adminBaseUrl;
 process.env.PW_WEB_BASE_URL = webBaseUrl;
@@ -76,9 +75,10 @@ export default defineConfig({
   use: {
     baseURL: adminBaseUrl,
     headless,
-    trace: "retain-on-failure",
-    screenshot: "only-on-failure",
-    video
+    // Verification URLs and inbox contents must stay out of persisted artifacts.
+    trace: "off",
+    screenshot: "off",
+    video: "off"
   },
   webServer: [
     {

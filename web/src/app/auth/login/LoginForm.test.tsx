@@ -18,7 +18,7 @@ vi.mock("@/components/PageShell", () => ({ PageShell: ({ children }: { children:
 vi.mock("@/lib/analytics", () => ({ resetAnalytics: vi.fn(), captureAnalytics: () => vi.fn() }));
 
 const copy = { ...identity };
-const direct = { hosted: false, google: false, facebook: false, reset: false, retry: false, returnTo: "/jobs/discover" } as const;
+const direct = { hosted: false, google: false, facebook: false, reset: false, initialFailure: null, returnTo: "/jobs/discover" } as const;
 const hosted = { ...direct, hosted: true, google: true, facebook: true, reset: true, returnTo: "/delete-account" } as const;
 const profile = { userId: "Member", publicUserId: "worker", tokenSubject: "Member", userType: "both", roles: ["both"] };
 const session = { ...profile, accessToken: "access", refreshToken: "refresh" };
@@ -76,6 +76,10 @@ it("TC-LNG-004-A keeps password manager support and focuses each missing field b
 it.each([
   [401, "WRONG_USER", copy.invalidCredentials],
   [403, "REGISTRATION_INCOMPLETE", copy.incomplete],
+  [403, "EMAIL_VERIFICATION_REQUIRED", copy.verifyEmail],
+  [503, "EMAIL_VERIFICATION_UNAVAILABLE", copy.emailUnavailable],
+  [503, "EMAIL_VERIFICATION_REQUIRED", copy.signInError],
+  [403, "EMAIL_VERIFICATION_UNAVAILABLE", copy.signInError],
   [403, "unknown", copy.signInError],
   [429, "RATE_LIMITED", copy.rateLimited],
   [503, "REGISTRATION_INCOMPLETE", copy.signInError]
@@ -90,7 +94,25 @@ it.each([
   expect(password().value).toBe("");
   expect(submit().disabled).toBe(false);
   expect(nav.push).not.toHaveBeenCalled();
+  expect(readAccessToken()).toBeNull();
+  expect(readRefreshToken()).toBeNull();
   expect(fetch).toHaveBeenCalledOnce();
+});
+
+it("retires a candidate if the email check fails during identity confirmation", async () => {
+  const send = vi.fn().mockResolvedValueOnce(Response.json(session))
+    .mockResolvedValueOnce(Response.json({ code: "EMAIL_VERIFICATION_REQUIRED" }, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ success: true }));
+  vi.stubGlobal("fetch", send);
+  render(<LoginForm {...direct} />, { wrapper: SessionProvider });
+  enter();
+  fireEvent.click(submit());
+  expect((await screen.findByRole("alert")).textContent).toBe(copy.verifyEmail);
+  expect(password().value).toBe("");
+  expect(send.mock.calls[2][0]).toMatch(/\/auth\/logout$/);
+  expect(readAccessToken()).toBeNull();
+  expect(readRefreshToken()).toBeNull();
+  expect(nav.push).not.toHaveBeenCalled();
 });
 
 it.each(["/jobs/discover", "/delete-account"] as const)("TC-LNG-004-A submits once and navigates to %s only after confirmation", async returnTo => {
@@ -117,7 +139,7 @@ it.each(["/jobs/discover", "/delete-account"] as const)("TC-LNG-004-A submits on
 });
 
 it("TC-LNG-004-A retains all configured hosted links, retry guidance and the deletion return path", () => {
-  render(<LoginForm {...hosted} retry />, { wrapper: SessionProvider });
+  render(<LoginForm {...hosted} initialFailure="interrupted" />, { wrapper: SessionProvider });
   expect(screen.getByRole("alert").textContent).toBe(copy.interrupted);
   for (const [name, path] of [
     [copy.withPassword, "/auth/oidc/password?next=%2Fdelete-account"],
@@ -132,7 +154,7 @@ it.each(["absent", "blank", "changed"])("TC-LNG-004-E blocks sign-in with %s wor
   vi.stubGlobal("fetch", vi.fn());
   if (state === "absent") Reflect.deleteProperty(identity, "signIn");
   else Object.assign(identity, { password: state === "blank" ? " " : "private-marker" });
-  render(<LoginForm {...direct} retry />, { wrapper: SessionProvider });
+  render(<LoginForm {...direct} initialFailure="interrupted" />, { wrapper: SessionProvider });
   recovery();
   expect(fetch).not.toHaveBeenCalled();
 });

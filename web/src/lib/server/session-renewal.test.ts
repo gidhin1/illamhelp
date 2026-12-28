@@ -9,6 +9,10 @@ import { GET } from "../../app/api/member/[...path]/route";
 const url = process.env.REDIS_URL;
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
+const bearer = (id: string, sub = "member") =>
+  "e30." + Buffer.from(JSON.stringify({ sub, jti: id })).toString("base64url") + ".fixture";
+const member = () => Response.json({ userId: "member", tokenSubject: "member", publicUserId: "worker" });
+
 async function hostedFixture() {
   const db = createClient({ url });
   await db.connect();
@@ -26,7 +30,7 @@ async function hostedFixture() {
   const logout = (login: string) => endSession(config, new NextRequest("http://localhost/api/member/logout", {
     method: "POST", headers: { cookie, Origin: config.origin, [CONFIRMED_LOGIN_HEADER]: login }
   }));
-  const expired = JSON.stringify({ marker, accessToken:"old", refreshToken:"previous", accessExpires:0, expires:Date.now()+60000 });
+  const expired = JSON.stringify({ marker, accessToken: bearer("old"), refreshToken:"previous", accessExpires:0, expires:Date.now()+60000 });
   async function cleanup() {
     await db.del(key);
     await db.del(lock);
@@ -34,6 +38,97 @@ async function hostedFixture() {
   }
   return { db, key, lock, config, marker, other, cookie, request, logout, expired, cleanup };
 }
+
+it.skipIf(!url).each([
+  ["unverified", false], ["unverified", true], ["transport failure", false], ["malformed", false],
+  ["malformed", true], ["subject changed", false], ["subject changed", true], ["member changed", false]
+] as const)("TC-IDN-007-A rejects an unconfirmed rotation (%s, setup pending %s)", async (reason, setupPending) => {
+  const { db, key, lock, config, request, expired, cleanup } = await hostedFixture();
+  const access = bearer("renewed", reason === "subject changed" ? "other" : "member");
+  const provider = vi.fn(async (uri: string) => {
+    if (uri.endsWith("/token")) return Response.json({ access_token: access, refresh_token: "rotated", expires_in: 60 });
+    if (uri.endsWith("/logout")) return new Response(null, { status: 204 });
+    if (reason === "transport failure") throw new TypeError("failed", { cause: { code: "ECONNREFUSED" } });
+    if (reason === "member changed") return Response.json({ userId: "other", tokenSubject: "other", publicUserId: "worker" });
+    if (reason === "malformed") return Response.json({});
+    return Response.json({ code: "EMAIL_VERIFICATION_REQUIRED" }, { status: 403 });
+  });
+  vi.stubGlobal("fetch", provider);
+  try {
+    await db.set(key, JSON.stringify({ ...JSON.parse(expired), setupPending }), { EX: 60 });
+    const reads = Array.from({ length: 4 }, () => sessionAccessToken(config, request));
+    expect(await Promise.all(reads)).toEqual(Array(4).fill(null));
+    expect(await db.exists(key)).toBe(0);
+    expect(await db.exists(lock)).toBe(0);
+    expect(await sessionAccessToken(config, request)).toBeNull();
+    const paths = provider.mock.calls.map(([uri]) => new URL(uri).pathname.split("/").pop());
+    expect(paths).toEqual(reason === "subject changed" ? ["token", "logout"]
+      : ["token", setupPending ? "member-onboarding" : "me", "logout"]);
+    expect(provider).toHaveBeenLastCalledWith(expect.stringMatching(/\/logout$/),
+      expect.objectContaining({ body: new URLSearchParams({
+        refresh_token: "rotated", client_id: "illamhelp-member-web", client_secret: "fixture"
+      }) }));
+  } finally { await cleanup(); }
+});
+
+it.skipIf(!url).each([false, true])("TC-IDN-007-A preserves verified setup on renewal (complete %s)", async complete => {
+  const { db, key, config, request, expired, cleanup } = await hostedFixture();
+  const provider = vi.fn()
+    .mockResolvedValueOnce(Response.json({ access_token: bearer("renewed"), refresh_token: "rotated", expires_in: 60 }))
+    .mockResolvedValueOnce(Response.json({ complete }));
+  vi.stubGlobal("fetch", provider);
+  try {
+    await db.set(key, JSON.stringify({ ...JSON.parse(expired), setupPending: true }), { EX: 60 });
+    expect(await sessionAccessToken(config, request)).toBe(bearer("renewed"));
+    expect(provider.mock.calls[1][0]).toMatch(/\/auth\/member-onboarding$/);
+    expect(provider.mock.calls[1][1].headers.get("Authorization")).toBe("Bearer " + bearer("renewed"));
+    expect(Boolean(JSON.parse((await db.get(key))!).setupPending)).toBe(!complete);
+    expect(provider).toHaveBeenCalledTimes(2);
+  } finally { await cleanup(); }
+});
+
+it.skipIf(!url).each(["logout", "lease expired", "successor"])(
+  "TC-SES-007-A keeps the rotated grant private across %s during identity confirmation", async outcome => {
+    const { db, key, lock, config, request, expired, logout, marker, cleanup } = await hostedFixture();
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const revoked: string[] = [];
+    const provider = vi.fn(async (uri: string, init: { body: URLSearchParams; headers: Headers }) => {
+      if (uri.endsWith("/logout")) {
+        revoked.push(init.body.get("refresh_token")!);
+        return new Response(null, { status: 204 });
+      }
+      if (uri.endsWith("/token")) {
+        return Response.json({ access_token: bearer("renewed"), refresh_token: "rotated", expires_in: 60 });
+      }
+      await hold;
+      return outcome === "successor" ? Response.json({ code: "EMAIL_VERIFICATION_REQUIRED" }, { status: 403 }) : member();
+    });
+    vi.stubGlobal("fetch", provider);
+    try {
+      await db.set(key, expired, { EX: 60 });
+      const pending = sessionAccessToken(config, request);
+      await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(2));
+      expect(provider.mock.calls[1][0]).toMatch(/\/auth\/me$/);
+      expect(provider.mock.calls[1][1].headers.get("Authorization")).toBe("Bearer " + bearer("renewed"));
+      expect(JSON.parse((await db.get(key))!)).toEqual({ ...JSON.parse(expired), renewing: await db.get(lock) });
+      if (outcome === "logout") expect((await logout(marker)).status).toBe(200);
+      else {
+        expect(await db.del(lock)).toBe(1);
+        if (outcome === "successor") {
+          await db.set(key, JSON.stringify({ ...JSON.parse(expired), accessToken: bearer("winner"),
+            refreshToken: "winner", accessExpires: Date.now() + 30_000 }), { EX: 60 });
+        }
+      }
+      release();
+      expect(await pending).toBe(outcome === "successor" ? bearer("winner") : null);
+      expect(await db.exists(key)).toBe(outcome === "successor" ? 1 : 0);
+      expect(await db.exists(lock)).toBe(0);
+      expect(revoked).toEqual(outcome === "successor" ? [] : outcome === "logout" ? ["previous", "rotated"] : ["rotated"]);
+      expect(provider).toHaveBeenCalledTimes(2 + revoked.length);
+    } finally { release(); await cleanup(); }
+  }
+);
 
 it.skipIf(!url).each([0, 1])("TC-SES-007-A does not return a grant received %i ms past the login deadline", async offset => {
   const { db, key, lock, config, request, expired, cleanup } = await hostedFixture();
@@ -64,10 +159,11 @@ it.skipIf(!url).each([5, 60])("TC-SES-006-A renewal honours the earlier exact de
   const now = deadline - 10_321;
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(
-    Response.json({ access_token: "fresh", refresh_token: "replacement", expires_in: 60, refresh_expires_in: lifetime })));
+    Response.json({ access_token: bearer("fresh"), refresh_token: "replacement", expires_in: 60, refresh_expires_in: lifetime }))
+    .mockResolvedValueOnce(member()));
   try {
     await db.set(key, expired, { EX: 60 });
-    expect(await sessionAccessToken(config, request)).toBe("fresh");
+    expect(await sessionAccessToken(config, request)).toBe(bearer("fresh"));
     const expiry = Math.min(deadline, now + lifetime * 1000);
     expect(await db.pExpireTime(key)).toBe(expiry);
     expect(JSON.parse((await db.get(key))!).expires).toBe(expiry);
@@ -80,13 +176,14 @@ it.skipIf(!url)("TC-SES-006-A serializes concurrent refreshes and prevents a lat
   const revoked: string[] = [];
   let release: (() => void) | undefined;
   const provider = vi.fn(async (uri: string, init: {body: URLSearchParams}) => {
+    if (uri.endsWith("/auth/me")) return member();
     if (uri.endsWith("/logout")) {
       revoked.push(init.body.get("refresh_token")!);
       return new Response(null, {status:204});
     }
     refreshed++;
     await new Promise<void>(resolve => { release = resolve; });
-    return Response.json({ access_token:"fresh", refresh_token:"rotated", expires_in:30, refresh_expires_in:60 });
+    return Response.json({ access_token: bearer("fresh"), refresh_token:"rotated", expires_in:30, refresh_expires_in:60 });
   });
   vi.stubGlobal("fetch", provider);
   try {
@@ -105,9 +202,10 @@ it.skipIf(!url)("TC-SES-006-A serializes concurrent refreshes and prevents a lat
     expect((await logout(other)).status).toBe(401);
     expect(JSON.parse((await db.get(key))!)).toMatchObject({ ...JSON.parse(expired), renewing: await db.get(lock) });
     release!();
-    expect(await reads).toEqual(Array(6).fill("fresh"));
+    expect(await reads).toEqual(Array(6).fill(bearer("fresh")));
     expect(refreshed).toBe(1);
-    expect(await sessionAccessToken(config, request)).toBe("fresh");
+    expect(await sessionAccessToken(config, request)).toBe(bearer("fresh"));
+    expect(provider.mock.calls.filter(([uri]) => uri.endsWith("/auth/me"))).toHaveLength(1);
     const afterRefresh = await logout(marker);
     expect(afterRefresh.status).toBe(200);
     expect(afterRefresh.headers.has("Set-Cookie")).toBe(false);
@@ -152,13 +250,13 @@ it.skipIf(!url).each(["late success", "lost reply", "incomplete reply"])(
     const { db, key, lock, config, request, expired, cleanup } = await hostedFixture();
     let release!: () => void;
     const delayed = new Promise<void>(resolve => { release = resolve; });
-    const reply = (token: string) => Response.json({ access_token: token, refresh_token: token + "-refresh", expires_in: 30 });
+    const reply = (token: string) => Response.json({ access_token: bearer(token), refresh_token: token + "-refresh", expires_in: 30 });
     const provider = vi.fn().mockImplementationOnce(async () => {
       await delayed;
       if (outcome === "lost reply") throw new Error("offline");
       if (outcome === "incomplete reply") return Response.json({ refresh_token: "late" });
       return reply("late");
-    }).mockResolvedValueOnce(reply("winner"));
+    }).mockResolvedValueOnce(reply("winner")).mockResolvedValueOnce(member());
     vi.stubGlobal("fetch", provider);
     try {
       await db.set(key, expired, { EX: 60 });
@@ -167,11 +265,12 @@ it.skipIf(!url).each(["late success", "lost reply", "incomplete reply"])(
       // A different grant was already installed while the stale worker slept.
       expect(await db.del(lock)).toBe(1);
       await db.set(key, JSON.stringify({ ...JSON.parse(expired), refreshToken: "independent" }), { EX: 60 });
-      expect(await sessionAccessToken(config, request)).toBe("winner");
+      expect(await sessionAccessToken(config, request)).toBe(bearer("winner"));
       release();
-      expect(await first).toBe("winner");
-      expect(await sessionAccessToken(config, request)).toBe("winner");
-      expect(provider).toHaveBeenCalledTimes(2);
+      expect(await first).toBe(bearer("winner"));
+      expect(await sessionAccessToken(config, request)).toBe(bearer("winner"));
+      expect(provider).toHaveBeenCalledTimes(3);
+      expect(provider.mock.calls[2][0]).toMatch(/\/auth\/me$/);
     } finally { release(); await cleanup(); }
   }
 );
@@ -206,7 +305,8 @@ it.skipIf(!url).each(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"])(
     vi.stubEnv("WEB_AUTH_CLIENT_SECRET", config.secret);
     vi.stubEnv("WEB_AUTH_REDIS_URL", config.redisUrl);
     const provider = vi.fn().mockRejectedValueOnce(new TypeError("fetch failed", { cause: { code } }))
-      .mockResolvedValueOnce(Response.json({ refresh_token: "next", access_token: "new", expires_in: 30 }));
+      .mockResolvedValueOnce(Response.json({ refresh_token: "next", access_token: bearer("new"), expires_in: 30 }))
+      .mockResolvedValueOnce(member());
     vi.stubGlobal("fetch", provider);
     try {
       await db.set(key, expired, { EX: 60 });
@@ -214,8 +314,9 @@ it.skipIf(!url).each(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"])(
       expect(unavailable.status).toBe(503);
       expect(await db.get(key)).toBe(expired);
       expect(await db.exists(lock)).toBe(0);
-      expect(await sessionAccessToken(config, request)).toBe("new");
-      expect(provider).toHaveBeenCalledTimes(2);
+      expect(await sessionAccessToken(config, request)).toBe(bearer("new"));
+      expect(provider).toHaveBeenCalledTimes(3);
+      expect(provider.mock.calls[2][0]).toMatch(/\/auth\/me$/);
       expect(provider.mock.calls[1][1].body.get("refresh_token")).toBe("previous");
     } finally { await cleanup(); }
   }
@@ -234,8 +335,8 @@ it.skipIf(!url).each(["late success", "lost reply", "incomplete reply"])(
       return Response.json({ access_token: "stale", refresh_token: "late", expires_in: 30 });
     }).mockImplementationOnce(async () => {
       await secondGate;
-      return Response.json({ access_token: "winner", refresh_token: "next", expires_in: 30 });
-    });
+      return Response.json({ access_token: bearer("winner"), refresh_token: "next", expires_in: 30 });
+    }).mockResolvedValueOnce(member());
     vi.stubGlobal("fetch", provider);
     try {
       await db.set(key, expired, { EX: 60 });
@@ -252,9 +353,10 @@ it.skipIf(!url).each(["late success", "lost reply", "incomplete reply"])(
       expect(JSON.parse((await db.get(key))!)).toMatchObject({ refreshToken: "independent", renewing: owner });
       expect(await db.get(lock)).toBe(owner);
       releaseSecond();
-      expect(await second).toBe("winner");
-      expect(await sessionAccessToken(config, request)).toBe("winner");
-      expect(provider).toHaveBeenCalledTimes(2);
+      expect(await second).toBe(bearer("winner"));
+      expect(await sessionAccessToken(config, request)).toBe(bearer("winner"));
+      expect(provider).toHaveBeenCalledTimes(3);
+      expect(provider.mock.calls[2][0]).toMatch(/\/auth\/me$/);
     } finally { releaseFirst(); releaseSecond(); await cleanup(); }
   }
 );

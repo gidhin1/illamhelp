@@ -40,9 +40,11 @@ class DeletionCheckpointIntegrationTest extends MemberHttpContract {
     String body = "{\"text\":\"DELETE\"}";
     String client = "illamhelp-member-web";
     var delayed = Jwt.withTokenValue("delayed").header("alg", "test").subject(owner.toString())
+        .claim("email", "verified@example.test").claim("email_verified", true)
         .claim("typ", "Bearer").claim("azp", client).audience(List.of("illamhelp-api"))
         .claim("sid", "removing").build();
     var fresh = Jwt.withTokenValue("fresh").header("alg", "test").subject(owner.toString())
+        .claim("email", "verified@example.test").claim("email_verified", true)
         .claim("typ", "Bearer").claim("azp", client).audience(List.of("illamhelp-api"))
         .claim("auth_time", Instant.now().getEpochSecond()).build();
     when(tokens.decode("delayed")).thenReturn(delayed);

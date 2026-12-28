@@ -73,6 +73,8 @@ Freeze blinded, time-separated judgments by region, language and supply. Compare
 
 ## P12 identity and revocation verification
 
+Use [disposable issuer and mailbox fixtures](qa/automation.md) for password registration. Check that the first response contains no session, a pending identity cannot be discovered and confirming the email still requires a fresh sign-in. Verify renewal and staff MFA with a verified address. Limit resend traffic independently of login traffic.
+
 **Identity, Privacy and QA.** The next read after revocation must withhold the field. Recheck current member, receipts, deletion marker, relationship, grant and field policy. Report policy outage separately from denial. [Local checks](../api-java/src/test/java/com/illamhelp/api/AccessRevocationHttpTest.java) covered revoked grants, stale alerts, blocks and deletion. Browser and simulated phone sessions renewed and logged out. [Redis tests](../web/src/lib/server/session-renewal.test.ts) coalesced refreshes and prevented late renewal after logout. Separate sessions may remain active, issued access tokens may outlive logout until expiry, and offline logout only clears local credentials. Repeat under clustered identity failover and key rotation.
 
 Approved direct playback can admit **new requests for up to 60 seconds** on an already-issued URL. A running transfer can finish. Deny fresh signing after lost entitlement and test a fresh range after expiry. Local profile access returned 206 then 403. Resolve the [assigned-job block exception, MED-012](brd/trust-operations.md#media-submission-access-and-removal) separately.
@@ -110,6 +112,8 @@ Budget seven-day published-row and stream retention, ten-minute broker deduplica
 Repeat with real codecs, concurrent uploads and staff decisions, signed physical phones, scanner outage, worker death, replacement and scratch exhaustion. Bound decoder CPU, memory, disk and time. Confirm obsolete leases cannot publish, unverified files stay private, isolated document screening works and cleanup, login and booking meet budgets. Measure scanner capacity and staffed review delays independently. Local control-flow fixtures cannot qualify detectors.
 
 ## P16 mixed member workload
+
+Enable the private local Mailpit service for this disposable kind run. The driver confirms each synthetic mailbox through the in-cluster issuer and signs in before timing the workload. Discard the test identities and inbox with the stack. A registration receipt alone cannot authorize workload traffic.
 
 [Recorded samples and reconciliation](evidence/marketplace-capacity-local.json.gz) · [Driver](../tests/capacity/marketplace.py) · [Operations](../tests/capacity/member-load.mjs) · [Seed](../tests/capacity/seed.sql)
 

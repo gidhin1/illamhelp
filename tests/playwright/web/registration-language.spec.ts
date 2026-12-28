@@ -49,7 +49,8 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-test("TC-LNG-004-A confirmed registration reaches signed-in Discover", async ({ page }) => {
-  await registerAuditMember(page, "");
+test("TC-IDN-007-A TC-LNG-004-A registration blocks sign-in until the resent email is verified, then opens Discover", async ({ page }) => {
+  test.setTimeout(30_000);
+  await registerAuditMember(page, "", true);
   await expect(page.getByRole("navigation", { name: "Job workspace sections" })).toBeVisible();
 });

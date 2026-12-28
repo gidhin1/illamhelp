@@ -158,6 +158,7 @@ export function AuthScreen({
   setRegisterForm,
   busy,
   error,
+  checkEmail,
   onLogin,
   onHosted,
   onRegister
@@ -170,6 +171,7 @@ export function AuthScreen({
   setRegisterForm: (next: RegisterFormState) => void;
   busy: boolean;
   error: string | null;
+  checkEmail: boolean;
   onLogin: () => Promise<void>;
   onHosted?: (method: HostedMethod) => Promise<void>;
   onRegister: () => Promise<void>;
@@ -260,6 +262,7 @@ export function AuthScreen({
           </Pressable>
         </View>
 
+        {mode === "login" && checkEmail && <Banner tone="info" message={identity.verifyEmail} testID="auth-verification-banner" />}
         {mode === "login" && error ? <Banner tone="error" message={error} testID="auth-error-banner" /> : null}
 
         {mode === "login" ? (

@@ -42,17 +42,25 @@ public class AuthController {
   }
 
   @PostMapping("/auth/register")
-  @ResponseStatus(HttpStatus.CREATED)
-  public KeycloakAuthService.AuthSession register(@Valid @RequestBody RegisterRequest request) {
+  @ResponseStatus(HttpStatus.ACCEPTED)
+  public VerificationNotice register(@Valid @RequestBody RegisterRequest request) {
     policyAcceptanceService.validateRegistrationAcceptance(request);
-    KeycloakAuthService.AuthSession session = authService.register(request);
+    String subject = authService.register(request);
     try {
-      onboarding.completeRegistration(session.userId(), request);
+      onboarding.completeRegistration(subject, request);
     } catch (org.springframework.dao.DataAccessException | org.springframework.transaction.TransactionException interrupted) {
       // A database acknowledgement can be lost after commit. Never delete the issuer account here.
       throw KeycloakAuthService.registrationUnconfirmed();
     }
-    return session;
+    authService.sendVerification(subject);
+    return new VerificationNotice("EMAIL_VERIFICATION_REQUIRED");
+  }
+
+  @PostMapping("/auth/member-email-verification")
+  @ResponseStatus(HttpStatus.ACCEPTED)
+  public VerificationNotice verification(@AuthenticationPrincipal Jwt token) {
+    authService.sendVerification(onboarding.verificationSubject(token));
+    return new VerificationNotice("EMAIL_VERIFICATION_REQUIRED");
   }
 
   @PostMapping("/auth/refresh")
@@ -70,10 +78,13 @@ public class AuthController {
 
   @GetMapping("/auth/me")
   public AuthenticatedUser me(@AuthenticationPrincipal Jwt jwt) {
+    onboarding.requireSession(jwt);
     AuthenticatedUser user = CurrentUser.fromJwt(jwt, properties.keycloakClientId());
     String publicUserId = authUserService.getUsernameByUserId(user.userId()).orElse(user.publicUserId());
     return new AuthenticatedUser(user.userId(), publicUserId, user.roles(), user.userType(), user.tokenSubject());
   }
+
+  public record VerificationNotice(String code) {}
 
   public record LoginRequest(
       @NotBlank @Size(min = 3, max = 120) String username,

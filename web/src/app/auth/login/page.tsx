@@ -8,5 +8,7 @@ export default async function LoginPage({
   const { signin, next } = await searchParams;
   return <LoginForm hosted={Boolean(config)} google={config?.google ?? false} facebook={config?.facebook ?? false}
     reset={config?.reset ?? false}
-    retry={signin === "retry"} returnTo={next === "/delete-account" ? next : "/jobs/discover"} />;
+    initialFailure={signin === "retry" ? "interrupted" : signin === "verify-email" ? "verifyEmail"
+      : signin === "email-unavailable" ? "emailUnavailable" : signin === "rate-limited" ? "rateLimited" : null}
+    returnTo={next === "/delete-account" ? next : "/jobs/discover"} />;
 }

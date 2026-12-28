@@ -55,6 +55,7 @@ public class MemberOnboarding {
     try {
       UUID id = UUID.fromString(token.getSubject());
       String staffRole = CurrentUser.staffRole(currentUser(token).roles());
+      requireVerifiedEmail(token);
       if (STAFF_CLIENT.equals(token.getClaimAsString("azp"))) {
         return staffRole != null && users.activeStaff(id, staffRole);
       }
@@ -71,19 +72,73 @@ public class MemberOnboarding {
         : apiClientId.equals(token.getClaimAsString("azp"));
   }
 
-  public Status status(Jwt token) {
-    UUID id = requireMember(token);
-    return new Status(isComplete(id), LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY);
+  static String requireVerifiedEmail(Jwt token) {
+    return requireVerifiedEmail(token.getClaims().get("email"), token.getClaims().get("email_verified"));
   }
 
-  // The provider has already created and authenticated this subject. Commit all
+  static String requireVerifiedEmail(Object address, Object verified) {
+    String email = usableEmail(address);
+    if (!(verified instanceof Boolean)) {
+      throw new ApiException(HttpStatus.FORBIDDEN, "We couldn’t confirm this account. Sign in again.");
+    }
+    if (!Boolean.TRUE.equals(verified)) {
+      throw new ApiException(HttpStatus.FORBIDDEN, "Verify your email before signing in.", "EMAIL_VERIFICATION_REQUIRED");
+    }
+    return email;
+  }
+
+  private static String usableEmail(Object address) {
+    if (!(address instanceof String email) || email.isBlank() || email.length() > 120
+        || !email.matches("(?U)[^@\\s\\p{Cntrl}]+@[^@\\s\\p{Cntrl}]+")) {
+      throw new ApiException(HttpStatus.FORBIDDEN, "We couldn’t use this account’s email. Sign out and check your account.");
+    }
+    return email;
+  }
+
+  // The caller holds the identity lock. A changed mailbox cannot claim a pending registration.
+  void confirmPending(UUID id, String verifiedEmail) {
+    if (!users.pendingEmail(id)) return;
+    String registered = profileService.getOwnProfile(id.toString()).contact().email();
+    if (registered == null || !registered.equalsIgnoreCase(verifiedEmail) || users.confirmMember(id) != 1) {
+      throw new ApiException(HttpStatus.FORBIDDEN, "We couldn’t confirm this account. Contact support.");
+    }
+  }
+
+  void requireSession(Jwt token) {
+    if (allowsApiAccess(token)) return;
+    // Only a recognized, non-staff subject with an explicitly false claim gets
+    // verification guidance. Other denials must not invite a resend.
+    if (acceptsClient(token, properties.keycloakClientId()) && !STAFF_CLIENT.equals(token.getClaimAsString("azp"))
+        && Boolean.FALSE.equals(token.getClaims().get("email_verified"))) {
+      requireEligibleIdentity(token.getSubject());
+      currentUser(token).roles().forEach(this::rejectStaff);
+      requireVerifiedEmail(token);
+    }
+    throw new ApiException(HttpStatus.FORBIDDEN, "Sign in again to check this account.");
+  }
+
+  @Transactional
+  public Status status(Jwt token) {
+    UUID id = requireMember(token);
+    // Hosted sign-in can be the first session after a password signup. Reconcile
+    // its pending identity once, without asking for a second handle or receipts.
+    if (users.pendingEmail(id)) {
+      users.lockIdentity(id);
+      if (users.isDeleted(id)) throw new ApiException(HttpStatus.FORBIDDEN, "This account was deleted.");
+      confirmPending(id, token.getClaimAsString("email"));
+    }
+    return new Status(users.activeMember(id, LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY),
+        LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY);
+  }
+
+  // The provider has already reserved this subject. Commit all
   // local state together and never overwrite a competing hosted setup or deletion.
   @Transactional
   public void completeRegistration(String subject, AuthController.RegisterRequest request) {
     UUID id = UUID.fromString(subject);
     users.lockIdentity(id);
     if (users.isDeleted(id)) throw new ApiException(HttpStatus.FORBIDDEN, "This account was deleted.");
-    if (users.createMemberIfAbsent(id, request.username().toLowerCase(Locale.ROOT)) != 1) {
+    if (users.reserveMember(id, request.username().toLowerCase(Locale.ROOT)) != 1) {
       // This subject already exists at the issuer. Trying another ID could create a second account.
       throw new ApiException(HttpStatus.CONFLICT, "Account setup changed. Sign in to check your account.",
           "REGISTRATION_UNCONFIRMED");
@@ -97,6 +152,7 @@ public class MemberOnboarding {
     UUID id = requireMember(token);
     users.lockIdentity(id);
     if (users.isDeleted(id)) throw new ApiException(HttpStatus.FORBIDDEN, "This account was deleted.");
+    confirmPending(id, token.getClaimAsString("email"));
     policies.validatePolicyVersions(request.acceptedTermsVersion(), request.acceptedPrivacyPolicyVersion());
     if (!isComplete(id)) {
       users.createMemberIfAbsent(id, request.username().toLowerCase(Locale.ROOT));
@@ -105,13 +161,6 @@ public class MemberOnboarding {
       rejectStaff(member.getRole());
       if (!profiles.existsByUserId(id)) {
         String email = token.getClaimAsString("email");
-        if (email == null || email.isBlank() || email.length() > 120) {
-          throw new ApiException(HttpStatus.FORBIDDEN, "We couldn’t use this account’s email. Sign out and check your account.");
-        }
-        if (!Boolean.TRUE.equals(token.getClaimAsBoolean("email_verified"))) {
-          throw new ApiException(HttpStatus.FORBIDDEN, "Verify your email before creating your profile.",
-              "EMAIL_VERIFICATION_REQUIRED");
-        }
         profileService.upsertFromRegistration(id.toString(), request.firstName(), request.lastName(), email, null);
       }
       policies.recordMissingAcceptance(id, CLIENTS.get(token.getClaimAsString("azp")));
@@ -123,18 +172,38 @@ public class MemberOnboarding {
     return profiles.existsByUserId(id) && policies.hasCurrentAcceptance(id);
   }
 
+  String verificationSubject(Jwt token) {
+    UUID id = memberSubject(token);
+    if (!Boolean.FALSE.equals(token.getClaims().get("email_verified"))) {
+      throw new ApiException(HttpStatus.FORBIDDEN, "Sign in again to check your email.");
+    }
+    usableEmail(token.getClaims().get("email"));
+    return id.toString();
+  }
+
   private UUID requireMember(Jwt token) {
+    UUID id = memberSubject(token);
+    requireVerifiedEmail(token);
+    return id;
+  }
+
+  private UUID memberSubject(Jwt token) {
     if (!isMemberClient(token) || !"Bearer".equals(token.getClaimAsString("typ"))
         || token.getAudience() == null || !token.getAudience().contains(properties.keycloakClientId())) {
       throw new ApiException(HttpStatus.FORBIDDEN, "Sign in with the IllamHelp member app.");
     }
+    UUID id = requireEligibleIdentity(token.getSubject());
+    currentUser(token).roles().forEach(this::rejectStaff);
+    return id;
+  }
+
+  UUID requireEligibleIdentity(String subject) {
     UUID id;
     try {
-      id = UUID.fromString(token.getSubject());
+      id = UUID.fromString(subject);
     } catch (IllegalArgumentException | NullPointerException exception) {
       throw new ApiException(HttpStatus.FORBIDDEN, "Invalid member identity. Sign in again.");
     }
-    currentUser(token).roles().forEach(this::rejectStaff);
     if (users.isDeleted(id)) throw new ApiException(HttpStatus.FORBIDDEN, "This account was deleted.");
     users.findById(id).ifPresent(member -> rejectStaff(member.getRole()));
     return id;

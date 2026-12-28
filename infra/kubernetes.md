@@ -42,8 +42,16 @@ Port forwarding stays in the foreground. Use `make k8s-logs` in another terminal
 
 `make k8s-up` installs two Helm releases into the `illamhelp` namespace:
 
-- `illamhelp`: local-only infrastructure, including PostgreSQL, Redis, Silo (S3-compatible storage), NATS, Keycloak, OPA, and ClamAV. OpenSearch is disabled by default in chart values because it is memory-heavy.
+- `illamhelp` runs local-only infrastructure, including PostgreSQL, Redis, Silo (S3-compatible storage), NATS, Keycloak, Mailpit, OPA and ClamAV. OpenSearch is disabled by default in chart values because it is memory-heavy.
 - `illamhelp-app`: API, scanner, cleanup, web, admin, Envoy gRPC-Web, services and ingress.
+
+### Email verification
+
+`make k8s-up` enables `mailpit.enabled=true` on the local infrastructure chart. The bootstrap hook configures Keycloak to send to the private `illamhelp-mailpit` Service on port 1025. The capacity fixture uses the in-cluster inbox on port 8025 and follows links to `http://illamhelp-keycloak:8080`. Keep this test cluster private. Anyone with inbox access can open verification and recovery links.
+
+For manual browser checks, use the [local HTTPS setup](../docs/IDENTITY.md#configure-the-existing-deployment) with a browser-reachable issuer origin. To view the inbox for the default release, run `kubectl port-forward --address 127.0.0.1 -n illamhelp service/illamhelp-mailpit 8025:8025` in a separate terminal and open [Mailpit](http://127.0.0.1:8025). Keep SMTP internal.
+
+For an external relay, deploy with `mailpit.enabled=false` and provide Keycloak SMTP JSON in `KEYCLOAK_SMTP_CONFIG` through the separate Secret named by `keycloak.memberWebSecretName`. Include the relay host and sender address. The hook accepts SMTP independently of hosted web and Android settings and rejects simultaneous relay and capture configuration.
 
 ### Optional OpenSearch
 

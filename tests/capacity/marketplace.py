@@ -211,6 +211,7 @@ def install_generator():
     try:
         kubectl("wait", "pod/"+POD, "--for=condition=Ready", "--timeout=100s")
         files = {"member-load.mjs":HERE/"member-load.mjs","legal.cjs":Path("packages/shared-types/dist/legal.js"),
+                 "verify-email.mjs":HERE.parent/"fixtures/verify-email.mjs",
                  "media-client.cjs":Path("packages/media-client/dist/index.js")}
         for name, path in files.items():
             content = path.read_bytes()
@@ -284,7 +285,7 @@ def main():
     report["sourceHead"] = run(["git","rev-parse","HEAD"]).decode().strip()
     report["sourceDirty"] = bool(run(["git","status","--porcelain","--untracked-files=normal"]))
     report["fixtureSha256"] = {name: hashlib.sha256((HERE / name).read_bytes()).hexdigest()
-                               for name in ("marketplace.py", "member-load.mjs", "seed.sql")}
+                               for name in ("marketplace.py", "member-load.mjs", "../fixtures/verify-email.mjs", "seed.sql")}
     report["phaseSchedule"] = {label: {"rate": rate, "seconds": seconds} for label, rate, seconds in PHASES}
     report["scheduleSha256"] = hashlib.sha256(json.dumps(layouts,sort_keys=True).encode()).hexdigest()
     report["dockerResources"] = json.loads(run(["docker","info","--format",'{"cpus":{{.NCPU}},"bytes":{{.MemTotal}}}']))
