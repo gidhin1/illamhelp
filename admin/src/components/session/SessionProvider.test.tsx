@@ -300,10 +300,12 @@ describe("staff account boundaries", () => {
     await act(async () => { root.render(<SessionProvider><Screen /></SessionProvider>); });
     const abandoned = deferred<AuthSessionResponse>();
     const page = new AbortController();
-    const submitted = session.applyAuthSession(() => abandoned.promise, page.signal);
-    page.abort();
-    abandoned.resolve(loginA);
-    await expect(submitted).resolves.toBe(false);
+    await act(async () => {
+      const submitted = session.applyAuthSession(() => abandoned.promise, page.signal);
+      page.abort();
+      abandoned.resolve(loginA);
+      await expect(submitted).resolves.toBe(false);
+    });
     expect(readSession()).toBeNull();
     expect(authMe).not.toHaveBeenCalled();
     expect(logoutStaff).toHaveBeenCalledExactlyOnceWith("refresh-a");

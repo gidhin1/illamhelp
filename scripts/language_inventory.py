@@ -167,7 +167,7 @@ def setup_screens(context):
         return ("SCR-006", "SCR-007", "SCR-049", "SCR-050")
     if context == "identity.reset":
         return ("SCR-006", "SCR-009", "SCR-049")
-    if context in {"identity.passwordHint", "identity.withPassword", "identity.verificationError",
+    if context in {"identity.withPassword", "identity.verificationError",
                    "identity.invalidCredentials"}:
         return ("SCR-006", "SCR-049")
     if context == "identity.checking":

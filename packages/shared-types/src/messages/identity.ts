@@ -6,7 +6,6 @@ export const identity = {
   verificationError: "We couldn’t verify your sign-in. Try again.",
   username: "Username or email",
   password: "Password",
-  passwordHint: "Enter your password",
   create: "Create account",
   hostedCreate: "Create an account",
   choose: "Choose how to sign in to IllamHelp.",

@@ -10,14 +10,13 @@ type IdentityText = typeof import("./identity").identity;
 export function readIdentity(resource: IdentityText | undefined): IdentityText | null {
   if (!resource || typeof resource !== "object") return null;
   const copy = { ...resource };
-  return Object.keys(copy).length === 32 &&
+  return Object.keys(copy).length === 31 &&
     copy.signIn === "Sign in" &&
     copy.signingIn === "Signing in…" &&
     copy.signInError === "Couldn’t sign in. Try again." &&
     copy.verificationError === "We couldn’t verify your sign-in. Try again." &&
     copy.username === "Username or email" &&
     copy.password === "Password" &&
-    copy.passwordHint === "Enter your password" &&
     copy.create === "Create account" &&
     copy.hostedCreate === "Create an account" &&
     copy.choose === "Choose how to sign in to IllamHelp." &&

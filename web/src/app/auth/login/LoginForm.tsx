@@ -112,7 +112,6 @@ export default function LoginForm({ hosted, google, facebook, reset, retry, retu
                     <span className="field-label">{copy.username}</span>
                     <input
                       ref={username}
-                      placeholder={copy.username}
                       required
                       autoComplete="username"
                       readOnly={loading}
@@ -124,7 +123,6 @@ export default function LoginForm({ hosted, google, facebook, reset, retry, retu
                     <span className="field-label">{copy.password}</span>
                     <input
                       ref={password}
-                      placeholder={copy.passwordHint}
                       type="password"
                       required
                       autoComplete="current-password"

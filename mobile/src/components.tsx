@@ -155,6 +155,7 @@ export function MotionPressable({
 
 export function AppButton({
   label,
+  wrapLabel = false,
   accessibilityLabel,
   expanded,
   selected,
@@ -166,6 +167,7 @@ export function AppButton({
   style
 }: {
   label: string;
+  wrapLabel?: boolean;
   accessibilityLabel?: string;
   expanded?: boolean;
   selected?: boolean;
@@ -181,7 +183,8 @@ export function AppButton({
   const inactive = !!disabled || !!loading;
   const state = { disabled: inactive, busy: !!loading, expanded, selected };
 
-  if (fontScale > 1.2) {
+  // Paper buttons use one line. Localised actions must grow with their label.
+  if (wrapLabel || fontScale > 1.2) {
     const filled = variant === "primary";
     const color = inactive ? theme.colors.muted : filled ? theme.colors.onStrong : theme.colors.brandText;
     return (
@@ -239,6 +242,7 @@ export function AppButton({
 
 export function InputField({
   label,
+  wrapLabel = false,
   editable = true,
   value,
   onChangeText,
@@ -255,6 +259,7 @@ export function InputField({
   testID
 }: {
   label: string;
+  wrapLabel?: boolean;
   editable?: boolean;
   value: string;
   onChangeText: (next: string) => void;
@@ -273,7 +278,7 @@ export function InputField({
   const styles = useAppStyles();
   const theme = useAppTheme();
   const { fontScale } = useWindowDimensions();
-  const showExternalLabel = fontScale > 1.2;
+  const showExternalLabel = wrapLabel || fontScale > 1.2;
   const minHeight = Math.max(multiline ? 96 : 44, showExternalLabel ? Math.ceil(theme.typography.md * fontScale * 1.4 + 24) : 0);
 
   return (
