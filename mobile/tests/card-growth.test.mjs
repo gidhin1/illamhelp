@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const platform = vi.hoisted(() => ({ OS: "ios" }));
 vi.mock("react-native", () => ({
   Platform: platform, Keyboard: { dismiss() {} },
+  AppState: { addEventListener: () => ({ remove() {} }) },
   View: ({ children }) => h("div", null, children),
   Text: ({ children }) => h("span", null, children),
   ScrollView: ({ children }) => children
@@ -18,12 +19,14 @@ vi.mock("react-native-paper", () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({}));
 vi.mock("expo-file-system", () => ({}));
+vi.mock("expo-crypto", () => ({ randomUUID: vi.fn(() => globalThis.crypto.randomUUID()) }));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({}));
 vi.mock("expo-video", () => ({ VideoView: () => null }));
 vi.mock("../src/theme-context", () => ({ useAppStyles: () => ({}) }));
 vi.mock("../src/components", () => ({
-  AppButton: ({ label, disabled, onPress }) => h("button", { disabled, onClick: onPress }, label),
+  AppButton: ({ label, disabled, onPress, selected }) =>
+    h("button", { disabled, onClick: onPress, "aria-pressed": selected }, label),
   Banner: ({ message }) => h("span", { role: "alert" }, message),
   StatusLabel: ({ label }) => h("span", null, label),
   SectionCard: ({ children }) => children,
@@ -45,8 +48,8 @@ const cursor = "next-page";
 const page = (items, nextCursor = null) => Response.json({ items, nextCursor, limit: 20, recommendedAvailable: true });
 const send = vi.fn();
 let root;
-const render = Screen => act(async () => root.render(h(Screen, {
-  active: true, user: { publicUserId: "viewer" }, accessToken: "viewer-token", onSessionInvalid: vi.fn()
+const render = (Screen, props = {}) => act(async () => root.render(h(Screen, {
+  active: true, user: { publicUserId: "viewer" }, accessToken: "viewer-token", onSessionInvalid: vi.fn(), ...props
 })));
 
 beforeEach(() => {
@@ -101,6 +104,139 @@ describe.each([["ios", "localhost"], ["android", "10.0.2.2"]])("Native card grow
     expect(button(more)).toBeUndefined();
     expect(globalThis.document.querySelector('[role="alert"]')).toBeNull();
   }
+
+  it("TC-LNG-004-B uses only known recommendation reasons and keeps the sort contract unchanged", async () => {
+    send.mockResolvedValueOnce(page([]));
+    await render(JobsScreen);
+    expectOnly("/jobs/discover");
+    const job = {
+      title: "Tap repair", category: "Plumbing", locationLabel: "Pune",
+      createdAt: "2026-01-01T00:00:00Z", status: "posted", visibility: "public", action: "apply"
+    };
+    send.mockResolvedValueOnce(page([
+      { ...job, id: "real", reason: { match: "trade", area: "پونے \u202e{count}" } },
+      { ...job, id: "invalid", reason: { match: "private-marker" }, status: "private-status", visibility: "private-visibility" }
+    ]));
+    await press("Recommended");
+    expectOnly("/jobs/discover?sort=recommended");
+    const [valid, invalid] = globalThis.document.querySelectorAll("article");
+    expect(valid.textContent).toContain("\u2068Matches your trade\u2069 · \u2068پونے {count}\u2069");
+    expect(invalid.textContent).not.toContain("private-");
+    expect(invalid.textContent).toContain("Status unavailable");
+    expect(button("Recommended").getAttribute("aria-pressed")).toBe("true");
+    send.mockResolvedValueOnce(page([]));
+    await press("Newest");
+    expectOnly("/jobs/discover?sort=newest");
+    expect(button("Newest").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("TC-LNG-004-E never shows a worker a shortlist flag or unknown status codes", async () => {
+    const row = { createdAt: "2026-01-01T00:00:00Z", job: null };
+    send.mockResolvedValueOnce(page([
+      { ...row, id: "private", status: "shortlisted" },
+      { ...row, id: "final", status: "cancelled" },
+      { ...row, id: "unknown", status: "private-marker" }
+    ]));
+    await render(JobsScreen, { section: "applications" });
+    expectOnly("/jobs/mine/applications");
+    const [pending, final, unknown] = globalThis.document.querySelectorAll("article");
+    expect(pending.textContent).toContain("\u2068Application submitted\u2069 · \u2068");
+    expect(final.textContent).toContain("\u2068Job cancelled\u2069 · \u2068");
+    expect(unknown.textContent).toContain("Status unavailable");
+    expect(globalThis.document.body.textContent).not.toMatch(/shortlist|private-marker/i);
+  });
+
+  it("TC-LNG-004-E prevents reads on invalid native wording and retries only after restoration", async () => {
+    const { jobNative } = await import("@illamhelp/shared-types/messages/jobNative");
+    const value = jobNative.viewDetails;
+    try {
+      Reflect.deleteProperty(jobNative, "viewDetails");
+      await render(JobsScreen);
+      expect(button("Find jobs")).toBeUndefined();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      jobNative.viewDetails = value;
+    }
+    send.mockResolvedValueOnce(page([]));
+    await press("Reload jobs");
+    expectOnly("/jobs/discover");
+    expect(button("Find jobs")).toBeDefined();
+  });
+
+  function jobDetails() {
+    send.mockImplementation(async url => {
+      switch (new URL(url).pathname) {
+        case "/api/jobs/repair":
+          return Response.json({
+            id: "repair", seekerUserId: "owner", title: "Tap repair", category: "Plumbing",
+            locationText: "Pune", description: "Fix a kitchen tap", visibility: "connections_only", status: "posted"
+          });
+        case "/api/jobs/repair/applications": return Response.json({ items: [], total: 0, nextCursor: null, limit: 20 });
+        case "/api/profiles/owner": return Response.json({ displayName: "رضا \u202e{member}", serviceCategories: [] });
+        default: throw new Error("private-marker");
+      }
+    });
+  }
+
+  it("TC-LNG-004-E isolates member names and preserves the private application text across a failed attempt", async () => {
+    jobDetails();
+    await render(JobsScreen, { focusedJobId: "repair" });
+    const { body } = globalThis.document;
+    expect(body.textContent).toContain("Posted by: \u2068رضا {member}\u2069");
+    expect(body.textContent).toContain("Visibility: \u2068Connections only\u2069");
+    await press("Apply for job");
+    const note = "नमस्ते {count}";
+    await fill("Message to the job poster (optional)", note);
+    send.mockClear();
+    send.mockResolvedValueOnce(Response.json({ message: "private-marker" }, { status: 422 }));
+    await press("Submit application");
+    expect(send).toHaveBeenCalledTimes(1);
+    const [url, init] = send.mock.calls[0];
+    expect(new URL(url).pathname).toBe("/api/jobs/repair/apply");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({ message: note });
+    expect(body.textContent).toContain("Check the details you entered and try again.");
+    expect(body.textContent).not.toContain("private-marker");
+    expect(body.querySelector("input").value).toBe(note);
+    send.mockResolvedValueOnce(Response.json({ id: "mine", jobId: "repair", status: "applied" }));
+    await press("Submit application");
+    expect(body.textContent).toContain("Application submitted.");
+    expect(button("Withdraw application")).toBeDefined();
+  });
+
+  it.each(["before submit", "during key creation"])("TC-LNG-004-E discards stale drafts when job instructions change %s", async phase => {
+    const { jobCommon } = await import("@illamhelp/shared-types/messages/jobCommon");
+    const { jobNative } = await import("@illamhelp/shared-types/messages/jobNative");
+    const { memberCommands } = await import("@illamhelp/shared-types");
+    const { randomUUID } = await import("expo-crypto");
+    jobDetails();
+    await render(JobsScreen, { focusedJobId: "repair" });
+    await press("Apply for job");
+    await fill("Message to the job poster (optional)", "Unsent note");
+    send.mockClear();
+    const label = jobCommon.submit;
+    const applying = jobNative.applying;
+    try {
+      if (phase === "before submit") jobCommon.submit = "private-marker";
+      else randomUUID.mockImplementationOnce(() => {
+        jobNative.applying = "private-marker";
+        return globalThis.crypto.randomUUID();
+      });
+      await press(label);
+      expect(send).not.toHaveBeenCalled();
+      expect(globalThis.document.body.textContent).not.toContain("private-marker");
+      expect(globalThis.document.querySelector("input")).toBeNull();
+    } finally {
+      jobCommon.submit = label;
+      jobNative.applying = applying;
+      memberCommands.clear();
+    }
+    await press("Reload jobs");
+    expect(button("Submit application")).toBeUndefined();
+    await press("Apply for job");
+    expect(globalThis.document.querySelector("input").value).toBe("");
+    expect(send.mock.calls.some(([url]) => new URL(url).pathname.endsWith("/apply"))).toBe(false);
+  });
 
   describe.each(markets)("%s · %i cards", (trade, count) => {
     it("TC-NFR-007-A Discover uses one read per Newest and Recommended page", async () => {

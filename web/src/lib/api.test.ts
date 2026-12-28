@@ -1,5 +1,5 @@
 import { rpcAsset, rpcResponse, rpcTicket } from "../../../packages/media-client/test/fixture";
-import { formatUiError, mustRecheckMutation } from "@illamhelp/shared-types";
+import { formatUiError, memberCommands, mustRecheckMutation } from "@illamhelp/shared-types";
 import directoryCards from "../../../tests/postgres/fixtures/people-search-response.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hostedSession, WEB_SESSION_MARKER } from "./member-session";
@@ -52,6 +52,46 @@ function jsonResponse(payload: unknown, status = 200): Response {
 }
 
 describe("web API client", () => {
+  it("does not journal or dispatch a job under another login while loading instructions", async () => {
+    const send = vi.fn();
+    const storage = { fingerprint: vi.fn(), read: vi.fn(), write: vi.fn(), remove: vi.fn() };
+    vi.stubGlobal("fetch", send);
+    try {
+      const cancel = cancelBooking("job", { applicationId: null, reason: "changed" }, hostedHandle);
+      const ticket = createMediaUploadTicket({
+        kind: "image", contentType: "image/png", fileSizeBytes: 12, checksumSha256: "c".repeat(64),
+        originalFileName: "photo.png", purpose: "job", jobId: "job"
+      }, hostedHandle);
+      memberCommands.clear();
+      memberCommands.bind("another-member", storage);
+      await Promise.all([cancel, ticket].map(write => expect(write).rejects.toThrow("sign-in changed")));
+      expect(storage.fingerprint).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      memberCommands.clear();
+    }
+  });
+
+  it("blocks job commands and upload tickets when the packaged instructions change", async () => {
+    const { jobLists } = await import("@illamhelp/shared-types/messages/jobLists");
+    const original = jobLists.discoverTitle;
+    const send = vi.fn();
+    vi.stubGlobal("fetch", send);
+    try {
+      Reflect.set(jobLists, "discoverTitle", "unexpected");
+      await expect(cancelBooking("job", { applicationId: null, reason: "changed" }, "owner"))
+        .rejects.toThrow("MESSAGE_UNAVAILABLE");
+      await expect(createMediaUploadTicket({
+        kind: "image", contentType: "image/png", fileSizeBytes: 12, checksumSha256: "a".repeat(64),
+        originalFileName: "photo.png", purpose: "job", jobId: "job"
+      }, "owner")).rejects.toThrow("MESSAGE_UNAVAILABLE");
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      Reflect.set(jobLists, "discoverTitle", original);
+      vi.unstubAllGlobals();
+    }
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });

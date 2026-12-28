@@ -19,7 +19,10 @@ import com.illamhelp.api.notifications.NotificationService;
 import com.illamhelp.api.storage.StorageService;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class MediaModerationServiceTest {
   private final StaffDecisionGuard guard = mock(StaffDecisionGuard.class);
@@ -124,7 +127,7 @@ class MediaModerationServiceTest {
     var notifications = mock(NotificationService.class);
     var copies = mock(MediaReviewCopies.class);
     when(copies.prepare(any(), org.mockito.ArgumentMatchers.eq(true))).thenReturn(
-        new StorageService.ReviewCopy("approved","review/one","pin","sha","image/jpeg",3));
+        new MediaReviewCopies.PreparedCopy(new StorageService.ReviewCopy("approved","review/one","pin","sha","image/jpeg",3)));
     when(repository.bindReviewCopy("media",null,null,"approved","review/one","pin","sha","image/jpeg",3,null)).thenReturn(1);
     var service = new MediaAutomatedModerationWorker(repository, mock(AuditService.class), new ObjectMapper(),
         properties(), mock(org.springframework.transaction.PlatformTransactionManager.class), scanner, notifications, copies);
@@ -141,6 +144,63 @@ class MediaModerationServiceTest {
     verify(notifications).create("owner", "media_rejected", "Media rejected",
         "The file does not match its photo format. Export it again as JPEG, PNG, or WebP and retry.",
         Map.of("mediaId", "media", "reasonCode", "technical_photo_format_mismatch"));
+  }
+
+  @ParameterizedTest
+  @DisplayName("TC-MOD-001-A TC-MOD-001-B TC-MOD-003-B Only current and verified sources can fail duration")
+  @ValueSource(strings = {"verified", "lost lease", "changed asset", "replaced object", "bad digest",
+      "head outage", "encoder outage", "unverified scan"})
+  void guardsDurationRejections(String scenario) throws Exception {
+    var repository = mock(MediaAssetRepository.class);
+    var scanner = mock(ClamAvMediaScanner.class);
+    var notifications = mock(NotificationService.class);
+    var storage = mock(StorageService.class);
+    var encoder = mock(MediaDerivativeEncoder.class);
+    var copies = new MediaReviewCopies(storage, encoder, mock(org.springframework.jdbc.core.simple.JdbcClient.class));
+    var service = new MediaAutomatedModerationWorker(repository, mock(AuditService.class), new ObjectMapper(),
+        properties(), mock(org.springframework.transaction.PlatformTransactionManager.class), scanner, notifications, copies);
+    byte[] source = {1, 2, 3};
+    String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(source));
+    var asset = Map.<String, Object>of("ownerUserId", "owner", "kind", "video", "purpose", "profile",
+        "bucketName", "quarantine", "objectKey", "key", "fileSizeBytes", 3L, "contentType", "video/mp4",
+        "checksumSha256", hash, "completionEtag", "tag");
+    when(repository.claimNextAutomatedJob()).thenReturn(
+        Map.of("id", "job", "mediaId", "media", "stage", "ai_review", "leaseToken", "lease", "attempts", 1));
+    when(repository.findAiMedia("media")).thenReturn(asset)
+        .thenReturn("changed asset".equals(scenario) ? Map.of("completionEtag", "other") : asset);
+    if (!"lost lease".equals(scenario)) when(repository.lockScreeningLease("job", "lease")).thenReturn("job");
+    when(scanner.scan(asset)).thenReturn(new ClamAvMediaScanner.Screening("unverified scan".equals(scenario)
+        ? ClamAvMediaScanner.Result.UNVERIFIED : ClamAvMediaScanner.Result.CLEAN,
+        Map.of("videoFrames", "outside_screening_limits")));
+    when(storage.readForScreening(any(), any(), any())).thenAnswer(call -> {
+      StorageService.ObjectReader<?> reader = call.getArgument(2);
+      return reader.read(new java.io.ByteArrayInputStream("bad digest".equals(scenario) ? new byte[3] : source));
+    });
+    when(encoder.encode(any(), any())).thenThrow("encoder outage".equals(scenario)
+        ? new java.io.IOException("timeout") : new MediaDerivativeEncoder.SourceVideoTooLong());
+    if ("head outage".equals(scenario)) {
+      when(storage.headObject("quarantine", "key")).thenThrow(new IllegalStateException("unavailable"));
+    } else {
+      when(storage.headObject("quarantine", "key")).thenReturn(new StorageService.UploadedObject(
+          "video/mp4", 3L, hash, "replaced object".equals(scenario) ? "other" : "tag"));
+    }
+    var result = service.processNext();
+    if ("verified".equals(scenario)) {
+      assertThat(result.technicalRejected()).isOne();
+      verify(repository).rejectTechnicalJob("job", "technical_video_too_long");
+      verify(repository).rejectTechnicalAsset("media", "technical_video_too_long");
+      verify(notifications).create("owner", "media_rejected", "Media rejected",
+          "This video is longer than 60 seconds. Trim it to 60 seconds or less and upload it again.",
+          Map.of("mediaId", "media", "reasonCode", "technical_video_too_long"));
+    } else {
+      assertThat(result.errors()).isOne();
+      if ("lost lease".equals(scenario)) verify(repository, org.mockito.Mockito.never()).retryScreening(any(), org.mockito.ArgumentMatchers.anyInt());
+      else verify(repository).retryScreening("job", 1);
+      if ("bad digest".equals(scenario) || "unverified scan".equals(scenario)) verifyNoInteractions(encoder);
+      verify(repository, org.mockito.Mockito.never()).rejectTechnicalAsset(any(), any());
+      verifyNoInteractions(notifications);
+    }
+    verify(repository, org.mockito.Mockito.never()).enqueueModerationStage(any(), any(), any());
   }
 
   @Test

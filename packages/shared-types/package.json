@@ -8,6 +8,9 @@
     ".": "./src/index.ts",
     "./registration": "./src/registration.ts",
     "./sign-in": "./src/sign-in.ts",
+    "./job-wording": "./src/job-wording.ts",
+    "./job-post": "./src/job-post.ts",
+    "./job-copy": "./src/job-copy.ts",
     "./messages/*": "./src/messages/*.ts"
   },
   "scripts": {
@@ -23,6 +26,9 @@
     "*": {
       "registration": ["src/registration.ts"],
       "sign-in": ["src/sign-in.ts"],
+      "job-wording": ["src/job-wording.ts"],
+      "job-post": ["src/job-post.ts"],
+      "job-copy": ["src/job-copy.ts"],
       "messages/*": [
         "src/messages/*"
       ]

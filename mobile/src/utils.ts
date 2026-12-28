@@ -1,27 +1,7 @@
+export { jobPostError as validateJobPayload } from "@illamhelp/shared-types/job-post";
 import { formatUiError } from "@illamhelp/shared-types";
 
-import {
-  ProfileRecord
-} from "./api";
-
-
-export function validateJobPayload(payload: CreateJobPayload): string | null {
-  const errors: string[] = [];
-  if (payload.category.length < 2) {
-    errors.push("Category must be at least 2 characters");
-  }
-  if (payload.title.length < 4) {
-    errors.push("Title must be at least 4 characters");
-  }
-  if (payload.description.length < 10) {
-    errors.push("Description must be at least 10 characters");
-  }
-  if (payload.locationText.length < 2) {
-    errors.push("Location must be at least 2 characters");
-  }
-
-  return errors.length > 0 ? errors.join(", ") : null;
-}
+import type { ProfileRecord } from "./api";
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) {

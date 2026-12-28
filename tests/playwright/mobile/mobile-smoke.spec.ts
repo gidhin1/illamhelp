@@ -53,7 +53,7 @@ test("mobile posted jobs validates the draft then creates a connections-only job
 
   await expect(page.getByText("Job posted.")).toBeVisible();
   await expect(page.getByText(jobTitle, { exact: true }).last()).toBeVisible();
-  await expect(page.getByText("Visibility: Connections only")).toBeVisible();
+  await expect(page.getByTestId(/^jobs-inventory-/).filter({ hasText: jobTitle }).getByText(/^\u2068Connections only\u2069 · \u2068/)).toBeVisible();
 });
 
 test("mobile profile edits contact and service details through visible controls", async ({ page }) => {

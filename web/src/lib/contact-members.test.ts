@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { jobDetails } from "@illamhelp/shared-types/messages/jobDetails";
 import { formatShareEnd } from "@illamhelp/shared-types";
 import {
   contactAccessChanged, memberContact, profileSummary, useApplicantPreview, useContactMembers, watchContactVisibility
@@ -77,6 +78,18 @@ const applicant = {
   contact: { phone: "shared", phoneMasked: "masked", fullAddress: "private" },
   visibility: { phone: true }
 };
+
+it.each([
+  [false, jobDetails.hidden], [true, jobDetails.notProvided]
+] as const)("uses permission-specific applicant copy when a phone is unavailable (shared: %s)", async (phone, expected) => {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    ...applicant, visibility: { phone }, contact: { phone: phone ? null : "private", phoneMasked: null }
+  })));
+  const { result } = renderHook(() => useApplicantPreview("token"));
+  await act(() => result.current.openPreview("worker"));
+  expect(result.current.preview?.profile).toEqual({ ...summary, phone: expected });
+});
 
 it("keeps job summaries contact-free and requires a new applicant read after hiding or a history restore", async () => {
   expect(profileSummary(applicant)).toEqual(summary);

@@ -21,12 +21,16 @@ class LanguageInventoryTest(unittest.TestCase):
             "onboarding.", "onboardingRecovery.", "registration.", "registrationRecovery.", "nativeWelcome.",
             "identity.", "identityRecovery.", "nativeIdentityRecovery.", "staff.", "staffRecovery.", "issuer.",
             "navigation.", "staffNavigation.", "staffAudit.", "staffDashboard.", "staffModeration.",
-            "staffVerification.", "staffTools.", "staffToolsRecovery."))]
+            "staffVerification.", "staffTools.", "staffToolsRecovery.", "job"))]
         self.assertTrue(all(m["risk"] == "critical" and m["disposition"] == "review" for m in setup))
         for message in setup:
             if message["context"].startswith("staff") and not message["context"].startswith(
                     ("staff.", "staffRecovery.", "staffNavigation.")):
                 self.assertEqual(message["owner"], "Staff tools")
+                self.assertEqual(tuple(message["screens"]), inventory.message_screens(message["context"]))
+            if message["context"].startswith("job"):
+                self.assertEqual(message["owner"], "Native apps" if message["context"].startswith("jobNative.")
+                                 else "Shared clients")
                 self.assertEqual(tuple(message["screens"]), inventory.message_screens(message["context"]))
         by_key = {m["context"]: m["screens"] for m in setup}
         self.assertEqual(len(setup), len(by_key))
@@ -34,9 +38,36 @@ class LanguageInventoryTest(unittest.TestCase):
             "navigation.homeLink": ["SCR-001"],
             "navigation.skipToContent": ["SCR-001", "SCR-002"],
             "navigation.assignedJobs": ["SCR-002", "SCR-052"],
-            "navigation.postedByMe": ["SCR-002", "SCR-053"],
+            "navigation.postedByMe": ["SCR-002", "SCR-013", "SCR-015", "SCR-017", "SCR-018", "SCR-053", "SCR-058"],
             "navigation.systemTheme": ["SCR-053"],
             "navigation.privacyPolicy": ["SCR-002", "SCR-035", "SCR-036", "SCR-037", "SCR-038", "SCR-069"],
+            "jobCommon.applyFor": ["SCR-014", "SCR-074"],
+            "jobCommon.applicationMessage": ["SCR-014", "SCR-019", "SCR-061", "SCR-074"],
+            "jobCommon.withdrawalFinal": ["SCR-018", "SCR-060", "SCR-061"],
+            "jobCommon.matchPlace": ["SCR-013", "SCR-057"],
+            "jobCommon.reportOwner": ["SCR-019"],
+            "jobCommon.reportApplication": ["SCR-020", "SCR-062"],
+            "jobLists.discoverTitle": ["SCR-013"],
+            "jobLists.trade": ["SCR-013", "SCR-057"],
+            "jobLists.publicLocationHint": ["SCR-016", "SCR-058"],
+            "jobLists.categoryMinimum": ["SCR-016", "SCR-058"],
+            "jobLists.publicLocationMaximum": ["SCR-016", "SCR-058"],
+            "jobLists.noAssigned": ["SCR-017"],
+            "jobNative.outcomeDated": ["SCR-060"],
+            "jobNative.cameraDenied": ["SCR-062"],
+            "jobNative.camera": ["SCR-062", "SCR-071"],
+            "jobNative.cancelApplication": ["SCR-061"],
+            "jobDetails.appliedOn": ["SCR-020", "SCR-062"],
+            "jobDetails.applicantTotal.one": ["SCR-020", "SCR-062"],
+            "jobDetails.shortlistedTotal.other": ["SCR-020", "SCR-062"],
+            "jobDetails.mediaPicker": ["SCR-022", "SCR-062", "SCR-071"],
+            "jobDetails.mediaEmpty": ["SCR-022", "SCR-062", "SCR-072"],
+            "jobDetails.uploaded.one": ["SCR-022", "SCR-062"],
+            "jobDetails.uploaded.other": ["SCR-022", "SCR-062"],
+            "jobBooking.postedSuccess": ["SCR-016", "SCR-058"],
+            "jobBooking.revokePrompt": ["SCR-021", "SCR-062"],
+            "jobBooking.paymentDone": ["SCR-021", "SCR-062"],
+            "jobBooking.paymentReceived": ["SCR-021", "SCR-061", "SCR-062"],
             "staffNavigation.verificationShort": ["SCR-039"],
             "staffToolsRecovery.signOut": ["SCR-039"],
             "staffTools.notFound": ["SCR-048"],
@@ -101,6 +132,14 @@ class LanguageInventoryTest(unittest.TestCase):
             "onboardingRecovery.reviewDeletion": ["SCR-008"],
         }.items():
             self.assertEqual(by_key[key], expected, key)
+        job_messages = {".".join(key.split(".")[:2]) for key in by_key if key.startswith("job")}
+        expected_jobs = {f"{name}.{key}" for name, groups in inventory.JOB_SCREEN_GROUPS.items()
+                         for _, keys in groups for key in keys.split()}
+        self.assertEqual(job_messages, expected_jobs)
+        self.assertEqual(by_key["jobRecovery.message"],
+                         [f"SCR-{i:03}" for i in (*range(13, 23), *range(57, 63))])
+        with self.assertRaisesRegex(ValueError, "job message screen"):
+            inventory.message_screens("jobDetails.unassignedControl")
         diagnostics = [m for m in messages if m["source"].endswith("/MemberOnboarding.java")]
         self.assertTrue(diagnostics and all(m["disposition"] == "exclude" for m in diagnostics))
         for unknown in ("web/src/app/forgotten/page.tsx", "mobile/src/screens/OtherScreen.tsx",
@@ -172,6 +211,24 @@ class LanguageInventoryTest(unittest.TestCase):
                          {"Access history", "Account", "Choose photos", "Take a photo", "Add document",
                           "Add file", "Upload", "Actor → Target", "Uploading...", "Below 50%", "Check your details.",
                           "Missing media receipt", "New staff error", "Invalid verification queue"})
+
+    def test_job_protocol_inputs_are_distinct_from_displayed_words(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            web = base / "web/src/app/(mui)/jobs/JobsWorkspace.tsx"
+            native = base / "mobile/src/screens/JobsScreen.tsx"
+            for path in (web, native):
+                path.parent.mkdir(parents=True)
+            web.write_text('<Panel reportLabel="Report job">{jobVisibilityLabel("public")}'
+                           '{renderBooking(job, "owner")}</Panel>;', encoding="utf-8")
+            native.write_text('<Text>{jobVisibilityLabel("connections_only")}{renderBooking(job, "provider")}'
+                              '{renderBooking(job, "owner")}{renderBooking(job, "Unexpected role")}'
+                              '{jobVisibilityLabel("Unreviewed audience")}{"public"}</Text>;', encoding="utf-8")
+            records = inventory.client_records([str(web), str(native)])
+        self.assertCountEqual([r.text for r in records if r.kind == "protocol"],
+                              ["public", "connections_only", "provider", "owner"])
+        self.assertCountEqual([r.text for r in records if r.kind != "protocol"],
+                              ["Report job", "owner", "Unexpected role", "Unreviewed audience", "public"])
 
     def test_extract_only_generated_permission_fields_when_present(self):
         with tempfile.TemporaryDirectory() as directory:

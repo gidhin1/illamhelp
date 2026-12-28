@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMediaClient } from "../src/index";
-import { rpcAsset, rpcPage, rpcResponse } from "./fixture";
+import { rpcAsset, rpcPage, rpcResponse, videoTooLongRejection } from "./fixture";
 
 describe("gRPC-Web media contract", () => {
   it("TC-SCR-041-A cancels a stalled dashboard read without expiring staff access", async () => {
@@ -89,6 +89,22 @@ describe("gRPC-Web media contract", () => {
     expect(bodies[1]).toEqual([
       10, 1, 109, 18, 8, ...new TextEncoder().encode("approved"), 42, 64, ...new TextEncoder().encode(checksum)
     ]);
+  });
+
+  it("TC-MOD-011-A preserves the video duration rejection on a later page of the owner's job history", async () => {
+    const code = new TextEncoder().encode(videoTooLongRejection.rejectionReasonCode);
+    const message = new TextEncoder().encode(videoTooLongRejection.rejectionMessage);
+    const asset = [
+      10, 1, 97, 34, 1, 106, 40, 2, 48, 2, 96, 6,
+      122, code.length, ...code, 130, 1, message.length, ...message, 136, 1, 0
+    ];
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(rpcResponse([16, 50, 26, 1, 98]))
+      .mockResolvedValueOnce(rpcResponse([10, 0x80 | (asset.length & 0x7f), asset.length >> 7, ...asset, 16, 50]));
+    const client = createMediaClient({ fetchImpl });
+    await expect(client.listOwnJobMedia("j", "member-token")).resolves.toMatchObject([{
+      id: "a", kind: "video", ...videoTooLongRejection
+    }]);
   });
 
   it("sends a member's appeal and decodes the owner-only eligibility field", async () => {

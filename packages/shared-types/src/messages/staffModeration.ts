@@ -52,6 +52,7 @@ export const staffModeration = {
   processingError: "Processing error",
   unsupportedType: "Unsupported file type",
   unsupportedSize: "File size outside the allowed range",
+  videoTooLong: "Video longer than 60 seconds",
   unknownReason: "Reason unavailable",
   detailChanged: "The upload changed. Refresh the queue.",
   detailLoadFailed: "Couldn’t load this upload. Try loading the details again.",

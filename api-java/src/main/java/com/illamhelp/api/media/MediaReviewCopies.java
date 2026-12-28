@@ -24,9 +24,13 @@ public class MediaReviewCopies {
     this.encoder = encoder;
   }
 
+  sealed interface Preparation {}
+  record PreparedCopy(ReviewCopy copy) implements Preparation {}
+  record VideoTooLong() implements Preparation {}
+
   // Only called after the malware scanner verifies this SHA. A replacement between
   // the two reads must never reach a decoder, even if it spoofs upload metadata.
-  ReviewCopy prepare(Map<String, Object> row, boolean formatMismatch) throws IOException {
+  Preparation prepare(Map<String, Object> row, boolean formatMismatch) throws IOException {
     var directory = Files.createTempDirectory("illamhelp-review-");
     try {
       var input = directory.resolve("source");
@@ -62,12 +66,19 @@ public class MediaReviewCopies {
           }
         }
       }
-      var copy = encoder.encode(input, type);
+      MediaDerivativeEncoder.Derivative copy;
+      try {
+        copy = encoder.encode(input, type);
+      } catch (MediaDerivativeEncoder.SourceVideoTooLong overlong) {
+        if (!"video".equals(row.get("kind")) || !sourceMatches(storage, row)) throw new IOException("Upload changed");
+        return new VideoTooLong();
+      }
       if (!sourceMatches(storage, row)) throw new IOException("Upload changed");
       String key = "review/" + java.util.UUID.randomUUID();
       db.sql("INSERT INTO media_copy_staging(object_key,bucket_name) VALUES (?,?)")
           .params(key, storage.reviewBucket(isDocument(row))).update();
-      return storage.storeReviewCopy(isDocument(row), key, copy.path(), copy.sha256(), copy.contentType(), copy.size());
+      return new PreparedCopy(storage.storeReviewCopy(
+          isDocument(row), key, copy.path(), copy.sha256(), copy.contentType(), copy.size()));
     } catch (NoSuchAlgorithmException impossible) {
       throw new IllegalStateException(impossible);
     } finally {

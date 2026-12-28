@@ -235,6 +235,7 @@ public class MediaService {
       case "policy_unrelated_media" -> "This " + medium + " is unrelated to the work. Choose a " + medium + " that shows the work.";
       case "malware_detected" -> "This file failed the security scan. Upload a new copy from a trusted source.";
       case "technical_photo_format_mismatch" -> "The file does not match its photo format. Export it again as JPEG, PNG, or WebP and retry.";
+      case "technical_video_too_long" -> "This video is longer than 60 seconds. Trim it to 60 seconds or less and upload it again.";
       case "technical_size_out_of_bounds" -> "This file is outside the allowed size range. Choose a smaller file and try again.";
       case "technical_unsupported_content_type" -> "This file type is unsupported. Choose a supported photo or video and try again.";
       default -> "This upload stays hidden. Contact support from Help if you have questions.";

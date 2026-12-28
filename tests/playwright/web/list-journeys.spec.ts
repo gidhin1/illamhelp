@@ -5,6 +5,12 @@ const username = process.env.PW_LIST_QA_USER;
 const password = process.env.PW_LIST_QA_PASSWORD;
 const other = process.env.PW_LIST_QA_PEER;
 
+// Next can prefetch the page at /jobs/discover while a filter is running.
+// Only the direct or session-proxied API can supply the search results.
+function isDiscoverApi(path: string) {
+  return path === "/api/jobs/discover" || path === "/api/member/jobs/discover";
+}
+
 // Browser actionability can scroll a button again immediately before its click.
 // Measure the visible row when the member actually opens the detail.
 async function openingPosition(row: Locator, control: Locator) {
@@ -48,20 +54,26 @@ for (const mobile of [false, true]) {
           const paths: string[] = [];
           page.on("request", req => {
             const path = new URL(req.url()).pathname;
+            if (isDiscoverApi(path) && req.method() === "OPTIONS") return;
             if (req.resourceType() === "fetch" || req.resourceType() === "xhr") paths.push(path);
           });
           const search = page.getByRole("button", { name: "Find jobs" });
           const city = page.getByLabel("City or district", { exact: true });
           const trade = page.getByLabel("Trade", { exact: true });
           const cards = page.locator("article.job-record");
-          const extras = () => paths.filter(path => /media\.MediaService|\/profiles\/|\/applicants|\/applications$/.test(path));
+          // The Applications tab is also prefetched. Count its API, never its route.
+          const extras = () => paths.filter(path =>
+            path.includes("media.MediaService") ||
+            (path.startsWith("/api/") && /\/profiles\/|\/applicants|\/applications(?:\/|$)/.test(path))
+          );
           async function filter(area: string, category: string, count: number) {
             await city.fill(area);
             await trade.fill(category);
             async function submit() {
               paths.length = 0;
               const [reply] = await Promise.all([
-                page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/jobs/discover")),
+                page.waitForResponse(response => response.request().method() === "GET" &&
+                  isDiscoverApi(new URL(response.url()).pathname)),
                 search.click()
               ]);
               return reply.status();
@@ -73,7 +85,7 @@ for (const mobile of [false, true]) {
             }
             expect(status).toBe(200);
             await expect(cards).toHaveCount(count);
-            expect(paths.filter(path => path.endsWith("/jobs/discover"))).toHaveLength(1);
+            expect(paths.filter(isDiscoverApi)).toHaveLength(1);
             expect(extras()).toEqual([]);
           }
           await page.getByLabel("Keywords").fill("P10 pipe");
@@ -198,7 +210,8 @@ test("ranked cursor expires while the member keeps the results open", async ({ p
   await Promise.all([
     page.waitForResponse(reply => {
       const url = new URL(reply.url());
-      return url.pathname.endsWith("/jobs/discover") && url.searchParams.get("q") === "P10 pipe" && reply.ok();
+      return reply.request().method() === "GET" && isDiscoverApi(url.pathname) &&
+        url.searchParams.get("q") === "P10 pipe" && reply.ok();
     }),
     page.getByRole("button", { name: "Find jobs" }).click()
   ]);

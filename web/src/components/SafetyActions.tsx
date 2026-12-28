@@ -15,16 +15,19 @@ import { hostedMarkerFor, hostedSessionMarker } from "@/lib/member-session";
 type Subject = {
   subjectType: SafetySubjectType;
   subjectId: string;
-  label: string;
   member?: { handle: string; name: string; onBlocked: () => void };
-};
+} & ({ label: string; reportLabel?: never } | { reportLabel: string; label?: never });
+
+function reportAction(subject: Subject): string {
+  return subject.reportLabel ?? `Report ${subject.label}`;
+}
 
 export function SafetyActions({ disabled, ...subject }: Subject & { disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const { user, accessToken, hostedLogin, loading } = useSession();
-  const { subjectType, subjectId, label, member } = subject;
+  const { subjectType, subjectId, member } = subject;
   if (loading || !user || !accessToken || member?.handle === user.publicUserId) return null;
-  const action = member ? "Report or block" : `Report ${label}`;
+  const action = member ? "Report or block" : reportAction(subject);
   return <>
     <Button type="button" variant="ghost" disabled={disabled} aria-haspopup="dialog"
       aria-label={member ? `${action} ${member.name}` : action}
@@ -141,7 +144,7 @@ export function SafetyDialog({ subject, token, login, onClose }: {
   const close = () => { if (!sending) onClose(); };
   return <Dialog open titleId={titleId} onClose={close}>
     <h2 id={titleId}>{changedLogin ? "Sign-in changed" : blocking ? `Block ${member?.name}?`
-      : reference ? "Report received" : subject ? `Report ${subject.label}` : "Report a concern"}</h2>
+      : reference ? "Report received" : subject ? reportAction(subject) : "Report a concern"}</h2>
     {changedLogin ? <LoginChanged /> : <>
       <div key={blocking ? "block" : reference ? "receipt" : "form"} className="stack safety-dialog-body">
         {reference && <div role="status" className="stack">

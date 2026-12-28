@@ -1,3 +1,4 @@
+import { jobDetails as copy } from "@illamhelp/shared-types/messages/jobDetails";
 import { appendApplicants, needsPageRestart, type ApplicantPage } from "@illamhelp/shared-types";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -45,9 +46,9 @@ export function useJobApplications(jobId: string, accessToken: string | null) {
       if (needsPageRestart(failure) ||
           (failure instanceof ApiRequestError && [401, 403, 404].includes(failure.statusCode))) {
         setPage(null);
-        setError("This list is no longer available. Refresh to check for updates.");
+        setError(copy.listChanged);
       } else {
-        setError(cursor ? "Couldn’t load more applicants. Try again." : "Couldn’t load application details.");
+        setError(cursor ? copy.loadMoreError : copy.applicantsError);
       }
     } finally {
       if (!controller.signal.aborted) {

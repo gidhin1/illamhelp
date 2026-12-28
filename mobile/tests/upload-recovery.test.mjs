@@ -3,12 +3,15 @@ import React, { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GrpcWebError } from "@illamhelp/media-client";
+import { videoTooLongRejection } from "../../packages/media-client/test/fixture";
 import { ProfileScreen } from "../src/screens/ProfileScreen";
 import { VerificationScreen } from "../src/screens/VerificationScreen";
 import { JobsScreen } from "../src/screens/JobsScreen";
 import { getDocumentAsync } from "expo-document-picker";
 import { launchImageLibraryAsync } from "expo-image-picker";
-import { completeMediaUpload, createMediaUploadTicket, listMyMediaPage, listVerificationDocumentsPage } from "../src/api";
+import {
+  completeMediaUpload, createMediaUploadTicket, getMyVerification, listMyMediaPage, listOwnJobMedia, listVerificationDocumentsPage
+} from "../src/api";
 
 // Mount the screens, selection panel, upload lifecycle and error translator.
 // Only replace device controls, file access and network boundaries.
@@ -38,11 +41,12 @@ vi.mock("../src/MediaPreviewList", () => ({
 }));
 vi.mock("../src/SafetyActions", () => ({ SafetyActions: () => null }));
 vi.mock("../src/api", () => ({
+  formatDate: value => new Date(value).toLocaleDateString(),
   completeMediaUpload: vi.fn(), createMediaUploadTicket: vi.fn(),
-  getMyProfile: async () => ({ userId: "owner" }), getMyVerification: async () => null,
+  getMyProfile: async () => ({ userId: "owner" }), getMyVerification: vi.fn(),
   listMyMediaPage: vi.fn(), listVerificationDocumentsPage: vi.fn(), listPublicApprovedMediaPage: async () => ({ items: [] }),
   listJobApplications: async () => ({ items: [], total: 0 }), listJobMediaPage: async () => ({ items: [] }),
-  listOwnJobMedia: async () => [], getJob: async () => ({ id: "job", seekerUserId: "owner", status: "posted" })
+  listOwnJobMedia: vi.fn(), getJob: async () => ({ id: "job", seekerUserId: "owner", status: "posted" })
 }));
 
 const photo = name => ({ name, uri: "file:///" + name, mimeType: "image/jpeg", size: 128 });
@@ -68,6 +72,8 @@ beforeEach(() => {
   getDocumentAsync.mockResolvedValue({ canceled: false, assets: [photo("one.jpg")] });
   launchImageLibraryAsync.mockResolvedValue({ canceled: false, assets: [{ ...photo("avatar.jpg"), fileName: "avatar.jpg", fileSize: 128 }] });
   listMyMediaPage.mockResolvedValue({ items: [] });
+  listOwnJobMedia.mockResolvedValue([]);
+  getMyVerification.mockResolvedValue(null);
   listVerificationDocumentsPage.mockResolvedValue({ items: [] });
   put.mockResolvedValue({ ok: true, headers: new Headers({ etag: '"stored"' }) });
   createMediaUploadTicket.mockResolvedValue(ticket("first"));
@@ -76,6 +82,69 @@ afterEach(async () => {
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+});
+
+it.each([
+  ["profile", ProfileScreen, "profile-media-upload"],
+  ["job", JobsScreen, "jobs-upload-media-job"]
+])("TC-MOD-011-A shows the trim instruction without an appeal when reopening a %s video", async (purpose, screen, panel) => {
+  const video = { ...asset("long.mp4", purpose), kind: "video" };
+  const rejected = { ...video, ...videoTooLongRejection };
+  if (purpose === "profile") {
+    listMyMediaPage.mockResolvedValueOnce({ items: [video] }).mockResolvedValue({ items: [rejected] });
+  } else {
+    listOwnJobMedia.mockResolvedValueOnce([video]).mockResolvedValue([rejected]);
+  }
+  await show(screen);
+  expect(control(panel + "-pending")).toBeTruthy();
+  await act(async () => root.render(null));
+
+  await show(screen);
+  const history = control(panel + "-rejected");
+  expect(history.textContent).toContain(rejected.rejectionMessage);
+  expect(history.textContent).not.toMatch(/technical_|long\.mp4|Request review/);
+  expect(control(panel + "-pending")).toBeNull();
+});
+
+it("TC-MOD-011-A shows private video feedback on reopen and clears it after replacement", async () => {
+  const video = { ...asset("private.mp4", "verification_document"), kind: "video", ...videoTooLongRejection };
+  listVerificationDocumentsPage.mockResolvedValue({ items: [video] });
+  await show(VerificationScreen);
+  expect(control("verification-document-upload-error")?.textContent).toBe(video.rejectionMessage);
+  expect(globalThis.document.body.textContent).not.toMatch(/private\.mp4|technical_|Request review/);
+  expect(control("verification-submit").disabled).toBe(true);
+  const replacement = { ...asset("short.mp4", "verification_document"), kind: "video" };
+  listVerificationDocumentsPage.mockResolvedValue({ items: [replacement, video] });
+  await press("verification-refresh");
+  expect(control("verification-document-upload-error")).toBeNull();
+  expect(control("verification-submit").disabled).toBe(false);
+});
+
+it.each(["pending", "under_review"])("TC-MOD-011-A limits %s status feedback to attached private videos", async status => {
+  const video = { ...asset("private.mp4", "verification_document"), kind: "video", ...videoTooLongRejection };
+  const other = { ...video, id: "unrelated", rejectionMessage: "Unrelated file" };
+  getMyVerification.mockResolvedValue({ status, createdAt: video.createdAt, documentType: "government_id", documentMediaIds: [video.id] });
+  listVerificationDocumentsPage.mockResolvedValueOnce({ items: [other], nextCursor: "next" })
+    .mockResolvedValue({ items: [video], nextCursor: null });
+  await show(VerificationScreen);
+  expect(listVerificationDocumentsPage).toHaveBeenCalledWith("access", "next");
+  expect(globalThis.document.body.textContent).toContain(video.rejectionMessage);
+  expect(globalThis.document.body.textContent).toContain("You can upload a replacement when your request shows “Needs changes”.");
+  expect(globalThis.document.body.textContent).not.toMatch(/Unrelated file|private\.mp4|technical_|Request review/);
+  expect(control("verification-submit")).toBeNull();
+  expect(control("verification-document-upload-pick")).toBeNull();
+});
+
+it("TC-MOD-011-A avoids a success message when verification confirmation returns a rejected video", async () => {
+  getDocumentAsync.mockResolvedValueOnce({ canceled: false, assets: [{ ...photo("long.mp4"), mimeType: "video/mp4" }] });
+  completeMediaUpload.mockResolvedValueOnce({ ...asset("first", "verification_document"), kind: "video", ...videoTooLongRejection });
+  await show(VerificationScreen);
+  await press("verification-document-upload-pick");
+  await press("verification-document-upload-upload");
+  expect(control("verification-document-upload-error")?.textContent).toBe(videoTooLongRejection.rejectionMessage);
+  expect(control("verification-document-upload-success")).toBeNull();
+  await press("verification-document-upload-pick");
+  expect(control("verification-document-upload-error")).toBeNull();
 });
 
 it("TC-REL-011-B keeps confirmed profile photos and retries only the unfinished batch after a quota refusal", async () => {

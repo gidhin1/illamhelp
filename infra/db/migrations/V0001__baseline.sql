@@ -724,8 +724,8 @@ CREATE INDEX idx_notifications_user_unread_created_at_desc
 CREATE TABLE account_deletions (
   subject_hash TEXT PRIMARY KEY,
   user_id UUID,
-  requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  requested_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  available_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   identity_erased BOOLEAN NOT NULL DEFAULT FALSE,
   cursor_bucket TEXT,
   cursor_key TEXT,
@@ -744,6 +744,10 @@ CREATE TABLE account_deletion_targets (
   object_key TEXT NOT NULL,
   PRIMARY KEY (subject_hash, bucket, object_key)
 );
+
+-- Empty buckets identify search projections. Page storage first even for large job histories.
+CREATE INDEX account_deletion_sweep_idx ON account_deletion_targets
+  (subject_hash, (bucket = ''), bucket, object_key);
 
 -- The poster and assigned provider are handled by the calling query.
 CREATE FUNCTION job_audience_allows(poster uuid, viewer uuid, audience job_visibility)

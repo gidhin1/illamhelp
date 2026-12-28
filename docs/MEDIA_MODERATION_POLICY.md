@@ -4,7 +4,7 @@
 
 This policy covers service photos and videos attached to jobs and member profiles, including portfolios, work evidence and before-and-after examples. [Trust operations](brd/trust-operations.md) tracks which controls are implemented and which still need release evidence.
 
-Verification documents have a separate purpose and stay out of member galleries. They need file safety and restricted staff access. Public contact-overlay rules do not apply to identity evidence. The generic staff queue and preview path still require purpose-specific access checks under VER-004.
+Verification documents stay out of member galleries and ordinary moderation lists. File safety and duration checks apply. Public contact-overlay rules do not apply to identity evidence. Staff preview requires an active verification request for that owner and document. Individual reviewer assignment and entitlement checks remain open under VER-004 and ADM-003.
 
 ## Policy Principles
 
@@ -31,7 +31,7 @@ Verification documents have a separate purpose and stay out of member galleries.
 ## From upload to a decision
 
 1. The API issues a 15-minute ticket for a file with a declared length and SHA-256. The member sends the bytes directly to private object storage. Completion checks the stored object and queues the work.
-2. The scanner claims a PostgreSQL job with a lease and reads the quarantined bytes outside the transaction. It checks the lease and object identity again before committing. A confirmed malware signature, disallowed type or size, or a confirmed photo-format mismatch can cause a technical rejection.
+2. The scanner claims a PostgreSQL job with a lease and reads the quarantined bytes outside the transaction. It checks the lease and object identity again before committing. A confirmed malware signature, disallowed type or size, confirmed photo-format mismatch or verified source video over 60 seconds can cause a technical rejection. Duration requires both the source probe and bounded picture or sound decoding to exceed 60 seconds on the same clean upload. The owner receives one trim-and-reupload notice. Uncertain measurements follow the private retry path.
 3. Configured tools can inspect photo dimensions, read text with English and Malayalam OCR, sample video frames, transcribe audio locally and return explicit-imagery evidence. Incomplete or ambiguous policy coverage goes to staff only after safe file processing. Transient scan failures are retried after 1, 5 and 30 minutes. Exhausted safety checks remain private on operational hold and retry every 30 minutes.
 4. A reviewer checks the evidence and the applicable service-content rules. Member playback requires both approval and permission to see the job or profile. A detector pilot using synthetic media has begun. Held-out qualification is still required before expanding automatic decisions. [Detector qualification](SEARCH_MODERATION.md#detector-qualification)
 

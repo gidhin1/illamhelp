@@ -14,6 +14,13 @@ export function rpcResponse(fields: number[], status = "0"): Response {
 
 const id = [...new TextEncoder().encode("media-1")];
 
+export const videoTooLongRejection = {
+  state: "rejected",
+  rejectionReasonCode: "technical_video_too_long",
+  rejectionMessage: "This video is longer than 60 seconds. Trim it to 60 seconds or less and upload it again.",
+  appealEligible: false
+} as const;
+
 export function rpcTicket() {
   const url = [...new TextEncoder().encode("https://media.test/upload")];
   return rpcResponse([10, url.length, ...url, 34, id.length, ...id]);

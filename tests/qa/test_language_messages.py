@@ -52,6 +52,11 @@ class MessageBuildTest(unittest.TestCase):
                  "mobile/src/screens/HostedAuthButtons.tsx", "mobile/src/screens/NotificationsScreen.tsx",
                  "web/src/app/(mui)/notifications/page.tsx", "web/src/lib/use-alerts.ts",
                  "web/src/lib/use-alerts-inbox.ts", "packages/shared-types/src/unread-count.ts"]
+        paths += ["web/src/app/(mui)/jobs/JobsWorkspace.tsx", "web/src/app/(mui)/jobs/[id]/page.tsx",
+                  "mobile/src/screens/JobsScreen.tsx", "web/src/components/session/RequireJobMessages.tsx",
+                  "mobile/src/RequireJobMessages.tsx", "packages/shared-types/src/job-copy.ts",
+                  "packages/shared-types/src/job-wording.ts", "packages/shared-types/src/booking-ui.ts",
+                  "packages/shared-types/src/job-application.ts", "packages/shared-types/src/job-post.ts"]
         remaining = {r.file for r in inventory.client_records(paths) if r.kind != "protocol"}
         self.assertFalse(remaining, f"Review new inline messages in {sorted(remaining)}")
         for path in ["packages/shared-types/src/alerts-ui.ts", "web/src/app/auth/onboarding/page.tsx",
@@ -110,6 +115,8 @@ class MessageBuildTest(unittest.TestCase):
                          target / "identityRecovery.ts", target / "nativeIdentityRecovery.ts", target / "staffRecovery.ts",
                          target / "staffTools.ts", target / "staffToolsRecovery.ts", target / "staffDashboard.ts",
                          target / "staffModeration.ts", target / "staffVerification.ts", target / "staffAudit.ts",
+                         target / "jobCommon.ts", target / "jobLists.ts", target / "jobDetails.ts",
+                         target / "jobBooking.ts", target / "jobRecovery.ts", target / "jobNative.ts",
                          issuer / "messages_en.properties", root / LOGIN / "theme.properties",
                          root / LOGIN / "login.ftl", target / "unknown.ts",
                          issuer / "messages_fr.properties", src.with_name("hi_IN.json")]:

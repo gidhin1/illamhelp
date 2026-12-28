@@ -16,12 +16,14 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import javax.imageio.ImageIO;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -120,16 +122,110 @@ class MediaDerivativeEncoderTest {
     String ffprobe = System.getenv().getOrDefault("VIDEO_FFPROBE_EXECUTABLE", "/usr/bin/ffprobe");
     assumeTrue(Files.isExecutable(Path.of(ffmpeg)) && Files.isExecutable(Path.of(ffprobe)), "FFmpeg tools required");
     var encoder = new MediaDerivativeEncoder(ffmpeg, ffprobe, mapper);
-    for (int duration : List.of(2, 61)) {
+    for (int duration : List.of(2, 59, 60, 61)) {
       Path source = directory.resolve("silent" + duration);
       VideoContentScanner.run(List.of(ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
           "color=c=red:s=96x64:r=1:d=" + duration, "-an", "-c:v", "libvpx-vp9", "-f", "webm",
           source.toString()), 15, false);
       if (duration > 60) {
-        assertThatThrownBy(() -> encoder.encode(source, "video/webm")).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> encoder.encode(source, "video/webm"))
+            .isInstanceOf(MediaDerivativeEncoder.SourceVideoTooLong.class);
+        assertThatThrownBy(() -> encoder.encode(source, "video/mp4")).isExactlyInstanceOf(IOException.class);
         continue;
       }
       var result = encoder.encode(source, "video/webm");
+      checkFile(result, "video/mp4");
+      assertThat(inspect(ffprobe, result.path()).path("streams").size()).isOne();
+    }
+  }
+
+  @ParameterizedTest
+  @DisplayName("TC-MOD-003-B TC-MOD-007-A Uncertain duration or invalid media cannot become a duration verdict")
+  @ValueSource(strings = {"N/A", "NaN", "Infinity", "0", "-1", "missing", "dimensions", "audio",
+      "artwork", "duplicate", "damaged", "encoded", "early-end", "empty-progress", "incomplete",
+      "duplicate-time", "invalid-time", "unknown-state", "60.1"})
+  void distinguishesSourceDurationFromUnreliableProbesAndOutputFailures(String scenario) throws Exception {
+    var input = Files.write(directory.resolve("source"), new byte[]{1, 2, 3});
+    String video = """
+        {"codec_type":"video","codec_name":"h264","width":64,"height":64,"nb_frames":"1"}
+        """.trim();
+    String streams = switch (scenario) {
+      case "dimensions" -> video.replace("64", "9999");
+      case "audio" -> "{\"codec_type\":\"audio\",\"channels\":2}";
+      case "artwork" -> video.replace("}", ",\"disposition\":{\"attached_pic\":1}}");
+      case "duplicate" -> video + "," + video;
+      default -> video;
+    };
+    String duration = switch (scenario) {
+      case "dimensions", "audio", "artwork", "duplicate", "damaged", "early-end", "empty-progress", "incomplete",
+          "duplicate-time", "invalid-time", "unknown-state" -> "61";
+      case "encoded" -> "60";
+      default -> scenario;
+    };
+    String probe = """
+        {"streams":[%s],"format":{"format_name":"mov","duration":"%s"}}
+        """.formatted(streams, duration).trim();
+    if ("missing".equals(scenario)) probe = probe.replace(",\"duration\":\"missing\"", "");
+    String ffprobe = executable("ffprobe", """
+        for file do :; done
+        case "$file" in
+          */source) echo '%s' ;;
+          *) echo '%s' ;;
+        esac
+        """.formatted(probe, probe.replace("\"duration\":\"60\"", "\"duration\":\"61\"")));
+    String ffmpeg = executable("ffmpeg", switch (scenario) {
+      case "damaged" -> "exit 1";
+      case "60.1" -> "echo out_time_us=60100000; echo progress=end";
+      case "early-end" -> "echo out_time_us=60000000; echo progress=end";
+      case "incomplete" -> "echo out_time_us=61000000; echo progress=continue";
+      case "duplicate-time" -> "echo out_time_us=5000000; echo out_time_us=61000000; echo progress=end";
+      case "invalid-time" -> "echo out_time_us=61000000; echo out_time_us=N/A; echo progress=end";
+      case "unknown-state" -> "echo out_time_us=61000000; echo progress=unknown; echo progress=end";
+      default -> """
+          for file do :; done
+          case "$file" in *.mp4) printf copy > "$file" ;; esac
+          """;
+    });
+    var encoder = new MediaDerivativeEncoder(ffmpeg, ffprobe, mapper);
+    assertThatThrownBy(() -> encoder.encode(input, "video/mp4")).isExactlyInstanceOf(
+        "60.1".equals(scenario) ? MediaDerivativeEncoder.SourceVideoTooLong.class : IOException.class);
+    try (var paths = Files.list(directory)) {
+      assertThat(paths.toList()).noneMatch(path -> path.getFileName().toString().startsWith("review-"));
+    }
+  }
+
+  private String executable(String name, String body) throws IOException {
+    Path path = Files.writeString(directory.resolve(name), "#!/bin/sh\n" + body + "\n");
+    Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"));
+    return path.toString();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"webm", "mp4"})
+  @DisplayName("TC-MOD-003-B A long caption track cannot prove a playable video exceeds the limit")
+  void captionLengthDoesNotRejectShortVideo(String container) throws Exception {
+    String ffmpeg = System.getenv().getOrDefault("VIDEO_FFMPEG_EXECUTABLE", "/usr/bin/ffmpeg");
+    String ffprobe = System.getenv().getOrDefault("VIDEO_FFPROBE_EXECUTABLE", "/usr/bin/ffprobe");
+    assumeTrue(Files.isExecutable(Path.of(ffmpeg)) && Files.isExecutable(Path.of(ffprobe)), "FFmpeg tools required");
+    var captions = Files.writeString(directory.resolve("captions.srt"), "1\n00:00:00,000 --> 00:01:02,000\nRepair\n");
+    boolean webm = container.equals("webm");
+    var source = directory.resolve("short." + container);
+    VideoContentScanner.run(List.of(ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+        "color=c=red:s=96x64:r=8:d=2", "-i", captions.toString(), "-map", "0:v", "-map", "1:s",
+        "-c:v", webm ? "libvpx-vp9" : "libx264", "-c:s", webm ? "webvtt" : "mov_text", source.toString()), 15, false);
+    var metadata = mapper.readTree(VideoContentScanner.run(List.of(ffprobe, "-v", "error", "-show_entries",
+        "format=duration:stream=codec_type", "-of", "json", source.toString()), 6, false));
+    assertThat(metadata.at("/streams/1/codec_type").asText()).isEqualTo("subtitle");
+    double duration = metadata.at("/format/duration").asDouble(Double.NaN);
+    // WebM includes the caption in the container duration. MP4 can report just the video.
+    if (webm) assertThat(duration).isEqualTo(62);
+    var encoder = new MediaDerivativeEncoder(ffmpeg, ffprobe, mapper);
+    if (duration > 60) {
+      assertThatThrownBy(() -> encoder.encode(source, "video/" + container))
+          .isExactlyInstanceOf(IOException.class).hasMessage("Unconfirmed video duration");
+    } else {
+      assertThat(duration).isEqualTo(2);
+      var result = encoder.encode(source, "video/mp4");
       checkFile(result, "video/mp4");
       assertThat(inspect(ffprobe, result.path()).path("streams").size()).isOne();
     }

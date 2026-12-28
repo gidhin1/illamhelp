@@ -63,6 +63,52 @@ export function checkedVerification<T extends VerificationRequest>(
 
 type VerificationFile = { id: string; state: string; purpose: string; createdAt: string };
 
+type VerificationPage<T> = { items: T[]; nextCursor: string | null };
+
+// Only active requests need older attachments for status. Do not expand the submission selection.
+export async function verificationDocumentsForStatus<T extends VerificationFile>(
+  page: VerificationPage<T>,
+  request: Pick<VerificationRequest, "status" | "documentMediaIds"> | null,
+  next: (cursor: string) => Promise<VerificationPage<T>>,
+  current: () => boolean
+): Promise<T[]> {
+  if (request?.status !== "pending" && request?.status !== "under_review") return page.items;
+  const remaining = new Set(request.documentMediaIds);
+  const attached: T[] = [];
+  const visited = new Set<string>();
+  while (current()) {
+    for (const file of page.items) {
+      if (file.purpose === "verification_document" && remaining.delete(file.id)) attached.push(file);
+    }
+    if (!remaining.size || !page.nextCursor) break;
+    if (visited.has(page.nextCursor)) throw new Error("Couldn’t confirm verification status.");
+    visited.add(page.nextCursor);
+    page = await next(page.nextCursor);
+  }
+  return attached;
+}
+
+type VerificationMedia = VerificationFile & { kind: string; rejectionReasonCode?: string | null; rejectionMessage?: string | null };
+
+export function verificationVideoRejection(
+  media: VerificationMedia[],
+  request: Pick<VerificationRequest, "status" | "createdAt" | "documentMediaIds"> | null
+): string | null {
+  const overlong = (file: VerificationMedia) => file.purpose === "verification_document" && file.state === "rejected" &&
+    file.kind === "video" && file.rejectionReasonCode === "technical_video_too_long";
+  if (request?.status === "pending" || request?.status === "under_review") {
+    const attached = new Set(request.documentMediaIds);
+    const message = media.find(file => attached.has(file.id) && overlong(file))?.rejectionMessage;
+    return message ? `${message} You can upload a replacement when your request shows “Needs changes”.` : null;
+  }
+  // The owner page is newest first. A new completed document supersedes older advice.
+  const latest = media.find(file => file.purpose === "verification_document" && file.state !== "uploaded");
+  if (!latest || !overlong(latest)) return null;
+  if (request && (request.status !== "rejected" || request.documentMediaIds.includes(latest.id) ||
+      !(verificationTime(latest.createdAt) > verificationTime(request.createdAt)))) return null;
+  return latest.rejectionMessage ?? null;
+}
+
 export function checkVerificationUpload(mediaId: string, file: VerificationFile): void {
   if (file.id !== mediaId || file.purpose !== "verification_document" || file.state === "uploaded") {
     throw new Error("Couldn’t confirm the uploaded document.");

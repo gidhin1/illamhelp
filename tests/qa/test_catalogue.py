@@ -97,6 +97,16 @@ class DesignTest(unittest.TestCase):
             self.assertIn(source + "#L", named["TC-REL-004-A"])
         self.assertIn("media-client/test/index.test.ts#L", named["TC-INT-005-X"])
         self.assertIn("ApiBoundaryHttpTest.java#L", named["TC-INT-005-X"])
+        self.assertIn("/VersionErasureTest.java#L", named["TC-ACC-005-A"])
+        self.assertIn("/DeletionCheckpointIntegrationTest.java#L", named["TC-ACC-005-A"])
+        self.assertIn("/DeletionUploadWindowIntegrationTest.java#L", named["TC-ACC-005-B"])
+        self.assertIn("/DeletionCheckpointIntegrationTest.java#L", named["TC-ACC-005-B"])
+        for case in ("TC-ACC-005-B", "TC-REL-004-A", "TC-REL-007-A"):
+            self.assertIn("/JobsSearchServiceTest.java#L", named[case])
+        self.assertIn("/MediaDerivativeEncoderTest.java#L", named["TC-MOD-007-A"])
+        self.assertIn("/MediaLifecycleIntegrationTest.java#L", named["TC-MOD-007-A"])
+        self.assertIn("mobile/tests/upload-recovery.test.mjs#L", named["TC-MOD-011-A"])
+        self.assertIn("web/src/components/media/MediaUploadRetry.test.tsx#L", named["TC-MOD-011-A"])
 
     def test_browser_assertions_preserve_all_variants(self):
         named = qa.named_assertions(self.cases)

@@ -35,7 +35,15 @@ public class AccountDeletionWorker {
         var page = deletions.targets(work);
         for (var target : page) {
           if (target.bucket().isEmpty()) {
-            search.refresh(java.util.UUID.fromString(target.key()));
+            try {
+              search.refresh(java.util.UUID.fromString(target.key()));
+            } catch (RuntimeException unavailable) {
+              if (!work.firstPassFinished() && deletions.resumeStorageAfterSearchFailure(work)) {
+                LOG.warn("Search cleanup remains pending. Resuming the post-ticket storage sweep.");
+                return;
+              }
+              throw unavailable;
+            }
           } else if (!storage.eraseVersionPage(target.bucket(), target.key())) {
             deletions.yieldClaim(work);
             return;

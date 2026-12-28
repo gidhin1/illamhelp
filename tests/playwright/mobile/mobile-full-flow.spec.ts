@@ -111,7 +111,7 @@ test("TC-APP-007-A mobile cancellation resolves shortlisted applications and ale
     await openDrawer(worker);
     await openJobsSubmenu(worker);
     await worker.getByTestId("drawer-nav-jobs-applications").click();
-    await expect(worker.getByText(/^Application submitted ·/)).toBeVisible();
+    await expect(worker.getByText(/^\u2068Application submitted\u2069 · \u2068/)).toBeVisible();
 
     await owner.getByRole("button", { name: "Review cancellation" }).click();
     await owner.getByRole("button", { name: "Cancel booking", exact: true }).click();
@@ -120,7 +120,7 @@ test("TC-APP-007-A mobile cancellation resolves shortlisted applications and ale
     const withdraw = worker.getByRole("button", { name: "Withdraw application" });
     await withdraw.click();
     await expect(worker.getByTestId("jobs-action-error-banner")).toContainText("This application changed");
-    await expect(worker.getByText(/^Job cancelled ·/)).toBeVisible();
+    await expect(worker.getByText(/^\u2068Job cancelled\u2069 · \u2068/)).toBeVisible();
     await expect(withdraw).toHaveCount(0);
     await openAlerts(worker, 1);
     const alert = worker.getByTestId(/^notifications-item-/);
@@ -128,7 +128,7 @@ test("TC-APP-007-A mobile cancellation resolves shortlisted applications and ale
     await expect(alert).not.toContainText(ownerId);
     await expect(alert).not.toContainText(/shortlist/i);
     await alert.getByRole("button", { name: "View my applications" }).click();
-    await expect(worker.getByText(/^Job cancelled ·/)).toBeVisible();
+    await expect(worker.getByText(/^\u2068Job cancelled\u2069 · \u2068/)).toBeVisible();
   } finally {
     await worker.close();
   }
@@ -289,7 +289,7 @@ test("TC-APP-006-A mobile owners can retry and filter a private shortlist while 
     await openDrawer(worker);
     await openJobsSubmenu(worker);
     await worker.getByTestId("drawer-nav-jobs-applications").click();
-    await expect(worker.getByText(/^Application submitted ·/)).toBeVisible();
+    await expect(worker.getByText(/^\u2068Application submitted\u2069 · \u2068/)).toBeVisible();
     await expect(worker.getByText(/shortlist/i)).toHaveCount(0);
     await worker.getByRole("button", { name: "View job details" }).click();
     await expect(worker.getByText("Application submitted", { exact: true })).toBeVisible();
@@ -689,7 +689,7 @@ test("TC-PRF-003-A TC-PRF-002-A mobile Home filters recent posts and reopens the
     await expect(owner.getByTestId("home-recent-count")).toContainText("1 of 1");
     const openJob = owner.getByRole("button", { name: `View job details for ${title}`, exact: true });
     await openJob.click();
-    await expect(owner.getByText(`Manage job: ${title}`, { exact: true })).toBeVisible();
+    await expect(owner.getByText(`Manage job: \u2068${title}\u2069`, { exact: true })).toBeVisible();
     await assignApplicant(owner);
     await owner.getByTestId("jobs-manage-back").click();
     await owner.getByTestId("home-filter-active").click();
@@ -697,13 +697,13 @@ test("TC-PRF-003-A TC-PRF-002-A mobile Home filters recent posts and reopens the
     await openJob.click();
     await owner.getByRole("button", { name: "Review cancellation" }).click();
     await owner.getByRole("button", { name: "Cancel booking", exact: true }).click();
-    await expect(owner.getByText("Status: cancelled", { exact: true })).toBeVisible();
+    await expect(owner.getByText("Status: \u2068cancelled\u2069", { exact: true })).toBeVisible();
     await owner.getByTestId("jobs-manage-back").click();
     await expect(owner.getByTestId("home-recent-count")).toContainText("0 of 1");
     await owner.getByTestId("home-filter-all").click();
     await openJob.click();
-    await expect(owner.getByText(`Manage job: ${title}`, { exact: true })).toBeVisible();
-    await expect(owner.getByText("Status: cancelled", { exact: true })).toBeVisible();
+    await expect(owner.getByText(`Manage job: \u2068${title}\u2069`, { exact: true })).toBeVisible();
+    await expect(owner.getByText("Status: \u2068cancelled\u2069", { exact: true })).toBeVisible();
     await expect(owner.getByRole("button", { name: "Review cancellation" })).toHaveCount(0);
   } finally {
     await worker.close();

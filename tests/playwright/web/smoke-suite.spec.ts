@@ -375,7 +375,7 @@ test("web jobs page posts connections-only job and shows visibility in posted se
   await waitForSuccessMessage(page, "Job posted.");
 
   await page.getByRole("link", { name: jobTitle }).first().click();
-  await expect(page.getByText("Visibility: Connections only").first()).toBeVisible();
+  await expect(page.getByText("Visibility: \u2068Connections only\u2069").first()).toBeVisible();
 });
 
 test("web jobs page shows posted job under 'Jobs posted by me' with applicant-management action", async ({
@@ -477,7 +477,7 @@ test("web job cards show visibility and a management action", async ({ page }) =
   const record = jobCard(page, title);
   await expect(record).toBeVisible();
   await expect(record.getByRole("button", { name: "Manage job" })).toBeVisible();
-  await expect(record.getByText("Visibility: Public", { exact: true })).toBeVisible();
+  await expect(record.getByText("Visibility: \u2068Public\u2069", { exact: true })).toBeVisible();
 });
 
 test("web connections page validates empty query", async ({ page }) => {

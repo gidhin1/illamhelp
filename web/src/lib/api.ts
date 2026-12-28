@@ -248,10 +248,16 @@ async function apiRequest<T>(
   return sendRequest<T>(path, options, accessToken);
 }
 
-function sendMemberCommand<T>(
+async function sendMemberCommand<T>(
   path: string, options: RequestInit, accessToken?: string, checkReceipt?: (result: T) => T
 ): Promise<T> {
+  const requireLogin = memberCommands.captureLogin();
+  const guard = path === "/jobs" || path.startsWith("/jobs/")
+    ? (await import("@illamhelp/shared-types/job-wording")).requireJobWording : undefined;
+  requireLogin();
+  guard?.();
   return memberCommands.send(path, String(options.body ?? ""), () => crypto.randomUUID(), async key => {
+    guard?.();
     const headers = new Headers(options.headers);
     headers.set("Idempotency-Key", key);
     const result = await sendRequest<T>(path, { ...options, headers }, accessToken);
@@ -924,7 +930,13 @@ export async function createMediaUploadTicket(
   },
   accessToken: string
 ): Promise<UploadTicketRecord> {
+  const requireLogin = memberCommands.captureLogin();
   const { mediaClient } = await import("./media-client");
+  if (payload.purpose === "job") {
+    const { requireJobWording } = await import("@illamhelp/shared-types/job-wording");
+    requireLogin();
+    requireJobWording();
+  }
   return mediaClient.createUploadTicket(payload, accessToken);
 }
 

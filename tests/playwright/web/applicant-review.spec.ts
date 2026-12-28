@@ -76,7 +76,7 @@ test("TC-APP-003-A review and assign the oldest of 101 applicants", async ({ bro
             await expect.poll(async () => Math.abs((await preview.boundingBox())!.y - before)).toBeLessThan(55);
             expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
             await last.getByRole("button", { name: "Review assignment" }).click();
-            await expect(last).toContainText(`Assign this job to ${oldest}?`);
+            await expect(last).toContainText(`Assign this job to \u2068${oldest}\u2069?`);
             if (mobile && theme === "dark") {
               await last.getByRole("button", { name: "Assign job", exact: true }).click();
               await expect(page.getByText("Job assigned.", { exact: true })).toBeVisible();

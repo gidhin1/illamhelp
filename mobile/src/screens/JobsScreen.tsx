@@ -1,3 +1,13 @@
+import {
+  applicantStatusLabel, applicationOutcome, formatJobDate, jobApplicantCount, jobError,
+  jobRecommendation, jobStatusLabel, jobVisibilityLabel, safeJobText
+} from "@illamhelp/shared-types/job-copy";
+import { jobCommon } from "@illamhelp/shared-types/messages/jobCommon";
+import { jobDetails } from "@illamhelp/shared-types/messages/jobDetails";
+import { jobLists } from "@illamhelp/shared-types/messages/jobLists";
+import { jobNative } from "@illamhelp/shared-types/messages/jobNative";
+import { navigation } from "@illamhelp/shared-types/messages/navigation";
+import { RequireJobMessages } from "../RequireJobMessages";
 import { useMediaUploader } from "../media-upload";
 import { applicantPreview } from "../member-details";
 import type { JSX } from "react";
@@ -8,7 +18,7 @@ import {
   acceptJobApplication, applyToJob, ApiRequestError, getJob,
   AuthenticatedUser, cancelBooking, closeBooking, completeBooking,
   requestMediaReview,
-  createJob, formatDate, getProfileByUserId, JobApplicationRecord, JobRecord, listJobApplications, listJobMediaPage, listJobInventory,
+  createJob, getProfileByUserId, JobApplicationRecord, JobRecord, listJobApplications, listJobMediaPage, listJobInventory,
   markPaymentDone,
   listOwnJobMedia, markPaymentReceived, MediaAssetRecord, MediaKind, ProfileRecord, PublicMediaAssetRecord, rejectJobApplication,
   revokeJobAssignment, setApplicantShortlisted,
@@ -16,17 +26,16 @@ import {
 } from "../api";
 
 import {
-  validateJobPayload, shouldForceSignOut, asError, CreateJobPayload
+  validateJobPayload, shouldForceSignOut, CreateJobPayload
 } from "../utils";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppState, FlatList, Keyboard, Modal, Platform, Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { SegmentedButtons } from "react-native-paper";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useAppStyles } from "../theme-context";
-import { AppButton, Banner, CardSurface, InputField, SectionCard, StatusLabel } from "../components";
+import { AppButton, Banner, CardSurface, InputField, SectionCard } from "../components";
 import { MediaPreviewList } from "../MediaPreviewList";
 import { SafetyActions } from "../SafetyActions";
 import {
@@ -35,6 +44,8 @@ import {
   pendingReviewMedia,
   PickedMediaFile
 } from "../MediaUploadPanel";
+
+const sortOptions = ["newest", "recommended"] as const;
 
 function isPendingJobApplicationStatus(status: JobApplicationRecord["status"]): boolean {
   return status === "applied" || status === "shortlisted";
@@ -48,13 +59,7 @@ function inferMediaKind(contentType: string): MediaKind | null {
   return null;
 }
 
-export function JobsScreen({
-  accessToken,
-  user,
-  onSessionInvalid,
-  focusedJobId, onOpenJob, onBack, active = true,
-  section = "discover"
-}: {
+interface JobsScreenProps {
   accessToken: string;
   user: AuthenticatedUser;
   onSessionInvalid: () => void;
@@ -63,7 +68,19 @@ export function JobsScreen({
   onOpenJob: (id: string) => void;
   onBack: () => void;
   section?: JobListSection;
-}): JSX.Element {
+}
+
+export function JobsScreen(props: JobsScreenProps): JSX.Element {
+  return <RequireJobMessages><JobsContent {...props} /></RequireJobMessages>;
+}
+
+function JobsContent({
+  accessToken,
+  user,
+  onSessionInvalid,
+  focusedJobId, onOpenJob, onBack, active = true,
+  section = "discover"
+}: JobsScreenProps): JSX.Element {
   const styles = useAppStyles();
   const currentUserId = user.publicUserId;
   const [entries, setEntries] = useState<JobListEntry[]>([]);
@@ -148,20 +165,20 @@ export function JobsScreen({
 
   const personName = useCallback(
     (userId: string | null | undefined): string => {
-      if (!userId) return "Not assigned yet";
-      return profilesByUserId[userId]?.displayName || `Member ${userId}`;
+      if (!userId) return jobNative.unassigned;
+      return safeJobText(profilesByUserId[userId]?.displayName, jobNative.member({ id: safeJobText(userId) }));
     },
     [profilesByUserId]
   );
   const personMeta = useCallback(
     (userId: string | null | undefined): string => {
-      if (!userId) return "No provider has been assigned yet.";
+      if (!userId) return jobNative.noProvider;
       const profile = profilesByUserId[userId];
-      if (!profile) return `Member ID: ${userId}`;
+      if (!profile) return jobNative.memberId({ id: safeJobText(userId) });
       return [
         [profile.city, profile.area].filter(Boolean).join(", "),
         profile.serviceCategories.slice(0, 2).join(", "),
-        `Member ID: ${profile.userId}`
+        jobNative.memberId({ id: safeJobText(profile.userId) })
       ].filter(Boolean).join(" · ");
     },
     [profilesByUserId]
@@ -170,25 +187,25 @@ export function JobsScreen({
   const showAssignedSection = section === "assigned";
   const showDiscoverSection = section === "discover";
   const headerCopy = useMemo(() => {
-    if (section === "applications") return { eyebrow: "Jobs", title: "My applications", subtitle: "Track your applications and see which jobs are still available." };
+    if (section === "applications") return { eyebrow: navigation.jobs, title: navigation.myApplications, subtitle: jobNative.applicationsIntro };
     if (showPostedSection) {
       return {
-        eyebrow: "Jobs",
-        title: "Posted by me",
-        subtitle: "Post jobs, review applicants, and manage your bookings."
+        eyebrow: navigation.jobs,
+        title: navigation.postedByMe,
+        subtitle: jobLists.postedIntro
       };
     }
     if (showAssignedSection) {
       return {
-        eyebrow: "Jobs",
-        title: "Assigned to me",
-        subtitle: "See the jobs assigned to you and track their progress."
+        eyebrow: navigation.jobs,
+        title: navigation.assignedToMe,
+        subtitle: jobNative.assignedIntro
       };
     }
     return {
-      eyebrow: "Jobs",
-      title: "Discover work",
-      subtitle: "Browse public jobs and jobs from your connections."
+      eyebrow: navigation.jobs,
+      title: jobNative.discoverTitle,
+      subtitle: jobLists.discoverIntro
     };
   }, [section, showAssignedSection, showPostedSection]);
 
@@ -215,7 +232,7 @@ export function JobsScreen({
         setNextCursor(null);
         setPartial(false);
       }
-      const message = asError(requestError, "Couldn’t load more jobs. Try again.");
+      const message = jobError(requestError, jobLists.moreError);
       setError(message);
       if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
@@ -259,10 +276,10 @@ export function JobsScreen({
           clearApplicants();
           applicantList.current?.scrollToOffset({ offset: 0, animated: false });
           setApplicantError(needsPageRestart(requestError)
-            ? "This list has expired. Refresh applicants to start again."
-            : "You can’t see these applicants right now. Refresh to check your access.");
+            ? jobNative.applicantsExpired
+            : jobNative.applicantsRestricted);
         } else {
-          setApplicantError(current ? "Couldn’t load more applicants. Try again." : "Couldn’t load applicants. Try again.");
+          setApplicantError(current ? jobDetails.loadMoreError : jobNative.applicantsError);
         }
         if (status === 401) onSessionInvalid();
       } finally {
@@ -323,7 +340,7 @@ export function JobsScreen({
         setOwnMedia((previous) => [...previous.filter((asset) => asset.jobId !== jobId), ...owned.value]);
       }
       if (approved.status === "rejected" || owned.status === "rejected") {
-        setJobMediaLoadError("Couldn’t refresh job media. Try refreshing again.");
+        setJobMediaLoadError(jobDetails.mediaLoadError);
       }
     } finally {
       setJobMediaLoading(false);
@@ -363,7 +380,7 @@ export function JobsScreen({
             if (generation !== loadGeneration.current) return;
             setApplicationsUnavailable(true);
             setMyApplicationsByJob({});
-            const message = asError(requestError, "Couldn’t load application details. Refresh the job to try again.");
+            const message = jobError(requestError, jobNative.applicationError);
             setError(message);
             if (shouldForceSignOut(requestError)) { onSessionInvalid(); return; }
           }
@@ -371,7 +388,7 @@ export function JobsScreen({
             const media = await listJobMediaPage(job.id, accessToken);
             if (generation === loadGeneration.current) setJobMediaByJobId({ [job.id]: media.items });
           } catch (mediaError) {
-            if (generation === loadGeneration.current) setJobMediaLoadError(asError(mediaError, "Couldn’t load job media. Refresh to try again."));
+            if (generation === loadGeneration.current) setJobMediaLoadError(jobError(mediaError, jobNative.mediaError));
           }
         } else {
           // Budget for the entire network trip, using the server's time and a monotonic clock.
@@ -399,8 +416,8 @@ export function JobsScreen({
       if (generation !== loadGeneration.current) return;
       if (focusedJobId) setJobs([]);
       const message = focusedJobId && requestError instanceof ApiRequestError && requestError.status === 404
-        ? "Job unavailable. Go back to find other jobs."
-        : asError(requestError, "Couldn’t load jobs. Try refreshing.");
+        ? jobNative.unavailable
+        : jobError(requestError, jobNative.loadError);
       setError(message);
       if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
@@ -493,7 +510,7 @@ export function JobsScreen({
       setVisibility("public");
       setSelectedApplicantProfile(null);
     } catch (requestError) {
-      const message = asError(requestError, "Couldn’t confirm the job post. Check your posted jobs before trying again.");
+      const message = jobError(requestError, jobCommon.postUnconfirmed);
       setSubmitError(message);
       if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
@@ -515,7 +532,7 @@ export function JobsScreen({
     try {
       await action();
     } catch (requestError) {
-      const message = asError(requestError, "Couldn’t update this job. Refresh the job and try again.");
+      const message = jobError(requestError, jobDetails.updateError);
       showError(message);
       if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
@@ -536,7 +553,7 @@ export function JobsScreen({
       try {
         created = await applyToJob(jobId, { message: applyMessage.trim() || undefined }, accessToken);
       } catch (requestError) {
-        const message = asError(requestError, "Couldn’t send your application. Check that the job is still open and try again.");
+        const message = jobError(requestError, jobCommon.applyError);
         setApplicationError(message);
         if (shouldForceSignOut(requestError)) onSessionInvalid();
         return;
@@ -544,7 +561,7 @@ export function JobsScreen({
       setMyApplicationsByJob((previous) => ({ ...previous, [jobId]: created }));
       setApplyMessage("");
       setApplyingJobId(null);
-      setJobActionSuccess("Application submitted.");
+      setJobActionSuccess(jobCommon.submitted);
     });
   };
 
@@ -557,14 +574,14 @@ export function JobsScreen({
       } catch (failure) {
         if (generation !== loadGeneration.current) return;
         if (!(failure instanceof ApiRequestError) || ![403, 404, 409].includes(failure.status)) throw failure;
-        setJobActionError("This application changed. Check My applications for the latest outcome.");
+        setJobActionError(jobCommon.applicationChanged);
         await load();
         return;
       }
       if (generation !== loadGeneration.current) return;
       if (focusedJobId) setMyApplicationsByJob(previous => ({ ...previous, [updated.jobId]: updated }));
       else await load();
-      setJobActionSuccess("Application withdrawn.");
+      setJobActionSuccess(jobCommon.withdrawn);
     });
   };
 
@@ -589,7 +606,7 @@ export function JobsScreen({
         if (!(error instanceof ApiRequestError) || ![403, 404, 409].includes(error.status)) throw error;
         // Discard stale decisions and cursors before checking the job and its current ownership.
         applicantList.current?.scrollToOffset({ offset: 0, animated: false });
-        setJobActionError("This application may have changed. Check the latest details before trying again.");
+        setJobActionError(jobDetails.applicationChanged);
         await load(shortlistedOnly);
         return;
       }
@@ -607,7 +624,7 @@ export function JobsScreen({
         : job));
       applicantList.current?.scrollToOffset({ offset: 0, animated: false });
       await load();
-      setJobActionSuccess("Job assigned.");
+      setJobActionSuccess(jobDetails.assigned);
     }, setAssignmentError);
   };
 
@@ -641,7 +658,7 @@ export function JobsScreen({
       async rejected => {
         await updateApplicant(rejected);
         setDecisionReason("");
-        setJobActionSuccess("Applicant rejected.");
+        setJobActionSuccess(jobDetails.rejectionSuccess);
       }
     );
   };
@@ -667,8 +684,8 @@ export function JobsScreen({
     if (loading || pending.current || jobActionLoadingId) return;
     const applicationId = bookingDecision?.applicationId ?? null;
     const conflict = action === "revoke"
-      ? "The assignment changed or the time to revoke it has passed."
-      : "This booking changed. Check the latest details before trying again.";
+      ? jobNative.revokeChanged
+      : jobNative.bookingChanged;
     if ((action === "cancel" || action === "revoke") && (
       bookingDecision?.action !== action || bookingDecision.jobId !== job.id ||
       applicationId !== (job.acceptedApplicationId ?? null) ||
@@ -738,47 +755,47 @@ export function JobsScreen({
 
     return (
       <CardSurface variant="action" testID={`jobs-booking-${job.id}`}>
-        <Text style={styles.cardTitle} accessibilityRole="header">Booking</Text>
+        <Text style={styles.cardTitle} accessibilityRole="header">{jobDetails.booking}</Text>
         <Text style={styles.dataTitle}>{booking.label}</Text>
         <Text style={styles.cardBodyMuted}>{booking.next}</Text>
         {role === "owner" && job.status === "accepted" && !loading ? (
           <Text style={styles.dataMeta} accessibilityLiveRegion="polite" testID="jobs-revoke-deadline">
             {booking.canRevoke
-              ? `Revoke before work starts and by ${formatDate(job.assignmentRevokeUntil)}.`
-              : "The time to revoke this assignment has passed."}
+              ? jobNative.revokeBefore({ date: formatJobDate(job.assignmentRevokeUntil) })
+              : jobNative.revokeEnded}
           </Text>
         ) : null}
         {notice ? <Banner tone={notice.tone} message={notice.message} /> : null}
         {decision ? (
           <>
             <Text style={styles.dataTitle}>{bookingConfirmation[decision].prompt}</Text>
-            <InputField
+            <InputField wrapLabel
               label={bookingConfirmation[decision].reason}
               value={bookingReason}
               onChangeText={setBookingReason}
               multiline
               testID={`jobs-${decision}-reason`}
             />
-            <AppButton
-              label={jobActionLoadingId ? "Updating…" : bookingActions[decision].label}
+            <AppButton wrapLabel
+              label={jobActionLoadingId ? jobDetails.updating : bookingActions[decision].label}
               disabled={busy}
               onPress={() => void onUpdateJobStatus(job, decision)}
               testID={decision === "revoke" ? `jobs-revoke-assignment-${job.id}` : `jobs-cancel-${job.id}`}
             />
-            <AppButton label="Keep booking" variant="ghost" disabled={!!jobActionLoadingId} onPress={() => review(null)} testID="jobs-keep-booking" />
+            <AppButton wrapLabel label={jobDetails.keepBooking} variant="ghost" disabled={!!jobActionLoadingId} onPress={() => review(null)} testID="jobs-keep-booking" />
           </>
         ) : (
           <>
             {primary ? (
-              <AppButton
-                label={jobActionLoadingId === `${primary}-${job.id}` ? "Updating…" : bookingActions[primary].label}
+              <AppButton wrapLabel
+                label={jobActionLoadingId === `${primary}-${job.id}` ? jobDetails.updating : bookingActions[primary].label}
                 disabled={busy}
                 onPress={() => void onUpdateJobStatus(job, primary)}
                 testID={`jobs-${primary}-${job.id}`}
               />
             ) : null}
-            {booking.canRevoke ? <AppButton label="Review revocation" variant="secondary" disabled={busy} onPress={() => review("revoke")} testID={`jobs-review-revoke-${job.id}`} /> : null}
-            {booking.canCancel ? <AppButton label="Review cancellation" variant="ghost" disabled={busy} onPress={() => review("cancel")} testID={`jobs-review-cancel-${job.id}`} /> : null}
+            {booking.canRevoke ? <AppButton wrapLabel label={jobDetails.reviewRevoke} variant="secondary" disabled={busy} onPress={() => review("revoke")} testID={`jobs-review-revoke-${job.id}`} /> : null}
+            {booking.canCancel ? <AppButton wrapLabel label={jobDetails.reviewCancel} variant="ghost" disabled={busy} onPress={() => review("cancel")} testID={`jobs-review-cancel-${job.id}`} /> : null}
           </>
         )}
       </CardSurface>
@@ -799,11 +816,11 @@ export function JobsScreen({
     const files: PickedMediaFile[] = [];
     for (const asset of result.assets) {
       if (!asset?.mimeType || !asset.size) {
-        setJobMediaError("Choose images or videos with readable file sizes.");
+        setJobMediaError(jobNative.chooseSized);
         return;
       }
       if (!inferMediaKind(asset.mimeType)) {
-        setJobMediaError("Only job photos and videos are supported.");
+        setJobMediaError(jobNative.unsupportedType);
         return;
       }
       files.push({
@@ -821,7 +838,7 @@ export function JobsScreen({
     setJobMediaSuccess(null);
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) {
-      setJobMediaError("Allow camera access in Settings, or choose a file from this device.");
+      setJobMediaError(jobNative.cameraDenied);
       return;
     }
     const result = await ImagePicker.launchCameraAsync({
@@ -836,11 +853,11 @@ export function JobsScreen({
     const mimeType = asset.mimeType ?? (asset.type === "video" ? "video/mp4" : "image/jpeg");
     const size = asset.fileSize ?? 0;
     if (!size) {
-      setJobMediaError("Choose an image or video with a readable file size.");
+      setJobMediaError(jobNative.chooseSizedSingle);
       return;
     }
     if (!inferMediaKind(mimeType)) {
-      setJobMediaError("Only job photos and videos are supported.");
+      setJobMediaError(jobNative.unsupportedType);
       return;
     }
     setPickedJobMediaFiles((previous) => [...previous, {
@@ -854,12 +871,12 @@ export function JobsScreen({
   const onUploadPickedJobMedia = async (jobId: string): Promise<void> => {
     if (uploadInFlight.current || jobMediaUploading) return;
     if (pickedJobMediaFiles.length === 0) {
-      setJobMediaError("Choose one or more job photos or videos first.");
+      setJobMediaError(jobDetails.chooseFiles);
       return;
     }
     const invalidFile = pickedJobMediaFiles.find((file) => !inferMediaKind(file.mimeType));
     if (invalidFile) {
-      setJobMediaError(`Only job photos and videos are supported. Remove ${invalidFile.name}.`);
+      setJobMediaError(jobDetails.invalidFile({ name: safeJobText(invalidFile.name) }));
       return;
     }
     uploadInFlight.current = true;
@@ -877,13 +894,13 @@ export function JobsScreen({
         setPickedJobMediaFiles(previous => previous.filter(item => item !== file));
       }
     } catch (requestError) {
-      const message = asError(requestError, "Couldn’t upload the remaining files. Try uploading them again.");
+      const message = jobError(requestError, jobDetails.uploadError);
       setJobMediaError(message);
       if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {
-      if (uploadedCount) setJobMediaSuccess(`${uploadedCount} job ${uploadedCount === 1 ? "file" : "files"} uploaded for review.`);
+      if (uploadedCount) setJobMediaSuccess(jobDetails.uploaded({ count: uploadedCount }));
       uploadInFlight.current = false;
       setJobMediaUploading(false);
     }
@@ -898,7 +915,7 @@ export function JobsScreen({
       pending.current = null;
       loadGeneration.current++;
       setLoading(false);
-      setJobActionSuccess("Member blocked.");
+      setJobActionSuccess(jobNative.blocked);
       setJobActionError(null);
       setApplyingJobId(null);
       setProfilesByUserId({});
@@ -930,24 +947,24 @@ export function JobsScreen({
           {job.category} · {job.locationText}
         </Text>
         <Text style={styles.dataMeta}>
-          Visibility: {job.visibility === "connections_only" ? "Connections only" : "Public"}
+          {jobCommon.visibility({ visibility: jobVisibilityLabel(job.visibility) })}
         </Text>
-        <StatusLabel label={job.status.replaceAll("_", " ")} />
+        <Text style={styles.pill}>{jobStatusLabel(job.status)}</Text>
         {application ? (
           <Text style={styles.dataMeta}>
-            {isPendingJobApplicationStatus(application.status) ? "Application submitted" : `Your application: ${application.status}`}
+            {applicationOutcome(application.status)}
           </Text>
         ) : null}
-        <Text style={styles.dataMeta}>Posted by: {personName(job.seekerUserId)}</Text>
+        <Text style={styles.dataMeta}>{jobNative.postedBy({ member: personName(job.seekerUserId) })}</Text>
         <Text style={styles.dataMeta}>{personMeta(job.seekerUserId)}</Text>
-        <SafetyActions {...safety} subjectType="member" subjectId={job.seekerUserId} label="Report member"
+        <SafetyActions {...safety} subjectType="member" subjectId={job.seekerUserId} label={jobNative.reportMember}
           disabled={loading || !!jobActionLoadingId} block={memberBlock(job.seekerUserId)} />
         <Text style={styles.dataMeta}>{job.description}</Text>
-        <Text style={styles.dataMeta}>Posted: {formatDate(job.createdAt)}</Text>
+        <Text style={styles.dataMeta}>{jobNative.posted({ date: formatJobDate(job.createdAt) })}</Text>
         {canApply && applyingJobId === job.id ? (
           <View style={styles.stackSmall}>
-            <InputField
-              label="Message to the job poster (optional)"
+            <InputField wrapLabel
+              label={jobCommon.applicationMessage}
               value={applyMessage}
               onChangeText={(message) => { setApplyMessage(message); setApplicationError(null); }}
               multiline
@@ -955,17 +972,17 @@ export function JobsScreen({
             />
             <Text style={styles.dataMeta}>{applicationMessageHint}</Text>
             {applicationError ? <Banner tone="error" message={applicationError} testID="jobs-application-error" /> : null}
-            <AppButton
-              label={jobActionLoadingId === `apply-${job.id}` ? "Applying..." : "Submit application"}
+            <AppButton wrapLabel
+              label={jobActionLoadingId === `apply-${job.id}` ? jobNative.applying : jobCommon.submit}
               onPress={() => void onApply(job.id)}
               disabled={!!jobActionLoadingId}
               testID={`jobs-apply-submit-${job.id}`}
             />
-            <AppButton label="Cancel application" variant="ghost" disabled={!!jobActionLoadingId} onPress={() => setApplyingJobId(null)} />
+            <AppButton wrapLabel label={jobNative.cancelApplication} variant="ghost" disabled={!!jobActionLoadingId} onPress={() => setApplyingJobId(null)} />
           </View>
         ) : canApply ? (
-          <AppButton
-            label="Apply for job"
+          <AppButton wrapLabel
+            label={jobCommon.applyJob}
             disabled={!!jobActionLoadingId}
             onPress={() => {
               setApplyMessage("");
@@ -977,12 +994,12 @@ export function JobsScreen({
         ) : null}
         {canWithdraw && application ? (
           <>
-          <Text style={styles.dataMeta}>Withdrawal is final for this job.</Text>
-          <AppButton
+          <Text style={styles.dataMeta}>{jobCommon.withdrawalFinal}</Text>
+          <AppButton wrapLabel
             label={
               jobActionLoadingId === `withdraw-${application.id}`
-                ? "Removing..."
-                : "Withdraw application"
+                ? jobDetails.withdrawing
+                : jobCommon.withdraw
             }
             onPress={() => {
               void onWithdraw(application.id);
@@ -998,11 +1015,11 @@ export function JobsScreen({
         <MediaPreviewList
           items={approvedMedia(jobMediaByJobId[job.id] ?? [])}
           reporting={safety}
-          emptyText={jobMediaLoadError ? "" : loading ? "Loading job media…" : "No approved job media yet."}
+          emptyText={jobMediaLoadError ? "" : loading ? jobDetails.mediaLoading : jobLists.noMedia}
           deferVideo
           testID={`jobs-media-${job.id}`}
         />
-        <SafetyActions {...safety} subjectType="job" subjectId={job.id} label="Report job" />
+        <SafetyActions {...safety} subjectType="job" subjectId={job.id} label={jobCommon.reportJob} />
       </CardSurface>
     );
   };
@@ -1011,8 +1028,8 @@ export function JobsScreen({
     <>
       <View style={styles.screenHeader}>
         <Text style={styles.pill}>{headerCopy.eyebrow}</Text>
-        <Text style={styles.screenTitle}>{focusedJobId ? "Job details" : headerCopy.title}</Text>
-        {focusedJobId ? <AppButton label="Go back" variant="ghost" onPress={onBack} testID="jobs-manage-back" /> :
+        <Text style={styles.screenTitle}>{focusedJobId ? jobDetails.title : headerCopy.title}</Text>
+        {focusedJobId ? <AppButton wrapLabel label={jobNative.back} variant="ghost" onPress={onBack} testID="jobs-manage-back" /> :
           <Text style={styles.screenSubtitle}>{headerCopy.subtitle}</Text>}
       </View>
       {error ? <Banner tone="error" message={error} testID="jobs-error-banner" /> : null}
@@ -1020,7 +1037,7 @@ export function JobsScreen({
         <CardSurface variant="action">
           <Banner tone="success" message={confirmation.message} testID="jobs-success-banner" />
           <Text style={styles.dataTitle}>{postedJob.title}</Text>
-          <AppButton label={confirmation.action} variant="secondary" onPress={() => onOpenJob(postedJob.id)} testID="jobs-posted-review" />
+          <AppButton wrapLabel label={confirmation.action} variant="secondary" onPress={() => onOpenJob(postedJob.id)} testID="jobs-posted-review" />
         </CardSurface>
       ) : null}
       {jobActionError ? (
@@ -1033,8 +1050,8 @@ export function JobsScreen({
   );
 
   const refresh = (
-    <AppButton
-      label={loading ? "Refreshing…" : focusedJobId ? "Refresh job details" : "Refresh jobs"}
+    <AppButton wrapLabel
+      label={loading ? jobNative.refreshing : focusedJobId ? jobNative.refreshDetails : jobLists.refresh}
       onPress={() => void load(shortlistedOnly)}
       variant="ghost"
       disabled={loading || !!jobActionLoadingId}
@@ -1045,7 +1062,9 @@ export function JobsScreen({
   if (selectedOwnJob) {
     const busy = !!jobActionLoadingId || selectedOwnJobLoading || loading;
     const count = applicantPage
-      ? `Showing ${applicantPage.items.length} of ${applicantPage.total} ${shortlistedOnly ? "shortlisted " : ""}${applicantPage.total === 1 ? "applicant" : "applicants"}`
+      ? (shortlistedOnly ? jobDetails.shortlistedTotal : jobDetails.applicantTotal)({
+          shown: applicantPage.items.length, count: applicantPage.total
+        })
       : null;
     const closeProfile = () => setSelectedApplicantProfile(null);
     return (
@@ -1066,29 +1085,32 @@ export function JobsScreen({
           ListHeaderComponent={
             <View style={styles.stackSmall}>
               {heading}
-              <SectionCard title={`Manage job: ${selectedOwnJob.title}`} subtitle={`Status: ${selectedOwnJob.status}`}>
+              <SectionCard
+                title={jobNative.manage({ title: safeJobText(selectedOwnJob.title, jobLists.unavailable) })}
+                subtitle={jobNative.status({ status: jobStatusLabel(selectedOwnJob.status) })}
+              >
                 {selectedOwnJob.assignedProviderUserId ? (
                   <>
                     <Text style={styles.dataTitle} testID="jobs-assigned-provider">
-                      Assigned to {personName(selectedOwnJob.assignedProviderUserId)}
+                      {jobDetails.assignedTo({ member: personName(selectedOwnJob.assignedProviderUserId) })}
                     </Text>
                     <SafetyActions key={selectedOwnJob.assignedProviderUserId} {...safety} subjectType="member"
-                      subjectId={selectedOwnJob.assignedProviderUserId} label="Report member"
+                      subjectId={selectedOwnJob.assignedProviderUserId} label={jobNative.reportMember}
                       disabled={busy} block={memberBlock(selectedOwnJob.assignedProviderUserId)} />
                   </>
                 ) : null}
                 {selectedOwnJob.status !== "posted" ? renderBooking(selectedOwnJob, "owner") : null}
-                <Text style={styles.cardTitle} accessibilityRole="header">Applicants</Text>
+                <Text style={styles.cardTitle} accessibilityRole="header">{jobDetails.applicants}</Text>
                 {selectedOwnJob.status === "posted" ? (
                   <>
-                    <Text style={styles.cardBodyMuted}>Only you can see your shortlist. Applicants won’t be notified.</Text>
+                    <Text style={styles.cardBodyMuted}>{jobDetails.shortlistPrivacy}</Text>
                     <View style={styles.roleRow}>
                       {[false, true].map(filtered => {
                         const selected = filtered === shortlistedOnly;
                         return (
-                          <AppButton
+                          <AppButton wrapLabel
                             key={filtered ? "shortlist" : "all"}
-                            label={filtered ? "Shortlist" : "All applicants"}
+                            label={filtered ? jobDetails.shortlist : jobDetails.allApplicants}
                             selected={selected}
                             disabled={busy}
                             variant={selected ? "primary" : "secondary"}
@@ -1106,10 +1128,10 @@ export function JobsScreen({
                   </>
                 ) : null}
                 {count ? <Text style={styles.cardBodyMuted} accessibilityLiveRegion="polite" testID="jobs-applicants-count">{count}</Text> : null}
-                {!applicantPage && (loading || selectedOwnJobLoading) ? <Text style={styles.cardBodyMuted}>Loading applicants…</Text> : null}
+                {!applicantPage && (loading || selectedOwnJobLoading) ? <Text style={styles.cardBodyMuted}>{jobDetails.applicantsLoading}</Text> : null}
                 {applicantPage?.total === 0 ? (
                   <Text style={styles.cardBodyMuted} testID="jobs-applicants-empty">
-                    {shortlistedOnly ? "Your shortlist is empty. Choose All applicants to add someone." : "No applicants yet."}
+                    {shortlistedOnly ? jobNative.shortlistEmpty : jobNative.applicantsEmpty}
                   </Text>
                 ) : null}
               </SectionCard>
@@ -1121,41 +1143,41 @@ export function JobsScreen({
             return (
               <CardSurface variant="record" testID={`jobs-applicant-card-${application.id}`}>
                 <Text style={styles.dataTitle}>{member}</Text>
-                {application.status === "shortlisted" ? <StatusLabel label="Shortlisted" /> : null}
+                {application.status === "shortlisted" ? <Text style={styles.pill}>{applicantStatusLabel(application.status)}</Text> : null}
                 <Text style={styles.dataMeta}>
-                  Applied {formatDate(application.createdAt)}{isPendingJobApplicationStatus(application.status) ? "" :
-                    application.status === "cancelled" ? " · Job cancelled" : ` · ${application.status}`}
+                  {jobDetails.appliedOn({ date: formatJobDate(application.createdAt) })}
+                  {!isPendingJobApplicationStatus(application.status) && <> · {applicantStatusLabel(application.status)}</>}
                 </Text>
                 {application.message ? <Text style={styles.cardBody}>{application.message}</Text> : null}
                 {profileErrorId === application.providerUserId ? (
-                  <Banner tone="error" message="Couldn’t open this profile. Try again." />
+                  <Banner tone="error" message={jobNative.profileError} />
                 ) : null}
-                <AppButton
-                  label="View profile"
+                <AppButton wrapLabel
+                  label={jobDetails.viewProfile}
                   loading={jobActionLoadingId === `applicant-profile-${application.providerUserId}`}
                   onPress={() => void onViewApplicantProfile(application.providerUserId)}
                   variant="ghost"
                   disabled={busy}
                   testID={`jobs-applicant-profile-${application.id}`}
                 />
-                <SafetyActions {...safety} subjectType="interaction" subjectId={application.id} label="Report application"
+                <SafetyActions {...safety} subjectType="interaction" subjectId={application.id} label={jobCommon.reportApplication}
                   disabled={busy} block={application.providerUserId === selectedOwnJob.assignedProviderUserId
                     ? undefined : memberBlock(application.providerUserId)} />
                 {pendingDecision && assigningId !== application.id ? (
                   <>
                     {shortlistErrorId === application.id ? (
-                      <Banner tone="error" message="Couldn’t confirm this change. Check your connection and try again." />
+                      <Banner tone="error" message={jobNative.shortlistError} />
                     ) : null}
-                    <AppButton
-                      label={application.status === "shortlisted" ? "Remove from shortlist" : "Add to shortlist"}
+                    <AppButton wrapLabel
+                      label={application.status === "shortlisted" ? jobDetails.removeShortlist : jobDetails.addShortlist}
                       variant="secondary"
                       loading={jobActionLoadingId === `shortlist-${application.id}`}
                       disabled={busy}
                       onPress={() => void onShortlistApplicant(application)}
                       testID={`jobs-applicant-shortlist-${application.id}`}
                     />
-                    <AppButton
-                      label="Review assignment"
+                    <AppButton wrapLabel
+                      label={jobDetails.reviewAssignment}
                       onPress={() => {
                         setAssigningId(application.id);
                         setAssignmentError(null);
@@ -1163,8 +1185,8 @@ export function JobsScreen({
                       disabled={busy}
                       testID={`jobs-applicant-review-${application.id}`}
                     />
-                    <AppButton
-                      label={jobActionLoadingId === `reject-${application.id}` ? "Rejecting…" : "Reject applicant"}
+                    <AppButton wrapLabel
+                      label={jobActionLoadingId === `reject-${application.id}` ? jobNative.rejecting : jobDetails.rejectApplicant}
                       onPress={() => void onRejectApplicant(application.id)}
                       variant="secondary"
                       disabled={busy}
@@ -1174,15 +1196,15 @@ export function JobsScreen({
                 ) : null}
                 {pendingDecision && assigningId === application.id ? (
                   <View style={styles.stackSmall}>
-                    <Text style={styles.cardBody}>Assign this job to {member}? Other pending applications for this job will close.</Text>
+                    <Text style={styles.cardBody}>{jobDetails.assignmentPrompt({ member: safeJobText(member) })}</Text>
                     {assignmentError ? <Banner tone="error" message={assignmentError} /> : null}
-                    <AppButton
-                      label={jobActionLoadingId === `accept-${application.id}` ? "Assigning…" : "Assign job"}
+                    <AppButton wrapLabel
+                      label={jobActionLoadingId === `accept-${application.id}` ? jobNative.assigning : jobDetails.assign}
                       onPress={() => void onAcceptApplicant(application)}
                       disabled={busy}
                       testID={`jobs-applicant-accept-${application.id}`}
                     />
-                    <AppButton label="Keep reviewing" variant="ghost" disabled={busy} onPress={() => setAssigningId(null)} />
+                    <AppButton wrapLabel label={jobDetails.keepReviewing} variant="ghost" disabled={busy} onPress={() => setAssigningId(null)} />
                   </View>
                 ) : null}
               </CardSurface>
@@ -1193,8 +1215,8 @@ export function JobsScreen({
               {applicantPage?.items.length ? <Text style={styles.cardBodyMuted}>{count}</Text> : null}
               {applicantError ? <Banner tone="error" message={applicantError} testID="jobs-applicants-error" /> : null}
               {applicantPage?.nextCursor || applicantError ? (
-                <AppButton
-                  label={!applicantPage ? "Refresh applicants" : applicantError ? "Retry loading more applicants" : "Load more applicants"}
+                <AppButton wrapLabel
+                  label={!applicantPage ? jobDetails.refreshApplicants : applicantError ? jobDetails.retryMore : jobDetails.loadMore}
                   variant="secondary"
                   loading={selectedOwnJobLoading}
                   disabled={busy}
@@ -1204,29 +1226,29 @@ export function JobsScreen({
               ) : null}
               {selectedOwnJob.status === "posted" ? (
                 <>
-                  <InputField
-                    label="Decision reason (optional)"
+                  <InputField wrapLabel
+                    label={jobDetails.decisionReason}
                     value={decisionReason}
                     onChangeText={setDecisionReason}
-                    placeholder="You can add a reason for the record."
                     multiline
                     testID="jobs-decision-reason"
                   />
+                  <Text style={styles.cardBodyMuted}>{jobDetails.decisionPlaceholder}</Text>
                   {renderBooking(selectedOwnJob, "owner")}
                 </>
               ) : null}
               <CardSurface variant="action">
                 <MediaUploadPanel
-                  title="Job photos and videos"
-                  description="Add photos or videos of the work. Only people who can view this job can see them after approval."
-                  pickLabel="Choose job photos or videos"
-                  cameraLabel="Take a job photo or video"
-                  uploadLabel="Upload for review"
+                  title={jobDetails.mediaTitle}
+                  description={jobDetails.mediaHint}
+                  pickLabel={jobDetails.mediaPicker}
+                  cameraLabel={jobNative.camera}
+                  uploadLabel={jobDetails.upload}
                   pickedFiles={pickedJobMediaFiles}
                   pendingItems={pendingReviewMedia(ownMedia.filter((asset) => asset.jobId === selectedOwnJob.id && asset.state !== "uploaded"))}
                   rejectedItems={ownMedia.filter((asset) => asset.jobId === selectedOwnJob.id && asset.state === "rejected")}
                   onRequestReview={async (mediaId) => {
-                    if (!accessToken) throw new Error("Sign in to request a review.");
+                    if (!accessToken) throw new Error(jobDetails.mediaReviewSignIn);
                     const updated = await requestMediaReview(mediaId, accessToken);
                     setOwnMedia((previous) => previous.map((asset) => asset.id === updated.id ? updated : asset));
                   }}
@@ -1241,15 +1263,15 @@ export function JobsScreen({
                   onUpload={() => void onUploadPickedJobMedia(selectedOwnJob.id)}
                 />
                 {jobMediaLoadError ? <Banner tone="error" message={jobMediaLoadError} /> : null}
-                <Text style={styles.cardTitle} accessibilityRole="header">Approved media</Text>
+                <Text style={styles.cardTitle} accessibilityRole="header">{jobDetails.mediaApproved}</Text>
                 <MediaPreviewList
                   items={approvedMedia(jobMediaByJobId[selectedOwnJob.id] ?? [])}
-                  emptyText={jobMediaLoading ? "Loading job media…" : "No approved job photos or videos yet."}
+                  emptyText={jobMediaLoading ? jobDetails.mediaLoading : jobDetails.mediaEmpty}
                   testID={`jobs-selected-media-${selectedOwnJob.id}`}
                   deferVideo
                 />
-                <AppButton
-                  label={jobMediaLoading ? "Refreshing media…" : "Refresh job media"}
+                <AppButton wrapLabel
+                  label={jobMediaLoading ? jobDetails.mediaRefreshing : jobDetails.refreshMedia}
                   variant="secondary"
                   disabled={jobMediaLoading || jobMediaUploading}
                   onPress={() => void refreshOwnJobMedia(selectedOwnJob.id)}
@@ -1265,18 +1287,20 @@ export function JobsScreen({
             <SafeAreaView style={styles.safeArea}>
               <ScrollView style={styles.appContent} contentContainerStyle={styles.screenScroll}
                 automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled">
-                <AppButton label="Back to applicants" variant="ghost" onPress={closeProfile} />
-                <SectionCard title="Applicant profile" subtitle={`Member ID: ${selectedApplicantProfile.userId}`}>
+                <AppButton wrapLabel label={jobDetails.backToApplicants} variant="ghost" onPress={closeProfile} />
+                <SectionCard title={jobDetails.profileTitle} subtitle={jobNative.memberId({ id: safeJobText(selectedApplicantProfile.userId) })}>
                   <Text style={styles.dataTitle}>{selectedApplicantProfile.displayName}</Text>
                   <Text style={styles.cardBody}>
-                    Location: {[selectedApplicantProfile.city, selectedApplicantProfile.area].filter(Boolean).join(", ") || "Not provided"}
+                    {jobNative.location({ location: safeJobText(
+                      [selectedApplicantProfile.city, selectedApplicantProfile.area].filter(Boolean).join(", "), jobDetails.notProvided
+                    ) })}
                   </Text>
                   <Text style={styles.cardBody}>
-                    Services: {selectedApplicantProfile.serviceCategories.join(", ") || "Not provided"}
+                    {jobNative.services({ services: safeJobText(selectedApplicantProfile.serviceCategories.join(", "), jobDetails.notProvided) })}
                   </Text>
-                  <Text style={styles.cardBody}>Phone: {selectedApplicantProfile.phone}</Text>
+                  <Text style={styles.cardBody}>{jobNative.phone({ phone: safeJobText(selectedApplicantProfile.phone, jobDetails.hidden) })}</Text>
                   <SafetyActions key={selectedApplicantProfile.userId} {...safety} subjectType="member"
-                    subjectId={selectedApplicantProfile.userId} label="Report member"
+                    subjectId={selectedApplicantProfile.userId} label={jobNative.reportMember}
                     disabled={busy} block={memberBlock(selectedApplicantProfile.userId)} />
                 </SectionCard>
               </ScrollView>
@@ -1301,62 +1325,63 @@ export function JobsScreen({
         <>
           {showPostedSection ? (
             <>
-              <SectionCard title="Create job">
+              <SectionCard title={jobLists.create}>
                 {submitError ? <Banner tone="error" message={submitError} testID="jobs-submit-error-banner" /> : null}
-                <InputField
-                  label="Category"
+                <InputField wrapLabel
+                  label={jobLists.category}
                   value={category}
                   onChangeText={(value) => {
                     latestDraftRef.current.category = value;
                     setCategory(value);
                   }}
-                  placeholder="plumber"
+                  placeholder={jobNative.categoryExample}
                   testID="jobs-category"
                 />
-                <InputField
-                  label="Title"
+                <InputField wrapLabel
+                  label={jobLists.title}
                   value={title}
                   onChangeText={(value) => {
                     latestDraftRef.current.title = value;
                     setTitle(value);
                   }}
-                  placeholder="Kitchen sink leakage repair"
+                  placeholder={jobNative.titleExample}
                   testID="jobs-title"
                 />
-                <InputField
-                  label="Description"
+                <InputField wrapLabel
+                  label={jobLists.description}
                   value={description}
                   onChangeText={(value) => {
                     latestDraftRef.current.description = value;
                     setDescription(value);
                   }}
-                  placeholder="Describe the work you need done."
                   multiline
                   testID="jobs-description"
                 />
-                <InputField
-                  label="Location"
+                <Text style={styles.cardBodyMuted}>{jobLists.descriptionHint}</Text>
+                <InputField wrapLabel
+                  label={jobLists.location}
                   value={locationText}
                   onChangeText={(value) => {
                     latestDraftRef.current.locationText = value;
                     setLocationText(value);
                   }}
-                  placeholder="Area and city, town or village"
                   testID="jobs-location"
                 />
-                <InputField label="Public city or district (optional)" value={locationLabel} onChangeText={setLocationLabel}
-                  placeholder="Shown on Discover. Leave out street addresses." testID="jobs-public-location" />
-                <Text style={styles.fieldLabel}>Visibility</Text>
+                <Text style={styles.cardBodyMuted}>{jobNative.locationHint}</Text>
+                <InputField wrapLabel label={jobLists.publicLocation} value={locationLabel} onChangeText={setLocationLabel}
+                  testID="jobs-public-location" />
+                <Text style={styles.cardBodyMuted}>{jobLists.publicLocationHint}</Text>
+                <Text style={styles.fieldLabel}>{jobLists.visibility}</Text>
                 <View style={styles.roleRow}>
                   <Pressable
-                    style={[styles.roleChip, visibility === "public" ? styles.roleChipSelected : null]}
+                    style={[styles.roleChip, { maxWidth: "100%" }, visibility === "public" ? styles.roleChipSelected : null]}
                     onPress={() => {
                       latestDraftRef.current.visibility = "public";
                       setVisibility("public");
                     }}
                     testID="jobs-visibility-public"
                     accessibilityRole="radio"
-                    accessibilityLabel="Make job visible to everyone"
+                    accessibilityLabel={jobNative.publicOption}
                     accessibilityState={{ selected: visibility === "public" }}
                   >
                     <Text
@@ -1365,12 +1390,12 @@ export function JobsScreen({
                         visibility === "public" ? styles.roleChipLabelSelected : null
                       ]}
                     >
-                      Public
+                      {jobVisibilityLabel("public")}
                     </Text>
                   </Pressable>
                   <Pressable
                     style={[
-                      styles.roleChip,
+                      styles.roleChip, { maxWidth: "100%" },
                       visibility === "connections_only" ? styles.roleChipSelected : null
                     ]}
                     onPress={() => {
@@ -1379,7 +1404,7 @@ export function JobsScreen({
                     }}
                     testID="jobs-visibility-connections"
                     accessibilityRole="radio"
-                    accessibilityLabel="Make job visible to connections only"
+                    accessibilityLabel={jobNative.connectionsOption}
                     accessibilityState={{ selected: visibility === "connections_only" }}
                   >
                     <Text
@@ -1388,15 +1413,15 @@ export function JobsScreen({
                         visibility === "connections_only" ? styles.roleChipLabelSelected : null
                       ]}
                     >
-                      Connections only
+                      {jobVisibilityLabel("connections_only")}
                     </Text>
                   </Pressable>
                 </View>
                 <Text style={styles.cardBodyMuted}>
-                  {visibility === "public" ? "Members can find this job." : "Only accepted connections can find this job."}
+                  {visibility === "public" ? jobNative.publicHint : jobNative.connectionsHint}
                 </Text>
-                <AppButton
-                  label={submitting ? "Posting..." : "Post job"}
+                <AppButton wrapLabel
+                  label={submitting ? jobNative.posting : jobLists.post}
                   onPress={() => {
                     void onCreate();
                   }}
@@ -1408,63 +1433,83 @@ export function JobsScreen({
             </>
           ) : null}
           {showDiscoverSection && (
-            <SectionCard title="Find open jobs">
-              <InputField label="Keywords" value={filterDraft.q} onChangeText={q => setFilterDraft({ ...filterDraft, q })} testID="jobs-filter-keywords" />
-              <InputField label="Trade" value={filterDraft.category} onChangeText={category => setFilterDraft({ ...filterDraft, category })} testID="jobs-filter-trade" />
-              <InputField label="City or district" value={filterDraft.area} onChangeText={area => setFilterDraft({ ...filterDraft, area })} testID="jobs-filter-area" />
-              <Text style={styles.cardBodyMuted}>Leave the city blank to search across India.</Text>
+            <SectionCard title={jobNative.findOpen}>
+              <InputField wrapLabel label={jobLists.keywords} value={filterDraft.q} onChangeText={q => setFilterDraft({ ...filterDraft, q })} testID="jobs-filter-keywords" />
+              <InputField wrapLabel label={jobLists.trade} value={filterDraft.category} onChangeText={category => setFilterDraft({ ...filterDraft, category })} testID="jobs-filter-trade" />
+              <InputField wrapLabel label={jobLists.area} value={filterDraft.area} onChangeText={area => setFilterDraft({ ...filterDraft, area })} testID="jobs-filter-area" />
+              <Text style={styles.cardBodyMuted}>{jobNative.areaHint}</Text>
               {recommendedAvailable && <>
-                <Text style={styles.dataMeta}>Sort jobs</Text>
-                <SegmentedButtons value={filters.sort ?? "newest"}
-                  onValueChange={value => { Keyboard.dismiss(); setFilters(current => ({ ...current, sort: value === "recommended" ? "recommended" : "newest" })); }}
-                  buttons={[{ value: "newest", label: "Newest" }, { value: "recommended", label: "Recommended" }]} />
+                <Text style={styles.dataMeta}>{jobLists.sort}</Text>
+                <View style={styles.roleRow}>
+                  {sortOptions.map(sort => {
+                    const selected = sort === (filters.sort ?? "newest");
+                    return (
+                      <AppButton wrapLabel
+                        key={sort}
+                        label={jobLists[sort]}
+                        selected={selected}
+                        variant={selected ? "primary" : "secondary"}
+                        style={{ flexGrow: 1 }}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          setFilters(current => ({ ...current, sort }));
+                        }}
+                      />
+                    );
+                  })}
+                </View>
               </>}
-              <AppButton label="Find jobs" onPress={() => { Keyboard.dismiss(); setFilters({ ...filterDraft, sort: filters.sort }); }} testID="jobs-filter-submit" />
+              <AppButton wrapLabel label={jobLists.find} onPress={() => { Keyboard.dismiss(); setFilters({ ...filterDraft, sort: filters.sort }); }} testID="jobs-filter-submit" />
             </SectionCard>
           )}
           <View style={styles.stackSmall}>
-            {showDiscoverSection && !loading && !error && partial && <Text style={styles.cardBodyMuted}>Some jobs couldn’t load. Tap Find jobs to try again.</Text>}
-            {loading && <Text style={styles.cardBodyMuted}>Loading jobs…</Text>}
+            {showDiscoverSection && !loading && !error && partial && <Text style={styles.cardBodyMuted}>{jobNative.partial}</Text>}
+            {loading && <Text style={styles.cardBodyMuted}>{jobNative.loading}</Text>}
             {!loading && !error && !nextCursor && !entries.length && <Text style={styles.cardBodyMuted}>{
-              showDiscoverSection ? "No matching jobs. Try another trade or city, or clear the filters." :
-              section === "applications" ? "No applications yet." : showPostedSection ? "You have not posted any jobs yet." : "No assigned jobs."
+              showDiscoverSection ? jobNative.noMatches :
+              section === "applications" ? jobNative.noApplications : showPostedSection ? jobNative.noPosted : jobNative.noAssigned
             }</Text>}
-            {entries.map(({ id, job, applicantCount, applicationStatus, submittedAt }) => (
-              <CardSurface key={id} variant="record" testID={`jobs-inventory-${id}`}>
-                <Text style={styles.dataTitle}>{job?.title ?? "Job unavailable"}</Text>
-                {job && <>
-                  <Text style={styles.dataMeta}>{[job.category, job.locationLabel].filter(Boolean).join(" · ")}</Text>
-                  <Text style={styles.dataMeta}>{job.visibility === "connections_only" ? "Connections only" : "Public"} · {formatDate(job.createdAt)}</Text>
-                  {showDiscoverSection && filters.sort === "recommended" && job.reason && <Text style={styles.dataMeta}>{job.reason}</Text>}
-                  <StatusLabel label={job.status.replaceAll("_", " ")} />
-                </>}
-                {showPostedSection && <Text style={styles.dataMeta}>{applicantCount == null ? "Applicant count unavailable. Refresh jobs to retry." : `Applicants: ${applicantCount}`}</Text>}
-                {applicationStatus && <Text style={styles.dataMeta}>
-                  {applicationStatus === "cancelled" ? "Job cancelled" :
-                    `Application ${applicationStatus === "applied" ? "submitted" : applicationStatus}`}
-                  {submittedAt ? ` · ${formatDate(submittedAt)}` : ""}
-                </Text>}
-                {applicationStatus === "applied" && <>
-                  <Text style={styles.dataMeta}>Withdrawal is final for this job.</Text>
-                  <AppButton label="Withdraw application" disabled={loading || !!jobActionLoadingId} onPress={() => void onWithdraw(id)} />
-                </>}
-                {job && <AppButton label={showPostedSection ? "Manage job" : "View job details"} variant="secondary"
-                  testID={`jobs-${showPostedSection ? "manage" : "details"}-${job.id}`} onPress={() => { position.remember(); resumeDepth.current = pages.current; onOpenJob(job.id); }} />}
-                {job && !showPostedSection && <SafetyActions {...safety} subjectType="job" subjectId={job.id} label="Report job" />}
-              </CardSurface>
-            ))}
+            {entries.map(({ id, job, applicantCount, applicationStatus, submittedAt }) => {
+              const recommendation = showDiscoverSection && filters.sort === "recommended" ? jobRecommendation(job?.reason) : null;
+              return (
+                <CardSurface key={id} variant="record" testID={`jobs-inventory-${id}`}>
+                  <Text style={styles.dataTitle}>{job?.title ?? jobLists.unavailable}</Text>
+                  {job && <>
+                    <Text style={styles.dataMeta}>{[job.category, job.locationLabel].filter(Boolean).join(" · ")}</Text>
+                    <Text style={styles.dataMeta}>{jobNative.listingMeta({
+                      audience: jobVisibilityLabel(job.visibility), date: formatJobDate(job.createdAt)
+                    })}</Text>
+                    {recommendation && <Text style={styles.dataMeta}>{recommendation}</Text>}
+                    <Text style={styles.pill}>{jobStatusLabel(job.status)}</Text>
+                  </>}
+                  {showPostedSection && <Text style={styles.dataMeta}>{jobApplicantCount(applicantCount)}</Text>}
+                  {applicationStatus && <Text style={styles.dataMeta}>
+                    {submittedAt ? jobNative.outcomeDated({
+                      outcome: applicationOutcome(applicationStatus), date: formatJobDate(submittedAt)
+                    }) : applicationOutcome(applicationStatus)}
+                  </Text>}
+                  {applicationStatus === "applied" && <>
+                    <Text style={styles.dataMeta}>{jobCommon.withdrawalFinal}</Text>
+                    <AppButton wrapLabel label={jobCommon.withdraw} disabled={loading || !!jobActionLoadingId} onPress={() => void onWithdraw(id)} />
+                  </>}
+                  {job && <AppButton wrapLabel label={showPostedSection ? jobLists.manage : jobNative.viewDetails} variant="secondary"
+                    testID={`jobs-${showPostedSection ? "manage" : "details"}-${job.id}`} onPress={() => { position.remember(); resumeDepth.current = pages.current; onOpenJob(job.id); }} />}
+                  {job && !showPostedSection && <SafetyActions {...safety} subjectType="job" subjectId={job.id} label={jobCommon.reportJob} />}
+                </CardSurface>
+              );
+            })}
           </View>
         </>
       ) : null}
 
-      {focusedJobId && loading && !focusedJob ? <Text style={styles.cardBodyMuted}>Loading job details…</Text> : null}
+      {focusedJobId && loading && !focusedJob ? <Text style={styles.cardBodyMuted}>{jobNative.loadingDetails}</Text> : null}
       {focusedJob ? renderJobDetail(focusedJob) : null}
       {showDiscoverSection && !focusedJobId && filters.sort === "recommended" && !nextCursor && !loading && !error && (
-        <AppButton variant="secondary" label="Browse all by newest" onPress={() => setFilters(current => ({ ...current, sort: "newest" }))} />
+        <AppButton wrapLabel variant="secondary" label={jobLists.browseNewest} onPress={() => setFilters(current => ({ ...current, sort: "newest" }))} />
       )}
       {nextCursor ? (
-        <AppButton
-          label={loading ? "Loading jobs" : error ? "Retry loading more jobs" : "Load more jobs"}
+        <AppButton wrapLabel
+          label={loading ? jobLists.loading : error ? jobLists.retryMore : jobLists.loadMore}
           onPress={() => {
             void loadMore();
           }}

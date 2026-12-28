@@ -1,6 +1,43 @@
 # Local verification record
 
+## Cycle 1 — Account cleanup and video duration
+
+**28 December 2026** · [Deletion procedure](automation.md#interrupted-account-cleanup) · [Video procedure](automation.md#video-duration-and-retry-recovery)
+
+The final offline Maven verification passed **560 tests with zero skipped** and all coverage checks. It used a fresh schema, disposable services, a local issuer, ClamAV, FFmpeg and ffprobe. A separate clean build matched the tested API package byte for byte. Independent design and post-implementation reviews covered the sensitive changes.
+
+| Check | Local observation |
+|---|---|
+| TC-ACC-005-A and B | After integrating both recovery commits, the new outage test failed with zero storage calls. With storage ordered first, the same PostgreSQL queue test made 34 calls across two passes over 17 keys. The first of two projections succeeded, the second stayed pending and the identity was removed once. The queue retained one target until search recovered. Separate tests covered late uploads, short truncated pages, missing receipts, retry deadlines and stale leases. |
+| TC-REL-004-A and TC-REL-007-A | Tests rejected incomplete acknowledgements, wrong keys, redirects, missing projection heads and invalid alias registrations. Unconfirmed initialization was retried. Search recovery required a matching write receipt or a confirmed current revision on the same target. |
+| TC-MOD-002-A, TC-MOD-003-B and TC-MOD-007-A | The real WebM encoder checks accepted 59 and 60 seconds and identified a 61-second source. The MP4 worker tests sent 59 and 60 seconds to staff review. At 61 seconds a 60 fps profile, a 1 fps job and a 1 fps private verification video each received one technical rejection and one alert. Replay produced no further processing, preview or policy appeal. Scanner outages, a lost lease and changed source bytes could not produce that verdict. |
+| TC-MOD-011-A and Verify | All 965 client tests passed with the Redis fixture available. Media transport contributed 14, shared types 133, mobile 297, admin 138 and member web 383. Workspace lint and type checks passed. |
+| Member web | Playwright passed 20 checks against the Verify page in desktop Chromium and mobile-width WebKit, both themes. Before submission, while pending and during review, a single warning identified the relevant video. Only the eight active-request checks showed when replacement becomes available. The warning cleared after replacement or approval. The harness used local fonts, synthetic sessions and media responses. No horizontal overflow or page errors appeared. |
+| Android and iPhone | Twelve English checks passed in visible simulators across light and dark. The trim message appeared before submission and during a pending request with a second-page attachment. Only the pending case explained when replacement becomes available. The warning disappeared after approval. The first synthetic transport attempt did not load reliably. The passing runs supplied synthetic owner reads directly to the existing screen and restored both QA hosts and appearance settings. These runs exercised display state only. |
+| Catalogue and language | The register covers 453 BRD identifiers, 701 cases and 26 controls. 124 cases link to named automated assertions. Inventory recorded 2,574 candidates, 1,850 distinct strings and 115 templates. Only the English source catalogue was checked across 30 namespaces. Privacy register checks and 219 QA, five media and four capacity tests passed. |
+
+The first caption test assumed a 62-second subtitle would make MP4 report 62 seconds. In the local scanner image, MP4 reported the two seconds of actual picture while WebM included the subtitle. The revised regression checks both files. WebM exercises the inconclusive timing path and MP4 produces a short copy without captions. All 36 encoder tests passed in isolation.
+
+An intermediate run recorded a clock jump and a consent expiry test accepted a timestamp that was meant to be in the past. The test now derives that timestamp from the database clock, retains the refusal assertion and checks for unwanted side effects. All 14 consent HTTP checks passed on rerun. The superseded run was stopped after overlapping local workloads timed out during video fixture creation.
+
+The outage test used controlled storage and search responses and moved only fixture deadlines. Live provider erasure, deployed search permissions, signed-device uploads, language approval and rollout remain separate checks. Existing databases were left intact.
+
 ## Language readiness
+
+### Discover and job details
+
+**28 December 2026 · LNG-001 and LNG-004** · [Job wording](../language/messages.md#discover-and-job-details) · [Test procedure](automation.md#discover-and-job-messages)
+
+| Check | Local observation |
+|---|---|
+| TC-LNG-001-A | The inventory covers 74 screens, 188 sources and 14 channels. It found 2,570 candidates, 1,847 distinct strings and 114 templates. Six new groups cover 342 job keys and 345 occurrences, including the three counts with separate plural forms. |
+| TC-LNG-004-A, B and E | The English catalogue compiled with 30 namespaces. Tests exercised missing and changed labels, replaced formatters, both applicant totals, invalid counts, mixed scripts, unsafe response details and stale job actions. A regression test reproduced an account switch during lazy loading and verified that neither the new retry journal nor the network receives the old action. The shared form now reports field-specific limits and preserves drafts after invalid input. |
+| TC-DSC-007-A, TC-APP-003-A, TC-APP-006-A and job journeys | 28 Playwright checks passed against the same corrected local web build. Coverage included populated lists, return position, retry, ranking, visibility, 101 applicants, private shortlists, assignment and cancellation. Desktop Chromium and mobile WebKit covered both themes for lists and recovery. |
+| SCR-057 and SCR-061 | Pixel 10 and iPhone 17e simulators ran English job screens in light and dark. Each showed a mixed-script title and a public area, selected Recommended, opened the job, started an application and returned to the list. Twenty UI trees and captures covered five states per device and theme. The local harness used synthetic responses. It sent no application to a live service. |
+
+The browser run initially found generic post validation. Repeating the list check also caught a route prefetch counted as a second search. The test now waits for the direct or session-proxied API response and still requires exactly one search request. The contract test caught the old plain-text reason in the reviewed signatures. The updated register covers 76 HTTP schemas.
+
+The first phone harness interfered with native networking. The corrected runner supplies synthetic reads at the API boundary. The final Pixel run passed after restarting its unresponsive launcher. Both original test hosts and appearances were restored. Generic safety, media and profile surfaces, full translated journeys, assistive technology and release approvals remain open. No language has passed GAT-010.
 
 ### Staff review and audit
 
@@ -199,6 +236,20 @@ The local QA suite passed 191 tests. The media and capacity suites passed five a
 | TC-LNG-003-A/B/C | Checked 25 proposed terms and 11 role pairs. Synthetic reviews caught self-approval, reversed meanings, missing specialists and stale decisions. | Assign qualified people, obtain quotes and run independent reviews on the actual material. |
 
 The 1,770 distinct candidate strings contained an estimated 9,083 translatable words and 65 templates. At the highest assigned risk per string, critical accounted for 8,430 words and 57 templates, high for 179 and one, standard for 474 and seven. Mixed files use conservative risk. Reconcile missing, repeated and split messages before pricing. No language has been certified. The launch matrix and all 110 translation directions remain unexecuted.
+
+## Interrupted account cleanup
+
+**22 December 2026 · ACC-005, REL-004 and REL-007** · [Reproduction](automation.md#interrupted-account-cleanup) · [Operating procedure](../IDENTITY.md#account-deletion)
+
+The initial checks reproduced an enqueue timestamp before a concurrent upload reservation, premature completion with no targets, and incorrect success after a short truncated listing or a duplicate version acknowledgement. Search tests also reproduced unconfirmed writes and replay without checking the current revision.
+
+After correction, the full Java run passed 505 tests with zero failures, errors or skips. That total includes 45 tests across the nine focused suites. The run used disposable local services, including Keycloak, PostgreSQL, object storage, JetStream, OpenSearch and ClamAV.
+
+- An HTTP deletion paused at the simulated issuer while a member reserved an upload. The database recorded enqueue after that reservation. The owner lost profile access. The worker set the second pass exactly 16 minutes from enqueue. A signed PUT then succeeded. An early worker left it intact. After advancing the fixture deadline, the next pass removed the upload, preserved an adjacent key and cleared the raw subject.
+- A second worker could not take a live lease. After expiry it took over, hit a controlled outage and scheduled a one-minute retry. A late response from the first worker could not move the checkpoint. Both passes finished with a single issuer removal. The 35-target fixture also resumed at the last confirmed key.
+- Controlled S3 replies exercised a short truncated listing and a missing acknowledgement. Two further regressions reproduced a key-only delete for absent and blank version IDs. All five storage response cases passed after the fix, including an explicit `null` version string. The scoped object store also passed the real two-page version and delete-marker test. Controlled search replies rejected wrong targets, revisions, redirects and incomplete results. The live OpenSearch and JetStream test passed duplicate delivery, deletion, shadow rebuild and rollback.
+
+The timing exercise moved only test deadlines. It did not wait 16 minutes or test an upload still streaming after the final sweep. Deployed identity and storage behaviour, linked-provider cleanup, search permissions and signed-device recovery remain open.
 
 ## List query budgets
 

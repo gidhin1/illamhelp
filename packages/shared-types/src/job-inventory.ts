@@ -21,7 +21,11 @@ export function filterRecentJobs<T extends { status: string; locationText?: stri
 export type JobListSection = "discover" | "posted" | "assigned" | "applications";
 export type JobCard = Pick<JobDto, "id" | "title" | "category" | "status" | "visibility" | "createdAt"> & {
   locationLabel: string | null;
-  reason?: string;
+  reason?: {
+    match?: "exact" | "keywords" | "similar" | "trade" | "related" | "posting_date";
+    area?: string;
+    radiusKm?: number;
+  };
   action: "apply" | "manage" | "view_booking" | "start" | "payment-received" | "view_details";
 };
 export interface JobListEntry {
@@ -53,14 +57,18 @@ export type ApplicantPage<T = JobApplicationDto> = Pick<Page<T>, "items" | "next
   total: number;
 };
 
-export function readApplicants<T = JobApplicationDto>(
+export async function readApplicants<T = JobApplicationDto>(
   jobId: string, cursor: string | undefined, request: <R>(path: string) => Promise<R>, shortlistedOnly = false
 ): Promise<ApplicantPage<T>> {
   const params = new URLSearchParams();
   if (shortlistedOnly) params.set("shortlistedOnly", "true");
   if (cursor) params.set("cursor", cursor);
   const query = params.toString();
-  return request<ApplicantPage<T>>(`/jobs/${encodeURIComponent(jobId)}/applications${query ? "?" + query : ""}`);
+  const page = await request<ApplicantPage<T>>(`/jobs/${encodeURIComponent(jobId)}/applications${query ? "?" + query : ""}`);
+  if (!Array.isArray(page?.items) || !Number.isSafeInteger(page.total) || page.total < page.items.length) {
+    throw new Error("INVALID_APPLICANT_PAGE");
+  }
+  return page;
 }
 
 // Replaying a page refreshes the status in place without inflating the loaded count.

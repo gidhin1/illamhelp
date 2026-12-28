@@ -85,6 +85,7 @@ const reasons = new Map<string, string>([
   ["technical_photo_format_mismatch", copy.formatMismatch],
   ["technical_size_out_of_bounds", copy.unsupportedSize],
   ["technical_unsupported_content_type", copy.unsupportedType],
+  ["technical_video_too_long", copy.videoTooLong],
   ["malware_detected", copy.malwareDetected],
   ["scanner_unavailable", copy.scannerUnavailable],
   ["processing_error", copy.processingError]

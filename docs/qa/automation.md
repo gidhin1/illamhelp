@@ -47,6 +47,12 @@ Keep candidate exports and review materials out of CI. Follow the [language case
 
 The [compact member checks](../../tests/playwright/web/english-source.spec.ts) exercise the 320 CSS pixel view in both themes. The [mobile cases](../../tests/playwright/mobile/auth-recovery.spec.ts) check rejected sign-in after declining analytics and a separate form switch with the consent choice still open. Use the respective existing web and mobile suites. For simulator evidence repeat the same sequence with the analytics choice or recovery panel visible, then open Privacy Policy from registration. Check the bounds of the controls before submitting any information.
 
+### Discover and job messages
+
+For TC-LNG-004-A, B and E, run the [shared job tests](../../packages/shared-types/test/job-copy.test.ts), [Discover](../../web/src/app/(mui)/jobs/JobsWorkspace.test.tsx), [Job Details](../../web/src/app/(mui)/jobs/%5Bid%5D/page.test.tsx), both API client suites and [native component checks](../../mobile/tests/card-growth.test.mjs). Exercise the [ranking HTTP contract](../../api-java/src/test/java/com/illamhelp/api/jobs/DiscoverRankingHttpTest.java) against disposable PostgreSQL. Confirm an earlier review bundle fails after the wording changes.
+
+Use the existing populated lists, applicant review, booking and recovery browser fixtures. Enable Recommended only in the dedicated test fixture. Check both themes, Back, failed page loads, cancellation and assignment. On each phone, inspect the public card, open details, start an application and return without submitting. Verify private street details stay off the card, the job title retains its script and the optional message and submit control are reachable. Keep synthetic screen captures and test data private. Record component fixtures separately from live service runs.
+
 ### Form layout checks
 
 For TC-LNG-004-C, the existing QA suite compiles both generated samples and tests the readers for sign-in, staff access, native sign-in, registration, onboarding and deletion. The [native component tests](../../mobile/tests/registration-messages.test.mjs) exercise ordinary and enlarged text. Use the [local build instructions](../language/messages.md#form-layout-checks) for the separate browser run.
@@ -83,6 +89,19 @@ Check the test totals and require zero skips for these four classes. [StaffAudit
 For TC-QAQ-003-B run [the packaged rehearsal](../../tests/overload/rehearse.py) on the tested JAR. It checks the package and probes [the same paths](../../api-java/src/test/resources/api-documentation-paths.txt) on two replicas as a visitor. Run the Spring test for visitor and member, then repeat both roles through staging ingress. The schema fixture alone enables generation. For TC-VER-007-A run the approval and rejection journeys in [admin Chromium](../../tests/playwright/admin/admin-e2e.spec.ts) and compare with the direct API limits.
 
 For each [operation](mutation-recovery.md), record the original intended action, observed state after recovery and count of durable effects without private request or response data. Distinguish disconnection before sending from a lost reply after commit. Test role removal or sign-out before reconciliation. Record missing variants as open.
+
+## Interrupted account cleanup
+
+Use the fresh, disposable [workspace fixture](../../scripts/with-workspace-fixtures.sh). It provides PostgreSQL, scoped object storage, NATS and OpenSearch. Do not aim this exercise at an existing account or bucket.
+
+```sh
+bash scripts/with-workspace-fixtures.sh mvn -o -ntp -B -f api-java/pom.xml \
+  -Dtest=AccountDeletionServiceTest,AccountDeletionCleanupTest,DeletionCheckpointIntegrationTest,DeletionUploadWindowIntegrationTest,VersionErasureTest,StorageServiceTest,DirectUploadContractTest,JobsSearchServiceTest,OutboxRelayIntegrationTest test
+```
+
+- **TC-ACC-005-A** · Pause one [worker](../../api-java/src/test/java/com/illamhelp/api/auth/DeletionCheckpointIntegrationTest.java) inside storage. Refuse a second claim before expiry. Expire the fixture lease, let a second worker encounter an outage, then release the first. Require the one-minute retry schedule, unchanged checkpoint and a single confirmed identity removal. A current token alone cannot complete either sweep out of order.
+- **TC-ACC-005-B** · During a [paused issuer lookup](../../api-java/src/test/java/com/illamhelp/api/auth/DeletionUploadWindowIntegrationTest.java), reserve an upload, then finish the HTTP deletion. Require a queue timestamp after reservation, denied profile access and the exact 16-minute deadline. Use the signed ticket after the first pass and make only that queue entry due. Confirm the second pass removes the late upload, preserves a neighbouring key and clears the subject ID. The token decoder and issuer are simulated. The database and object store are real. The fixture advances the schedule without waiting 16 minutes. Separately run the mixed search and storage outage case on PostgreSQL. Require two sweeps of 17 keys, no second identity deletion and no completion until all search receipts arrive. Advance only the synthetic account’s timestamps.
+- **TC-REL-004-A and TC-REL-007-A** · Use [controlled storage replies](../../api-java/src/test/java/com/illamhelp/api/storage/VersionErasureTest.java) and [search receipts](../../api-java/src/test/java/com/illamhelp/api/jobs/JobsSearchServiceTest.java) to exercise incomplete acknowledgements. Compare with [scoped version removal](../../api-java/src/test/java/com/illamhelp/api/storage/DirectUploadContractTest.java) and [live projection replay](../../api-java/src/test/java/com/illamhelp/api/events/OutboxRelayIntegrationTest.java). Confirm deployed search credentials can read metadata on each concrete target before rollout.
 
 ## Workload isolation
 
@@ -341,6 +360,23 @@ Use the [maintenance procedure](../privacy/profile-keys.md) for the operator che
 The traceability generator links explicit IDs in Playwright test names (including paired actors), individual component tests (including `mobile/tests/*.test.mjs`), JUnit display names and annotated QA tests. Put the ID in the individual title. Component tests can put a literal data table above the title. A suite heading alone cannot establish coverage. A multi-case journey still requires review of the individual outcomes. Automatic results intake accepts only an unambiguous case ID.
 
 ## Staff backlog and media safety
+
+### Video duration and retry recovery
+
+Run from the repository root with installed dependencies, Docker, FFmpeg and ffprobe. The [fixture runner](../../scripts/with-workspace-fixtures.sh) supplies isolated database and storage services. Set `ILLAMHELP_PHOTO_SMOKE_CLAMD_PORT` to the disposable local ClamAV port for real malware scanning. Without it the duration test substitutes a clean scan. Record that distinction and inspect skips before accepting the result.
+
+```sh
+VIDEO_FFMPEG_EXECUTABLE="$(command -v ffmpeg)" \
+VIDEO_FFPROBE_EXECUTABLE="$(command -v ffprobe)" \
+  bash scripts/with-workspace-fixtures.sh mvn -o -ntp -B -f api-java/pom.xml \
+  -Dtest=MediaLifecycleIntegrationTest,MediaDerivativeEncoderTest,MediaModerationServiceTest,ClamAvMediaScannerTest,VideoContentScannerTest test
+bash scripts/with-workspace-fixtures.sh --clients corepack pnpm -r test
+```
+
+- **TC-MOD-002-A, TC-MOD-007-A** · Generate MP4 sources at 59, 60 and 61 seconds. The first two should reach staff review. At 61 seconds, confirm one terminal technical decision for a profile at 60 fps, a job at 1 fps and a private verification document at 1 fps. Check a short video with a long subtitle, incomplete decoding, contradictory timing, source replacement and lease loss. None may cause a false duration rejection.
+- **TC-MOD-011-A** · Replay completion and poll again. Require one rejection alert, persistent trim guidance, no appeal, no review copy and no public access. Reopen each owner screen. In Verify, check both a document ready to submit and an active request. Leave the request status unchanged. While pending or under review, explain that replacement is available when the request shows “Needs changes”. Keep replacement controls hidden until resubmission is allowed. Check the staff reason label separately. Use a different member to confirm that the private evidence remains inaccessible.
+
+### Staff review checks
 
 For TC-MED-017-A, include FFmpeg and ffprobe in the storage-backed lifecycle run. Check that the tagged photo, tagged movie and visible address cases all ran. For TC-MOD-011-A, run the [admin browser suite](../../tests/playwright/admin/admin-e2e.spec.ts) with `-g TC-MOD-011-A --retries=0` on a fresh local stack with working media processing and staff MFA. Check both owner histories after reload, the empty approved galleries and one matching alert each. The normal fixture has no audio. A speech fixture requires a separate run. Run [the mobile component checks](../../mobile/tests/media-feedback.test.mjs) with `corepack pnpm --dir mobile exec vitest run tests/media-feedback.test.mjs`. Repeat the owner journey on signed Android and iPhone builds to verify real restart and layout behaviour.
 

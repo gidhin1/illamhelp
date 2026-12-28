@@ -24,7 +24,7 @@ Blocking hides each member’s public jobs from the other and prevents new appli
 
 Approved profile media is available to the owner, accepted connections and staff. Contact grants control individual fields independently. Approved job media follows the posted audience or participant permissions. The assigned worker can still qualify after a block. The rule for new links in that case needs resolution under MED-012 and DEC-004. An issued storage link accepts requests for up to 60 seconds. [Revocation checks](SCALING.md#p12-identity-and-revocation-verification)
 
-Verification documents stay out of member galleries. The general staff queue and preview path still need purpose-specific restrictions. Screening failures can reach human review and a clean-file gate remains open before preview and publication. See MOD-004 and VER-004 in [trust operations](brd/trust-operations.md).
+Verification documents stay out of member galleries. General moderation excludes these files. Only a matching active verification request can open a screened private preview. Unavailable safety checks leave the upload private for retry. Individual staff assignment and entitlement remain open. See MOD-004 and VER-004 in [trust operations](brd/trust-operations.md).
 
 ## Running and measuring the system
 

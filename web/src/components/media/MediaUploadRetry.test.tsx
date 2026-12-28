@@ -5,12 +5,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ProfilePage from "@/app/(mui)/profile/page";
 import VerificationPage from "@/app/(mui)/verification/page";
 import JobDetailPage from "@/app/(mui)/jobs/[id]/page";
+import { videoTooLongRejection } from "../../../../packages/media-client/test/fixture";
 
 vi.mock("next/navigation", () => ({ useParams: () => ({ id: "job-id" }) }));
 
 const member = { publicUserId: "IH-5000", userId: "owner" };
-const { ticket, complete, list } = vi.hoisted(() => ({
-  ticket: vi.fn(), complete: vi.fn(), list: vi.fn()
+const { ticket, complete, list, listJob, listDocuments, verification } = vi.hoisted(() => ({
+  ticket: vi.fn(), complete: vi.fn(), list: vi.fn(), listJob: vi.fn(), listDocuments: vi.fn(), verification: vi.fn()
 }));
 vi.mock("@/components/PageShell", () => ({ PageShell: ({ children }: { children: ReactNode }) => children }));
 vi.mock("@/components/session/SessionProvider", () => ({
@@ -25,13 +26,13 @@ vi.mock("@/lib/api", async original => ({
     profile: { userId: member.publicUserId, displayName: "Anita", serviceCategories: [] }, recentJobs: []
   }),
   listPublicApprovedMediaPage: async () => ({ items: [], nextCursor: null }),
-  getMyVerification: async () => null,
-  listVerificationDocumentsPage: async () => ({ items: [], nextCursor: null }),
+  getMyVerification: verification,
+  listVerificationDocumentsPage: listDocuments,
   getJob: async () => ({ id: "job-id", title: "Repair", status: "posted", seekerUserId: member.publicUserId,
     createdAt: "2026-12-01T12:00:00Z", updatedAt: "2026-12-01T12:00:00Z" }),
   listJobApplications: async () => ({ items: [], nextCursor: null, total: 0 }),
   listJobMediaPage: async () => ({ items: [], nextCursor: null }),
-  listOwnJobMedia: async () => [],
+  listOwnJobMedia: listJob,
   getProfileByUserId: async () => ({ userId: member.publicUserId, displayName: "Anita", serviceCategories: [] })
 }));
 
@@ -57,6 +58,9 @@ beforeEach(() => {
   vi.stubGlobal("fetch", put);
   vi.stubGlobal("crypto", { subtle: { digest: async () => new ArrayBuffer(32) } });
   list.mockResolvedValue({ items: [], nextCursor: null });
+  listJob.mockResolvedValue([]);
+  verification.mockResolvedValue(null);
+  listDocuments.mockResolvedValue({ items: [], nextCursor: null });
   ticket.mockImplementation(async ({ originalFileName }) => upload(originalFileName));
   complete.mockImplementation(async (id: string) => receipt(id));
 });
@@ -64,6 +68,69 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+});
+
+it.each(["profile", "job"])("TC-MOD-011-A shows the trim instruction without an appeal when reopening a %s video", async purpose => {
+  const Page = purpose === "profile" ? ProfilePage : JobDetailPage;
+  const panel = purpose + "-media-upload";
+  const video = { ...receipt("long.mp4"), purpose, jobId: purpose === "job" ? "job-id" : null };
+  const rejected = { ...video, ...videoTooLongRejection };
+  if (purpose === "profile") {
+    list.mockResolvedValueOnce({ items: [video], nextCursor: null }).mockResolvedValue({ items: [rejected], nextCursor: null });
+  } else {
+    listJob.mockResolvedValueOnce([video]).mockResolvedValue([rejected]);
+  }
+  const first = render(<Page />);
+  await screen.findByTestId(panel + "-pending");
+  first.unmount();
+
+  render(<Page />);
+  const history = await screen.findByTestId(panel + "-rejected");
+  expect(within(history).getByText(rejected.rejectionMessage)).toBeTruthy();
+  expect(history.textContent).not.toMatch(/technical_|long\.mp4/);
+  expect(screen.queryByRole("button", { name: "Request review" })).toBeNull();
+  expect(screen.queryByTestId(panel + "-pending")).toBeNull();
+});
+
+it("TC-MOD-011-A shows private video feedback on reopen and clears it after replacement", async () => {
+  const video = { ...receipt("private.mp4"), purpose: "verification_document", ...videoTooLongRejection };
+  listDocuments.mockResolvedValue({ items: [video], nextCursor: null });
+  render(<VerificationPage />);
+  await screen.findByText(video.rejectionMessage);
+  expect(document.body.textContent).not.toMatch(/private\.mp4|technical_|Request review/);
+  expect(screen.getByRole("button", { name: "Submit verification request" }).hasAttribute("disabled")).toBe(true);
+  const replacement = { ...receipt("short.mp4"), purpose: "verification_document" };
+  listDocuments.mockResolvedValue({ items: [replacement, video], nextCursor: null });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh verification" }));
+  await screen.findByText("1 private document ready to submit.");
+  expect(screen.queryByText(video.rejectionMessage)).toBeNull();
+});
+
+it.each(["pending", "under_review"])("TC-MOD-011-A limits %s status feedback to attached private videos", async status => {
+  const video = { ...receipt("private.mp4"), purpose: "verification_document", ...videoTooLongRejection };
+  const other = { ...video, id: "unrelated", rejectionMessage: "Unrelated file" };
+  verification.mockResolvedValue({ status, createdAt: video.createdAt, documentType: "government_id", documentMediaIds: [video.id] });
+  listDocuments.mockResolvedValueOnce({ items: [other], nextCursor: "next" })
+    .mockResolvedValue({ items: [video], nextCursor: null });
+  render(<VerificationPage />);
+  await screen.findByText(/This video is longer/);
+  expect(listDocuments).toHaveBeenCalledWith("fixture", "next");
+  expect(document.body.textContent).toContain(video.rejectionMessage);
+  expect(document.body.textContent).toContain("You can upload a replacement when your request shows “Needs changes”.");
+  expect(document.body.textContent).not.toMatch(/Unrelated file|private\.mp4|technical_|Request review|Submit verification request/);
+  expect(screen.queryByLabelText("Choose private verification document")).toBeNull();
+});
+
+it("TC-MOD-011-A avoids a success message when verification confirmation returns a rejected video", async () => {
+  complete.mockResolvedValueOnce({ ...receipt("long.mp4"), purpose: "verification_document", ...videoTooLongRejection });
+  render(<VerificationPage />);
+  await screen.findByLabelText("Choose private verification document");
+  select("Choose private verification document", "long.mp4");
+  fireEvent.click(screen.getByRole("button", { name: "Upload private document" }));
+  await screen.findByText(videoTooLongRejection.rejectionMessage);
+  expect(screen.queryByText(/Document uploaded/)).toBeNull();
+  select("Choose private verification document", "short.mp4");
+  expect(screen.queryByText(videoTooLongRejection.rejectionMessage)).toBeNull();
 });
 
 it.each(["ticket", "completion"])("TC-REL-011-B retries only unfinished profile work after a second %s is throttled", async step => {

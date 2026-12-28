@@ -70,15 +70,15 @@ public class MediaAutomatedModerationWorker {
       return work.outcome();
     }
     ClamAvMediaScanner.Screening result;
-    ReviewCopy copy;
+    MediaReviewCopies.Preparation preparation;
     try {
       result = scanner.scan(work.asset());
-      copy = result.malware() == ClamAvMediaScanner.Result.CLEAN
+      preparation = result.malware() == ClamAvMediaScanner.Result.CLEAN
           ? copies.prepare(work.asset(), "format_mismatch".equals(result.contentChecks().get("photoValidation"))) : null;
     } catch (IOException | RuntimeException exception) {
       return transactions.execute(status -> finishScreening(work, null, null));
     }
-    return transactions.execute(status -> finishScreening(work, result, copy));
+    return transactions.execute(status -> finishScreening(work, result, preparation));
   }
 
   private Work claim() {
@@ -148,7 +148,7 @@ public class MediaAutomatedModerationWorker {
     return Integer.valueOf(time);
   }
 
-  private Outcome finishScreening(Work work, ClamAvMediaScanner.Screening result, ReviewCopy copy) {
+  private Outcome finishScreening(Work work, ClamAvMediaScanner.Screening result, MediaReviewCopies.Preparation preparation) {
     if (mediaAssetRepository.lockScreeningLease(work.jobId(), work.lease()) == null) return Outcome.errorResult();
     Map<String, Object> current = mediaAssetRepository.findAiMedia(work.mediaId());
     if (current == null || current.isEmpty()) {
@@ -156,8 +156,10 @@ public class MediaAutomatedModerationWorker {
       return Outcome.errorResult();
     }
     boolean infected = result != null && result.malware() == ClamAvMediaScanner.Result.INFECTED;
-    boolean clean = result != null && result.malware() == ClamAvMediaScanner.Result.CLEAN && copy != null;
-    if (!work.asset().equals(new LinkedHashMap<>(current)) || (!clean && !infected)) {
+    ReviewCopy copy = preparation instanceof MediaReviewCopies.PreparedCopy prepared ? prepared.copy() : null;
+    boolean clean = result != null && result.malware() == ClamAvMediaScanner.Result.CLEAN;
+    boolean overlong = clean && preparation instanceof MediaReviewCopies.VideoTooLong;
+    if (!work.asset().equals(new LinkedHashMap<>(current)) || (!infected && !overlong && !(clean && copy != null))) {
       int[] retryMinutes = {1, 5, 30};
       if (work.attempts() <= retryMinutes.length) {
         mediaAssetRepository.retryScreening(work.jobId(), retryMinutes[work.attempts() - 1]);
@@ -169,15 +171,16 @@ public class MediaAutomatedModerationWorker {
       return Outcome.errorResult();
     }
     String ownerId = String.valueOf(current.get("ownerUserId"));
-    if (clean && mediaAssetRepository.bindReviewCopy(work.mediaId(), (String) current.get("checksumSha256"),
+    if (copy != null && mediaAssetRepository.bindReviewCopy(work.mediaId(), (String) current.get("checksumSha256"),
         (String) current.get("completionEtag"), copy.bucket(), copy.key(), copy.version(), copy.sha256(),
         copy.type(), copy.size(), contactSecond(result.contentChecks())) != 1) {
       mediaAssetRepository.holdScreening(work.jobId());
       return Outcome.errorResult();
     }
-    if (clean) copies.bound(copy);
-    if (infected || "format_mismatch".equals(result.contentChecks().get("photoValidation"))) {
-      String rejection = infected ? "malware_detected" : "technical_photo_format_mismatch";
+    if (copy != null) copies.bound(copy);
+    if (infected || overlong || "format_mismatch".equals(result.contentChecks().get("photoValidation"))) {
+      String rejection = infected ? "malware_detected"
+          : overlong ? "technical_video_too_long" : "technical_photo_format_mismatch";
       mediaAssetRepository.rejectTechnicalJob(work.jobId(), rejection);
       mediaAssetRepository.rejectTechnicalAsset(work.mediaId(), rejection);
       notifyRejection(ownerId, work.mediaId(), String.valueOf(current.get("kind")), rejection);
