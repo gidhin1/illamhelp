@@ -58,12 +58,12 @@ api-java/src/main/java/com/illamhelp/api/profiles/VerificationService.java,SCR-0
 mobile/App.tsx,SCR-049 SCR-050 SCR-051 SCR-052 SCR-053 SCR-067,Native apps,critical,0,64cc9a119cced437c427682339caa5efd20638c6fab0ca2e9bd31e465371dca7
 mobile/app.json,SCR-049 SCR-052,Native apps,critical,1,2d0b59778a1522b020fc2eca6fc374f21024dab6a326a9ddfcee38000bcaa2b4
 mobile/src/AccountDeletionCard.tsx,SCR-068,Native apps,critical,0,1182ed0c7ac9cb2252ae110ce8999e930d26caaaa55e5052ce0421699c7246b6
-mobile/src/AnalyticsConsentBanner.tsx,SCR-070,Privacy and content,critical,8,3af20c4bb4203678c8d9c4767b77be1b0a93463ac753719abada5a4d4af378a5
+mobile/src/AnalyticsConsentBanner.tsx,SCR-070,Privacy and content,critical,10,c0d6af585f815bd27c2da42276edfe94eb5e4603d4d4eb201a50e02c8eae6bd9
 mobile/src/HelpSafety.tsx,SCR-055 SCR-056 SCR-069,Trust and safety,critical,15,527193babf03bf8bdb81f6e6f902468055c4846fbda5d52314ceea94854caa3b
 mobile/src/MediaPreviewList.tsx,SCR-056 SCR-061 SCR-064 SCR-072,Native apps,critical,32,54173a4ed6a8d89e27abe97c5bd4e17077a1dd8157c3f08c842075e654cb4404
 mobile/src/MediaUploadPanel.tsx,SCR-016 SCR-022 SCR-029 SCR-031 SCR-058 SCR-061 SCR-064 SCR-065 SCR-071,Native apps,critical,28,cb38002e092b651208b41500f8ba8a9a79e8214f3ad00da351a7ccd3fe4632c8
 mobile/src/SafetyActions.tsx,SCR-055 SCR-056 SCR-069,Trust and safety,critical,13,02357a65954e61bee1005fafb7630fc1840826b0bbe4311388505a0ee00c16d6
-mobile/src/analytics-preference.ts,SCR-067 SCR-070,Privacy and content,critical,4,c8b1c6259c32858f2af27808e61acc4202b73b638ca367b9c5b1f6d97f7e2635
+mobile/src/analytics-preference.ts,SCR-067 SCR-070,Privacy and content,critical,5,3aff3cabf062e74999406e39a3eeb61eda32155cd62869f838a91f4c865d3c75
 mobile/src/api.ts,SCR-049 SCR-052 SCR-067,Native apps,critical,4,90c82e7398f1656fe9fd75791d28849d820aa755d124f06a7ecec67ce7518259
 mobile/src/constants.ts,SCR-049 SCR-052 SCR-053 SCR-057 SCR-067,Native apps,critical,8,776b3292306ed99ba89c233da654a8d53db9cf51e78bda09f58c22cfc3399f09
 mobile/src/device-preferences.ts,SCR-067,Native apps,critical,1,00213059b1ff6cc7e8cc408a90a9c51a8b48d30935176ad682003dd6f784eb76
@@ -86,7 +86,7 @@ mobile/src/screens/NotificationsScreen.tsx,SCR-066,Native apps,critical,0,f8916d
 mobile/src/screens/ProfileEditor.tsx,SCR-028 SCR-064,Native apps,critical,40,4ad5b7efe78815d31b09a0c1e0b3fa5c4c56c6bcc5666b68985f406f3fefd911
 mobile/src/screens/ProfileScreen.tsx,SCR-064,Native apps,critical,71,df86b00bdf8005d66a7dc7f505b3e4431be857a50c37baaa03565654571332ee
 mobile/src/screens/PublicProfileScreen.tsx,SCR-056,Native apps,critical,39,8ebb58f6fe30974b42215f05ec68e6e8247f3384caa7dc3a433bac8efb25f8fc
-mobile/src/screens/SettingsScreen.tsx,SCR-067,Native apps,critical,23,88bfd655c1d3c9a3eca2934f303a2bc3e1acf7be86b199bc3b3c0a8946606183
+mobile/src/screens/SettingsScreen.tsx,SCR-067,Native apps,critical,22,f39c9ff47ba213f075b7d21506ba3f4541e68ea0a4c67e489af8e1e82ac2001e
 mobile/src/screens/VerificationScreen.tsx,SCR-065,Native apps,critical,36,428d370e841132fe5e3dc2cb6e426b21ac752d6237a0d3bbb5aa500a3473c1c0
 mobile/src/theme-context.tsx,SCR-052 SCR-067,Native apps,critical,3,bc047d6951f621e623799a93374aecaa944f996cda97477142dc36fe92c71b1a
 mobile/src/utils.ts,SCR-055 SCR-056 SCR-057 SCR-061 SCR-062 SCR-064,Native apps,critical,3,e914a83f44b0e58af9fb79fccbdacc87b8b49386e3b8fc56a0dfecb2f7f777fd
