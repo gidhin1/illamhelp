@@ -58,6 +58,7 @@ KNOWN_CONTAINERS := \
 .PHONY: api-dev api-build api-start bruno-cli-install bruno-e2e
 .PHONY: dev dev-web dev-admin dev-mobile dev-mobile-clear dev-mobile-reset dev-mobile-android dev-mobile-ios dev-mobile-web health
 .PHONY: backend backend-start
+.PHONY: prepare-lite backend-lite check-local-docker dev-lite-stop dev-simulators dev-mobile-ui dev-mobile-live
 .PHONY: ui-install ui-test-web ui-test-admin ui-test-mobile ui-test
 .PHONY: ci-local install-hooks validate-push
 .PHONY: e2e-admin-setup e2e-admin-cleanup
@@ -132,6 +133,39 @@ backend: backend-start
 
 backend-start: backend-preflight up-core api-dev
 
+# The local API runs scheduled retention jobs. Keep its lightweight database,
+# issuer and object store separate from every existing development project.
+# Compose shell variables normally take precedence over --env-file. Use the
+# same credentials as the local API even after working in another environment.
+LITE_COMPOSE := env -i PATH="$$PATH" HOME="$$HOME" DOCKER_CONTEXT="$${DOCKER_CONTEXT:-}" DOCKER_CONFIG="$${DOCKER_CONFIG:-$$HOME/.docker}" docker compose --project-name illamhelp-lite --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.lite.yml
+LITE_SERVICES := postgres redis minio nats opa media-grpc-web clamav
+check-local-docker:
+	@[[ -z "$${DOCKER_HOST:-}" && "$$(docker context inspect --format '{{(index .Endpoints "docker").Host}}')" == unix://* ]] || \
+	  { echo "Use a local Docker context and unset DOCKER_HOST for lightweight development."; exit 1; }
+
+prepare-lite: check-local-docker
+	PREFLIGHT_SCOPE=backend ./scripts/preflight.sh
+	@set -e; containers="$$(docker ps -aq --filter label=com.docker.compose.project=illamhelp-lite)"; \
+	volumes="$$(docker volume ls -q --filter name=illamhelp-lite_)"; \
+	if [[ -n "$$containers$$volumes" ]]; then \
+	  echo "Existing lightweight data found. See the recovery steps in infra/README.md before resuming."; exit 1; \
+	fi
+	$(LITE_COMPOSE) up --no-recreate --wait --wait-timeout 300 $(LITE_SERVICES) keycloak mailpit
+	$(LITE_COMPOSE) up --no-deps --no-recreate --exit-code-from minio-init minio-init
+	bash ./scripts/keycloak-dev-bootstrap.sh --lite
+
+backend-lite: check-local-docker
+	PREFLIGHT_SCOPE=backend ./scripts/preflight.sh
+	$(LITE_COMPOSE) start --wait --wait-timeout 240 $(LITE_SERVICES) keycloak mailpit
+	python3 scripts/run-api.py --lite $(MAVEN) spring-boot:run
+
+# Mailpit has an in-memory inbox and shares Keycloak's network namespace.
+dev-lite-stop: check-local-docker
+	$(LITE_COMPOSE) stop --timeout -1 $(filter-out clamav,$(LITE_SERVICES))
+	# The scanner image runs tail as PID 1 and ignores SIGTERM.
+	$(LITE_COMPOSE) stop --timeout 30 clamav
+	@echo "Left Keycloak and Mailpit alone to preserve the local inbox."
+
 dev: preflight unit-test
 	bash ./scripts/dev.sh
 
@@ -200,6 +234,13 @@ dev-admin:
 
 dev-mobile:
 	$(PNPM) --filter @illamhelp/mobile start -- --$(EXPO_HOST_MODE)
+
+dev-simulators:
+	python3 scripts/dev_simulators.py
+
+dev-mobile-ui dev-mobile-live:
+	python3 scripts/dev_simulators.py $(if $(filter dev-mobile-live,$@),--live,--ui)
+	cd mobile && NODE_ENV=development node ../scripts/dev_metro.cjs
 
 dev-mobile-clear:
 	$(PNPM) --filter @illamhelp/mobile start -- --clear --$(EXPO_HOST_MODE)

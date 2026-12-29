@@ -1,5 +1,15 @@
 # Local verification record
 
+## Lightweight startup and native analytics recovery
+
+**29 December 2026** · [Paired simulator setup](automation.md#paired-simulator-startup) · [Consent rules](../brd/membership.md#optional-analytics-and-attribution)
+
+The isolated project started and resumed with PostgreSQL search selected and OpenSearch stopped. The Mac and Pixel 10 emulator received HTTP 200 from the health endpoint. Safari on the iPhone 17 Pro Max simulator displayed the same healthy API and dependency status. Both simulator windows were visible. A scoped service token and a scoped bucket listing succeeded. These checks did not exercise a member login or a search. The original project stayed stopped with its containers and volumes intact.
+
+For TC-ANA-001-A and TC-DAT-005-A, the installed iPhone debug binary lacked the simulator signing entitlements. A signed in-place build reopened twice without a false save retry and preserved the existing analytics receipt byte for byte. Tests simulated unavailable secure storage, failed withdrawal, an ineffective marker deletion and a late read after refusal. All 348 mobile tests and 28 launcher and staff-fixture checks passed. Physical device failure injection remains separate.
+
+Starting Metro after the backend hit the memory guard on a 16 GB Mac. Starting both clients first, then the backend, allowed the checks to complete. Memory pressure remained elevated during the combined run. The test backend was stopped afterward. Host video review tools were unavailable.
+
 ## Staff review duties, video playback and appeal capacity
 
 **29 December 2026** · [Trust requirements](../brd/trust-operations.md) · [Test setup](automation.md#staff-assignments-playback-and-appeal-capacity)

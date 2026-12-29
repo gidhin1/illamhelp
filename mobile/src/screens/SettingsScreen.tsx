@@ -2,6 +2,7 @@ import { type JSX } from "react";
 import { analyticsPreferenceDescription, appearanceChoices } from "@illamhelp/shared-types";
 import { ScrollView, Text, View } from "react-native";
 import { saveAnalyticsPreference, useAnalyticsPreference } from "../analytics-preference";
+import { AnalyticsRecoveryActions } from "../AnalyticsConsentBanner";
 import { AppButton, Banner, SectionCard } from "../components";
 import { AccountDeletionCard } from "../AccountDeletionCard";
 import type { MobileRouteKey } from "../navigation/registry";
@@ -21,7 +22,7 @@ export function SettingsScreen({ onOpen, accessToken, onSignOut }: {
 }): JSX.Element {
   const styles = useAppStyles();
   const { preference, preferenceError, setPreference } = useThemePreference();
-  const { choice, ready, saving, error, retryWithdrawal } = useAnalyticsPreference();
+  const { choice, ready, saving, error, recovery } = useAnalyticsPreference();
   const enabled = choice.analytics === "granted";
 
   return (
@@ -45,10 +46,14 @@ export function SettingsScreen({ onOpen, accessToken, onSignOut }: {
           {!ready ? "Loading preference…" : enabled ? "Analytics on" : "Analytics off"}
         </Text>
         {error ? <Banner tone="error" message={error} /> : null}
-        <AppButton label={retryWithdrawal ? "Retry saving" : enabled ? "Turn off analytics" : "Turn on analytics"}
-          variant="secondary" disabled={!ready || saving}
-          onPress={() => void saveAnalyticsPreference(!retryWithdrawal && !enabled)} testID="settings-analytics-toggle" />
-        {ready && !choice.updatedAt && !retryWithdrawal ? (
+        {recovery ? (
+          <AnalyticsRecoveryActions recovery={recovery} saving={saving} testID="settings-analytics-toggle" />
+        ) : (
+          <AppButton label={enabled ? "Turn off analytics" : "Turn on analytics"}
+            variant="secondary" disabled={!ready || saving}
+            onPress={() => void saveAnalyticsPreference(!enabled)} testID="settings-analytics-toggle" />
+        )}
+        {ready && !choice.updatedAt && !recovery ? (
           <AppButton label="Decline analytics" variant="secondary" disabled={saving}
             onPress={() => void saveAnalyticsPreference(false)} />
         ) : null}

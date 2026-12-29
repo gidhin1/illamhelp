@@ -4,9 +4,26 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${ROOT_DIR}/.env"
 CONTAINER_NAME="illamhelp-keycloak"
-# Only a fresh, auto-removed fixture may redirect the development bootstrap.
 # Never take an arbitrary environment's container name as a provisioning target.
-if [[ -n "${ILLAMHELP_STAFF_FIXTURE_ID:-}" ]]; then
+if [[ "$#" == 1 && "$1" == --lite ]]; then
+  if [[ -n "${ILLAMHELP_STAFF_FIXTURE_ID:-}" || -n "${DOCKER_HOST:-}" ||
+        "$(docker context inspect --format '{{(index .Endpoints "docker").Host}}')" != unix://* ]]; then
+    echo "Expected a local lightweight project." >&2
+    exit 1
+  fi
+  CONTAINER_NAME="$(docker inspect --type container -f '{{.Id}}' illamhelp-lite-keycloak)"
+  labels='{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}'
+  if [[ ! "$CONTAINER_NAME" =~ ^[0-9a-f]{64}$ ||
+        "$(docker inspect --type container -f "$labels" "$CONTAINER_NAME")" != "illamhelp-lite keycloak" ]]; then
+    echo "Expected the lightweight Keycloak container." >&2
+    exit 1
+  fi
+  # Match the lightweight Compose and API settings, even on a direct retry.
+  unset KEYCLOAK_REALM KEYCLOAK_CLIENT_ID KEYCLOAK_CLIENT_SECRET KEYCLOAK_SERVICE_SECRET
+elif [[ "$#" != 0 ]]; then
+  echo "Usage: keycloak-dev-bootstrap.sh [--lite]" >&2
+  exit 1
+elif [[ -n "${ILLAMHELP_STAFF_FIXTURE_ID:-}" ]]; then
   if [[ ! "$ILLAMHELP_STAFF_FIXTURE_ID" =~ ^[0-9a-f]{64}$ ]] ||
      [[ "$(docker inspect --type container -f '{{.HostConfig.AutoRemove}} {{index .Config.Labels "illamhelp.fixture"}}' "$ILLAMHELP_STAFF_FIXTURE_ID")" != "true staff-renewal" ]]; then
     echo "Expected a disposable staff renewal container." >&2
@@ -65,7 +82,7 @@ ensure_client_role() {
 }
 
 if [[ "$(docker inspect -f '{{.State.Running}}' "${CONTAINER_NAME}" 2>/dev/null || true)" != "true" ]]; then
-  echo "${CONTAINER_NAME} is not running. Start it first with: make up-auth"
+  echo "The selected Keycloak container is stopped. Start it in its own Compose project."
   exit 1
 fi
 
@@ -93,7 +110,7 @@ KEYCLOAK_ADMIN_PASSWORD="$(docker exec "${CONTAINER_NAME}" printenv KC_BOOTSTRAP
 
 if [[ -z "${KEYCLOAK_ADMIN_USER}" || -z "${KEYCLOAK_ADMIN_PASSWORD}" ]]; then
   echo "Bootstrap admin credentials are missing in the running Keycloak container."
-  echo "Set them in .env, then run: make down && make up-auth"
+  echo "Check the selected project's bootstrap settings. Preserve the container and its data."
   exit 1
 fi
 

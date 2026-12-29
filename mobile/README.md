@@ -15,6 +15,41 @@ Complete [workspace setup](../README.md) first. Run `make backend-start` in a se
 | `make dev-mobile-clear` | Restart Metro with a cleared cache |
 | `make dev-mobile-reset` | Remove local `mobile/.expo` state and restart with a cleared cache |
 
+## Paired simulators on Mac
+
+Use an existing Android virtual device and an available iPhone with IllamHelp debug builds. From the repository root choose one command.
+
+| Command | Behaviour |
+|---|---|
+| `make dev-simulators` | Bring both devices forward. Also works with an existing Metro process. |
+| `make dev-mobile-ui` | Open the pair and start Metro without starting or checking the API. Useful for signed-out screens. |
+| `make dev-mobile-live` | Require a healthy local IllamHelp API on port 4000 before opening the pair and starting Metro. Run [`make backend-lite`](../README.md#lightweight-development-on-mac) separately on a provisioned stack. |
+
+The launcher reuses running devices. Otherwise it boots Android first, waits for startup and then opens the iPhone. It prefers an iPhone with the debug client. To specify devices, use `ANDROID_AVD` from `emulator -list-avds` and `IOS_UDID` from `xcrun simctl list devices available`. Leave one simulator per platform visible in portrait. Move overlapping windows apart and retry if the visibility check stops. The check runs at startup and leaves you in control of the desktop.
+
+New Android sessions use a read-only AVD with two cores, host graphics and a 2048 MiB RAM request. Some system images allocate more. Changes inside these sessions are temporary. Start the AVD normally first if you need persistence. Reused sessions and iPhones keep their usual storage. No command installs, erases or rebuilds an app.
+
+When Metro is ready, open IllamHelp in both windows. The paired modes serve native debug bundles on `127.0.0.1:8081` with one worker and use the app's local API and media defaults. They ignore inherited Expo public overrides and dotenv files. **UI mode uses the real app.** An already running API can receive requests. Use `make dev-mobile` for configured hosted login or a different server. Stop Metro before changing modes.
+
+If memory pressure stays elevated for 30 seconds, startup stops before adding another device or Metro. Leave existing sessions open, finish any builds and retry. Run native builds, full test suites and local Kubernetes checks separately.
+
+For a low-memory live session, let both apps load in UI mode before starting `make backend-lite` separately. Keep a single Metro process. The mobile clients use the same local API defaults in both modes.
+
+### iPhone Keychain access
+
+Keep simulator signing and base entitlements enabled. A Debug build made with `CODE_SIGNING_ALLOWED=NO` can render normally while secure storage fails with `-34018`. If this happens, rebuild with Xcode's default signing and install over the existing app with the same bundle identifier. Preserve the simulator and its data. With existing native dependencies and `IOS_UDID` set, run from the repository root:
+
+```sh
+build_dir="$(mktemp -d)"
+xcodebuild -workspace mobile/ios/IllamHelp.xcworkspace -scheme IllamHelp -configuration Debug \
+  -destination "platform=iOS Simulator,id=$IOS_UDID" -derivedDataPath "$build_dir" \
+  -disableAutomaticPackageResolution -jobs 2 ONLY_ACTIVE_ARCH=YES \
+  CODE_SIGNING_ALLOWED=YES CODE_SIGN_INJECT_BASE_ENTITLEMENTS=YES build &&
+xcrun simctl install "$IOS_UDID" "$build_dir/Build/Products/Debug-iphonesimulator/IllamHelp.app"
+```
+
+Open the app twice with Metro running. A saved choice should survive both launches. When the Keychain cannot be read, analytics stays off. **Check again** retries the read after unlocking. **Keep analytics off** records a refusal. **Retry saving** is for an outstanding refusal.
+
 ## API, media and sign-in
 
 The [API client](src/api.ts) reads both public settings when bundled.
