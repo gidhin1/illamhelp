@@ -56,3 +56,16 @@ it("TC-PRF-008-A adding or removing other offerings keeps quoted names intact", 
   expect(parseServiceCategories('"Heating, ventilation', original)).toBeNull();
   expect(parseServiceCategories('"Heating" ventilation', original)).toBeNull();
 });
+
+it("TC-PRF-008-A trims separators and distinguishes escaped quotes from incomplete fields", () => {
+  expect(parseServiceCategories('\u2003"Heating, ventilation"\u00a0, "",\t, """" ,', []))
+    .toEqual(["Heating, ventilation", '"']);
+  expect(parseServiceCategories('Cooking, """', [])).toBeNull();
+  expect(parseServiceCategories('Cooking, Door "A"', [])).toBeNull();
+  expect(parseServiceCategories('Cooking, "Door" x', [])).toBeNull();
+});
+
+it("TC-PRF-008-A rejects long malformed fields without returning a partial list", () => {
+  expect(parseServiceCategories("Cooking," + " ".repeat(100_000) + 'Door"', [])).toBeNull();
+  expect(parseServiceCategories('Cooking, "' + '""!'.repeat(25_000), [])).toBeNull();
+});

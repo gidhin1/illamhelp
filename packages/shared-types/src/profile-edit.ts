@@ -41,12 +41,33 @@ export const serviceFormatError = 'Check the quotation marks. Put quotes around 
 export function parseServiceCategories(value: string, saved: string[]): string[] | null {
   if (value === formatServiceCategories(saved)) return saved;
   const services: string[] = [];
-  const field = /\s*(?:"((?:[^"]|"")*)"\s*|([^",]*))(?:,|$)/y;
-  while (field.lastIndex < value.length) {
-    const match = field.exec(value);
-    if (!match) return null;
-    const name = (match[1]?.replaceAll('""', '"') ?? match[2]).trim();
+  // Advance once through the input, including malformed or unfinished fields.
+  let cursor = 0;
+  while (cursor < value.length) {
+    while (cursor < value.length && !value[cursor].trim()) cursor++;
+    let name: string;
+    if (value[cursor] === '"') {
+      const start = ++cursor;
+      while (cursor < value.length) {
+        if (value[cursor] !== '"') cursor++;
+        else if (value[cursor + 1] === '"') cursor += 2;
+        else break;
+      }
+      if (cursor === value.length) return null;
+      name = value.slice(start, cursor).replaceAll('""', '"').trim();
+      cursor++;
+      while (cursor < value.length && !value[cursor].trim()) cursor++;
+      if (cursor < value.length && value[cursor] !== ",") return null;
+    } else {
+      const start = cursor;
+      while (cursor < value.length && value[cursor] !== ",") {
+        if (value[cursor] === '"') return null;
+        cursor++;
+      }
+      name = value.slice(start, cursor).trim();
+    }
     if (name) services.push(name);
+    if (cursor < value.length) cursor++;
   }
   return services;
 }
