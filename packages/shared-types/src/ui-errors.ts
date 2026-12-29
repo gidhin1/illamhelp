@@ -87,6 +87,9 @@ export function formatUiError(error: unknown, fallback: string): string {
   if (status === 503 && code === "LOGOUT_UNCONFIRMED") {
     return "We couldn’t confirm sign-out with the sign-in service.";
   }
+  if (status === 409 && code === "VERIFICATION_CURRENT") {
+    return "Your Government ID is already approved. Refresh verification to check your status.";
+  }
   // A gateway failure cannot establish a policy rejection or a validation result.
   if (status && (status >= 500 || status === 408)) return fallback;
   const guidance = byCode.get(code);

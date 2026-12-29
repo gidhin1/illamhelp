@@ -43,6 +43,7 @@ class MemberCommandHttpTest extends MemberHttpContract {
   }
 
   @AfterEach void clearMembers() {
+    clearWorkerApproval(first, second);
     database.update("DELETE FROM notifications WHERE user_id IN (?,?,?)",owner,first,second);
     database.update("DELETE FROM jobs WHERE seeker_user_id IN (?,?,?)",owner,first,second);
     database.update("DELETE FROM users WHERE id IN (?,?,?)",owner,first,second);
@@ -122,6 +123,8 @@ class MemberCommandHttpTest extends MemberHttpContract {
   }
 
   @Test void competingAssignmentsAndRetriedBookingAcksHaveOneWinner() throws Exception {
+    approveWorker(first);
+    approveWorker(second);
     String job = resource(send(WEB,"/jobs",JOB));
     String path = "/jobs/" + job;
     var applications = together(() -> post(ANDROID,path+"/apply"), () -> post(IOS,path+"/apply"));
@@ -203,6 +206,8 @@ class MemberCommandHttpTest extends MemberHttpContract {
   }
 
   @Test void onlyTheCurrentAssignmentCanBeRevokedBeforeTheDatabaseDeadline() throws Exception {
+    approveWorker(first);
+    approveWorker(second);
     String job = resource(send(WEB, "/jobs", JOB)), path = "/jobs/" + job;
     String application = resource(post(ANDROID, path + "/apply"));
     success(post(WEB, "/jobs/applications/" + application + "/accept"));
@@ -239,6 +244,7 @@ class MemberCommandHttpTest extends MemberHttpContract {
   }
 
   @Test void cancellationAndStartSerializeAndReconcileOnBothClients() throws Exception {
+    approveWorker(first);
     String job = resource(send(WEB, "/jobs", JOB)), path = "/jobs/" + job;
     String id = resource(post(ANDROID, path + "/apply"));
     success(post(WEB, "/jobs/applications/" + id + "/accept"));
@@ -274,6 +280,7 @@ class MemberCommandHttpTest extends MemberHttpContract {
   }
 
   @Test void concurrentStartAndRevokeHaveOneDurableWinner() throws Exception {
+    approveWorker(first);
     String job = resource(send(WEB, "/jobs", JOB)), path = "/jobs/" + job;
     String id = resource(post(ANDROID, path + "/apply"));
     success(post(WEB, "/jobs/applications/" + id + "/accept"));

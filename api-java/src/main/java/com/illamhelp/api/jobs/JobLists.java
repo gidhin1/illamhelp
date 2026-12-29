@@ -159,7 +159,8 @@ public class JobLists {
 
   public Page<Card> assigned(UUID actor, Integer limit, String cursor) {
     return new Query(actor, "assigned", limit, cursor).cards(
-        "SELECT " + CARD_COLUMNS + " FROM jobs j WHERE j.assigned_provider_user_id = :actor", "view_booking");
+        "SELECT (SELECT worker_booking_eligible(:actor)) AS booking_eligible, " + CARD_COLUMNS
+            + " FROM jobs j WHERE j.assigned_provider_user_id = :actor", "view_booking");
   }
 
   public Page<Posted> posted(UUID actor, Integer limit, String cursor) {
@@ -192,7 +193,7 @@ public class JobLists {
 
   static Card card(ResultSet rs, String action) throws SQLException {
     String status = rs.getString("status");
-    if (action.equals("view_booking")) {
+    if (action.equals("view_booking") && rs.getBoolean("booking_eligible")) {
       action = switch (status) {
         case "accepted" -> "start";
         case "payment_done" -> "payment-received";

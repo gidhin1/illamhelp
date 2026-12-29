@@ -76,6 +76,7 @@ export interface JobRecord {
     | "closed"
     | "cancelled";
   assignedProviderUserId: string | null;
+  bookingPaused?: boolean;
   acceptedApplicationId: string | null;
   assignmentRevokeUntil: string | null;
   serverNow: string | null;
@@ -241,6 +242,7 @@ export type VerificationStatus = "pending" | "under_review" | "approved" | "reje
 
 export interface VerificationRecord {
   id: string;
+  bookingEligible: boolean;
   userId: string;
   documentMediaIds: string[];
   documentType: string;

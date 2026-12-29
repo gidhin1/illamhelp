@@ -2,16 +2,18 @@
 import type { ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import PublicProfilePage from "@/app/(mui)/profile/[userId]/page";
 import ProfilePage from "@/app/(mui)/profile/page";
 import VerificationPage from "@/app/(mui)/verification/page";
 import JobDetailPage from "@/app/(mui)/jobs/[id]/page";
 import { videoTooLongRejection } from "../../../../packages/media-client/test/fixture";
 
-vi.mock("next/navigation", () => ({ useParams: () => ({ id: "job-id" }) }));
+vi.mock("next/navigation", () => ({ useParams: () => ({ id: "job-id", userId: "IH-5001" }) }));
 
+const badge = vi.hoisted(() => ({ verified: false }));
 const member = { publicUserId: "IH-5000", userId: "owner" };
-const { ticket, complete, list, listJob, listDocuments, verification } = vi.hoisted(() => ({
-  ticket: vi.fn(), complete: vi.fn(), list: vi.fn(), listJob: vi.fn(), listDocuments: vi.fn(), verification: vi.fn()
+const { ticket, complete, list, listJob, listDocuments, verification, submit } = vi.hoisted(() => ({
+  ticket: vi.fn(), complete: vi.fn(), list: vi.fn(), listJob: vi.fn(), listDocuments: vi.fn(), verification: vi.fn(), submit: vi.fn()
 }));
 vi.mock("@/components/PageShell", () => ({ PageShell: ({ children }: { children: ReactNode }) => children }));
 vi.mock("@/components/session/SessionProvider", () => ({
@@ -23,17 +25,18 @@ vi.mock("@/lib/api", async original => ({
   completeMediaUpload: complete,
   listMyMediaPage: list,
   getMyDashboard: async () => ({
-    profile: { userId: member.publicUserId, displayName: "Anita", serviceCategories: [] }, recentJobs: []
+    profile: { userId: member.publicUserId, displayName: "Anita", serviceCategories: [], verified: badge.verified }, recentJobs: []
   }),
   listPublicApprovedMediaPage: async () => ({ items: [], nextCursor: null }),
   getMyVerification: verification,
+  submitVerification: submit,
   listVerificationDocumentsPage: listDocuments,
   getJob: async () => ({ id: "job-id", title: "Repair", status: "posted", seekerUserId: member.publicUserId,
     createdAt: "2026-12-01T12:00:00Z", updatedAt: "2026-12-01T12:00:00Z" }),
   listJobApplications: async () => ({ items: [], nextCursor: null, total: 0 }),
   listJobMediaPage: async () => ({ items: [], nextCursor: null }),
   listOwnJobMedia: listJob,
-  getProfileByUserId: async () => ({ userId: member.publicUserId, displayName: "Anita", serviceCategories: [] })
+  getProfileByUserId: async (userId: string) => ({ userId, displayName: "Anita", serviceCategories: [], contact: {}, visibility: {}, verified: badge.verified })
 }));
 
 const put = vi.fn(async () => new Response(null, { headers: { etag: '"uploaded"' } }));
@@ -68,6 +71,20 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+  badge.verified = false;
+});
+
+it.each([false, true])("TC-VER-008-B self and public pages use the current badge (%s) independently of request history", async verified => {
+  badge.verified = verified;
+  if (verified) verification.mockRejectedValue(new Error("Request history unavailable"));
+  else verification.mockResolvedValue({ status: "approved", bookingEligible: false });
+  for (const Page of [ProfilePage, PublicProfilePage]) {
+    const { unmount } = render(<Page />);
+    await screen.findByRole("heading", { name: "Anita", level: 2 });
+    expect(Boolean(screen.queryByText("Verified profile"))).toBe(verified);
+    expect(verification).not.toHaveBeenCalled();
+    unmount();
+  }
 });
 
 it.each(["profile", "job"])("TC-MOD-011-A shows the trim instruction without an appeal when reopening a %s video", async purpose => {
@@ -92,6 +109,37 @@ it.each(["profile", "job"])("TC-MOD-011-A shows the trim instruction without an 
   expect(screen.queryByTestId(panel + "-pending")).toBeNull();
 });
 
+it("TC-APP-008-A uses the current profile badge even if a past request was approved", async () => {
+  verification.mockResolvedValue({ status: "approved", bookingEligible: false });
+  render(<ProfilePage />);
+  await screen.findByText("Anita");
+  expect(screen.queryByText("Verified profile")).toBeNull();
+  expect(verification).not.toHaveBeenCalled();
+});
+
+it("TC-APP-008-A requires a fresh Government ID after losing eligibility and never auto-attaches old files", async () => {
+  const prior = { status: "approved", bookingEligible: false, createdAt: "2026-11-01T00:00:00Z",
+    documentType: "utility_bill", documentMediaIds: ["previous"] };
+  verification.mockResolvedValue(prior);
+  const file = { ...receipt("previous"), purpose: "verification_document" };
+  listDocuments.mockResolvedValue({ items: [file, { ...file, id: "unrelated" }], nextCursor: null });
+  complete.mockResolvedValue({ ...file, id: "record.jpg" });
+  submit.mockResolvedValue({ ...prior, status: "pending", documentType: "government_id", documentMediaIds: ["record.jpg"] });
+  render(<VerificationPage />);
+  await screen.findByText(/upload a new Government ID/);
+  expect(screen.getAllByRole("radio")).toHaveLength(1);
+  expect((screen.getByRole("radio", { name: "Government ID" }) as HTMLInputElement).checked).toBe(true);
+  const send = screen.getByRole("button", { name: "Submit verification request" });
+  expect(send.hasAttribute("disabled")).toBe(true);
+  select("Choose private verification document", "record.jpg");
+  fireEvent.click(screen.getByRole("button", { name: "Upload private document" }));
+  await screen.findByText("1 private document ready to submit.");
+  fireEvent.click(send);
+  await screen.findByText("Pending review");
+  expect(submit).toHaveBeenCalledWith({ documentType: "government_id", documentMediaIds: ["record.jpg"] }, "fixture");
+  expect(screen.queryByLabelText("Choose private verification document")).toBeNull();
+});
+
 it("TC-MOD-011-A shows private video feedback on reopen and clears it after replacement", async () => {
   const video = { ...receipt("private.mp4"), purpose: "verification_document", ...videoTooLongRejection };
   listDocuments.mockResolvedValue({ items: [video], nextCursor: null });
@@ -109,7 +157,7 @@ it("TC-MOD-011-A shows private video feedback on reopen and clears it after repl
 it.each(["pending", "under_review"])("TC-MOD-011-A limits %s status feedback to attached private videos", async status => {
   const video = { ...receipt("private.mp4"), purpose: "verification_document", ...videoTooLongRejection };
   const other = { ...video, id: "unrelated", rejectionMessage: "Unrelated file" };
-  verification.mockResolvedValue({ status, createdAt: video.createdAt, documentType: "government_id", documentMediaIds: [video.id] });
+  verification.mockResolvedValue({ status, bookingEligible: false, createdAt: video.createdAt, documentType: "government_id", documentMediaIds: [video.id] });
   listDocuments.mockResolvedValueOnce({ items: [other], nextCursor: "next" })
     .mockResolvedValue({ items: [video], nextCursor: null });
   render(<VerificationPage />);

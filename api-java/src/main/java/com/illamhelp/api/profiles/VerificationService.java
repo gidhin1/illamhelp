@@ -52,6 +52,11 @@ public class VerificationService {
       throw new ApiException(HttpStatus.BAD_REQUEST, "At least one document media ID is required");
     }
     String[] mediaIds = body.documentMediaIds().toArray(String[]::new);
+    verificationRequestRepository.lockSubject(userId);
+    if (verificationRequestRepository.bookingEligible(userId)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Your Government ID is already approved. Refresh Verify.",
+          "VERIFICATION_CURRENT");
+    }
     if (verificationRequestRepository.countInvalidVerificationDocumentMedia(userId, mediaIds) > 0) {
       throw new ApiException(HttpStatus.BAD_REQUEST,
           "Choose each completed verification document from your account only once.", "INVALID_DOCUMENT_SELECTION");
@@ -68,12 +73,13 @@ public class VerificationService {
             "verificationRequestId", record.getId(),
             "documentType", record.getDocumentType(),
             "documentCount", mediaIds.length));
-    return toRecord(record);
+    return toRecord(record, false);
   }
 
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public VerificationRecord getMyVerification(String userId) {
     VerificationRequestRepository.VerificationRecordRow record = verificationRequestRepository.latestForUser(userId);
-    return record == null ? null : toRecord(record);
+    return record == null ? null : toRecord(record, verificationRequestRepository.bookingEligible(userId));
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -124,6 +130,7 @@ public class VerificationService {
 
   private VerificationRecord commitReview(String requestId, String actorUserId, String targetUserId,
       String status, String notes, String proof) {
+    verificationRequestRepository.lockSubject(targetUserId);
     VerificationRequestRepository.VerificationRecordRow record = verificationRequestRepository.reviewUpdate(
         requestId, actorUserId, status, notes, proof);
     if (record == null) {
@@ -131,6 +138,9 @@ public class VerificationService {
     }
     if ("approved".equals(status)) {
       profilesService.setVerified(targetUserId, true);
+      if ("government_id".equals(record.getDocumentType()) && verificationRequestRepository.bookingEligible(targetUserId)) {
+        profilesService.notifyBookingResumption(targetUserId);
+      }
     }
     auditService.logEvent(actorUserId, targetUserId, "verification_request_" + status, null,
         Map.of("verificationRequestId", requestId));
@@ -147,6 +157,10 @@ public class VerificationService {
   }
 
   private VerificationRecord toRecord(VerificationRequestRepository.VerificationRecordRow row) {
+    return toRecord(row, null);
+  }
+
+  private VerificationRecord toRecord(VerificationRequestRepository.VerificationRecordRow row, Boolean bookingEligible) {
     return new VerificationRecord(
         row.getId(),
         row.getUserId(),
@@ -158,7 +172,7 @@ public class VerificationService {
         row.getReviewerNotes(),
         row.getReviewedAt(),
         row.getCreatedAt(),
-        row.getUpdatedAt());
+        row.getUpdatedAt(), bookingEligible);
   }
 
   public record SubmitVerificationInput(String documentType, List<String> documentMediaIds, String notes) {
@@ -169,7 +183,9 @@ public class VerificationService {
 
   public record VerificationRecord(String id, String userId, List<String> documentMediaIds, String documentType,
       String notes, String status, String reviewerUserId, String reviewerNotes, String reviewedAt, String createdAt,
-      String updatedAt) {
+      String updatedAt,
+      @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+      Boolean bookingEligible) {
   }
 
   public record VerificationPage(List<VerificationRecord> items, int limit, String nextCursor, long total) {

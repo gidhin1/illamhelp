@@ -105,6 +105,11 @@ def java_records(path, source, types):
                 for cell in re.finditer(r"(THEN|ELSE) '([^']+ [^']+)'", literal):
                     event = events[cell[1]]
                     yield Record(path, source.count("\n", 0, match.start() + cell.start()) + 1, "inbox/" + event, cell[2])
+                # Direct recipient rows in the same bulk insert carry literal title and body.
+                for direct in re.finditer(r"'(\w+)'::notification_type,\s*'([^']+)',\s*'([^']+)'", literal):
+                    for index in (2, 3):
+                        line = source.count("\n", 0, match.start() + direct.start(index)) + 1
+                        yield Record(path, line, "inbox/" + direct[1], direct[index])
             continue
         text = literal[1:-1]
         if not re.search(r"[A-Za-z]", text):
@@ -254,7 +259,7 @@ JOB_SCREEN_GROUPS = {
                    "applicantsLoading allApplicants shortlist shortlistPrivacy assignedTo appliedOn viewProfile "
                    "removeShortlist addShortlist reviewAssignment rejectApplicant assignmentPrompt assign keepReviewing "
                    "refreshApplicants retryMore loadMore decisionReason decisionPlaceholder assigned rejectionSuccess "
-                   "applicationChanged loadMoreError"),
+                   "applicationChanged applicantUnavailable loadMoreError"),
         ((21,), "revokeUntil revokeEnded revokeChanged bookingChanged"),
         ((21, 61, 62), "booking updating keepBooking reviewCancel"),
         ((21, 62), "reviewRevoke"),
@@ -264,6 +269,8 @@ JOB_SCREEN_GROUPS = {
         ((22, 62, 72), "mediaEmpty"),
     ],
     "jobBooking": [
+        ((21, 62), "pausedOwner"),
+        ((21, 61), "pausedWorker"),
         ((16, 58), "postedSuccess reviewApplicants view"),
         ((21, 61, 62), "start startHint paymentReceived paymentReceivedHint cancel cancelHint cancelPrompt "
                        "cancelReason acceptedStateHint inProgressStateHint completedStateHint paymentDoneStateHint "
@@ -295,7 +302,7 @@ JOB_SCREEN_GROUPS = {
         ((13, 61), "applyJob"),
         ((14, 74), "applyFor applyGeneric cancel"),
         ((14, 19, 74), "submitting"),
-        ((14, 19, 61, 74), "applicationMessage applicationHint tooShort tooLong submit applyError"),
+        ((14, 19, 61, 74), "applicationMessage applicationHint applicationVerification tooShort tooLong submit applyError"),
         ((13, 19, 61), "submitted"),
         ((18, 19, 60, 61), "withdraw withdrawn applicationChanged"),
         ((18,), "withdrawError"),

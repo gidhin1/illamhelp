@@ -41,7 +41,7 @@ HTTP DiscoverPage {asOf={format="date-time", type="string"}, items={items="Card"
 HTTP GrantAccessRequest {expiresAt="string", grantedFields!={items={pattern="phone|alternate_phone|email|full_address", type="string"}, maxItems=4, minItems=1, type="array"}, purpose!={maxLength=200, minLength=3, pattern="[^\\p{Cs}\\x00]+", type="string"}}
 HTTP GrantRecord {accessRequestId="string", connectionId="string", expiresAt="string", grantedAt="string", grantedFields={items="string", type="array"}, granteeUserId="string", id="string", ownerUserId="string", purpose="string", revokeReason="string", revokedAt="string", status="string"}
 HTTP HealthResponse {dependencyStatus="string", service="string", status="string", timestamp="string"}
-HTTP JobRecord {acceptedApplicationId="string", assignedProviderUserId="string", assignmentRevokeUntil="string", category="string", createdAt="string", description="string", id="string", locationLatitude={format="double", type="number"}, locationLongitude={format="double", type="number"}, locationText="string", seekerRating={format="double", type="number"}, seekerUserId="string", serverNow="string", status="string", title="string", updatedAt="string", visibility="string"}
+HTTP JobRecord {acceptedApplicationId="string", assignedProviderUserId="string", assignmentRevokeUntil="string", bookingPaused="boolean", category="string", createdAt="string", description="string", id="string", locationLatitude={format="double", type="number"}, locationLongitude={format="double", type="number"}, locationText="string", seekerRating={format="double", type="number"}, seekerUserId="string", serverNow="string", status="string", title="string", updatedAt="string", visibility="string"}
 HTTP LoginRequest {otp={pattern="[0-9]{6}", type="string"}, password!={maxLength=128, minLength=8, type="string"}, username!={maxLength=120, minLength=3, type="string"}}
 HTTP LogoutResponse {success="boolean"}
 HTTP Member {action="string", displayName="string", invitationId={format="uuid", type="string"}, locationLabel="string", serviceCategories={items="string", type="array"}, userId="string"}
@@ -88,7 +88,7 @@ HTTP UpdatedCountResponse {updated={format="int32", type="integer"}}
 HTTP VerificationListRequest {cursor="string", limit={format="int32", maximum=100, minimum=1, type="integer"}, newestFirst="boolean", query={maxLength=100, minLength=0, type="string"}, status={pattern="pending|under_review|approved|rejected", type="string"}}
 HTTP VerificationNotice {code="string"}
 HTTP VerificationPage {items={items="VerificationRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string", total={format="int64", type="integer"}}
-HTTP VerificationRecord {createdAt="string", documentMediaIds={items="string", type="array"}, documentType="string", id="string", notes="string", reviewedAt="string", reviewerNotes="string", reviewerUserId="string", status="string", updatedAt="string", userId="string"}
+HTTP VerificationRecord {bookingEligible="boolean", createdAt="string", documentMediaIds={items="string", type="array"}, documentType="string", id="string", notes="string", reviewedAt="string", reviewerNotes="string", reviewerUserId="string", status="string", updatedAt="string", userId="string"}
 HTTP VerificationReviewRequest {decision!={minLength=1, pattern="approved|rejected", type="string"}, notes={maxLength=1000, minLength=0, pattern="[^\\p{Cs}\\x00]*", type="string"}}
 HTTP VerifyMemberRequest {verified!="boolean"}
 Message CompleteUploadRequest 1 media_id:STRING, 2 etag:STRING

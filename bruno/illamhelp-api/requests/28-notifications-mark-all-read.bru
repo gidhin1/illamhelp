@@ -14,7 +14,7 @@ patch {
 }
 
 headers {
-  Authorization: Bearer {{seekerAccessToken}}
+  Authorization: Bearer {{providerAccessToken}}
 }
 
 tests {
@@ -29,6 +29,6 @@ tests {
 }
 
 script:post-response {
-  bru.runner.setNextRequest("Admin Timeline (Seeker Member)");
+  bru.runner.setNextRequest("Jobs Application Accept");
 }
 

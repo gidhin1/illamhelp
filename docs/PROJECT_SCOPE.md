@@ -15,7 +15,7 @@ IllamHelp is a pre-production household-services marketplace for India. A member
 
 ## Targets and boundaries
 
-Initial product targets include 99.9% API availability, p95 core API latency below 300 ms, p95 search latency below 500 ms, mobile cold start below three seconds on a mid-range device, and p95 standard moderation time below 30 minutes. Availability, device timing and moderation turnaround require operational evidence. The scaling guide tracks latency budgets, capacity, recovery and release qualification. See the [release register](brd/acceptance.md#release-register) for open decisions and enforcement gaps, including worker verification at assignment and the audience for job media after a block.
+Initial product targets include 99.9% API availability, p95 core API latency below 300 ms, p95 search latency below 500 ms, mobile cold start below three seconds on a mid-range device, and p95 standard moderation time below 30 minutes. Availability, device timing and moderation turnaround require operational evidence. The scaling guide tracks latency budgets, capacity, recovery and release qualification. See the [release register](brd/acceptance.md#release-register) for open decisions and enforcement gaps, including trade-specific verification requirements and the audience for job media after a block.
 
 The broader product vision includes quote negotiation, chat, dispute resolution, editorial content and optional payment processing. Dynamic pricing, voice assistance, insurance and multi-country support remain outside the current India release.
 

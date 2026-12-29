@@ -1,4 +1,25 @@
 import { expect, test, webkit } from "@playwright/test";
+import { loginByUi } from "../utils/flow-helpers";
+import { localOrigin, requireLocalPage, requireLocalServices } from "../utils/email-verification";
+import { approveBookingWorker, checkPausedWorker } from "../utils/worker-verification";
+
+test("TC-APP-008-A a paused worker can start the same booking after a fresh Government ID approval", async ({ page, browser }) => {
+  const username = process.env.PW_APPLICANT_USER;
+  const password = process.env.PW_APPLICANT_PASSWORD;
+  test.skip(!username || !password || !process.env.PW_APPLICANT_JOB || !process.env.E2E_ADMIN_USERNAME,
+    "Requires the isolated web applicant and staff fixtures.");
+  test.setTimeout(90_000);
+  const worker = { username: username!, password: password! };
+  await loginByUi(page, worker);
+  await page.goto("/jobs/assigned");
+  await page.getByRole("link", { name: "Paused booking web" }).click();
+  await checkPausedWorker(page);
+  await approveBookingWorker(browser, worker, true);
+  await page.reload();
+  await page.getByRole("button", { name: "Start job" }).click();
+  await expect(page.getByText("Job started.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/This booking is paused/)).toHaveCount(0);
+});
 
 // The disposable web job from tests/fixtures/applicant_review.py starts with 101
 // tied applications. Only the final visit confirms the irreversible assignment.
@@ -8,6 +29,8 @@ test("TC-APP-003-A review and assign the oldest of 101 applicants", async ({ bro
   const job = process.env.PW_APPLICANT_JOB;
   const oldest = process.env.PW_APPLICANT_OLDEST;
   test.skip(!user || !password || !job || !oldest, "Requires the isolated applicant review fixture.");
+  requireLocalServices();
+  const origin = localOrigin(baseURL ?? process.env.PW_WEB_BASE_URL!);
   test.setTimeout(180_000);
   const mobileBrowser = await webkit.launch({ headless: true });
   try {
@@ -15,7 +38,7 @@ test("TC-APP-003-A review and assign the oldest of 101 applicants", async ({ bro
       for (const theme of ["light", "dark"] as const) {
         await test.step(`${mobile ? "Mobile WebKit" : "Desktop Chromium"} in ${theme}`, async () => {
           const context = await (mobile ? mobileBrowser : browser).newContext({
-            baseURL: baseURL ?? process.env.PW_WEB_BASE_URL,
+            baseURL: origin,
             viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
             isMobile: mobile, hasTouch: mobile, colorScheme: theme
           });
@@ -26,6 +49,7 @@ test("TC-APP-003-A review and assign the oldest of 101 applicants", async ({ bro
             const decline = page.getByRole("button", { name: "Decline analytics" });
             await decline.click();
             await expect(decline).toBeHidden();
+            requireLocalPage(page, origin);
             await page.getByLabel("Username or email").fill(user!);
             await page.getByLabel("Password", { exact: true }).fill(password!);
             await page.getByRole("button", { name: "Sign in", exact: true }).click();

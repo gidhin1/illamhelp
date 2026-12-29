@@ -1,5 +1,5 @@
 meta {
-  name: Admin Timeline (Seeker Member)
+  name: Admin Timeline (Provider Member)
   type: http
   seq: 29
   tags: [
@@ -8,7 +8,7 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/admin/oversight/timeline?memberId={{seekerPublicUserId}}&limit=50
+  url: {{baseUrl}}/admin/oversight/timeline?memberId={{providerPublicUserId}}&limit=50
   body: none
   auth: none
 }
@@ -29,7 +29,7 @@ tests {
       const next = res.body["next" + section + "Cursor"];
       expect(next === null || (typeof next === "string" && next.length > 0)).to.equal(true);
     }
-    expect(res.body.member.publicUserId).to.equal(bru.getEnvVar("seekerPublicUserId"));
+    expect(res.body.member.publicUserId).to.equal(bru.getEnvVar("providerPublicUserId"));
   });
 
   test("admin timeline includes verification audit events for request", function () {

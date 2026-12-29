@@ -7,9 +7,9 @@ const require = createRequire(import.meta.url);
 const grpc = require("../.tools/bruno/node_modules/@grpc/grpc-js");
 const protoLoader = require("../.tools/bruno/node_modules/@grpc/proto-loader");
 
-const accessToken = process.env.SEEKER_ACCESS_TOKEN;
+const accessToken = process.env.PROVIDER_ACCESS_TOKEN;
 if (!accessToken) {
-  throw new Error("SEEKER_ACCESS_TOKEN is required");
+  throw new Error("PROVIDER_ACCESS_TOKEN is required");
 }
 
 const protoPath = fileURLToPath(new URL("../api-java/src/main/protobuf/media/media.proto", import.meta.url));

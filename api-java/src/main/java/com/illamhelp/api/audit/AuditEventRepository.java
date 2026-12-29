@@ -29,7 +29,7 @@ public interface AuditEventRepository extends JpaRepository<AuditEventEntity, UU
       FROM users u JOIN profiles p ON p.user_id=u.id
       WHERE lower(u.username)=lower(:handle) AND u.role IN ('both','seeker','provider')
         AND NOT EXISTS (SELECT FROM account_deletions WHERE subject_hash=encode(digest(u.id::text,'sha256'),'hex'))
-      FOR UPDATE OF u FOR SHARE OF p
+      FOR NO KEY UPDATE OF u FOR SHARE OF p
       """, nativeQuery = true)
   Map<String, Object> lockBadgeTarget(@Param("handle") String handle);
 

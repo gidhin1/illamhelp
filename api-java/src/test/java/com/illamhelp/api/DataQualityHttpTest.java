@@ -39,6 +39,7 @@ class DataQualityHttpTest extends MemberHttpContract {
   }
 
   @AfterEach void clean() {
+    clearWorkerApproval(worker);
     database.update("DELETE FROM notifications WHERE user_id IN (?,?)", owner, worker);
     database.update("DELETE FROM jobs WHERE seeker_user_id IN (?,?)", owner, worker);
     database.update("DELETE FROM users WHERE id IN (?,?)", owner, worker);
@@ -121,6 +122,7 @@ class DataQualityHttpTest extends MemberHttpContract {
     String path = "/jobs/" + job;
     database.update("UPDATE jobs SET created_at='2026-05-01 18:31:00+00' WHERE id=?::uuid", job);
     String application = created(post(WORKER, path + "/apply"));
+    approveWorker(worker);
     created(post(OWNER, "/jobs/applications/" + application + "/accept"));
     created(post(WORKER, path + "/booking/start"));
     created(post(OWNER, path + "/booking/complete"));

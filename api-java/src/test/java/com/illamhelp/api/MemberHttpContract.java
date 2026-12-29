@@ -43,6 +43,7 @@ public abstract class MemberHttpContract {
   @Autowired protected ObjectMapper json;
   @MockitoBean private JwtDecoder decoder;
   private final HttpClient client = HttpClient.newHttpClient();
+  private final UUID approvalReviewer = UUID.randomUUID();
 
   protected HttpResponse<String> get(String token, String path) throws Exception {
     return send(token, path, null);
@@ -112,6 +113,37 @@ public abstract class MemberHttpContract {
         INSERT INTO policy_acceptances(user_id, document_type, version, accepted_at, source)
         VALUES (?, 'terms', ?, now(), 'web'), (?, 'privacy_policy', ?, now(), 'web')
         """, id, LegalPolicyVersions.TERMS, id, LegalPolicyVersions.PRIVACY_POLICY);
+  }
+
+  // Seed the same private review copy and proof a staff approval binds, without adding
+  // unrelated verification alerts to tests that count each booking notification.
+  protected UUID approveWorker(UUID userId) {
+    UUID document = UUID.randomUUID();
+    database.update("INSERT INTO users(id, username, role) VALUES (?, ?, 'support') ON CONFLICT (id) DO NOTHING",
+        approvalReviewer, "reviewer_" + approvalReviewer);
+    database.update("""
+        INSERT INTO media_assets(id, owner_user_id, profile_user_id, purpose, kind, bucket_name, object_key, content_type,
+          file_size_bytes, checksum_sha256, completion_etag, screened_etag, screened_sha256, review_bucket, review_key,
+          review_version, review_sha256, review_content_type, review_size_bytes, state)
+        VALUES (?, ?, ?, 'verification_document', 'image', 'source', ?, 'image/png', 64, repeat('a',64),
+          'tag', 'tag', repeat('a',64), 'private', ?, 'first', repeat('b',64), 'image/jpeg', 32, 'approved')
+        """, document, userId, userId, document.toString(), "review/" + document);
+    database.update("""
+        INSERT INTO verification_requests(user_id, document_type, document_media_ids, status, reviewer_user_id,
+          reviewed_at, approved_evidence_sha256)
+        SELECT m.owner_user_id, 'government_id', ARRAY[m.id], 'approved', ?, now(),
+          encode(digest(jsonb_build_array(verification_document_proof(m))::text, 'sha256'), 'hex')
+        FROM media_assets m WHERE m.id=?
+        """, approvalReviewer, document);
+    database.update("UPDATE users SET verified=true WHERE id=?", userId);
+    return document;
+  }
+
+  protected void clearWorkerApproval(UUID... workers) {
+    for (UUID worker : workers) {
+      database.update("DELETE FROM verification_requests WHERE user_id=?", worker);
+    }
+    database.update("DELETE FROM users WHERE id=?", approvalReviewer);
   }
 
   protected void identity(UUID member, String clientId) {

@@ -46,7 +46,8 @@ export function alertDestination(type: string, data: Record<string, unknown>): A
   if (type === "job_booking_completed" || type === "job_payment_done" || type === "job_booking_closed") {
     return { route: "jobs-assigned", href: "/jobs/assigned", label: alerts.assigned };
   }
-  if (type === "job_application_received" || type === "job_booking_started" || type === "job_payment_received") {
+  if (type === "job_application_received" || type === "job_booking_started" || type === "job_payment_received" ||
+      type === "job_booking_paused" || type === "job_booking_resumed") {
     const jobId = data.jobId;
     const jobHref = typeof jobId === "string" && /^[\w-]+$/.test(jobId) ? `/jobs/${jobId}` : "/jobs/posted";
     return {

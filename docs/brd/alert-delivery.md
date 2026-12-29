@@ -24,6 +24,8 @@ Application events carry the job and the recipient’s relevant application ID. 
 | `job_application_cancelled` | Open job cancelled | Each still active applicant | Job cancelled | My applications | Cancelled application |
 | `job_assignment_revoked` | Assignment revoked before start | Former assignee and owner | Assignment ended for the worker, wait for new applications for the owner | Information | Former accepted application |
 | `job_booking_cancelled` | Assigned booking cancelled | Other participant | Booking cancelled | Information | Job |
+| `job_booking_paused` | Staff withdraw the approval during an assignment | Job owner | Wait for staff review | Job | Job and withdrawal |
+| `job_booking_resumed` | Fresh approved Government ID releases the hold | Job owner | Check the next available action | Job | Job and new approval |
 | `job_booking_started` | Worker starts | Owner | Work started | Job | Job |
 | `job_booking_completed` | Owner marks work complete | Worker | Work complete, payment is separate | Assigned to me | Job |
 | `job_payment_done` | Owner reports sending payment | Worker | Check receipt before confirming | Assigned to me | Job |
@@ -47,6 +49,7 @@ Use only the relevant connection, request, grant, verification or media ID. Veri
 | `consent_grant_received` | Owner grants access | Requester | Review shared fields | Privacy | Grant |
 | `consent_grant_revoked` | Owner explicitly revokes | Grantee | Sharing stopped | Privacy | Grant |
 | `verification_approved` | Staff approve | Verified member | Verified badge available | Verify | Verification request |
+| `verification_withdrawn` | Staff invalidate booking approval | Worker | Submit Government ID for review | Verify | Withdrawal |
 | `verification_rejected` | Staff reject | Request owner | Check feedback and resubmit | Verify | Verification request |
 | `media_approved` | Review approves | Uploader | Available to authorized viewers | Information | Moderation job |
 | `media_rejected` | Final review or technical rejection | Uploader | Safe reason and next step | Information | Moderation job |

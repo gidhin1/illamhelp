@@ -14,7 +14,7 @@ get {
 }
 
 headers {
-  Authorization: Bearer {{seekerAccessToken}}
+  Authorization: Bearer {{providerAccessToken}}
 }
 
 tests {
@@ -29,6 +29,7 @@ tests {
     }
 
     expect(res.body.id).to.be.a("string");
+    expect(res.body.userId).to.equal(bru.getEnvVar("providerUserId"));
     expect(res.body.status).to.be.oneOf(["pending", "under_review", "approved", "rejected"]);
   });
 }
@@ -43,6 +44,7 @@ script:post-response {
   ) {
     bru.setVar("verificationRequestId", existing.id);
     bru.setEnvVar("verificationRequestId", existing.id);
+    bru.setVar("verificationStatus", existing.status);
     bru.runner.setNextRequest("Admin Verifications List (Pending)");
     return;
   }

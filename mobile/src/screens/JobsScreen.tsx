@@ -12,7 +12,7 @@ import { useMediaUploader } from "../media-upload";
 import { applicantPreview } from "../member-details";
 import type { JSX } from "react";
 import { useListPosition } from "../navigation/useListPosition";
-import { appendApplicants, type ApplicantPage, readListPages, needsPageRestart, applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, jobPostConfirmation, revokeRemainingMs, validateApplicationMessage, type BookingAction, type JobListSection, type JobListEntry, type JobFilters } from "@illamhelp/shared-types";
+import { appendApplicants, type ApplicantPage, readListPages, needsPageRestart, applicationMessageHint, bookingActions, bookingConfirmation, bookingConflict, bookingControls, jobPostConfirmation, revokeRemainingMs, validateApplicationMessage, type BookingAction, type JobListSection, type JobListEntry, type JobFilters } from "@illamhelp/shared-types";
 
 import {
   acceptJobApplication, applyToJob, ApiRequestError, getJob,
@@ -461,6 +461,7 @@ function JobsContent({
         setRevokeEndsAt(0);
         setBookingDecision(null);
       } else if (!jobActionLoadingId && !pending.current) {
+        setJobActionError(null);
         if (!focusedJobId) resumeDepth.current = pages.current;
         void latestLoad.current(shortlistedOnly);
       }
@@ -606,7 +607,9 @@ function JobsContent({
         if (!(error instanceof ApiRequestError) || ![403, 404, 409].includes(error.status)) throw error;
         // Discard stale decisions and cursors before checking the job and its current ownership.
         applicantList.current?.scrollToOffset({ offset: 0, animated: false });
-        setJobActionError(jobDetails.applicationChanged);
+        setJobActionError(actionKey.startsWith("accept-")
+          ? bookingConflict("assign", true, error.status, error.code, jobDetails.applicationChanged)
+          : jobDetails.applicationChanged);
         await load(shortlistedOnly);
         return;
       }
@@ -716,7 +719,7 @@ function JobsContent({
       } catch (failure) {
         if (generation !== loadGeneration.current) return;
         if (!(failure instanceof ApiRequestError) || ![403, 404, 409].includes(failure.status)) throw failure;
-        setJobActionError(conflict);
+        setJobActionError(bookingConflict(action, job.seekerUserId === currentUserId, failure.status, failure.code, conflict));
         await load();
         return;
       }
@@ -740,7 +743,7 @@ function JobsContent({
   };
 
   const renderBooking = (job: JobRecord, role: "owner" | "provider"): JSX.Element => {
-    const booking = bookingControls(job.status, role, revokeEndsAt - performance.now());
+    const booking = bookingControls(job.status, role, revokeEndsAt - performance.now(), job.bookingPaused);
     const busy = loading || !!jobActionLoadingId;
     const decision = bookingDecision?.jobId === job.id &&
       ((bookingDecision.action === "cancel" && booking.canCancel) ||
@@ -757,7 +760,7 @@ function JobsContent({
       <CardSurface variant="action" testID={`jobs-booking-${job.id}`}>
         <Text style={styles.cardTitle} accessibilityRole="header">{jobDetails.booking}</Text>
         <Text style={styles.dataTitle}>{booking.label}</Text>
-        <Text style={styles.cardBodyMuted}>{booking.next}</Text>
+        {jobActionError !== booking.next ? <Text style={styles.cardBodyMuted}>{booking.next}</Text> : null}
         {role === "owner" && job.status === "accepted" && !loading ? (
           <Text style={styles.dataMeta} accessibilityLiveRegion="polite" testID="jobs-revoke-deadline">
             {booking.canRevoke
@@ -963,6 +966,7 @@ function JobsContent({
         <Text style={styles.dataMeta}>{jobNative.posted({ date: formatJobDate(job.createdAt) })}</Text>
         {canApply && applyingJobId === job.id ? (
           <View style={styles.stackSmall}>
+            <Text style={styles.cardBodyMuted}>{jobCommon.applicationVerification}</Text>
             <InputField wrapLabel
               label={jobCommon.applicationMessage}
               value={applyMessage}
@@ -1052,7 +1056,7 @@ function JobsContent({
   const refresh = (
     <AppButton wrapLabel
       label={loading ? jobNative.refreshing : focusedJobId ? jobNative.refreshDetails : jobLists.refresh}
-      onPress={() => void load(shortlistedOnly)}
+      onPress={() => { setJobActionError(null); void load(shortlistedOnly); }}
       variant="ghost"
       disabled={loading || !!jobActionLoadingId}
       testID="jobs-refresh"

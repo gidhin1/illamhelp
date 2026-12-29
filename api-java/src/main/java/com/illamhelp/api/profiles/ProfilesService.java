@@ -232,7 +232,14 @@ public class ProfilesService {
     if (changed == null) {
       throw new ApiException(HttpStatus.NOT_FOUND, "Member not found. Check the member ID and try again.");
     }
+    if (changed && !verified && profileRepository.invalidateBookingApprovals(internalUserId) > 0) {
+      profileRepository.notifyBookingReview(internalUserId, true);
+    }
     return changed;
+  }
+
+  void notifyBookingResumption(String userId) {
+    profileRepository.notifyBookingReview(userId, false);
   }
 
   private ProfileRecord profile(ProfileRepository.ProfileRow row, Map<String, Boolean> visibility, boolean owner) {

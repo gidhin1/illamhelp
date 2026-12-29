@@ -8,7 +8,7 @@ These rules define the required outcome. See the [business requirements](../BUSI
 
 ## 1) Product Rules
 
-- A job owner may assign a worker and the worker may start work only after the required identity and document checks pass. Both enforcement points remain open under [APP-008](brd/marketplace.md#applications-and-assignments).
+- Applying does not require a badge. Assignment and Start each require a current badge and staff-approved Government ID with cleared evidence. If staff withdraw approval, pause progress until fresh staff review. Keep reporting and eligible cancellation available. See [APP-008](brd/marketplace.md#applications-and-assignments).
 - If member reviews are enabled, only the poster of a completed booking may review its assigned worker. [Review requirements](brd/marketplace.md#reviews-and-reputation)
 - Every booking state change must create an immutable audit event.
 - Admin moderation actions must include actor ID, reason, and timestamp.

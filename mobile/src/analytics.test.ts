@@ -97,7 +97,7 @@ describe("mobile analytics", () => {
           title: "private", description: "private", locationText: "private", visibility: "public"
         }), { status: 201 });
         return new Response(JSON.stringify({
-          id: "private_record", userType: "both", createdAt: grant.updatedAt, ...documents,
+          id: "private_record", userType: "both", createdAt: grant.updatedAt, ...documents, bookingEligible: false,
           status: url.endsWith("/grant") ? "active" : "pending"
         }));
       }));

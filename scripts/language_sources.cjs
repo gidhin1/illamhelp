@@ -31,6 +31,9 @@ function purpose(node) {
       if (ts.isCallExpression(p) && ts.isIdentifier(p.expression) && ts.isStringLiteral(node)) {
         const nativeJobs = ("/" + file).endsWith("/mobile/src/screens/JobsScreen.tsx");
         const webJobs = ("/" + file).endsWith("/web/src/app/(mui)/jobs/JobsWorkspace.tsx");
+        const webDetail = ("/" + file).endsWith("/web/src/app/(mui)/jobs/[id]/page.tsx");
+        if ((nativeJobs || webDetail) && call === "bookingConflict" && p.arguments[0] === node &&
+            node.text === "assign") return "protocol";
         if ((nativeJobs || webJobs) && call === "jobVisibilityLabel" && p.arguments[0] === node &&
             ["public", "connections_only"].includes(node.text)) return "protocol";
         if (nativeJobs && call === "renderBooking" && p.arguments[1] === node &&

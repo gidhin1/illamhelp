@@ -8,7 +8,7 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/admin/oversight/verifications?status=pending&limit=50&query={{verificationRequestId}}&newestFirst=true
+  url: {{baseUrl}}/admin/oversight/verifications?status={{verificationStatus}}&limit=50&query={{verificationRequestId}}&newestFirst=true
   body: none
   auth: none
 }
@@ -32,10 +32,21 @@ tests {
     const row = items.find((item) => item.id === verificationRequestId);
     expect(row).to.not.equal(undefined);
     expect(row.status).to.be.oneOf(["pending", "under_review"]);
+    expect(row.status).to.equal(bru.getVar("verificationStatus"));
+    expect(row.userId).to.equal(bru.getEnvVar("providerUserId"));
+    expect(row.documentType).to.equal("government_id");
+    expect(row.documentMediaIds).to.deep.equal([bru.getEnvVar("mediaId")]);
   });
 }
 
 script:post-response {
+  const row = res.body?.items?.[0];
+  if (!row || row.id !== bru.getVar("verificationRequestId") ||
+      row.userId !== bru.getEnvVar("providerUserId") || row.documentType !== "government_id" ||
+      row.documentMediaIds?.length !== 1 || row.documentMediaIds[0] !== bru.getEnvVar("mediaId")) {
+    bru.runner.setNextRequest(null);
+    throw new Error("Review stopped. Use the provider’s synthetic document or a fresh test provider.");
+  }
   bru.runner.setNextRequest("Admin Verification Review (Approve)");
 }
 

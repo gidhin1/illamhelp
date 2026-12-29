@@ -9,14 +9,14 @@
 | Detailed register | Built | Partial | Required | Decision | Future | Total |
 |---|---:|---:|---:|---:|---:|---:|
 | [Membership](membership.md) | 38 | 12 | 6 | 4 | 1 | 61 |
-| [Marketplace](marketplace.md) | 55 | 5 | 6 | 4 | 2 | 72 |
+| [Marketplace](marketplace.md) | 55 | 6 | 5 | 4 | 2 | 72 |
 | [Trust and staff](trust-operations.md) | 35 | 13 | 8 | 4 | 1 | 61 |
 | [Screens and shared controls](screens.md) | 63 | 11 | 0 | 0 | 0 | 74 |
 | [Interfaces](contracts.md) | 4 | 6 | 4 | 0 | 0 | 14 |
 | [Service quality](service-quality.md) | 16 | 22 | 10 | 8 | 1 | 57 |
 | [Governance](governance.md) | 1 | 13 | 21 | 7 | 0 | 42 |
 | [Language access](languages.md) | 0 | 3 | 0 | 1 | 0 | 4 |
-| **Detailed rows** | **212** | **85** | **55** | **28** | **5** | **385** |
+| **Detailed rows** | **212** | **86** | **54** | **28** | **5** | **385** |
 
 Rows include controls, workflows and screen checks at different levels of detail. Several apply to the same capability. Counts cannot be used as a completion percentage. The nine business outcomes, twelve owner decisions, eight future opportunities, gate register and cases below sit outside this count.
 
@@ -52,7 +52,7 @@ P0 is mandatory before exposure to the affected risk, including a pilot involvin
 |---|---|---|
 | GAT-001 | P0 · Sponsor, counsel, finance | Resolve DEC-001, DEC-002 and DEC-009. Supply legal identity, ownership and licences, service catalogue, eligibility, permitted territories, processor contracts, support channels and signed applicability record for IND-001–015, including real bookings paid directly. Test published contact and complaint routes. |
 | GAT-002 | P0 · Identity and security | Resolve DEC-006 for the base service. Align signup and onboarding, verified-email policy, password handling and secure renewal. Replace the password grant, protect credentials, prove staff MFA and test reset delivery and revocation. Include both successful and interrupted recovery. |
-| GAT-003 | P0 · Trust and security | Resolve DEC-003 and DEC-012. Separate document safety and identity decisions, restrict overrides, redact responses, remove privilege overlap where the duty is incompatible, recheck evidence and enforce verified eligibility at assignment and start. Test concurrent changes. |
+| GAT-003 | P0 · Trust and security | Resolve the remaining trade, evidence and staff access rules in DEC-003 and DEC-012. Separate document safety and identity decisions, restrict overrides, redact responses, remove privilege overlap where the duty is incompatible, recheck evidence and enforce verified eligibility at assignment and start. Test concurrent changes. |
 | GAT-004 | P0 · Privacy and marketplace | Resolve DEC-004. Set name, location and audience rules, listing duration and pre-publication controls. Prevent unintended public service listings, direct-link disclosures and post-block grants. Finish refusal, expiry and revocation paths. Demonstrate actual payloads including precise coordinates and metadata. |
 | GAT-005 | P0 · Marketplace and support | Make every application reachable, reconcile cancellation and bulk outcomes, give each party an accurate next action and provide a staffed process for abandoned work. Verify one winner and no extra side effects in every replay. |
 | GAT-006 | P0 · Media and operations | Resolve DEC-007 and MED-004. Recheck rights throughout upload and playback. Require safe files, remove embedded location, keep uncertain items restricted, support removal and case review, and demonstrate native transfer and playback. Keep each unqualified automated decision disabled. |

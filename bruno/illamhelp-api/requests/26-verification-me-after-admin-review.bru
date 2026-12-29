@@ -14,7 +14,7 @@ get {
 }
 
 headers {
-  Authorization: Bearer {{seekerAccessToken}}
+  Authorization: Bearer {{providerAccessToken}}
 }
 
 tests {
@@ -25,6 +25,8 @@ tests {
   test("verification me after admin review is approved", function () {
     const verificationRequestId = bru.getVar("verificationRequestId") || bru.getEnvVar("verificationRequestId");
     expect(res.body.id).to.equal(verificationRequestId);
+    expect(res.body.userId).to.equal(bru.getEnvVar("providerUserId"));
+    expect(res.body.documentType).to.equal("government_id");
     expect(res.body.status).to.equal("approved");
     expect(res.body.reviewedAt).to.be.a("string");
     expect(res.body.reviewerNotes).to.equal("Approved by Bruno E2E admin flow");

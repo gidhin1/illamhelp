@@ -7,6 +7,13 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface VerificationRequestRepository extends JpaRepository<VerificationRequestEntity, UUID> {
+  // Serialize the latest request and badge with both booking checks and staff withdrawal.
+  @Query(value = "SELECT id FROM users WHERE id=cast(:userId AS uuid) FOR NO KEY UPDATE", nativeQuery = true)
+  UUID lockSubject(@Param("userId") String userId);
+
+  @Query(value = "SELECT worker_booking_eligible(cast(:userId AS uuid))", nativeQuery = true)
+  boolean bookingEligible(@Param("userId") String userId);
+
   // Count each eligible document once and keep its state stable until submission commits.
   // A repeated ID, including a case variant, leaves the requested count unmatched.
   @Query(value = """
@@ -24,8 +31,8 @@ public interface VerificationRequestRepository extends JpaRepository<Verificatio
 
   @Query(value = """
       WITH created AS (
-        INSERT INTO verification_requests (user_id, document_media_ids, document_type, notes)
-        VALUES (cast(:userId as uuid), cast(:documentMediaIds as uuid[]), :documentType, :notes)
+        INSERT INTO verification_requests (user_id, document_media_ids, document_type, notes, created_at)
+        VALUES (cast(:userId as uuid), cast(:documentMediaIds as uuid[]), :documentType, :notes, clock_timestamp())
         ON CONFLICT (user_id) WHERE status IN ('pending', 'under_review') DO NOTHING
         RETURNING id, user_id, document_media_ids, document_type, notes, status, reviewer_user_id, reviewer_notes,
                   reviewed_at, created_at, updated_at
@@ -93,8 +100,11 @@ public interface VerificationRequestRepository extends JpaRepository<Verificatio
   @Query(value = """
       WITH changed AS (
         UPDATE verification_requests v SET status = cast(:status as verification_status),
+          approved_evidence_sha256 = CASE WHEN :status = 'approved' AND v.document_type = 'government_id'
+            THEN encode(digest(cast(cast(:proof AS jsonb) AS text), 'sha256'), 'hex') END,
           reviewer_user_id = cast(:actorUserId as uuid), reviewer_notes = :notes, reviewed_at = now(), updated_at = now()
         WHERE id = cast(:id as uuid)
+          AND v.user_id <> cast(:actorUserId as uuid)
           AND status IN ('pending'::verification_status, 'under_review'::verification_status)
           AND (cast(:status as text) = 'rejected' OR (
             cardinality(v.document_media_ids) > 0
@@ -106,9 +116,7 @@ public interface VerificationRequestRepository extends JpaRepository<Verificatio
                 WHERE m.id = doc.id AND m.owner_user_id = v.user_id AND m.profile_user_id = v.user_id
                   AND m.purpose = 'verification_document' AND m.state = 'approved'
                   AND m.screened_sha256 = m.checksum_sha256 AND m.screened_etag = m.completion_etag
-                  AND (cast(:proof AS jsonb) -> cast(doc.ord - 1 AS integer)) = jsonb_build_array(
-                    m.id, m.owner_user_id, m.bucket_name, m.object_key, m.screened_sha256, m.screened_etag,
-                    m.review_bucket, m.review_key, m.review_version, m.review_sha256, m.review_content_type, m.review_size_bytes)
+                  AND (cast(:proof AS jsonb) -> cast(doc.ord - 1 AS integer)) = verification_document_proof(m)
                 FOR SHARE
               )
             )

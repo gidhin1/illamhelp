@@ -9,17 +9,29 @@ function loopback(value: string) {
   return url;
 }
 
-function localOrigin(value: string) {
+export function localOrigin(value: string) {
   const url = loopback(value);
   if (url.href !== url.origin + "/") throw new Error("Expected a loopback origin without a path or query.");
   return url.origin;
 }
 
-function fixture(page: Page, email: string) {
-  loopback(page.url());
-  for (const api of [process.env.PW_API_BASE_URL, process.env.PW_ADMIN_API_BASE_URL, process.env.PW_MOBILE_API_BASE_URL]) {
+export function requireLocalServices() {
+  for (const api of [process.env.PW_API_BASE_URL, process.env.PW_ADMIN_API_BASE_URL, process.env.PW_MOBILE_API_BASE_URL,
+    process.env.PW_API_BASE_ORIGIN, process.env.PW_ADMIN_API_BASE_ORIGIN, process.env.PW_MOBILE_API_BASE_ORIGIN,
+    process.env.NEXT_PUBLIC_API_BASE_URL, process.env.EXPO_PUBLIC_API_BASE_URL, process.env.WEB_AUTH_API_URL,
+    process.env.NEXT_PUBLIC_MEDIA_GRPC_WEB_URL, process.env.EXPO_PUBLIC_MEDIA_GRPC_WEB_URL, process.env.WEB_AUTH_MEDIA_URL]) {
     if (api) loopback(api);
   }
+}
+
+export function requireLocalPage(page: Page, expected: string) {
+  requireLocalServices();
+  if (loopback(page.url()).origin !== localOrigin(expected)) throw new Error("Unexpected sign-in origin.");
+}
+
+function fixture(page: Page, email: string) {
+  loopback(page.url());
+  requireLocalServices();
   if (!/^[a-z0-9]+@i\.test$/.test(email)) throw new Error("Expected a generated test address.");
   const mailbox = localOrigin(process.env.PW_MAILPIT_BASE_URL ?? "http://127.0.0.1:8025");
   const keycloak = localOrigin(process.env.KEYCLOAK_URL ?? "http://localhost:8080");

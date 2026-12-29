@@ -46,11 +46,14 @@ CREATE TYPE notification_type AS ENUM (
   'job_booking_started',
   'job_booking_completed',
   'job_booking_cancelled',
+  'job_booking_paused',
+  'job_booking_resumed',
   'connection_request_received',
   'connection_request_accepted',
   'connection_request_declined',
   'verification_approved',
   'verification_rejected',
+  'verification_withdrawn',
   'consent_request_received',
   'consent_request_declined',
   'consent_request_withdrawn',
@@ -435,9 +438,44 @@ CREATE TABLE verification_requests (
   reviewer_user_id UUID REFERENCES users(id),
   reviewer_notes TEXT,
   reviewed_at TIMESTAMPTZ,
+  approved_evidence_sha256 TEXT CHECK (approved_evidence_sha256 ~ '^[0-9a-f]{64}$'),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Match the ordered, private proof checked by VerificationEvidence at staff review.
+-- No object keys or document details are copied into jobs, member responses or alerts.
+CREATE FUNCTION verification_document_proof(m media_assets) RETURNS jsonb
+LANGUAGE sql STABLE STRICT AS $$
+  SELECT jsonb_build_array(m.id, m.owner_user_id, m.bucket_name, m.object_key, m.screened_sha256,
+    m.screened_etag, m.review_bucket, m.review_key, m.review_version, m.review_sha256,
+    m.review_content_type, m.review_size_bytes)
+$$;
+
+CREATE FUNCTION worker_booking_eligible(worker UUID) RETURNS boolean
+LANGUAGE sql STABLE STRICT AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM users u
+    JOIN LATERAL (
+      SELECT * FROM verification_requests WHERE user_id = u.id
+      ORDER BY created_at DESC, id DESC LIMIT 1
+    ) v ON true
+    WHERE u.id = worker AND u.verified AND u.role IN ('both', 'provider', 'seeker')
+      AND v.status = 'approved' AND v.document_type = 'government_id'
+      AND v.reviewer_user_id <> worker AND v.reviewed_at IS NOT NULL
+      AND cardinality(v.document_media_ids) > 0 AND v.approved_evidence_sha256 IS NOT NULL
+      AND (
+        SELECT count(DISTINCT m.id) = cardinality(v.document_media_ids)
+          AND encode(digest(jsonb_agg(verification_document_proof(m) ORDER BY d.ord)::text, 'sha256'), 'hex')
+              = v.approved_evidence_sha256
+        FROM unnest(v.document_media_ids) WITH ORDINALITY AS d(id, ord)
+        JOIN media_assets m ON m.id = d.id
+        WHERE m.owner_user_id = worker AND m.profile_user_id = worker
+          AND m.purpose = 'verification_document' AND m.state = 'approved'
+          AND m.screened_sha256 = m.checksum_sha256 AND m.screened_etag = m.completion_etag
+      )
+  )
+$$;
 
 CREATE TABLE notifications (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -710,7 +748,7 @@ CREATE INDEX idx_outbox_aggregate ON internal_event_outbox (aggregate_key,delive
 CREATE INDEX idx_outbox_age ON internal_event_outbox (created_at) WHERE status='pending';
 CREATE INDEX idx_outbox_retention ON internal_event_outbox (published_at) WHERE status='published';
 CREATE INDEX idx_internal_event_outbox_event_name_created_at ON internal_event_outbox (event_name, created_at DESC);
-CREATE INDEX idx_verification_requests_user_id ON verification_requests (user_id);
+CREATE INDEX idx_verification_requests_user_id ON verification_requests (user_id, created_at DESC, id DESC);
 CREATE INDEX idx_verification_requests_status ON verification_requests (status);
 CREATE INDEX idx_verification_requests_created_at ON verification_requests (created_at DESC, id DESC);
 CREATE INDEX idx_verification_requests_status_created_at_desc

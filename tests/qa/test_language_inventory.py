@@ -148,6 +148,8 @@ class LanguageInventoryTest(unittest.TestCase):
                 inventory.check(screens, sources | {unknown}, records)
         events = [r.kind for r in records if r.kind.startswith("inbox/")]
         self.assertIn("inbox/job_application_cancelled", events)
+        for event in ("job_booking_paused", "job_booking_resumed", "verification_withdrawn"):
+            self.assertEqual(events.count("inbox/" + event), 2, event)
         inbox = [m for m in messages if m["context"].startswith("inbox/")]
         self.assertTrue(all(m["screens"] == ["SCR-032", "SCR-066"] for m in inbox))
         for event, owner, worker in [("job_application_accepted", "Provider assigned", "Application accepted!"),
@@ -223,12 +225,13 @@ class LanguageInventoryTest(unittest.TestCase):
                            '{renderBooking(job, "owner")}</Panel>;', encoding="utf-8")
             native.write_text('<Text>{jobVisibilityLabel("connections_only")}{renderBooking(job, "provider")}'
                               '{renderBooking(job, "owner")}{renderBooking(job, "Unexpected role")}'
+                              '{bookingConflict("assign", true, status, code, "assign")}'
                               '{jobVisibilityLabel("Unreviewed audience")}{"public"}</Text>;', encoding="utf-8")
             records = inventory.client_records([str(web), str(native)])
         self.assertCountEqual([r.text for r in records if r.kind == "protocol"],
-                              ["public", "connections_only", "provider", "owner"])
+                              ["public", "connections_only", "provider", "owner", "assign"])
         self.assertCountEqual([r.text for r in records if r.kind != "protocol"],
-                              ["Report job", "owner", "Unexpected role", "Unreviewed audience", "public"])
+                              ["Report job", "owner", "Unexpected role", "Unreviewed audience", "public", "assign"])
 
     def test_extract_only_generated_permission_fields_when_present(self):
         with tempfile.TemporaryDirectory() as directory:

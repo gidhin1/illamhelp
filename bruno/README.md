@@ -15,13 +15,19 @@ make bruno-e2e
 
 The [wrapper](../scripts/run-with-e2e-admin-env.sh) provisions temporary staff credentials and attempts cleanup on exit. Confirm cleanup after an interruption. The [runner](../scripts/run-bruno-e2e.sh) selects `BRUNO_ENV=local` and `BRUNO_TAGS=e2e` by default. It registers a seeker and provider when no identities are supplied. Member records and uploaded files can remain after the staff fixture is removed.
 
+The runner accepts only `http://localhost:<port>/api` or `http://127.0.0.1:<port>/api` for `BRUNO_BASE_URL`, with a port from 1 to 65535. It checks this before contacting the API, including in login-only mode and when you supply tokens or `MEDIA_ID`. The runner bypasses proxies for API calls. The [collection](illamhelp-api/collection.bru) checks the resolved API address and disables HTTP redirects so credentials and identity approvals stay on the local test service.
+
 Generated members use the local API, the `illamhelp` realm and a private Mailpit inbox. Set `P12_MAILPIT` to its loopback origin (default `http://127.0.0.1:8025`) and `P12_KC` to the exact issuer origin used in the email (default `KEYCLOAK_URL` or `http://localhost:8080`). Configure Keycloak to send only to this local inbox. The [verification helper](../tests/fixtures/verify-email.mjs) uses Node 24 to confirm the delivered link before login. Keep the inbox and its contents private.
 
 ## What the run covers
 
 - Health, member identity, job posting, filtered search, application, private shortlist and removal, assignment, booking, payment acknowledgements and close.
 - Connections, profile visibility, field requests, approval, permission checks before and after revocation and blocking.
-- Verification submission, staff review, member alerts and the staff timeline. Check [ClamAV readiness](../infra/README.md#diagnose-and-restart) and enable the local moderation worker before running. With the `e2e` tag and no `MEDIA_ID`, the helper requests a ticket, uploads the [synthetic PNG](../tests/playwright/fixtures/verification-document.png) and waits up to two minutes for its screened private copy. Supplying a screened document ID owned by the test member skips this setup.
+- After the provider applies and the poster removes the shortlist mark, requests 22–28 submit the provider’s government ID, obtain staff approval and check the provider’s alerts. The collection then returns to 03d for assignment and 03e for Start. Request 29 checks the provider’s staff timeline.
+
+Check [ClamAV readiness](../infra/README.md#diagnose-and-restart) and enable the local moderation worker before running. With the `e2e` tag and no `MEDIA_ID`, the helper requests a ticket as the provider, uploads the [synthetic PNG](../tests/playwright/fixtures/verification-document.png) and waits up to two minutes for its screened private copy. Supplying a screened verification document ID owned by the provider skips this setup.
+
+To resume a pending review, set `MEDIA_ID` to the synthetic document from the original submission. The runner stops before approval if the provider, document type or attached file differs.
 
 Use manual requests 09a and 09b on separate pending requests from 09. The owner can decline and the requester can withdraw. Both actions close the selected request. Create a fresh request before testing a grant. When simulating a lost response, keep the original `Idempotency-Key` and payload for the retry.
 

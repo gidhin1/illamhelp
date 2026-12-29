@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, Locator, Page } from "@playwright/test";
-import { expectVerificationResent, submitForVerification, verifyEmail } from "./email-verification";
+import { expectVerificationResent, localOrigin, requireLocalPage, requireLocalServices, submitForVerification, verifyEmail } from "./email-verification";
 
 export const UUID_PATTERN =
   /\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/i;
@@ -137,6 +137,7 @@ export async function completeWebRegistration(
   user: E2eUser,
   { phone, checkResend = false }: { phone?: string; checkResend?: boolean } = {}
 ) {
+  const origin = localOrigin(new URL(page.url()).origin);
   const main = page.getByRole("main");
   await main.getByLabel("First name", { exact: true }).fill(user.firstName);
   await main.getByLabel("Last name (optional)", { exact: true }).fill(user.lastName);
@@ -153,7 +154,7 @@ export async function completeWebRegistration(
   const signIn = main.getByRole("link", { name: "Sign in", exact: true });
   if (checkResend) {
     await signIn.click();
-    await expectVerificationResent(page, await fillWebLogin(page, user));
+    await expectVerificationResent(page, await fillWebLogin(page, user, origin));
     await expect(main.getByRole("alert")).toContainText("Check your email.");
     await expect(main.getByLabel("Password", { exact: true })).toHaveValue("");
     await expect(page).toHaveURL(/\/auth\/login$/);
@@ -161,18 +162,22 @@ export async function completeWebRegistration(
   }
   await verifyEmail(page, user.email, checkResend);
   if (!checkResend) await signIn.click();
-  return submitWebLogin(page, user);
+  return submitWebLogin(page, user, origin);
 }
 
-async function fillWebLogin(page: Page, user: E2eUser) {
+export type MemberCredentials = Pick<E2eUser, "username" | "password">;
+
+async function fillWebLogin(page: Page, user: MemberCredentials, origin: string) {
   const main = page.getByRole("main");
+  await expect(main.getByLabel("Username or email", { exact: true })).toBeVisible();
+  requireLocalPage(page, origin);
   await main.getByLabel("Username or email", { exact: true }).fill(user.username);
   await main.getByLabel("Password", { exact: true }).fill(user.password);
   return main.getByRole("button", { name: "Sign in", exact: true });
 }
 
-async function submitWebLogin(page: Page, user: E2eUser) {
-  const submit = await fillWebLogin(page, user);
+async function submitWebLogin(page: Page, user: MemberCredentials, origin: string) {
+  const submit = await fillWebLogin(page, user, origin);
   const [response] = await Promise.all([
     page.waitForResponse(r => r.url().endsWith("/auth/login") && r.request().method() === "POST"),
     submit.click()
@@ -184,10 +189,11 @@ async function submitWebLogin(page: Page, user: E2eUser) {
   return { userId: userId as string };
 }
 
-export async function loginByUi(page: Page, user: E2eUser, origin = "/") {
-  await openSignedOutMemberHome(page, origin);
+export async function loginByUi(page: Page, user: MemberCredentials, origin = process.env.PW_WEB_BASE_URL!) {
+  requireLocalServices();
+  await openSignedOutMemberHome(page, localOrigin(origin));
   await page.getByRole("main").getByRole("link", { name: "Sign in", exact: true }).first().click();
-  return submitWebLogin(page, user);
+  return submitWebLogin(page, user, origin);
 }
 
 const analyticsChoiceHandled = new WeakSet<ReturnType<Page["context"]>>();

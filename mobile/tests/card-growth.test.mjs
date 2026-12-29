@@ -178,6 +178,38 @@ describe.each([["ios", "localhost"], ["android", "10.0.2.2"]])("Native card grow
     });
   }
 
+  it("TC-APP-008-A refreshes a denied start and restores the control only after re-verification", async () => {
+    let paused = false;
+    let attempts = 0;
+    send.mockImplementation(async url => {
+      switch (new URL(url).pathname) {
+        case "/api/jobs/repair":
+          return Response.json({
+            id: "repair", seekerUserId: "owner", title: "Tap repair", category: "Plumbing",
+            locationText: "Pune", description: "Fix a kitchen tap", visibility: "public", status: "accepted",
+            assignedProviderUserId: "viewer", acceptedApplicationId: "app", bookingPaused: paused
+          });
+        case "/api/jobs/repair/booking/start":
+          attempts++;
+          paused = true;
+          return Response.json({ code: "WORKER_VERIFICATION_REQUIRED", message: "private-marker" }, { status: 409 });
+        case "/api/profiles/owner": return Response.json({ displayName: "Owner", serviceCategories: [] });
+        default: throw new Error("private-marker");
+      }
+    });
+    await render(JobsScreen, { focusedJobId: "repair" });
+    await press("Start job");
+    expect(button("Start job")).toBeUndefined();
+    expect(button("Review cancellation")).toBeDefined();
+    expect(globalThis.document.body.textContent).toContain("Open Verify");
+    expect(globalThis.document.body.textContent).not.toMatch(/private-marker|Job started/);
+    paused = false;
+    await press("Refresh job details");
+    expect(button("Start job")).toBeDefined();
+    expect(globalThis.document.body.textContent).not.toContain("Open Verify");
+    expect(attempts).toBe(1);
+  });
+
   it("TC-LNG-004-E isolates member names and preserves the private application text across a failed attempt", async () => {
     jobDetails();
     await render(JobsScreen, { focusedJobId: "repair" });
@@ -185,6 +217,8 @@ describe.each([["ios", "localhost"], ["android", "10.0.2.2"]])("Native card grow
     expect(body.textContent).toContain("Posted by: \u2068رضا {member}\u2069");
     expect(body.textContent).toContain("Visibility: \u2068Connections only\u2069");
     await press("Apply for job");
+    expect(body.textContent).toContain("You can apply now.");
+    expect(body.textContent).toContain("Submit it privately in Verify.");
     const note = "नमस्ते {count}";
     await fill("Message to the job poster (optional)", note);
     send.mockClear();

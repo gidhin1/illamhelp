@@ -1,10 +1,43 @@
 import { devices, expect, test, webkit, type Page } from "@playwright/test";
+import { approveBookingWorker, checkPausedWorker } from "../utils/worker-verification";
+import { localOrigin, requireLocalPage, requireLocalServices } from "../utils/email-verification";
 
 // The mobile owner in tests/fixtures/applicant_review.py has a dedicated job.
 const username = process.env.PW_APPLICANT_USER;
 const password = process.env.PW_APPLICANT_PASSWORD;
 const job = process.env.PW_APPLICANT_JOB;
 const oldest = process.env.PW_APPLICANT_OLDEST;
+
+async function signIn(page: Page) {
+  requireLocalServices();
+  const origin = localOrigin(process.env.PW_MOBILE_BASE_URL!);
+  await page.goto(origin);
+  await page.getByRole("button", { name: "Decline analytics" }).click();
+  requireLocalPage(page, origin);
+  await page.getByTestId("auth-login-username").fill(username!);
+  await page.getByTestId("auth-login-password").fill(password!);
+  await page.getByTestId("auth-login-submit").click();
+  await expect(page.getByTestId("home-post-job")).toBeVisible();
+}
+
+test("TC-APP-008-A an Expo worker can resume a paused booking after fresh approval", async ({ page, browser }) => {
+  test.skip(!username || !password || !job || !process.env.E2E_ADMIN_USERNAME,
+    "Requires the isolated mobile applicant and staff fixtures.");
+  test.setTimeout(90_000);
+  await signIn(page);
+  await page.getByRole("button", { name: "Open navigation menu" }).click();
+  const assigned = page.getByTestId("drawer-nav-jobs-assigned");
+  if (!(await assigned.isVisible())) await page.getByTestId("drawer-nav-jobs-toggle").click();
+  await assigned.click();
+  const booking = page.getByTestId(/^jobs-inventory-/).filter({ hasText: "Paused booking mobile" });
+  await booking.getByRole("button", { name: "View job details" }).click();
+  await checkPausedWorker(page);
+  await approveBookingWorker(browser, { username: username!, password: password! }, true);
+  await page.getByRole("button", { name: "Refresh job details" }).click();
+  await page.getByRole("button", { name: "Start job" }).click();
+  await expect(page.getByText("Job started.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/This booking is paused/)).toHaveCount(0);
+});
 
 test("TC-APP-003-A Expo owner can retry, inspect and select the oldest of 101 applicants", async ({ browser, baseURL }) => {
   test.skip(!username || !password || !job || !oldest, "Requires a fresh mobile applicant-review fixture.");
@@ -33,11 +66,7 @@ test("TC-APP-003-A Expo owner can retry, inspect and select the oldest of 101 ap
 async function reviewApplicants(page: Page, assign: boolean) {
   page.setDefaultTimeout(10_000);
   const context = page.context();
-  await page.goto("/");
-  await page.getByRole("button", { name: "Decline analytics" }).click();
-  await page.getByTestId("auth-login-username").fill(username!);
-  await page.getByTestId("auth-login-password").fill(password!);
-  await page.getByTestId("auth-login-submit").click();
+  await signIn(page);
   await page.getByTestId("home-post-job").click();
   await expect(page.getByText("Applicant review mobile", { exact: true })).toBeVisible();
   let profiles = 0;
