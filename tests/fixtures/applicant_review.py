@@ -1,4 +1,4 @@
-"""Create two independent owner journeys on a fresh local APP-003 test database."""
+"""Create independent applicant and paused booking journeys on a fresh local database."""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -63,8 +63,8 @@ if __name__ == "__main__":
     owners = {platform: owner(platform) for platform in ("web", "mobile")}
     sql("""
     BEGIN;
-    INSERT INTO users(role, username)
-    SELECT 'both', 'appworker'||lpad(n::text,3,'0') FROM generate_series(1,101) n;
+    INSERT INTO users(role, username, verified)
+    SELECT 'both', 'appworker'||lpad(n::text,3,'0'), true FROM generate_series(1,101) n;
     INSERT INTO profiles(user_id, first_name, city, service_categories)
     SELECT id, 'Worker '||right(username,3), 'Pune', ARRAY['plumber'] FROM users WHERE username LIKE 'appworker%';
     INSERT INTO job_applications(id,job_id,provider_user_id,message,created_at)
@@ -74,8 +74,46 @@ if __name__ == "__main__":
       ('10000000-0000-4000-8000-', :'web'), ('20000000-0000-4000-8000-', :'mobile')
     ) AS fixtures(prefix,job)
     WHERE u.username LIKE 'appworker%';
+
+    -- Each poster is also the worker on an independent paused booking. The
+    -- synthetic staff approval remains in history after badge withdrawal.
+    CREATE TEMP TABLE paused ON COMMIT DROP AS
+    SELECT gen_random_uuid() AS job, seeker_user_id AS worker,
+           CASE WHEN id=:'web' THEN 'Paused booking web' ELSE 'Paused booking mobile' END AS title
+    FROM jobs WHERE id IN (:'web', :'mobile');
+    INSERT INTO jobs(id, seeker_user_id, title, category, description, location_text)
+    SELECT p.job, u.id, p.title, 'Plumbing', 'Inspect the kitchen tap', 'Pune'
+    FROM paused p CROSS JOIN users u WHERE u.username='appworker001';
+    WITH accepted AS (
+        INSERT INTO job_applications(job_id, provider_user_id, status)
+        SELECT job, worker, 'accepted' FROM paused RETURNING id, job_id, provider_user_id
+    )
+    UPDATE jobs j SET status='accepted', assigned_provider_user_id=a.provider_user_id, accepted_application_id=a.id
+    FROM accepted a WHERE j.id=a.job_id;
+
+    INSERT INTO users(role, username) VALUES ('support', 'appreviewer');
+    INSERT INTO media_assets(owner_user_id, profile_user_id, purpose, kind, bucket_name, object_key, content_type,
+        file_size_bytes, checksum_sha256, completion_etag, screened_etag, screened_sha256, review_bucket,
+        review_key, review_version, review_sha256, review_content_type, review_size_bytes, state)
+    SELECT id, id, 'verification_document', 'image', 'source', id::text, 'image/png', 64, repeat('a',64),
+        'tag', 'tag', repeat('a',64), 'private', 'review/'||id, 'first', repeat('b',64), 'image/jpeg', 32, 'approved'
+    FROM users WHERE username LIKE 'appworker%' OR id IN (SELECT worker FROM paused);
+    INSERT INTO verification_requests(user_id, document_type, document_media_ids, status, reviewer_user_id,
+        reviewed_at, approved_evidence_sha256)
+    SELECT m.owner_user_id, 'government_id', ARRAY[m.id], 'approved', reviewer.id, now(),
+           CASE WHEN m.owner_user_id NOT IN (SELECT worker FROM paused) THEN
+              encode(digest(jsonb_build_array(verification_document_proof(m))::text, 'sha256'), 'hex') END
+    FROM media_assets m CROSS JOIN users reviewer
+    WHERE reviewer.username='appreviewer' AND m.purpose='verification_document';
+    DO $$
+    BEGIN
+        IF (SELECT count(*) FROM users WHERE username LIKE 'appworker%' AND worker_booking_eligible(id)) <> 101
+           OR (SELECT count(*) FROM paused WHERE NOT worker_booking_eligible(worker)) <> 2 THEN
+          RAISE EXCEPTION 'Applicant and paused worker eligibility did not match the fixture';
+        END IF;
+    END $$;
     COMMIT;
     """, **{platform: info["PW_APPLICANT_JOB"] for platform, info in owners.items()})
     with os.fdopen(os.open(args.account_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as out:
         json.dump(owners, out)
-    print("Two jobs prepared with 101 tied applications each. Credentials saved to the private account file.")
+    print("Prepared 101 tied applications and one paused booking per platform. Credentials saved privately.")

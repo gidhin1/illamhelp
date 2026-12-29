@@ -552,14 +552,23 @@ The mobile target uses Expo Web. Repeat TC-PRF-003-A and TC-DSC-003-B on signed 
 
 ### Applicant and telemetry fixtures
 
-Run `ApplicantRosterHttpTest`, `JobDetailHttpTest`, `MemberCommandHttpTest`, `NotificationTests`, `ConsentCommandHttpTest` and `AccessRevocationHttpTest` with the contract fixtures. Include `StaffPagingHttpTest`, `MediaModerationServiceTest` and `MediaLifecycleIntegrationTest` for [producer coverage](../brd/alert-delivery.md). Use the isolated local environment for the following UI-only journeys. They create disposable members and records through the app. The mobile suite exercises Expo Web. Keep real Android and iPhone runs separate.
+For TC-APP-008-A and TC-APP-008-B, [BookingVerificationHttpTest](../../api-java/src/test/java/com/illamhelp/api/jobs/BookingVerificationHttpTest.java) uses a fresh PostgreSQL database. It waits for an actual blocked transaction in each race. Run this from the project root with the local fixture images and Maven cache available.
+
+```sh
+bash scripts/with-workspace-fixtures.sh mvn -o -ntp -B -f api-java/pom.xml \
+  -Dtest=BookingVerificationHttpTest,ApiBoundaryHttpTest,JobListPageTest,JobsTests,ProfileTests,StaffAuditHttpTest test
+```
+
+Check both orders of assignment or Start against withdrawal and the waiting Start receipt against approval. Confirm that current badge changes reach self and public profiles independently of request history. Hold completion, payment acknowledgements and closure, then use staff approval to resume the same job without advancing it. Only the worker receives verification instructions. Preserve reporting and cancellation within the existing booking rules. Check that the worker’s list offers only the detail view until reapproval.
+
+Run `BookingVerificationHttpTest`, `ApplicantRosterHttpTest`, `JobDetailHttpTest`, `MemberCommandHttpTest`, `NotificationTests`, `ConsentCommandHttpTest` and `AccessRevocationHttpTest` with the contract fixtures. Include `StaffPagingHttpTest`, `MediaModerationServiceTest` and `MediaLifecycleIntegrationTest` for [producer coverage](../brd/alert-delivery.md). Use the isolated local environment for the following UI-only journeys. They create disposable members and records through the app. The mobile suite exercises Expo Web. Keep real Android and iPhone runs separate.
 
 ```sh
 corepack pnpm exec playwright test -c tests/playwright/playwright.web.config.ts tests/playwright/web/full-flow.spec.ts --grep 'TC-APP-006-A|TC-APP-007-A|TC-BKG-008-A|TC-ALT-006-A|TC-CON-003-A' --retries=0 --trace off
 corepack pnpm exec playwright test -c tests/playwright/playwright.mobile.config.ts tests/playwright/mobile/mobile-full-flow.spec.ts --grep 'TC-APP-006-A|TC-APP-007-A|TC-BKG-008-A|TC-ALT-006-A|TC-CON-003-A' --retries=0 --trace off
 ```
 
-Use a fresh local database named `illamhelp_applicants_local` with the current Flyway schema, its own local identity realm and the project’s API configuration. Use a loopback-only PostgreSQL container with the `postgres` role. Set the API’s allowed origins to the test web and Expo URLs. Never point the fixture at a shared account database. The [seed helper](../../tests/fixtures/applicant_review.py) requires an empty users table, registers two posters through the local API and seeds 101 tied submissions for each job. Keep the generated account file private.
+Use a fresh local database named `illamhelp_applicants_local` with the current Flyway schema, its own local identity realm and the project’s API configuration. Use a loopback-only PostgreSQL container with the `postgres` role. Set the API’s allowed origins to the test web and Expo URLs. Never point the fixture at a shared account database. The [seed helper](../../tests/fixtures/applicant_review.py) requires an empty users table, registers two posters through the local API and seeds 101 tied submissions for each job. Keep the generated account file private. Use cleared Government ID evidence for assignment. Each platform also has a paused assignment for TC-APP-008-A. To exercise resubmission and Start, provide `E2E_ADMIN_USERNAME` and the isolated staff MFA fixture. Set `PW_ADMIN_BASE_URL` for the same API and allow the member web, Expo and staff origins. Run private media screening and the admin media proxy against the disposable storage. Leave trace and video off. A skipped staff or media journey is not qualification evidence.
 
 ```sh
 umask 077

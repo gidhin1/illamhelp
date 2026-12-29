@@ -40,6 +40,7 @@ class JobRecoveryHttpTest extends MemberHttpContract {
   }
 
   @AfterEach void cleanup() {
+    clearWorkerApproval(worker.id(), replacement.id());
     database.update("DELETE FROM internal_event_outbox WHERE aggregate_key IN (SELECT id::text FROM jobs WHERE seeker_user_id=?)", owner.id());
     database.update("DELETE FROM audit_events WHERE actor_user_id IN (?,?,?)", owner.id(), worker.id(), replacement.id());
     database.update("DELETE FROM notifications WHERE user_id IN (?,?,?)", owner.id(), worker.id(), replacement.id());
@@ -117,6 +118,7 @@ class JobRecoveryHttpTest extends MemberHttpContract {
   @Test
   @DisplayName("TC-REL-004-A TC-REP-001-A Lost replies preserve one job, private shortlist, selection and booking history")
   void shortlistAssignmentAndAllBookingStepsHaveOneEffect() throws Exception {
+    approveWorker(worker.id());
     String job = createJob();
     String path = "/jobs/" + job;
     String id = recover(worker, path + "/apply", APPLICATION, "applied").id();
@@ -177,6 +179,8 @@ class JobRecoveryHttpTest extends MemberHttpContract {
   @Test
   @DisplayName("TC-REL-004-A Lost assignment and cancellation replies cannot undo a replacement or repeat notices")
   void oldSelectionAndRevocationCannotChangeAReplacementOrDuplicateCancellation() throws Exception {
+    approveWorker(worker.id());
+    approveWorker(replacement.id());
     String job = createJob();
     String path = "/jobs/" + job;
     String id = recover(worker, path + "/apply", APPLICATION, "applied").id();

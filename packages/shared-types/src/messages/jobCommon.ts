@@ -6,6 +6,7 @@ export const jobCommon = {
   applyGeneric: "Apply for this job",
   applicationMessage: "Message to the job poster (optional)",
   applicationHint: "Leave the message blank, or enter 4 to 500 characters about how you can help.",
+  applicationVerification: "You can apply now. You need an approved Government ID for assignment and to start work. Submit it privately in Verify.",
   tooShort: "Enter at least 4 characters, or leave the message blank.",
   tooLong: "Shorten your message to 500 characters or fewer.",
   submitting: "Submitting...",

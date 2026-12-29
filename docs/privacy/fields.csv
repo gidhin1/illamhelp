@@ -189,6 +189,7 @@ sql,verification_requests,status,verification
 sql,verification_requests,reviewer_user_id,verification
 sql,verification_requests,reviewer_notes,verification
 sql,verification_requests,reviewed_at,verification
+sql,verification_requests,approved_evidence_sha256,verification
 sql,verification_requests,created_at,verification
 sql,verification_requests,updated_at,verification
 sql,notifications,id,notification
@@ -363,6 +364,7 @@ http,VerificationService.VerificationRecord,reviewerNotes,verification
 http,VerificationService.VerificationRecord,reviewedAt,verification
 http,VerificationService.VerificationRecord,createdAt,verification
 http,VerificationService.VerificationRecord,updatedAt,verification
+http,VerificationService.VerificationRecord,bookingEligible,verification
 http,VerificationService.VerificationPage,items,verification
 http,VerificationService.VerificationPage,limit,operational
 http,VerificationService.VerificationPage,nextCursor,cursor
@@ -445,6 +447,7 @@ http,JobsService.JobRecord,assignmentRevokeUntil,job
 http,JobsService.JobRecord,serverNow,job
 http,JobsService.JobRecord,createdAt,job
 http,JobsService.JobRecord,updatedAt,job
+http,JobsService.JobRecord,bookingPaused,job
 http,JobsService.ApplicationRecord,id,application
 http,JobsService.ApplicationRecord,jobId,application
 http,JobsService.ApplicationRecord,providerUserId,application

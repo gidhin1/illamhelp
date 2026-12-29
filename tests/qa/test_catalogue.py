@@ -96,6 +96,8 @@ class DesignTest(unittest.TestCase):
             self.assertIn(source + "#L", named["TC-IDN-007-A"])
         self.assertIn("RegistrationRecoveryHttpTest.java#L", named["TC-INT-001-H70"])
         self.assertIn("member_verification.mjs#L", named["TC-IDN-007-B"])
+        for case in ("TC-APP-008-A", "TC-APP-008-B", "TC-VER-008-A"):
+            self.assertIn("BookingVerificationHttpTest.java#L", named[case])
         self.assertIn("test_member_return.py#L", named["TC-IDN-007-B"])
 
     def test_member_ids_and_service_listings_have_cross_client_checks(self):

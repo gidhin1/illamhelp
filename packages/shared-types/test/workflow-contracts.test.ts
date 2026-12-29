@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { alertCategory, alertDestination, alertPageChanged } from "../src/alerts-ui";
-import { bookingControls, revokeRemainingMs } from "../src/booking-ui";
+import { bookingConflict, bookingControls, revokeRemainingMs } from "../src/booking-ui";
+import { jobBooking } from "../src/messages/jobBooking";
+import { jobDetails } from "../src/messages/jobDetails";
 import { contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, formatShareEnd, validateStopSharingReason } from "../src/contact-sharing";
 import { validateApplicationMessage } from "../src/job-application";
 import { canEmailLegalContact, filterFaqEntries, legalSectionId } from "../src/legal-ui";
 import { formatUiError } from "../src/ui-errors";
 import {
-  checkVerificationUpload, readyVerificationDocuments, verificationDocumentsForStatus, verificationStatus, verificationVideoRejection
+  checkedVerification, checkVerificationUpload, readyVerificationDocuments, verificationDocumentsForStatus,
+  verificationForm, verificationStatus, verificationVideoRejection
 } from "../src/verification-ui";
 import { videoTooLongRejection } from "../../media-client/test/fixture";
 import type { JobDto } from "../src/index";
@@ -51,6 +54,33 @@ describe("member workflow contracts", () => {
       expect(bookingControls(status, "provider", 60_000)).toMatchObject({ primary: providerAction, canCancel, canRevoke: false });
     }
   );
+
+  it.each(["accepted", "in_progress", "completed", "payment_done", "payment_received"] as const)(
+    "TC-APP-008-B pauses only forward actions for %s and keeps private guidance with the worker", status => {
+      for (const role of ["owner", "provider"] as const) {
+        const normal = bookingControls(status, role, 1000);
+        const paused = bookingControls(status, role, 1000, true);
+        expect(paused).toEqual({ ...normal, primary: undefined,
+          next: role === "owner" ? jobBooking.pausedOwner : jobBooking.pausedWorker });
+      }
+      expect(jobBooking.pausedOwner).not.toMatch(/verif|document|government|ID\b/i);
+      expect(jobBooking.pausedWorker).toMatch(/Verify.*Government ID/);
+    }
+  );
+
+  it("TC-APP-008-A scopes booking refusals to the exact action, role, status and code", () => {
+    expect(bookingConflict("assign", true, 409, "APPLICANT_NOT_ELIGIBLE", "retry")).toBe(jobDetails.applicantUnavailable);
+    expect(jobDetails.applicantUnavailable).not.toMatch(/verif|document|government|ID\b/i);
+    expect(bookingConflict("start", false, 409, "WORKER_VERIFICATION_REQUIRED", "retry")).toBe(jobBooking.pausedWorker);
+    expect(bookingConflict("complete", true, 409, "BOOKING_REVIEW_REQUIRED", "retry")).toBe(jobBooking.pausedOwner);
+    expect(bookingConflict("payment-received", false, 409, "BOOKING_REVIEW_REQUIRED", "retry")).toBe(jobBooking.pausedWorker);
+    for (const action of ["cancel", "revoke", "assign", "start"] as const) {
+      expect(bookingConflict(action, true, 409, "BOOKING_REVIEW_REQUIRED", "retry")).toBe("retry");
+      expect(bookingConflict(action, true, 409, "WORKER_VERIFICATION_REQUIRED", "retry")).toBe("retry");
+    }
+    expect(bookingConflict("assign", true, 403, "APPLICANT_NOT_ELIGIBLE", "retry")).toBe("retry");
+    expect(bookingConflict("start", false, 409, "private-marker", "retry")).toBe("retry");
+  });
 
   it("expires assignment controls using server time and elapsed request time", () => {
     const window = { assignmentRevokeUntil: "2026-12-16T12:30:00+05:30", serverNow: "2026-12-16T06:59:58Z" };
@@ -103,7 +133,38 @@ describe("member workflow contracts", () => {
       expect(alertDestination("job_application_received", { jobId })?.href).toBe("/jobs/posted");
     }
     expect(alertCategory("verification_rejected")).toBe("Verification");
+    for (const type of ["job_booking_paused", "job_booking_resumed"]) {
+      expect(alertDestination(type, { jobId: "job-123" })?.href).toBe("/jobs/job-123");
+      expect(alertDestination(type, { jobId: "../private" })?.href).toBe("/jobs/posted");
+    }
+    expect(alertDestination("verification_withdrawn", {})?.href).toBe("/verification");
     expect(alertDestination("media_approved", {})).toBeNull();
+  });
+
+  it("TC-APP-008-A never infers eligibility or reuses proof from a historical approval", () => {
+    const prior = { id: "prior", status: "approved", reviewerNotes: null, createdAt: "2026-06-10T00:00:00Z",
+      documentType: "utility_bill", documentMediaIds: ["prior-id"], bookingEligible: false };
+    const fresh = { id: "fresh", purpose: "verification_document", state: "approved", createdAt: "2026-06-12T00:00:00Z" };
+    const recent = { ...fresh, id: "recent" };
+    const files = [{ ...fresh, id: "prior-id" }, { ...fresh, id: "unrelated", createdAt: prior.createdAt }, recent, fresh];
+    const uploaded = new Set(["prior-id", "fresh"]);
+    expect(checkedVerification(prior)).toBe(prior);
+    for (const bookingEligible of [undefined, null, 0, "false"]) {
+      expect(() => checkedVerification({ ...prior, bookingEligible } as typeof prior)).toThrow();
+    }
+    const renewal = verificationForm(prior, files, false, uploaded);
+    expect(renewal).toMatchObject({ canSubmitNew: true, renewing: true, documentTypes: [["government_id", "Government ID"]],
+      readyDocuments: [fresh], previousDocuments: [recent] });
+    expect(verificationForm(prior, files, true, uploaded).readyDocuments).toEqual([recent, fresh]);
+    const current = { ...prior, bookingEligible: true, documentType: "government_id" };
+    expect(verificationForm(checkedVerification(current), files, false, uploaded).canSubmitNew).toBe(false);
+    expect(() => checkedVerification({ ...prior, bookingEligible: true })).toThrow();
+    for (const status of ["pending", "under_review"]) {
+      expect(() => checkedVerification({ ...current, status })).toThrow();
+      expect(verificationForm({ ...prior, status }, files, false, uploaded).canSubmitNew).toBe(false);
+    }
+    expect(verificationStatus("approved", false).detail).toContain("new Government ID");
+    expect(verificationStatus("approved", true).detail).not.toContain("badge");
   });
 
   it("leaves old, incomplete, and unrelated files out of a fresh verification submission", () => {

@@ -1,7 +1,7 @@
 import { useMediaUploader } from "../media-upload";
 import type { JSX } from "react";
 import {
-  mustRecheckMutation, readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes,
+  mustRecheckMutation, verificationBookingHint, verificationDocumentLabel, verificationForm,
   verificationDocumentsForStatus, verificationPrivacy, verificationStatus, verificationVideoRejection
 } from "@illamhelp/shared-types";
 
@@ -62,11 +62,10 @@ export function VerificationScreen({
   const [notes, setNotes] = useState("");
 
   const [reuseDocuments, setReuseDocuments] = useState(false);
-  const rejectedRequest = verification?.status === "rejected" ? verification : null;
-  const { previousDocuments, readyDocuments } = readyVerificationDocuments(
-    documentMediaAssets, rejectedRequest, reuseDocuments
-  );
-  const canSubmitNew = !verification || verification.status === "rejected";
+  const [uploaded, setUploaded] = useState<ReadonlySet<string>>(new Set());
+  const { canSubmitNew, renewing, documentTypes, previousDocuments, readyDocuments, reuseLabel } =
+    verificationForm(verification, documentMediaAssets, reuseDocuments, uploaded);
+  const selectedType = renewing ? "government_id" : documentType;
 
   const load = useCallback(async (): Promise<void> => {
     const read = ++revision.current;
@@ -127,7 +126,7 @@ export function VerificationScreen({
     try {
       const created = await submitVerification(
         {
-          documentType,
+          documentType: selectedType,
           documentMediaIds: ids,
           notes: notes.trim() || undefined
         },
@@ -136,6 +135,8 @@ export function VerificationScreen({
       if (read !== revision.current) return;
       setVerification(created);
       setReuseDocuments(false);
+      setUploaded(new Set());
+      setNotes("");
       setSuccess("Request sent. Check this page for the review result.");
     } catch (requestError) {
       if (read !== revision.current) return;
@@ -215,6 +216,7 @@ export function VerificationScreen({
         completing: () => { completing = true; }
       });
       if (read !== revision.current) return;
+      if (renewing) setUploaded(previous => new Set(previous).add(completed.id));
       setDocumentMediaAssets((previous) => [
         completed,
         ...previous.filter((item) => item.id !== completed.id)
@@ -237,9 +239,9 @@ export function VerificationScreen({
         setDocumentUploading(false);
       }
     }
-  }, [accessToken, documentUploading, loadError, loading, onSessionInvalid, pickedDocumentFile, submitting, uploadMedia]);
+  }, [accessToken, documentUploading, loadError, loading, onSessionInvalid, pickedDocumentFile, renewing, submitting, uploadMedia]);
 
-  const status = verification ? verificationStatus(verification.status) : null;
+  const status = verification ? verificationStatus(verification.status, verification.bookingEligible) : null;
   const videoRejection = verificationVideoRejection(documentMediaAssets, verification);
 
   return (
@@ -252,7 +254,7 @@ export function VerificationScreen({
     >
       <View style={styles.screenHeader}>
         <Text style={styles.screenTitle} accessibilityRole="header">Verify your profile</Text>
-        <Text style={styles.screenSubtitle}>An approved request adds a verified badge to your profile.</Text>
+        <Text style={styles.screenSubtitle}>{verificationBookingHint}</Text>
       </View>
       {loadError ? <Banner tone="error" message={loadError} testID="verification-load-error" /> : null}
       {success ? <Banner tone="success" message={success} testID="verification-success-banner" /> : null}
@@ -276,18 +278,18 @@ export function VerificationScreen({
         <>
           <SectionCard title="1. Choose a document type">
             <View style={styles.roleRow}>
-              {verificationDocumentTypes.map(([value, label]) => (
+              {documentTypes.map(([value, label]) => (
                 <Pressable
                   key={value}
-                  style={[styles.roleChip, documentType === value ? styles.roleChipSelected : null]}
+                  style={[styles.roleChip, selectedType === value ? styles.roleChipSelected : null]}
                   disabled={submitting || documentUploading}
                   onPress={() => setDocumentType(value)}
                   testID={`verification-doc-type-${value}`}
                   accessibilityRole="radio"
                   accessibilityLabel={label}
-                  accessibilityState={{ checked: documentType === value, disabled: submitting || documentUploading }}
+                  accessibilityState={{ checked: selectedType === value, disabled: submitting || documentUploading }}
                 >
-                  <Text style={[styles.roleChipLabel, documentType === value ? styles.roleChipLabelSelected : null]}>{label}</Text>
+                  <Text style={[styles.roleChipLabel, selectedType === value ? styles.roleChipLabelSelected : null]}>{label}</Text>
                 </Pressable>
               ))}
             </View>
@@ -310,7 +312,7 @@ export function VerificationScreen({
               onUpload={() => void onUploadDocument()}
             />
             {previousDocuments.length ? (
-              <Checkbox.Item label="Include documents from the last request" status={reuseDocuments ? "checked" : "unchecked"}
+              <Checkbox.Item label={reuseLabel} status={reuseDocuments ? "checked" : "unchecked"}
                 onPress={() => setReuseDocuments(!reuseDocuments)} disabled={submitting || documentUploading} position="leading" />
             ) : null}
             {readyDocuments.length ? (

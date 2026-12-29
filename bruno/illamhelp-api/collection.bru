@@ -1,0 +1,10 @@
+script:pre-request {
+  const url = bru.interpolate(req.getUrl());
+  if (url !== "grpc://localhost:9090") {
+    const local = /^http:\/\/(?:localhost|127\.0\.0\.1):([1-9]\d{0,4})\/api\//.exec(url);
+    if (!local || Number(local[1]) > 65535) {
+      throw new Error("Use the disposable loopback API for Bruno requests.");
+    }
+    req.setMaxRedirects(0);
+  }
+}

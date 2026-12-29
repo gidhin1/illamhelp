@@ -11,6 +11,8 @@ import org.springframework.data.repository.query.Param;
 public interface JobRepository extends JpaRepository<JobEntity, UUID> {
   String VISIBLE_JOB_SELECT = """
       SELECT j.id, j.seeker_user_id AS "seekerUserId", j.category, j.title, j.description, j.location_text AS "locationText",
+             CASE WHEN j.status IN ('accepted','in_progress','completed','payment_done','payment_received')
+               THEN NOT coalesce(worker_booking_eligible(j.assigned_provider_user_id), false) END AS "bookingPaused",
              to_char((accepted.updated_at + make_interval(mins => :windowMinutes)) AT TIME ZONE 'UTC',
                      'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "assignmentRevokeUntil",
              CASE WHEN accepted.id IS NOT NULL THEN
@@ -156,6 +158,39 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       FROM job_applications ja JOIN jobs j ON j.id = ja.job_id WHERE ja.id = cast(:applicationId as uuid) FOR UPDATE OF j
       """, nativeQuery = true)
   Map<String, Object> applicationWithJob(@Param("applicationId") String applicationId);
+
+  // Lock the worker before the job, in the same order as account deletion. These
+  // lookups are deliberately participant-scoped. The job is re-read under lock.
+  @Query(value = """
+      SELECT u.id::text FROM users u
+      JOIN job_applications a ON a.provider_user_id = u.id JOIN jobs j ON j.id = a.job_id
+      WHERE a.id = cast(:id AS uuid) AND j.seeker_user_id = cast(:owner AS uuid)
+        AND j.status = 'posted' AND a.status IN ('applied','shortlisted')
+        AND job_audience_allows(j.seeker_user_id, u.id, j.visibility)
+      FOR SHARE OF u
+      """, nativeQuery = true)
+  String lockApplicant(@Param("id") String id, @Param("owner") String owner);
+
+  @Query(value = """
+      SELECT u.id::text FROM users u JOIN jobs j ON j.assigned_provider_user_id = u.id
+      WHERE j.id = cast(:id AS uuid) AND cast(:actor AS uuid) IN (j.seeker_user_id, u.id)
+      FOR SHARE OF u
+      """, nativeQuery = true)
+  String lockAssignedWorker(@Param("id") String id, @Param("actor") String actor);
+
+  // Submission and review serialize on the worker. Lock the latest request and
+  // its files before reading the proof in a fresh READ COMMITTED statement.
+  @Query(value = """
+      SELECT m.id FROM (
+        SELECT document_media_ids FROM verification_requests WHERE user_id = cast(:worker AS uuid)
+        ORDER BY created_at DESC, id DESC LIMIT 1 FOR SHARE
+      ) r JOIN media_assets m ON m.id = ANY(r.document_media_ids)
+      ORDER BY m.id FOR SHARE OF m
+      """, nativeQuery = true)
+  List<UUID> lockWorkerDocuments(@Param("worker") String worker);
+
+  @Query(value = "SELECT worker_booking_eligible(cast(:worker AS uuid))", nativeQuery = true)
+  boolean workerEligible(@Param("worker") String worker);
 
   @Query(value = """
       SELECT id, job_id AS "jobId", provider_user_id AS "providerUserId", status::text, message,

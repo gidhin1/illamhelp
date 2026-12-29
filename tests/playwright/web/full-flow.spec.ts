@@ -1,4 +1,4 @@
-import { freshStaffCode } from "../utils/staff-code";
+import { approveBookingWorker, expectAssignmentRefused, openVerificationQueue, reviewVerificationByUi, submitGovernmentId } from "../utils/worker-verification";
 import { type Browser, expect, Locator, Page, test } from "@playwright/test";
 
 import {
@@ -11,24 +11,6 @@ import {
   readTextByTestId,
   waitForSuccessMessage
 } from "../utils/flow-helpers";
-
-const adminBaseUrl = process.env.PW_ADMIN_BASE_URL ?? "http://localhost:3103";
-
-type AdminPortalUser = {
-  username: string;
-  password: string;
-};
-
-function readAdminPortalUser(): AdminPortalUser {
-  const username = process.env.E2E_ADMIN_USERNAME?.trim();
-  const password = process.env.E2E_ADMIN_PASSWORD?.trim();
-
-  if (!username || !password) {
-    throw new Error("Set E2E_ADMIN_USERNAME and E2E_ADMIN_PASSWORD for admin Playwright flows.");
-  }
-
-  return { username, password };
-}
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -44,43 +26,6 @@ async function poll<T>(action: () => Promise<T | undefined>, timeoutMs = 10_000)
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error("Timed out while polling data.");
-}
-
-async function reviewVerificationByUi(
-  page: Page,
-  memberUserId: string,
-  reviewNote: string,
-  decision: "approved" | "rejected",
-  timeoutMs = 10_000
-): Promise<void> {
-  await page.getByTestId("verification-queue-search").fill(memberUserId);
-  const queueItem = page.getByRole("region", { name: "Verification requests" })
-    .getByRole("button").filter({ hasText: memberUserId });
-  await expect(queueItem).toHaveCount(1, { timeout: timeoutMs });
-  await queueItem.click();
-  const review = page.getByTestId("verification-review-panel");
-  await expect(review.getByText(memberUserId).first()).toBeVisible();
-  await review.getByRole("button", { name: "Preview document", exact: true }).click();
-  await expect(review.getByRole("img", { name: "Private verification document preview" }))
-    .toHaveJSProperty("naturalWidth", 1);
-  await review.getByLabel("Decision notes").fill(reviewNote);
-  await review.getByRole("button", { name: decision === "approved" ? "Approve verification" : "Reject verification" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText(reviewNote, { exact: true })).toBeVisible();
-  await dialog.getByRole("button", { name: decision === "approved" ? "Confirm approval" : "Confirm rejection" }).click();
-  await expect(
-    page
-      .getByText(
-        decision === "approved"
-          ? /Verification approved successfully\./i
-          : /Verification rejected successfully\./i
-      )
-      .first()
-  ).toBeVisible();
-}
-
-async function gotoAdminHome(page: Page): Promise<void> {
-  await page.goto(`${adminBaseUrl}/`, { waitUntil: "domcontentloaded" });
 }
 
 async function clickMainNav(page: Page, label: string): Promise<void> {
@@ -131,18 +76,13 @@ function personCard(page: Page, memberText: string): Locator {
   return page.locator("article").filter({ hasText: memberText }).first();
 }
 
-async function clickAdminNav(page: Page, label: string): Promise<void> {
-  await page
-    .getByRole("link", { name: new RegExp(`\\b${escapeRegex(label)}\\b`, "i") })
-    .first()
-    .click();
-}
-
-async function signOutIfVisible(page: Page): Promise<void> {
-  const signOut = page.getByRole("button", { name: "Sign out" }).first();
-  if (await signOut.isVisible()) {
-    await signOut.click();
-  }
+async function signOutMember(page: Page): Promise<void> {
+  const signOut = page.getByRole("button", { name: "Sign out", exact: true }).first();
+  await expect(signOut).toBeVisible();
+  await expect(signOut).toBeEnabled();
+  // The Next.js development badge can cover the lower-left sidebar button.
+  await signOut.press("Enter");
+  await expect(page.getByRole("link", { name: "Sign in", exact: true }).first()).toBeVisible();
 }
 
 async function readCurrentUserId(page: Page): Promise<string> {
@@ -324,47 +264,6 @@ async function openAssignedJobDetail(page: Page, title: string): Promise<void> {
   await expect(page.getByRole("heading", { name: title }).first()).toBeVisible();
 }
 
-async function loginToAdminPortalByUi(page: Page, user: AdminPortalUser): Promise<void> {
-  await gotoAdminHome(page);
-  const signOut = page.getByRole("button", { name: "Sign out" }).first();
-  if (await signOut.isVisible().catch(() => false)) {
-    await signOut.click();
-  }
-
-  const userInput = page.getByLabel("Username or email");
-  if (!(await userInput.isVisible().catch(() => false))) {
-    await page.getByRole("link", { name: /sign in/i }).first().click();
-  }
-
-  await expect(userInput).toBeVisible({ timeout: 10_000 });
-  await userInput.fill(user.username);
-  await page.getByLabel("Password").fill(user.password);
-  await page.getByLabel("Authenticator code").fill(await freshStaffCode());
-  await page.getByRole("main").getByRole("button", { name: /^Sign in$/i }).click();
-
-  await poll(async () => {
-    if (page.url().includes("/auth/login")) {
-      return undefined;
-    }
-
-    const readyLocators = [
-      page.getByRole("heading", { name: /Review work/i }).first(),
-      page.getByRole("heading", { name: /Review photos and videos/i }).first(),
-      page.getByRole("heading", { name: /Review verification requests/i }).first(),
-      page.getByRole("button", { name: /Run automated checks/i }).first(),
-      page.getByRole("button", { name: /sign out/i }).first()
-    ];
-
-    for (const locator of readyLocators) {
-      if (await locator.isVisible().catch(() => false)) {
-        return true;
-      }
-    }
-
-    return undefined;
-  }, 10_000);
-}
-
 async function checkReloadRequired(page: Page, message: string) {
   const notice = page.getByRole("alert").filter({ hasText: message });
   await expect(notice).toBeVisible();
@@ -459,8 +358,8 @@ const pairTest = test.extend<{ seekerPage: Page; providerPage: Page }>({
   providerPage: memberPage
 });
 
-pairTest("web UI full flow: auth -> jobs -> connections -> consent TC-CON-006-A TC-PRF-006-A TC-CON-009-A", async ({ seekerPage, providerPage }) => {
-  test.setTimeout(75_000);
+pairTest("web UI full flow: auth -> jobs -> connections -> consent TC-CON-006-A TC-PRF-006-A TC-CON-009-A TC-APP-008-A", async ({ browser, seekerPage, providerPage }) => {
+  test.setTimeout(120_000);
   const seeker = makeUser("seeker");
   seeker.username = seeker.username.padEnd(64, "x");
   const provider = makeUser("provider");
@@ -494,6 +393,7 @@ pairTest("web UI full flow: auth -> jobs -> connections -> consent TC-CON-006-A 
     const providerJobCard = jobCard(providerPage, jobTitle);
     await expect(providerJobCard).toBeVisible();
     await providerJobCard.getByRole("button", { name: "Apply for job" }).click();
+    await expect(providerPage.getByText(/You can apply now. You need an approved Government ID/)).toBeVisible();
     await providerPage.getByLabel("Message to the job poster").fill("I can help with this repair and arrive at the agreed time.");
     await providerPage.getByRole("button", { name: "Submit application" }).click();
     await waitForSuccessMessage(providerPage, "Application submitted.");
@@ -509,6 +409,8 @@ pairTest("web UI full flow: auth -> jobs -> connections -> consent TC-CON-006-A 
     await seekerPage.getByRole("button", { name: "Review assignment", exact: true }).click();
     await seekerPage.getByRole("button", { name: "Keep reviewing", exact: true }).click();
     await expect(seekerPage.getByRole("button", { name: "Assign job", exact: true })).toHaveCount(0);
+    await expectAssignmentRefused(seekerPage);
+    await approveBookingWorker(browser, provider);
     await seekerPage.getByRole("button", { name: "Review assignment", exact: true }).click();
     await seekerPage.getByRole("button", { name: "Assign job", exact: true }).click();
     await waitForSuccessMessage(seekerPage, "Job assigned.");
@@ -900,9 +802,9 @@ test("web E2E jobs visibility: connections_only blocks non-connections", async (
 });
 
 test("web E2E booking lifecycle: apply -> accept -> in_progress -> completed -> payment -> closed", async ({
-  page
+  page, browser
 }) => {
-  test.setTimeout(45_000);
+  test.setTimeout(90_000);
   const seeker = makeUser("seeker");
   const provider = makeUser("provider");
   const shortId = Date.now().toString(36).slice(-4);
@@ -921,7 +823,7 @@ test("web E2E booking lifecycle: apply -> accept -> in_progress -> completed -> 
     visibility: "public"
   });
 
-  await signOutIfVisible(page);
+  await signOutMember(page);
   await registerByUi(page, provider);
   await openJobsSection(page, "discover");
   const publicJobCard = jobCard(page, jobTitle);
@@ -930,21 +832,22 @@ test("web E2E booking lifecycle: apply -> accept -> in_progress -> completed -> 
   await page.getByLabel("Message to the job poster").fill("I can inspect and resolve this issue safely and promptly.");
   await page.getByRole("button", { name: "Submit application" }).click();
   await waitForSuccessMessage(page, "Application submitted.");
+  await approveBookingWorker(browser, provider);
 
-  await signOutIfVisible(page);
+  await signOutMember(page);
   await loginByUi(page, seeker);
   await openPostedJobDetail(page, jobTitle);
   await page.getByRole("button", { name: "Review assignment", exact: true }).first().click();
   await page.getByRole("button", { name: "Assign job", exact: true }).click();
   await waitForSuccessMessage(page, "Job assigned.");
 
-  await signOutIfVisible(page);
+  await signOutMember(page);
   await loginByUi(page, provider);
   await openAssignedJobDetail(page, jobTitle);
   await page.getByRole("button", { name: "Start job" }).click();
   await waitForSuccessMessage(page, "Job started.");
 
-  await signOutIfVisible(page);
+  await signOutMember(page);
   await loginByUi(page, seeker);
   await openPostedJobDetail(page, jobTitle);
   await page.getByRole("button", { name: "Mark work complete" }).click();
@@ -952,13 +855,13 @@ test("web E2E booking lifecycle: apply -> accept -> in_progress -> completed -> 
   await page.getByRole("button", { name: "Mark as paid" }).click();
   await waitForSuccessMessage(page, "Payment marked as paid.");
 
-  await signOutIfVisible(page);
+  await signOutMember(page);
   await loginByUi(page, provider);
   await openAssignedJobDetail(page, jobTitle);
   await page.getByRole("button", { name: "Confirm payment received" }).click();
   await waitForSuccessMessage(page, "Payment marked as received.");
 
-  await signOutIfVisible(page);
+  await signOutMember(page);
   await loginByUi(page, seeker);
   await openPostedJobDetail(page, jobTitle);
   await page.getByRole("button", { name: "Close job" }).click();
@@ -996,7 +899,6 @@ test("web E2E verification lifecycle: submit -> admin review -> user notificatio
     "Set E2E_ADMIN_USERNAME and E2E_ADMIN_PASSWORD to run admin verification review."
   );
   const member = makeUser("both");
-  const adminUser = readAdminPortalUser();
   const shortId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const reviewNote = `Verification approved in E2E ${shortId}`;
   const submissionNote = `Verification submit note ${member.username}-${shortId}`;
@@ -1005,11 +907,7 @@ test("web E2E verification lifecycle: submit -> admin review -> user notificatio
   const adminPage = await browser.newPage();
 
   try {
-    await loginToAdminPortalByUi(adminPage, adminUser);
-    await clickAdminNav(adminPage, "Verifications");
-    await expect(adminPage.getByRole("heading", { name: /Review verification requests/i }).first()).toBeVisible({
-      timeout: 10_000
-    });
+    await openVerificationQueue(adminPage);
     await adminPage.getByRole("button", { name: /^All statuses$/i }).first().click();
 
     const memberSession = await registerByUi(memberPage, member);
@@ -1044,7 +942,7 @@ test("web E2E verification lifecycle: submit -> admin review -> user notificatio
     await memberPage.getByRole("button", { name: "Refresh verification" }).click();
     await expect(memberPage.getByLabel("Notes for the reviewer (optional)")).toHaveValue(submissionNote);
     await expect(memberPage.getByText("1 private document ready to submit.", { exact: true })).toBeVisible();
-    await submitVerification.click();
+    const requestId = await submitGovernmentId(memberPage, memberUserId);
     await waitForSuccessMessage(
       memberPage,
       "Request sent. Check this page for the review result."
@@ -1054,11 +952,12 @@ test("web E2E verification lifecycle: submit -> admin review -> user notificatio
     await reviewVerificationByUi(
       adminPage,
       memberUserId,
+      requestId,
       reviewNote,
       "approved"
     );
 
-    await signOutIfVisible(memberPage);
+    await signOutMember(memberPage);
     await loginByUi(memberPage, member);
 
     await clickMainNav(memberPage, "Alerts");
@@ -1265,6 +1164,7 @@ test("TC-BKG-008-A revocation needs new applicants and keeps the other worker's 
     await registerByUi(other, makeUser("provider"));
     const title = await postAndApply(owner, chosen);
     await applyToPosting(other, title);
+    await approveBookingWorker(browser, provider);
     await assignWorker(owner, title, provider);
     await expect(owner.getByText(/You can revoke this assignment until/)).toBeVisible();
     await other.goto("/notifications");
@@ -1299,6 +1199,7 @@ test("TC-ALT-006-A payment alerts and unread badges reconcile across accounts af
     await registerByUi(owner, makeUser("seeker"));
     await registerByUi(worker, provider);
     const title = await postAndApply(owner, worker);
+    await approveBookingWorker(browser, provider);
     await assignWorker(owner, title, provider);
     await owner.getByRole("button", { name: "Review revocation" }).click();
     await openAssignedJobDetail(worker, title);
@@ -1350,8 +1251,7 @@ test("TC-ALT-006-A payment alerts and unread badges reconcile across accounts af
     await owner.goto("/notifications");
     await expect(owner.getByRole("heading", { name: "Provider confirmed payment" })).toHaveCount(1);
     // Sign out from the hydrated inbox before navigating to the next account.
-    await owner.getByRole("button", { name: "Sign out", exact: true }).click();
-    await expect(owner.getByRole("link", { name: "Sign in", exact: true }).first()).toBeVisible();
+    await signOutMember(owner);
     await expect(owner.getByRole("heading", { name: "Provider confirmed payment" })).toHaveCount(0);
     await registerByUi(owner, makeUser("both"));
     await owner.goto("/notifications");

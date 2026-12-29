@@ -18,7 +18,12 @@ COLLECTION_DIR="${ROOT_DIR}/bruno/illamhelp-api"
 RUN_TARGET="requests"
 RUN_TAGS="${BRUNO_TAGS:-e2e}"
 ENV_NAME="${BRUNO_ENV:-local}"
-BASE_URL="${BRUNO_BASE_URL:-http://localhost:4000/api}"
+readonly BASE_URL="${BRUNO_BASE_URL:-http://localhost:4000/api}"
+# The collection approves synthetic IDs even when tokens and media are supplied.
+if [[ ! "$BASE_URL" =~ ^http://(127\.0\.0\.1|localhost):([1-9][0-9]{0,4})/api$ ]] || (( BASH_REMATCH[2] > 65535 )); then
+  echo "ERROR: BRUNO_BASE_URL must be http://localhost:<port>/api or http://127.0.0.1:<port>/api." >&2
+  exit 1
+fi
 BRUNO_PRINT_EXPORTS="${BRUNO_PRINT_EXPORTS:-false}"
 BRUNO_LOGIN_ONLY="${BRUNO_LOGIN_ONLY:-false}"
 BRUNO_PREFER_GENERATED_USERS="${BRUNO_PREFER_GENERATED_USERS:-false}"
@@ -114,6 +119,11 @@ auth_backoff_seconds() {
   echo "${wait}"
 }
 
+local_api_curl() {
+  # Ignore user curl configuration (including redirects) and proxy variables.
+  curl --disable --noproxy '*' "$@"
+}
+
 auth_request_with_retry() {
   local endpoint="$1"
   local payload="$2"
@@ -127,7 +137,7 @@ auth_request_with_retry() {
 
   for ((attempt = 1; attempt <= AUTH_MAX_ATTEMPTS; attempt += 1)); do
     raw_response="$(
-      printf '%s' "${payload}" | curl -sS -X POST "${BASE_URL}${endpoint}" \
+      printf '%s' "${payload}" | local_api_curl -sS -X POST "${BASE_URL}${endpoint}" \
         -H "Content-Type: application/json" \
         --data-binary @- \
         -w $'\n%{http_code}' || true
@@ -202,9 +212,8 @@ register_for_token() {
   local email="$3"
   local password="$4"
 
-  if [[ ! "${BASE_URL}" =~ ^http://(127\.0\.0\.1|localhost):[1-9][0-9]{0,4}/api$ ||
-        -z "${username}" || "${email}" != "${username}@illamhelp.test" || -z "${password}" ]]; then
-    echo "ERROR: Generated ${label} registration requires a local API and synthetic address." >&2
+  if [[ -z "${username}" || "${email}" != "${username}@illamhelp.test" || -z "${password}" ]]; then
+    echo "ERROR: Generated ${label} registration requires a synthetic address and credentials." >&2
     return 1
   fi
 
@@ -252,12 +261,11 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
-if command -v curl >/dev/null 2>&1; then
-  if ! curl -fsS --max-time 5 "${BASE_URL}/health" >/dev/null; then
-    echo "ERROR: API health check failed at ${BASE_URL}/health"
-    echo "Start API first, then retry: make api-dev"
-    exit 1
-  fi
+if ! health_status="$(local_api_curl -sS --max-time 5 -o /dev/null -w "%{http_code}" "${BASE_URL}/health")" ||
+    [[ "$health_status" != "200" ]]; then
+  echo "ERROR: API health check failed at ${BASE_URL}/health"
+  echo "Start API first, then retry: make api-dev"
+  exit 1
 fi
 
 is_jwt_like() {
@@ -327,7 +335,7 @@ fi
 
 if [[ -n "${SEEKER_TOKEN}" ]]; then
   seeker_status_code="$(
-    curl -sS -o /dev/null -w "%{http_code}" \
+    local_api_curl -sS -o /dev/null -w "%{http_code}" \
       -H "Authorization: Bearer ${SEEKER_TOKEN}" \
       "${BASE_URL}/auth/me" || true
   )"
@@ -339,7 +347,7 @@ fi
 
 if [[ -n "${PROVIDER_TOKEN}" ]]; then
   provider_status_code="$(
-    curl -sS -o /dev/null -w "%{http_code}" \
+    local_api_curl -sS -o /dev/null -w "%{http_code}" \
       -H "Authorization: Bearer ${PROVIDER_TOKEN}" \
       "${BASE_URL}/auth/me" || true
   )"
@@ -351,7 +359,7 @@ fi
 
 if [[ -n "${ADMIN_TOKEN}" ]]; then
   admin_status_code="$(
-    curl -sS -o /dev/null -w "%{http_code}" \
+    local_api_curl -sS -o /dev/null -w "%{http_code}" \
       -H "Authorization: Bearer ${ADMIN_TOKEN}" \
       "${BASE_URL}/auth/me" || true
   )"
@@ -444,10 +452,7 @@ export ADMIN_ACCESS_TOKEN="${ADMIN_TOKEN}"
 
 MEDIA_ID="${MEDIA_ID:-}"
 if [[ "${BRUNO_LOGIN_ONLY}" != "true" && "${RUN_TAGS}" == *"e2e"* && -z "${MEDIA_ID}" ]]; then
-  MEDIA_ID="$(
-    SEEKER_ACCESS_TOKEN="${SEEKER_TOKEN}" \
-      node "${ROOT_DIR}/scripts/create-bruno-verification-media.mjs"
-  )"
+  MEDIA_ID="$(node "${ROOT_DIR}/scripts/create-bruno-verification-media.mjs")"
   if [[ -z "${MEDIA_ID}" ]]; then
     echo "ERROR: gRPC media fixture creation did not return a media id." >&2
     exit 1
@@ -494,6 +499,7 @@ fi
 (
   cd "${COLLECTION_DIR}"
   "${BRU_BIN}" run "${RUN_TARGET}" -r \
+    --noproxy \
     --tags "${RUN_TAGS}" \
     --env "${ENV_NAME}" \
     --env-var "baseUrl=${BASE_URL}" \

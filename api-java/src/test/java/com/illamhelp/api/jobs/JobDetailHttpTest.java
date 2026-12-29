@@ -158,6 +158,7 @@ class JobDetailHttpTest extends MemberHttpContract {
     try {
       member(poster, "racing_poster", "Asha");
       member(worker, "racing_worker", "Amir");
+      if (action.equals("accept")) approveWorker(worker);
       identity(poster, ownerToken);
       database.update("""
           INSERT INTO jobs(id, seeker_user_id, category, title, description, location_text)
@@ -193,6 +194,7 @@ class JobDetailHttpTest extends MemberHttpContract {
       assertThat(database.queryForObject("SELECT status::text FROM job_applications WHERE id=?", String.class, application))
           .isEqualTo("withdrawn");
     } finally {
+      clearWorkerApproval(worker);
       database.update("DELETE FROM jobs WHERE seeker_user_id=?", poster);
       database.update("DELETE FROM notifications WHERE user_id IN (?,?)", poster, worker);
       database.update("DELETE FROM users WHERE id IN (?,?)", poster, worker);

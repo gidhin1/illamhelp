@@ -54,6 +54,7 @@ class ApplicantRosterHttpTest extends MemberHttpContract {
   }
 
   @AfterEach void cleanup() {
+    clearWorkerApproval(worker);
     database.update("DELETE FROM notifications WHERE data->>'jobId' = ?", job.toString());
     database.update("""
         DELETE FROM users WHERE id IN (SELECT provider_user_id FROM job_applications
@@ -106,6 +107,7 @@ class ApplicantRosterHttpTest extends MemberHttpContract {
   }
 
   @Test void oldestOf101TiedApplicationsCanBeAssignedWhileNewWorkArrives() throws Exception {
+    approveWorker(worker);
     seed(101);
     var page = read(OWNER, path);
     assertThat(page.path("limit").asInt()).isEqualTo(20);
@@ -281,7 +283,10 @@ class ApplicantRosterHttpTest extends MemberHttpContract {
     String addKey = newCommandKey();
     String add = actions(1) + "shortlist";
     command(OWNER, add, addKey);
-    if (action.equals("accept")) command(OWNER, actions(2) + "shortlist", newCommandKey());
+    if (action.equals("accept")) {
+      approveWorker(worker);
+      command(OWNER, actions(2) + "shortlist", newCommandKey());
+    }
     String actor = action.equals("withdraw") ? APPLICANT : OWNER;
     assertThat(command(actor, actions(1) + action, newCommandKey()).path("status").asText()).isEqualTo(outcome);
     assertThat(read(APPLICANT, path).at("/items/0/status").asText()).isEqualTo(outcome);

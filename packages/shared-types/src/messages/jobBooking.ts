@@ -2,6 +2,8 @@
 export const jobBooking = {
   start: "Start job",
   startHint: "Job started.",
+  pausedOwner: "This booking is paused. Wait for an update before continuing.",
+  pausedWorker: "This booking is paused. Open Verify to check your request and submit a Government ID if needed.",
   complete: "Mark work complete",
   completeHint: "Work marked complete.",
   paymentDone: "Mark as paid",

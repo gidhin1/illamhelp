@@ -52,6 +52,12 @@ describe("TC-INT-004-A safe error translation", () => {
   });
 
   it("uses a known code or HTTP status and never displays unknown codes", () => {
+    for (const status of [{ status: 409 }, { statusCode: 409 }]) {
+      const current = Object.assign(new Error("PRIVATE"), status, { code: "VERIFICATION_CURRENT" });
+      expect(formatUiError(current, fallback)).toBe("Your Government ID is already approved. Refresh verification to check your status.");
+      expect(mustRecheckMutation(current)).toBe(true);
+    }
+    expect(formatUiError(Object.assign(new Error("PRIVATE"), { status: 503, code: "VERIFICATION_CURRENT" }), fallback)).toBe(fallback);
     expect(formatUiError(Object.assign(new Error("PRIVATE"), { code: "VERIFICATION_PENDING" }), fallback)).toMatch(/already/);
     expect(formatUiError(Object.assign(new Error("PRIVATE"), { status: 403, code: "PRIVATE" }), fallback)).toMatch(/permission/);
     expect(formatUiError(Object.assign(new Error("PRIVATE"), { statusCode: 401 }), fallback)).toMatch(/Sign in/);

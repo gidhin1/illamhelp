@@ -111,7 +111,9 @@ public class JobsService {
   public record JobRecord(String id, String seekerUserId, String category, String title, String description,
       String locationText, Double locationLatitude, Double locationLongitude, Double seekerRating, String visibility,
       String status, String assignedProviderUserId, String acceptedApplicationId, String assignmentRevokeUntil,
-      String serverNow, String createdAt, String updatedAt) implements CommandReceipts.Resource {
+      String serverNow, String createdAt, String updatedAt,
+      @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+      Boolean bookingPaused) implements CommandReceipts.Resource {
   }
 
   public record ApplicationRecord(String id, String jobId, String providerUserId, String status, String message,
@@ -204,6 +206,7 @@ public class JobsService {
 
   @Transactional
   public ApplicationRecord acceptApplication(String applicationId, String seekerUserId) {
+    String lockedWorker = jobRepository.lockApplicant(applicationId, seekerUserId);
     Map<String, Object> application = applicationWithJob(applicationId);
     if (!seekerUserId.equals(String.valueOf(application.get("seeker_user_id")))) {
       throw new ApiException(HttpStatus.FORBIDDEN, "Only job owner can accept applications");
@@ -217,6 +220,13 @@ public class JobsService {
 
     String jobId = String.valueOf(application.get("job_id"));
     String providerUserId = String.valueOf(application.get("provider_user_id"));
+    if (!providerUserId.equals(lockedWorker)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Job is no longer open for acceptance");
+    }
+    if (!eligibleWorker(lockedWorker)) {
+      throw new ApiException(HttpStatus.CONFLICT, "You can’t assign this applicant right now. Choose another applicant or try later.",
+          "APPLICANT_NOT_ELIGIBLE");
+    }
     Map<String, Object> accepted = jobRepository.acceptAuthorized(applicationId, seekerUserId);
     requireChanged(accepted, "Job is no longer open for acceptance");
     jobRepository.resolvePendingApplications(jobId, false);
@@ -290,6 +300,7 @@ public class JobsService {
 
   @Transactional
   public JobRecord startBooking(String jobId, String actorUserId) {
+    String lockedWorker = jobRepository.lockAssignedWorker(jobId, actorUserId);
     Map<String, Object> job = participantJob(jobId, actorUserId);
     if (!"accepted".equals(String.valueOf(job.get("status")))) {
       throw new ApiException(HttpStatus.CONFLICT, "This booking has changed. Refresh the job.");
@@ -297,6 +308,7 @@ public class JobsService {
     if (!actorUserId.equals(String.valueOf(job.get("assigned_provider_user_id")))) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Only assigned provider can start this booking");
     }
+    requireBookingProgress(job, lockedWorker);
     Map<String, Object> updated = setJobStatus(jobId, "accepted", "in_progress");
     auditService.logEvent(actorUserId, String.valueOf(job.get("seeker_user_id")), "booking_started", null, Map.of("jobId", jobId));
     notificationService.create(String.valueOf(job.get("seeker_user_id")), "job_booking_started", "Booking started",
@@ -326,6 +338,7 @@ public class JobsService {
 
   @Transactional
   public JobRecord markPaymentReceived(String jobId, String actorUserId) {
+    String lockedWorker = jobRepository.lockAssignedWorker(jobId, actorUserId);
     Map<String, Object> job = participantJob(jobId, actorUserId);
     if (!"payment_done".equals(String.valueOf(job.get("status")))) {
       throw new ApiException(HttpStatus.CONFLICT, "Payment can be received only after owner marks payment done");
@@ -333,6 +346,7 @@ public class JobsService {
     if (!actorUserId.equals(String.valueOf(job.get("assigned_provider_user_id")))) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Only assigned provider can mark payment received");
     }
+    requireBookingProgress(job, lockedWorker);
     Map<String, Object> updated = setJobStatus(jobId, "payment_done", "payment_received");
     auditService.logEvent(actorUserId, String.valueOf(job.get("seeker_user_id")), "booking_payment_received", null, Map.of("jobId", jobId));
     notificationService.create(string(job, "seeker_user_id"), "job_payment_received", "Provider confirmed payment",
@@ -352,6 +366,7 @@ public class JobsService {
 
   @Transactional
   public JobRecord revokeAssignment(String jobId, String actorUserId, String applicationId, String reason) {
+    jobRepository.lockAssignedWorker(jobId, actorUserId); // Serialize notices without requiring eligibility.
     Map<String, Object> job = participantJob(jobId, actorUserId);
     if (!actorUserId.equals(String.valueOf(job.get("seeker_user_id")))) {
       throw new ApiException(HttpStatus.FORBIDDEN, "Only the job owner can revoke an assignment.");
@@ -377,6 +392,7 @@ public class JobsService {
 
   @Transactional
   public JobRecord cancelBooking(String jobId, String actorUserId, String applicationId, String reason) {
+    jobRepository.lockAssignedWorker(jobId, actorUserId); // Serialize notices without requiring eligibility.
     Map<String, Object> job = participantJob(jobId, actorUserId);
     if (!Objects.equals(applicationId, string(job, "accepted_application_id"))) {
       throw new ApiException(HttpStatus.CONFLICT, "This assignment has changed. Refresh the job before cancelling.", "COMMAND_SUPERSEDED");
@@ -408,6 +424,7 @@ public class JobsService {
   }
 
   private Map<String, Object> ownerTransition(String jobId, String actorUserId, String fromStatus, String toStatus, String stateMessage, String authMessage) {
+    String lockedWorker = jobRepository.lockAssignedWorker(jobId, actorUserId);
     Map<String, Object> job = participantJob(jobId, actorUserId);
     if (!fromStatus.equals(String.valueOf(job.get("status")))) {
       throw new ApiException(HttpStatus.CONFLICT, stateMessage);
@@ -415,7 +432,26 @@ public class JobsService {
     if (!actorUserId.equals(String.valueOf(job.get("seeker_user_id")))) {
       throw new ApiException(HttpStatus.BAD_REQUEST, authMessage);
     }
+    requireBookingProgress(job, lockedWorker);
     return setJobStatus(jobId, fromStatus, toStatus);
+  }
+
+  private boolean eligibleWorker(String worker) {
+    jobRepository.lockWorkerDocuments(worker);
+    return jobRepository.workerEligible(worker);
+  }
+
+  private void requireBookingProgress(Map<String, Object> job, String lockedWorker) {
+    if (lockedWorker == null || !lockedWorker.equals(string(job, "assigned_provider_user_id"))) {
+      throw new ApiException(HttpStatus.CONFLICT, "This booking has changed. Refresh the job.");
+    }
+    if (eligibleWorker(lockedWorker)) return;
+    if ("accepted".equals(string(job, "status"))) {
+      throw new ApiException(HttpStatus.CONFLICT, "Open Verify and submit your Government ID for review before starting work.",
+          "WORKER_VERIFICATION_REQUIRED");
+    }
+    throw new ApiException(HttpStatus.CONFLICT, "This booking is paused for staff review. Check the job again later.",
+        "BOOKING_REVIEW_REQUIRED");
   }
 
   private Map<String, Object> setJobStatus(String jobId, String expectedStatus, String status) {
@@ -503,7 +539,8 @@ public class JobsService {
         string(job, "assignmentRevokeUntil"),
         string(job, "serverNow"),
         string(job, "createdAt"),
-        string(job, "updatedAt"));
+        string(job, "updatedAt"),
+        (Boolean) job.get("bookingPaused"));
   }
 
   static String applicantStatus(String status) {

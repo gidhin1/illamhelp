@@ -71,6 +71,7 @@ export const jobDetails = {
   assigned: "Job assigned.",
   rejectionSuccess: "Applicant rejected.",
   applicationChanged: "This application may have changed. Check the latest details before trying again.",
+  applicantUnavailable: "You can’t assign this applicant right now. Choose another applicant or try again later.",
   listChanged: "This list is no longer available. Refresh to check for updates.",
   loadMoreError: "Couldn’t load more applicants. Try again.",
   applicantsError: "Couldn’t load application details.",

@@ -172,7 +172,7 @@ describe("mobile API client", () => {
   });
 
   it.each([408, 409, 503])("TC-REL-004-A checks verification status after %i without a second write", async status => {
-    const current = { id: "request", documentMediaIds: ["file"], status: "pending",
+    const current = { id: "request", documentMediaIds: ["file"], status: "pending", bookingEligible: false,
       documentType: "government_id", createdAt: "2026-06-15 11:59:59.920112+00" };
     const send = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ code: status === 409 ? "VERIFICATION_PENDING" : undefined }, status))
@@ -188,7 +188,7 @@ describe("mobile API client", () => {
 
   it("rejects mismatched verification receipts and unconfirmed deletions", async () => {
     vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ id: "request", status: "pending", documentMediaIds: ["another"],
+      .mockResolvedValueOnce(jsonResponse({ id: "request", status: "pending", bookingEligible: false, documentMediaIds: ["another"],
         documentType: "government_id", createdAt: "2026-06-15T12:00:00Z" }))
       .mockResolvedValueOnce(jsonResponse({}))
       .mockResolvedValueOnce(jsonResponse(null))
@@ -202,7 +202,7 @@ describe("mobile API client", () => {
   });
 
   it("VER-003 rejects missing document types and unusable rejection cutoffs before rendering", async () => {
-    const prior = { id: "previous", status: "rejected", documentMediaIds: ["old"] };
+    const prior = { id: "previous", status: "rejected", bookingEligible: false, documentMediaIds: ["old"] };
     vi.stubGlobal("fetch", vi.fn()
       .mockResolvedValueOnce(jsonResponse({ ...prior, createdAt: "2026-06-15T12:00:00Z" }))
       .mockResolvedValueOnce(jsonResponse({ ...prior, documentType: "government_id" }))

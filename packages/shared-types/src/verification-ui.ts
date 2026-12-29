@@ -8,11 +8,17 @@ export const verificationDocumentTypes = [
 const verificationStatuses = {
   pending: { label: "Pending review", tone: "warning", detail: "Your request is waiting for a reviewer." },
   under_review: { label: "Under review", tone: "info", detail: "A reviewer is checking your request." },
-  approved: { label: "Approved", tone: "success", detail: "Your profile displays a verified badge." },
+  approved: { label: "Approved", tone: "success", detail: "Your request was approved." },
   rejected: { label: "Needs changes", tone: "error", detail: "Read the review feedback before resubmitting." }
 } as const;
 
-export function verificationStatus(status: string) {
+export function verificationStatus(status: string, bookingEligible?: boolean) {
+  if (status === "approved" && bookingEligible === false) {
+    return {
+      label: "New ID needed for bookings", tone: "warning" as const,
+      detail: "To work on bookings, upload a new Government ID and submit it for approval."
+    };
+  }
   return Object.prototype.hasOwnProperty.call(verificationStatuses, status)
     ? verificationStatuses[status as keyof typeof verificationStatuses]
     : { label: status, tone: "info" as const, detail: "Refresh to check for updates." };
@@ -24,6 +30,7 @@ export function verificationDocumentLabel(type: string): string {
 
 interface VerificationRequest {
   id: string;
+  bookingEligible: boolean;
   status: string;
   documentType: string;
   documentMediaIds: string[];
@@ -44,6 +51,8 @@ export function checkedVerification<T extends VerificationRequest>(
   record: T, submitted?: Pick<VerificationRequest, "documentType" | "documentMediaIds">
 ): T {
   if (typeof record?.id !== "string" || !record.id.trim() ||
+      typeof record.bookingEligible !== "boolean" ||
+      (record.bookingEligible && (record.status !== "approved" || record.documentType !== "government_id")) ||
       !Object.prototype.hasOwnProperty.call(verificationStatuses, record.status) ||
       typeof record.documentType !== "string" || !record.documentType.trim() ||
       !Number.isFinite(verificationTime(record.createdAt)) ||
@@ -92,7 +101,8 @@ type VerificationMedia = VerificationFile & { kind: string; rejectionReasonCode?
 
 export function verificationVideoRejection(
   media: VerificationMedia[],
-  request: Pick<VerificationRequest, "status" | "createdAt" | "documentMediaIds"> | null
+  request: Pick<VerificationRequest, "status" | "createdAt" | "documentMediaIds"> &
+    Partial<Pick<VerificationRequest, "bookingEligible">> | null
 ): string | null {
   const overlong = (file: VerificationMedia) => file.purpose === "verification_document" && file.state === "rejected" &&
     file.kind === "video" && file.rejectionReasonCode === "technical_video_too_long";
@@ -104,7 +114,8 @@ export function verificationVideoRejection(
   // The owner page is newest first. A new completed document supersedes older advice.
   const latest = media.find(file => file.purpose === "verification_document" && file.state !== "uploaded");
   if (!latest || !overlong(latest)) return null;
-  if (request && (request.status !== "rejected" || request.documentMediaIds.includes(latest.id) ||
+  const renewing = request?.status === "approved" && request.bookingEligible === false;
+  if (request && ((!renewing && request.status !== "rejected") || request.documentMediaIds.includes(latest.id) ||
       !(verificationTime(latest.createdAt) > verificationTime(request.createdAt)))) return null;
   return latest.rejectionMessage ?? null;
 }
@@ -139,3 +150,23 @@ export function readyVerificationDocuments<T extends VerificationFile>(
 }
 
 export const verificationPrivacy = "Your documents are visible only to you and verification reviewers.";
+export const verificationBookingHint = "You need an approved Government ID to work on bookings.";
+
+// On renewal the old proof is never selectable. Even newer uploads from a
+// previous visit need explicit confirmation before they join the new request.
+export function verificationForm<T extends VerificationFile>(
+  request: VerificationRequest | null, media: T[], reuse: boolean, uploaded: ReadonlySet<string>
+) {
+  const renewing = request?.status === "approved" && request.bookingEligible === false;
+  const canSubmitNew = !request || request.status === "rejected" || renewing;
+  const selection = readyVerificationDocuments(media, request, !renewing && reuse);
+  if (renewing) {
+    selection.previousDocuments = selection.readyDocuments.filter(file => !uploaded.has(file.id));
+    if (!reuse) selection.readyDocuments = selection.readyDocuments.filter(file => uploaded.has(file.id));
+  }
+  return {
+    ...selection, canSubmitNew, renewing,
+    documentTypes: renewing ? verificationDocumentTypes.filter(([type]) => type === "government_id") : verificationDocumentTypes,
+    reuseLabel: renewing ? "Include other documents uploaded since the last request" : "Include documents from the last request"
+  };
+}

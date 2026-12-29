@@ -103,7 +103,7 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
       WITH eligible AS (
         SELECT u.id, u.verified FROM users u JOIN profiles p ON p.user_id = u.id
         WHERE u.id = cast(:userId as uuid) AND u.role IN ('both', 'seeker', 'provider')
-        FOR UPDATE OF u
+        FOR NO KEY UPDATE OF u
       ), changed AS (
         UPDATE users u SET verified = :verified, updated_at = now()
         FROM eligible e WHERE u.id = e.id AND e.verified <> :verified
@@ -112,6 +112,32 @@ public interface ProfileRepository extends JpaRepository<ProfileEntity, UUID> {
       SELECT EXISTS (SELECT FROM changed) FROM eligible
       """, nativeQuery = true)
   Boolean setUserVerified(@Param("userId") String userId, @Param("verified") boolean verified);
+
+  // Keep the historical staff decision, but never revive its authority with a badge toggle.
+  @Modifying
+  @Query(value = """
+      UPDATE verification_requests SET approved_evidence_sha256 = NULL, updated_at = clock_timestamp()
+      WHERE user_id = cast(:userId AS uuid) AND approved_evidence_sha256 IS NOT NULL
+      """, nativeQuery = true)
+  int invalidateBookingApprovals(@Param("userId") String userId);
+
+  @Modifying
+  @Query(value = """
+      INSERT INTO notifications (user_id, type, title, body, data, created_at)
+      SELECT seeker_user_id,
+        CASE WHEN :paused THEN 'job_booking_paused'::notification_type ELSE 'job_booking_resumed'::notification_type END,
+        CASE WHEN :paused THEN 'Booking paused' ELSE 'Booking can continue' END,
+        CASE WHEN :paused THEN 'Wait for staff review before continuing. Open the job for available actions.'
+             ELSE 'Staff review is complete. Open the job to see the next step.' END,
+        jsonb_build_object('jobId', id), statement_timestamp()
+      FROM jobs WHERE assigned_provider_user_id = cast(:userId AS uuid)
+        AND status IN ('accepted','in_progress','completed','payment_done','payment_received')
+      UNION ALL
+      SELECT cast(:userId AS uuid), 'verification_withdrawn'::notification_type, 'Verification required',
+        'Open Verify and submit your Government ID for staff review before starting or continuing work.', '{}'::jsonb, statement_timestamp()
+      WHERE :paused
+      """, nativeQuery = true)
+  void notifyBookingReview(@Param("userId") String userId, @Param("paused") boolean paused);
 
   @Query(value = """
       SELECT u.id::text AS "userId", u.username, p.first_name, p.last_name,

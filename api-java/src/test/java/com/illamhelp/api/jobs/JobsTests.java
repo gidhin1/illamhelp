@@ -137,12 +137,35 @@ class JobsTests {
   }
 
   @Test
+  void verificationFailureBlocksSelectionAndStartWithoutSideEffects() {
+    var repository = mock(JobRepository.class);
+    var audit = mock(AuditService.class);
+    var notifications = mock(NotificationService.class);
+    var service = new JobsService(repository, audit, notifications, mock(JobsSearchService.class), properties());
+    when(repository.lockApplicant("a", "owner")).thenReturn("p");
+    when(repository.applicationWithJob("a")).thenReturn(Map.of("job_id", "j", "provider_user_id", "p",
+        "seeker_user_id", "owner", "status", "shortlisted", "job_status", "posted"));
+    when(repository.lockAssignedWorker("j", "p")).thenReturn("p");
+    when(repository.jobState("j")).thenReturn(Map.of("status", "accepted",
+        "seeker_user_id", "owner", "assigned_provider_user_id", "p"));
+    assertThatThrownBy(() -> service.acceptApplication("a", "owner"))
+        .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("APPLICANT_NOT_ELIGIBLE"));
+    assertThatThrownBy(() -> service.startBooking("j", "p"))
+        .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("WORKER_VERIFICATION_REQUIRED"));
+    verify(repository, never()).acceptAuthorized(any(), any());
+    verify(repository, never()).transitionJobStatus(any(), any(), any());
+    verifyNoInteractions(audit, notifications);
+  }
+
+  @Test
   void acceptsApplicationAndAssignsProvider() {
     JobRepository repository = mock(JobRepository.class);
     NotificationService notifications = mock(NotificationService.class);
     JobsService service = new JobsService(repository, mock(AuditService.class), notifications, mock(JobsSearchService.class), properties());
+    when(repository.lockApplicant("a", "owner")).thenReturn("p");
     when(repository.applicationWithJob("a")).thenReturn(Map.of("job_id", "j", "provider_user_id", "p",
         "seeker_user_id", "owner", "status", "applied", "job_status", "posted"));
+    when(repository.workerEligible("p")).thenReturn(true);
     when(repository.acceptAuthorized("a", "owner")).thenReturn(Map.of("providerUserId", "p"));
     when(repository.findPublicUserId("p")).thenReturn("provider");
 
@@ -215,8 +238,10 @@ class JobsTests {
     NotificationService notifications = mock(NotificationService.class);
     AuditService audit = mock(AuditService.class);
     JobsService service = new JobsService(repository, audit, notifications, mock(JobsSearchService.class), properties());
+    when(repository.lockApplicant("a", "owner")).thenReturn("p");
     when(repository.applicationWithJob("a")).thenReturn(Map.of("job_id", "j", "provider_user_id", "p",
         "seeker_user_id", "owner", "status", "applied", "job_status", "posted"));
+    when(repository.workerEligible("p")).thenReturn(true);
     when(repository.acceptAuthorized("a", "owner")).thenReturn(Map.of());
 
     assertThatThrownBy(() -> service.acceptApplication("a", "owner"))
@@ -280,6 +305,8 @@ class JobsTests {
     AuditService audit = mock(AuditService.class);
     NotificationService notifications = mock(NotificationService.class);
     JobsService service = new JobsService(repository, audit, notifications, mock(JobsSearchService.class), properties());
+    when(repository.lockAssignedWorker(any(), any())).thenReturn("provider");
+    when(repository.workerEligible("provider")).thenReturn(true);
     when(repository.jobState("j"))
         .thenReturn(Map.of("status", "accepted", "seeker_user_id", "owner", "assigned_provider_user_id", "provider"))
         .thenReturn(Map.of("status", "in_progress", "seeker_user_id", "owner", "assigned_provider_user_id", "provider"))

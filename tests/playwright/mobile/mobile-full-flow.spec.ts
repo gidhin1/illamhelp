@@ -1,6 +1,7 @@
 import { expect, Page, test } from "@playwright/test";
 import { makeUser } from "../utils/flow-helpers";
 import { completeMobileRegistration, registerAccount } from "../utils/mobile-registration";
+import { approveBookingWorker, expectAssignmentRefused } from "../utils/worker-verification";
 
 async function openDrawer(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open navigation menu" }).click();
@@ -69,19 +70,21 @@ async function jobWithApplicant(owner: Page, worker: Page) {
   await owner.getByRole("button", { name: "Post job" }).click();
   await expect(owner.getByText("Job posted.")).toBeVisible();
 
-  await registerAccount(worker);
+  const applicant = makeUser("both");
+  await registerAccount(worker, applicant);
   await worker.getByTestId("tab-jobs-discover").click();
   await worker.getByLabel("Keywords").fill(title);
   await worker.getByRole("button", { name: "Find jobs" }).click();
   const job = worker.getByTestId(/^jobs-inventory-/).filter({ hasText: title });
   await job.getByRole("button", { name: "View job details" }).click();
   await worker.getByRole("button", { name: "Apply for job" }).click();
+  await expect(worker.getByText(/You can apply now. You need an approved Government ID/)).toBeVisible();
   await worker.getByRole("button", { name: "Submit application" }).click();
   await expect(worker.getByText("Application submitted.", { exact: true })).toBeVisible();
 
   await owner.getByTestId("jobs-posted-review").click();
   await expect(owner.getByText("Only you can see your shortlist. Applicants won’t be notified.")).toBeVisible();
-  return { ownerId, password, title };
+  return { ownerId, password, title, applicant };
 }
 
 async function assignApplicant(owner: Page) {
@@ -131,11 +134,13 @@ test("TC-APP-007-A mobile cancellation resolves shortlisted applications and ale
   }
 });
 
-test("TC-BKG-008-A mobile revocation reopens the job for fresh applications only", async ({ page: owner, browser, baseURL }) => {
+test("TC-BKG-008-A TC-APP-008-A mobile revocation reopens the job for fresh applications only", async ({ page: owner, browser, baseURL }) => {
   test.setTimeout(90_000);
   const worker = await browser.newPage({ baseURL });
   try {
-    await jobWithApplicant(owner, worker);
+    const { applicant } = await jobWithApplicant(owner, worker);
+    await expectAssignmentRefused(owner);
+    await approveBookingWorker(browser, applicant);
     await assignApplicant(owner);
     await owner.getByRole("button", { name: "Review revocation" }).click();
     await expect(owner.getByText(/need new applicants/)).toBeVisible();
@@ -158,7 +163,8 @@ test("TC-ALT-006-A TC-BKG-008-A mobile stale revocation, cross-session reads, of
   const worker = await browser.newPage({ baseURL });
   const other = await browser.newPage({ baseURL, colorScheme: "dark" });
   try {
-    const { ownerId, password } = await jobWithApplicant(owner, worker);
+    const { ownerId, password, applicant } = await jobWithApplicant(owner, worker);
+    await approveBookingWorker(browser, applicant);
     await other.goto("/");
     await other.getByRole("button", { name: "Decline analytics" }).click();
     await other.getByTestId("auth-login-username").fill(ownerId);
@@ -659,7 +665,8 @@ test("TC-PRF-003-A TC-PRF-002-A mobile Home filters recent posts and reopens the
   test.setTimeout(90_000);
   const worker = await browser.newPage({ baseURL });
   try {
-    const { title } = await jobWithApplicant(owner, worker);
+    const { title, applicant } = await jobWithApplicant(owner, worker);
+    await approveBookingWorker(browser, applicant);
     await owner.getByTestId("tab-home").click();
     await expect(owner.getByTestId("home-count-posted")).toHaveText("1");
     await expect(owner.getByTestId("home-filter-city")).toBeDisabled();

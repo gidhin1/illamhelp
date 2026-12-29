@@ -10,7 +10,8 @@ import { JobsScreen } from "../src/screens/JobsScreen";
 import { getDocumentAsync } from "expo-document-picker";
 import { launchImageLibraryAsync } from "expo-image-picker";
 import {
-  completeMediaUpload, createMediaUploadTicket, getMyVerification, listMyMediaPage, listOwnJobMedia, listVerificationDocumentsPage
+  completeMediaUpload, createMediaUploadTicket, getMyVerification, listMyMediaPage, listOwnJobMedia, listVerificationDocumentsPage,
+  submitVerification
 } from "../src/api";
 
 // Mount the screens, selection panel, upload lifecycle and error translator.
@@ -43,7 +44,7 @@ vi.mock("../src/SafetyActions", () => ({ SafetyActions: () => null }));
 vi.mock("../src/api", () => ({
   formatDate: value => new Date(value).toLocaleDateString(),
   completeMediaUpload: vi.fn(), createMediaUploadTicket: vi.fn(),
-  getMyProfile: async () => ({ userId: "owner" }), getMyVerification: vi.fn(),
+  getMyProfile: async () => ({ userId: "owner" }), getMyVerification: vi.fn(), submitVerification: vi.fn(),
   listMyMediaPage: vi.fn(), listVerificationDocumentsPage: vi.fn(), listPublicApprovedMediaPage: async () => ({ items: [] }),
   listJobApplications: async () => ({ items: [], total: 0 }), listJobMediaPage: async () => ({ items: [] }),
   listOwnJobMedia: vi.fn(), getJob: async () => ({ id: "job", seekerUserId: "owner", status: "posted" })
@@ -106,6 +107,26 @@ it.each([
   expect(control(panel + "-pending")).toBeNull();
 });
 
+it("TC-APP-008-A renews an approval with a new Government ID without reusing previous files", async () => {
+  const prior = { status: "approved", bookingEligible: false, createdAt: "2026-11-01T00:00:00Z",
+    documentType: "utility_bill", documentMediaIds: ["previous"] };
+  getMyVerification.mockResolvedValue(prior);
+  const file = asset("previous", "verification_document");
+  listVerificationDocumentsPage.mockResolvedValue({ items: [file, { ...file, id: "unrelated" }] });
+  completeMediaUpload.mockResolvedValue({ ...file, id: "first" });
+  submitVerification.mockResolvedValue({ ...prior, status: "pending", documentType: "government_id", documentMediaIds: ["first"] });
+  await show(VerificationScreen);
+  expect(globalThis.document.body.textContent).toContain("upload a new Government ID");
+  expect(control("verification-submit").disabled).toBe(true);
+  await press("verification-document-upload-pick");
+  await press("verification-document-upload-upload");
+  expect(control("verification-document-count").textContent).toBe("1 private document ready to submit.");
+  await press("verification-submit");
+  expect(submitVerification).toHaveBeenCalledWith({ documentType: "government_id", documentMediaIds: ["first"] }, "access");
+  expect(globalThis.document.body.textContent).toContain("Pending review");
+  expect(control("verification-submit")).toBeNull();
+});
+
 it("TC-MOD-011-A shows private video feedback on reopen and clears it after replacement", async () => {
   const video = { ...asset("private.mp4", "verification_document"), kind: "video", ...videoTooLongRejection };
   listVerificationDocumentsPage.mockResolvedValue({ items: [video] });
@@ -123,7 +144,7 @@ it("TC-MOD-011-A shows private video feedback on reopen and clears it after repl
 it.each(["pending", "under_review"])("TC-MOD-011-A limits %s status feedback to attached private videos", async status => {
   const video = { ...asset("private.mp4", "verification_document"), kind: "video", ...videoTooLongRejection };
   const other = { ...video, id: "unrelated", rejectionMessage: "Unrelated file" };
-  getMyVerification.mockResolvedValue({ status, createdAt: video.createdAt, documentType: "government_id", documentMediaIds: [video.id] });
+  getMyVerification.mockResolvedValue({ status, bookingEligible: false, createdAt: video.createdAt, documentType: "government_id", documentMediaIds: [video.id] });
   listVerificationDocumentsPage.mockResolvedValueOnce({ items: [other], nextCursor: "next" })
     .mockResolvedValue({ items: [video], nextCursor: null });
   await show(VerificationScreen);

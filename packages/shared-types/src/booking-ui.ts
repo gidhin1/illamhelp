@@ -1,5 +1,6 @@
 import { jobBooking as words } from "./messages/jobBooking";
 import { jobCommon } from "./messages/jobCommon";
+import { jobDetails } from "./messages/jobDetails";
 import type { JobDto } from "./index";
 
 export type BookingAction = "start" | "complete" | "payment-done" | "payment-received" | "close" | "cancel" | "revoke";
@@ -59,7 +60,19 @@ export function revokeRemainingMs(
   return Number.isFinite(remaining) ? Math.max(0, remaining) : 0;
 }
 
-export function bookingControls(status: JobDto["status"], role: "owner" | "provider", remainingMs = 0) {
+// Only an assigned worker should see verification instructions. Never interpolate
+// the server's response or the worker's document information into owner copy.
+export function bookingConflict(
+  action: BookingAction | "assign", owner: boolean, status: number, code: string | undefined, fallback: string
+): string {
+  if (status !== 409 || action === "cancel" || action === "revoke") return fallback;
+  if (action === "assign") return owner && code === "APPLICANT_NOT_ELIGIBLE" ? jobDetails.applicantUnavailable : fallback;
+  if (action === "start") return !owner && code === "WORKER_VERIFICATION_REQUIRED" ? words.pausedWorker : fallback;
+  if (code !== "BOOKING_REVIEW_REQUIRED") return fallback;
+  return owner ? words.pausedOwner : words.pausedWorker;
+}
+
+export function bookingControls(status: JobDto["status"], role: "owner" | "provider", remainingMs = 0, paused = false) {
   const owner = role === "owner";
   const ownerActions: Partial<Record<JobDto["status"], BookingAction>> = {
     in_progress: "complete", completed: "payment-done", payment_received: "close"
@@ -71,7 +84,8 @@ export function bookingControls(status: JobDto["status"], role: "owner" | "provi
 
   return {
     ...bookingProgress[status],
-    primary,
+    next: paused ? (owner ? words.pausedOwner : words.pausedWorker) : bookingProgress[status].next,
+    primary: paused ? undefined : primary,
     canCancel: status === "posted" || status === "accepted" || status === "in_progress",
     canRevoke: owner && status === "accepted" && remainingMs > 0 && Number.isFinite(remainingMs)
   };

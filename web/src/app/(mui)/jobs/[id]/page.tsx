@@ -7,7 +7,7 @@ import { backToList } from "@/lib/list-return";
 import { useJobApplications } from "@/lib/use-job-applications";
 import { profileSummary, useApplicantPreview, type ApplicantProfile } from "@/lib/contact-members";
 
-import { applicationMessageHint, bookingActions, bookingConfirmation, bookingControls, revokeRemainingMs, validateApplicationMessage, type BookingAction } from "@illamhelp/shared-types";
+import { applicationMessageHint, bookingActions, bookingConfirmation, bookingConflict, bookingControls, revokeRemainingMs, validateApplicationMessage, type BookingAction } from "@illamhelp/shared-types";
 import {
   applicantStatusLabel, formatJobDate, jobError, jobStatusLabel, jobVisibilityLabel, safeJobText
 } from "@illamhelp/shared-types/job-copy";
@@ -206,6 +206,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
     }
     setLoading(true);
     setError(null);
+    setActionError(null);
     resetApplicants();
     closePreview();
     setAssigningId(null);
@@ -407,7 +408,9 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
         setAssignmentError(null);
         setDecisionReason("");
         await loadJobContext(false, shortlistedOnly);
-        setActionError(copy.applicationChanged);
+        setActionError(key.startsWith("accept-")
+          ? bookingConflict("assign", true, failure.statusCode, failure.code, copy.applicationChanged)
+          : copy.applicationChanged);
       }
     }, showError);
   };
@@ -461,18 +464,18 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
   };
 
   const booking = !loading && job && (isOwner || isAssignedProvider)
-    ? bookingControls(job.status, isOwner ? "owner" : "provider", remainingMs)
+    ? bookingControls(job.status, isOwner ? "owner" : "provider", remainingMs, job.bookingPaused)
     : null;
 
   useEffect(() => {
-    if (job?.status !== "accepted" || loading || actionLoading) return;
+    if ((job?.status !== "accepted" && !job?.bookingPaused) || loading || actionLoading) return;
     const resume = () => {
       if (document.visibilityState !== "visible") return;
       void loadJobContext();
     };
     document.addEventListener("visibilitychange", resume);
     return () => document.removeEventListener("visibilitychange", resume);
-  }, [job?.status, loadJobContext, loading, actionLoading]);
+  }, [job?.status, job?.bookingPaused, loadJobContext, loading, actionLoading]);
 
   const applicationId = job?.acceptedApplicationId ?? null;
   const decision = bookingDecision?.applicationId === applicationId ? bookingDecision.action : null;
@@ -522,9 +525,8 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
         setBookingDecision(null);
         setBookingReason("");
         await loadJobContext();
-        setActionError(action === "revoke"
-          ? copy.revokeChanged
-          : copy.bookingChanged);
+        setActionError(bookingConflict(action, isOwner, failure.statusCode, failure.code,
+          action === "revoke" ? copy.revokeChanged : copy.bookingChanged));
       }
     }, setBookingError);
   };
@@ -702,6 +704,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                     <p>{finalApplicationMessage(myApplication.status)}</p>
                   ) : (
                     <form className="stack" onSubmit={(event) => void onApply(event)}>
+                      <p className="muted-text">{jobCommon.applicationVerification}</p>
                       <Field label={jobCommon.applicationMessage} hint={applicationMessageHint} error={applicationError ?? undefined}>
                         <TextArea
                           dir="auto"
@@ -871,7 +874,7 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                   <div className="job-task-copy">
                     <h3>{copy.booking}</h3>
                     <p><strong>{booking.label}</strong></p>
-                    <p className="muted-text">{booking.next}</p>
+                    {actionError !== booking.next ? <p className="muted-text">{booking.next}</p> : null}
                     {isOwner && job.status === "accepted" ? (
                       <p className="field-hint" role="status">
                         {booking.canRevoke && job.assignmentRevokeUntil

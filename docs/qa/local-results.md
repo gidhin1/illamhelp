@@ -1,5 +1,24 @@
 # Local verification record
 
+## Worker verification and booking holds
+
+**29 December 2026** · [Worker eligibility](../brd/marketplace.md) · [Evidence and badges](../brd/trust-operations.md) · [Reproduction](automation.md#applicant-and-telemetry-fixtures)
+
+| Check | Local observation |
+|---|---|
+| API and packaging | All 608 API tests passed with zero skips, including 21 booking verification cases. Coverage checks passed. The tested JAR and dependency manifest matched a clean offline rebuild byte for byte. The full run used a fresh schema and an isolated issuer, inbox, scanner, storage, search and broker. A preceding parallel setup exceeded the search readiness timeout. The rerun used the same limits. |
+| TC-APP-008-A | With fresh PostgreSQL, a member applied without a badge. Assignment and Start failed for missing, rejected, pending, withdrawn, mismatched, replaced or unsafe evidence. The other application, audit, inbox, outbox and command receipt counts stayed unchanged on denial. Approved Government ID and a current badge allowed progress. |
+| TC-APP-008-B | Observed real lock waits in both orders of withdrawal against assignment and Start. A waiting Start receipt also completed after approval without deadlock. Held bookings suppressed Start and payment receipt on the assigned list. Replays preserved the hold. Report and eligible cancellation worked. Manual badge restoration left work paused. Staff reapproval restored the existing step. The hold blocked completion, payment acknowledgements and closure. |
+| TC-VER-008-A and B | The staff flow tested withdrawal, replay, manual restoration and a fresh decision. Owner notices contained no evidence or document reason. Web component tests showed the current badge on self and public profiles when history disagreed or failed to load. |
+| Live API journey | On the tested package, Bruno passed 42 requests and 84 assertions using disposable loopback services. For the closed booking, PostgreSQL confirmed a distinct reviewer, a matching evidence digest and that neither the assignment nor Start audit predated staff approval. The regression checks rejected remote targets and redirects. |
+| Browser journeys | Nine member web and seven Expo Web cases passed in Chromium against isolated services. Three desktop cases required a focused rerun after the development overlay intercepted Sign out. The tests activated the enabled button with Enter and checked the signed-out state. Review used the exact submitted request in the staff portal. The Expo worker uploaded through a separate member web session. The browser run preceded the final database locking, notice timing, assigned-list and native radio adjustments. |
+| Client regression | Frozen offline install, lint, types, member and staff production builds and 1,071 tests passed with disposable Redis. Media contributed 14, shared types 151, mobile 328, admin 139 and web 439. |
+| Native screens | On a visible iPhone 16e simulator and Pixel 10 emulator, the actual booking and verification screens used controlled responses in English, default text, light and dark. Checked private worker guidance, neutral owner feedback, allowed cancellation and revocation, explicit selection of newer evidence, approval and restored Start. The first Android test host lacked the icon font. Both checkbox states rendered on repeat with the matching packaged font. Self and public profile badges appeared for approved fixtures and disappeared for revoked fixtures on both platforms in both themes. |
+
+The QA, media and capacity suites passed 239 checks. Independent correctness and security review cleared the locking, list action and fixture destination changes after corrections.
+
+These are local checks. Signed builds, physical phones, live native document transfer and the outstanding trade, evidence age and staff authority decisions remain open. No real identity documents were used.
+
 ## Email confirmation and package checks
 
 **29 December 2026** · [Identity contract](../brd/membership.md) · [Link rehearsal](automation.md#email-link-expiry-account-isolation-and-replay) · [Package controls](cases/service-quality.md)

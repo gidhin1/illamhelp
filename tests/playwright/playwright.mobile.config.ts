@@ -15,16 +15,26 @@ const mobileTarget = pickBaseUrl(
   apiTarget.reuseExistingServer ? "http://localhost:3002" : "http://localhost:3102"
 );
 const mobileBaseUrl = mobileTarget.baseUrl;
+// Booking tests submit from the worker's web session and review in the
+// staff portal. Both must reach the same isolated API as Expo.
+const verificationTargets = process.env.E2E_ADMIN_USERNAME && process.env.E2E_ADMIN_PASSWORD ? [
+  { app: "web", ...pickBaseUrl(process.env.PW_WEB_BASE_URL, "http://localhost:3000",
+    apiTarget.reuseExistingServer ? "http://localhost:3000" : "http://localhost:3100") },
+  { app: "admin", ...pickBaseUrl(process.env.PW_ADMIN_BASE_URL, "http://localhost:3003",
+    apiTarget.reuseExistingServer ? "http://localhost:3003" : "http://localhost:3103") }
+] : [];
+for (const target of verificationTargets) {
+  process.env[target.app === "web" ? "PW_WEB_BASE_URL" : "PW_ADMIN_BASE_URL"] = target.baseUrl;
+}
 const apiBaseOrigin = apiTarget.baseUrl;
 const apiBaseUrl = process.env.PW_MOBILE_API_BASE_URL ?? `${apiBaseOrigin.replace(/\/$/, "")}/api`;
 const playwrightAuthRateLimitMax = process.env.PW_AUTH_RATE_LIMIT_MAX ?? "2000";
 const apiPort = new URL(apiBaseOrigin).port || "4012";
 const mobilePort = new URL(mobileBaseUrl).port || "3102";
-const parsedMobileUrl = new URL(mobileBaseUrl);
-const defaultCorsOrigins = [
-  `${parsedMobileUrl.protocol}//localhost:${mobilePort}`,
-  `${parsedMobileUrl.protocol}//127.0.0.1:${mobilePort}`
-].join(",");
+const defaultCorsOrigins = [mobileTarget, ...verificationTargets].flatMap(target => {
+  const { protocol, port } = new URL(target.baseUrl);
+  return [`${protocol}//localhost:${port}`, `${protocol}//127.0.0.1:${port}`];
+}).join(",");
 const corsOrigins = process.env.PW_MOBILE_API_CORS_ORIGINS ?? defaultCorsOrigins;
 const reuseExistingServer = process.env.PW_REUSE_EXISTING_SERVERS
   ? process.env.PW_REUSE_EXISTING_SERVERS === "true"
@@ -85,7 +95,20 @@ export default defineConfig({
       timeout: 240_000,
       cwd: repoRoot,
       reuseExistingServer: reuseExistingServer || mobileTarget.reuseExistingServer
-    }
+    },
+    ...verificationTargets.map(target => ({
+      command: `corepack pnpm --filter @illamhelp/${target.app} dev`,
+      env: {
+        PORT: new URL(target.baseUrl).port,
+        NEXT_PUBLIC_API_BASE_URL: apiBaseUrl,
+        NEXT_PUBLIC_GA4_MEASUREMENT_ID: "G-PLAYWRIGHT",
+        NEXT_PUBLIC_E2E_ANALYTICS_CONSENT: process.env.PW_E2E_ANALYTICS_CONSENT ?? ""
+      },
+      url: target.baseUrl,
+      timeout: 240_000,
+      cwd: repoRoot,
+      reuseExistingServer: reuseExistingServer || target.reuseExistingServer
+    }))
   ],
   projects: [
     {

@@ -342,7 +342,7 @@ describe("web API client", () => {
 
   it("TC-REL-004-A reconciles a lost verification response with an uncached read", async () => {
     const details = { documentType: "government_id", documentMediaIds: ["owned"] };
-    const pending = { ...details, id: "submitted", status: "pending", createdAt: "2026-06-15 11:59:59.920112+00" };
+    const pending = { ...details, id: "submitted", status: "pending", bookingEligible: false, createdAt: "2026-06-15 11:59:59.920112+00" };
     const send = vi.fn()
       .mockRejectedValueOnce(new TypeError("network failed at private URL"))
       .mockResolvedValueOnce(jsonResponse(pending));
@@ -357,7 +357,7 @@ describe("web API client", () => {
 
   it("TC-REL-004-A refuses uncertain deletion and verification receipts", async () => {
     const send = vi.fn().mockResolvedValueOnce(jsonResponse({ accepted: false }))
-      .mockResolvedValueOnce(jsonResponse({ id: "other", status: "pending", documentType: "government_id", documentMediaIds: ["other"], createdAt: "2026-06-15T12:00:00Z" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "other", status: "pending", bookingEligible: false, documentType: "government_id", documentMediaIds: ["other"], createdAt: "2026-06-15T12:00:00Z" }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(jsonResponse(null));
     vi.stubGlobal("fetch", send);
@@ -369,7 +369,7 @@ describe("web API client", () => {
   });
 
   it("VER-003 rejects incomplete decisions before preparing a resubmission", async () => {
-    const prior = { id: "previous", status: "rejected", documentType: "government_id", documentMediaIds: ["old"] };
+    const prior = { id: "previous", status: "rejected", bookingEligible: false, documentType: "government_id", documentMediaIds: ["old"] };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(prior))
       .mockResolvedValueOnce(jsonResponse({ ...prior, createdAt: "invalid" }))
       .mockResolvedValueOnce(jsonResponse({ ...prior, createdAt: "2026-06-15T12:00:00Z", documentType: "" })));

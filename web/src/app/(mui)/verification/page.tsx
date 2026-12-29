@@ -1,7 +1,7 @@
 "use client";
 
 import {
-    formatUiError, mustRecheckMutation, readyVerificationDocuments, verificationDocumentLabel, verificationDocumentTypes,
+    formatUiError, mustRecheckMutation, verificationBookingHint, verificationDocumentLabel, verificationForm,
     verificationDocumentsForStatus, verificationPrivacy, verificationStatus, verificationVideoRejection
 } from "@illamhelp/shared-types";
 
@@ -56,11 +56,10 @@ function VerificationContent(): JSX.Element {
     const [notes, setNotes] = useState("");
     const fileInput = useRef<HTMLInputElement>(null);
     const [reuseDocuments, setReuseDocuments] = useState(false);
-    const rejectedRequest = verification?.status === "rejected" ? verification : null;
-    const { previousDocuments, readyDocuments } = readyVerificationDocuments(
-      documentMedia, rejectedRequest, reuseDocuments
-    );
-    const canSubmitNew = !verification || verification.status === "rejected";
+    const [uploaded, setUploaded] = useState<ReadonlySet<string>>(new Set());
+    const { canSubmitNew, renewing, documentTypes, previousDocuments, readyDocuments, reuseLabel } =
+        verificationForm(verification, documentMedia, reuseDocuments, uploaded);
+    const selectedType = renewing ? "government_id" : documentType;
 
     const loadVerification = useCallback(async (): Promise<void> => {
         if (!accessToken) return;
@@ -126,7 +125,7 @@ function VerificationContent(): JSX.Element {
         try {
             const result = await submitVerification(
                 {
-                    documentType,
+                    documentType: selectedType,
                     documentMediaIds: readyDocuments.map((media) => media.id),
                     notes: notes.trim() || undefined
                 },
@@ -134,6 +133,8 @@ function VerificationContent(): JSX.Element {
             );
             setVerification(result);
             setReuseDocuments(false);
+            setUploaded(new Set());
+            setNotes("");
             setSuccess("Request sent. Check this page for the review result.");
         } catch (err) {
             if (mustRecheckMutation(err)) {
@@ -163,6 +164,7 @@ function VerificationContent(): JSX.Element {
         try {
             const completed = await upload(documentFile, { kind, purpose: "verification_document", contentType },
                 accessToken, () => { completing = true; });
+            if (renewing) setUploaded(previous => new Set(previous).add(completed.id));
             setDocumentMedia((previous) => [completed, ...previous.filter((item) => item.id !== completed.id)]);
             clearFile();
             if (completed.state !== "rejected") setSuccess("Document uploaded. Submit your request when you’re ready.");
@@ -184,7 +186,7 @@ function VerificationContent(): JSX.Element {
         if (fileInput.current) fileInput.current.value = "";
     }
 
-    const status = verification ? verificationStatus(verification.status) : null;
+    const status = verification ? verificationStatus(verification.status, verification.bookingEligible) : null;
     const videoRejection = verificationVideoRejection(documentMedia, verification);
     const uploadError = error ?? (documentFile ? null : videoRejection);
 
@@ -192,7 +194,7 @@ function VerificationContent(): JSX.Element {
         <PageShell>
             <section className="section">
                 <div className="container stack">
-                    <SectionHeader title="Verify your profile" subtitle="An approved request adds a verified badge to your profile." />
+                    <SectionHeader title="Verify your profile" subtitle={verificationBookingHint} />
                     <RequireSession>
                         <div className="stack verification-flow">
                             {loadError ? <Banner tone="error">{loadError}</Banner> : null}
@@ -222,9 +224,9 @@ function VerificationContent(): JSX.Element {
                                     <form className="stack" onSubmit={(event) => void onSubmit(event)}>
                                         <fieldset className="verification-document-types" disabled={uploading || submitting}>
                                             <legend>1. Choose a document type</legend>
-                                            {verificationDocumentTypes.map(([value, label]) => (
+                                            {documentTypes.map(([value, label]) => (
                                                 <label key={value}>
-                                                    <input name="verification-document-type" type="radio" value={value} checked={documentType === value} onChange={() => setDocumentType(value)} />
+                                                    <input name="verification-document-type" type="radio" value={value} checked={selectedType === value} onChange={() => setDocumentType(value)} />
                                                     <span>{label}</span>
                                                 </label>
                                             ))}
@@ -252,7 +254,7 @@ function VerificationContent(): JSX.Element {
                                             ) : null}
                                             {previousDocuments.length ? (
                                                 <label className="verification-reuse"><input type="checkbox" checked={reuseDocuments}
-                                                    onChange={(event) => setReuseDocuments(event.target.checked)} disabled={uploading || submitting} /> Include documents from the last request</label>
+                                                    onChange={(event) => setReuseDocuments(event.target.checked)} disabled={uploading || submitting} /> {reuseLabel}</label>
                                             ) : null}
                                             {readyDocuments.length ? (
                                                 <p className="muted-text" role="status">{readyDocuments.length} private {readyDocuments.length === 1 ? "document" : "documents"} ready to submit.</p>

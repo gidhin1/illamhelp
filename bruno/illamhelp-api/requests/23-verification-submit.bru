@@ -14,7 +14,7 @@ post {
 }
 
 headers {
-  Authorization: Bearer {{seekerAccessToken}}
+  Authorization: Bearer {{providerAccessToken}}
   Content-Type: application/json
 }
 
@@ -33,9 +33,10 @@ tests {
 
   test("verification submit returns pending request", function () {
     expect(res.body.id).to.be.a("string");
-    expect(res.body.userId).to.equal(bru.getEnvVar("seekerUserId"));
+    expect(res.body.userId).to.equal(bru.getEnvVar("providerUserId"));
     expect(res.body.status).to.be.oneOf(["pending", "under_review"]);
-    expect(res.body.documentMediaIds).to.be.an("array");
+    expect(res.body.documentType).to.equal("government_id");
+    expect(res.body.documentMediaIds).to.deep.equal([bru.getEnvVar("mediaId")]);
   });
 }
 
@@ -43,6 +44,7 @@ script:post-response {
   if (res.body && res.body.id) {
     bru.setVar("verificationRequestId", res.body.id);
     bru.setEnvVar("verificationRequestId", res.body.id);
+    bru.setVar("verificationStatus", res.body.status);
   }
   bru.runner.setNextRequest("Admin Verifications List (Pending)");
 }

@@ -89,7 +89,11 @@ class JobListPageTest {
   }
 
   @Test void returnsBookingActionsAndAnApplicationWhoseJobIsUnavailable() throws Exception {
-    var assigned = result(card("accepted"),card("payment_done"),card("closed"));
+    var accepted = card("accepted");
+    var paid = card("payment_done");
+    when(accepted.getBoolean("booking_eligible")).thenReturn(true);
+    when(paid.getBoolean("booking_eligible")).thenReturn(true);
+    var assigned = result(accepted, paid, card("closed"));
     var hidden = mock(ResultSet.class);
     UUID id = UUID.randomUUID();
     when(hidden.getObject("application_id", UUID.class)).thenReturn(id);

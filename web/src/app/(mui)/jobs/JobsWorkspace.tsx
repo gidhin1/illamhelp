@@ -605,6 +605,7 @@ function MemberJobs({ section }: { section: JobListSection }) {
               event.preventDefault();
               void onApply(applyingJob.id, applicationMessage);
             }}>
+              <p className="muted-text">{jobCommon.applicationVerification}</p>
               <Field label={jobCommon.applicationMessage} hint={applicationMessageHint} error={applicationError ?? undefined}>
                 <TextArea
                   autoFocus

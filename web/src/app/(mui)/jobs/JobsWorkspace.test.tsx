@@ -137,6 +137,7 @@ it("TC-LNG-004-E rejects a changed application instruction inside the dialog wit
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain("\u2068" + job.title + "\u2069");
   const input = within(dialog).getByLabelText(common.applicationMessage);
+  expect(within(dialog).getByText(common.applicationVerification)).toBeTruthy();
   fireEvent.change(input, { target: { value: "private note" } });
   Object.assign(jobCommon, { submit: "altered instructions" });
   fireEvent.submit(input.closest("form")!);

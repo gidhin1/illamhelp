@@ -40,7 +40,6 @@ import {
   DashboardResponse,
   formatDate,
   getMyDashboard,
-  getMyVerification,
   listMyMediaPage,
   listPublicApprovedMediaPage,
   MediaAssetRecord,
@@ -82,7 +81,6 @@ function MemberProfile(): JSX.Element {
   const { accessToken, user } = useSession();
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
   const [editing, setEditing] = useState(false);
-  const [verified, setVerified] = useState(false);
   const [ownApprovedMedia, setOwnApprovedMedia] = useState<PublicMediaAssetRecord[]>([]);
 
   const [loading, setLoading] = useState(false);
@@ -171,16 +169,14 @@ function MemberProfile(): JSX.Element {
       setRecentJobs(dashboard.recentJobs);
       setProfile(dashboard.profile);
       if (!galleryRead.current) setPublicGalleryOwner(dashboard.profile.userId);
-      const [mediaPage, publicMediaPage, verification] = await Promise.all([
+      const [mediaPage, publicMediaPage] = await Promise.all([
         listMyMediaPage(accessToken).catch(() => ({ items: [], nextCursor: null })),
-        listPublicApprovedMediaPage(dashboard.profile.userId, accessToken).catch(() => ({ items: [], nextCursor: null })),
-        getMyVerification(accessToken).catch(() => null)
+        listPublicApprovedMediaPage(dashboard.profile.userId, accessToken).catch(() => ({ items: [], nextCursor: null }))
       ]);
       if (read !== profileRead.current) return;
       setMediaAssets(previous => [...previous, ...mediaPage.items.filter(item => !previous.some(asset => asset.id === item.id))]);
       setMediaCursor(mediaPage.nextCursor);
       setOwnApprovedMedia(publicMediaPage.items);
-      setVerified(verification?.status === "approved");
       if (!galleryRead.current) {
         setPublicMediaAssets(publicMediaPage.items);
         setPublicMediaCursor(publicMediaPage.nextCursor);
@@ -335,7 +331,7 @@ function MemberProfile(): JSX.Element {
                     <span>{profile?.serviceCategories.slice(0, 2).join(", ") || "Services not set"}</span>
                   </div>
                     <div className="card-record-heading">
-                      {verified ? <StatusLabel tone="success">Verified profile</StatusLabel> : null}
+                      {profile?.verified ? <StatusLabel tone="success">Verified profile</StatusLabel> : null}
                       <Link className="button ghost" href="/verification">View verification</Link>
                       <Button type="button" variant="secondary" disabled={!profile || saving} aria-expanded={editing} aria-controls={editing ? "profile-editor" : undefined} onClick={() => setEditing((open) => !open)}>
                         {editing ? "Hide profile editor" : "Edit profile"}
