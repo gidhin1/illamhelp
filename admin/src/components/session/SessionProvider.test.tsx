@@ -172,7 +172,7 @@ describe("staff account boundaries", () => {
 
   it.each([
     { name: "tools", messages: staffTools, change: { approve: "private-marker" } },
-    { name: "dashboard", messages: staffDashboard, change: { instructions: "" } },
+    { name: "dashboard", messages: staffDashboard, change: { openQueue: "" } },
     { name: "audit", messages: staffAudit, change: { search: undefined } },
     { name: "uploads", messages: staffModeration, change: { queueCount: () => "private-marker" } },
     { name: "verification", messages: staffVerification, change: { approveEffect: "private-marker" } },

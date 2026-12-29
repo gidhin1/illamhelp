@@ -1,5 +1,20 @@
 # Local verification record
 
+## Photo previews and moderation dashboard recovery
+
+**29 December 2026** · [Media](../brd/trust-operations.md) · [Dashboard](../brd/screens.md) · [Test setup](automation.md#photo-enlargement-and-staff-dashboard)
+
+| Check | Local observation |
+|---|---|
+| TC-MED-014-A and TC-UXQ-006-A | A regression test found two opening actions for a single photo. Pressing the image or caption now opens the same viewer. Reporting and video playback remain separate. The caption’s calculated contrast against its opaque surface is 17.72 to 1 in light mode and 13.97 to 1 in dark mode. |
+| Paired native preview | Inspected the shared gallery in the Android emulator and iPhone simulator with two fixture photos. The original dark caption was hard to read. The revised English and right-to-left sample captions wrapped below the frame at default and doubled preview text sizes in both themes. The test scaled preview text locally and left system settings unchanged. |
+| TC-SCR-041-A and TC-ADM-003-A | A local staff account with MFA passed four Chromium tests at 390 and 1,366 CSS pixels in both themes. The dashboard showed the five oldest of 106 pending uploads, one approved and one rejected. Checked the filter, keyboard reset, 719 and 720 px layout boundary, navigation, offline return and retry. All four runs passed again with a number overflow check that includes 320 px. Component tests confirmed the eight-second deadline, cancellation on loss of duty and recovery after renewal. Three regressions reproduced stale populated, empty and failed states before the fix. |
+| Dashboard layout | The isolated browser component check caught clipped number text. After the spacing fix, Chromium and WebKit passed 120 combinations across 320 and 1,366 px, both themes, English, expanded and right-to-left samples, loading, empty, populated, failure and restricted staff. Main content kept one queue action for moderators and none for other staff. Navigation was measured separately. |
+| TC-LNG-004-C | The committed client build passed 100 Chromium and WebKit layout cases plus six staff navigation runs across English, expanded and right-to-left samples. The staff runs covered both themes and widths of 320, 768 and 1,440 px. Login and recovery checks passed in two disposable realms. The staff MFA suite confirmed replay denial after application and issuer role removal. |
+| Workspace | Lint, type checks, both web builds and 1,316 client tests passed. The client total includes 224 admin, 487 member web, 411 native and 194 shared tests. All 267 QA, five moderation and four capacity checks passed. The catalogue mapped 454 requirements to 713 cases and 26 controls. |
+
+The paired preview covers development clients. Physical devices, system text scaling, spoken VoiceOver and TalkBack journeys on each affected screen, and independent translation review remain open.
+
 ## Job results, invitations and profile galleries
 
 **29 December 2026** · [Search](../brd/marketplace.md#discover-and-general-search) · [People](../brd/marketplace.md#people-worker-discovery-and-invitations) · [Test setup](automation.md#job-results-invitations-and-profile-galleries)

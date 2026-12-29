@@ -360,10 +360,17 @@ export function createAppStyles(theme: AppTheme) {
     overflow: "hidden",
     backgroundColor: theme.colors.surfaceHover
   },
-  mediaPreviewImage: {
-    width: "100%",
-    height: "100%",
-    backgroundColor: theme.colors.surfaceHover
+  mediaPhotoAction: {
+    borderRadius: 10,
+    backgroundColor: theme.colors.surface
+  },
+  mediaPhotoCaption: {
+    paddingHorizontal: 8,
+    paddingVertical: 12,
+    textAlign: "center",
+    color: theme.colors.ink,
+    fontSize: 14,
+    fontWeight: "700"
   },
   mediaPreviewVideo: {
     width: "100%",
@@ -405,25 +412,6 @@ export function createAppStyles(theme: AppTheme) {
     paddingHorizontal: 9,
     paddingVertical: 4,
     backgroundColor: "rgba(26, 22, 37, 0.72)"
-  },
-  mediaMaximisePill: {
-    position: "absolute",
-    right: 8,
-    top: 8,
-    minHeight: 32,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255, 255, 255, 0.94)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.72)"
-  },
-  mediaMaximiseText: {
-    color: theme.colors.ink,
-    fontSize: 11,
-    fontWeight: "800",
-    lineHeight: 14
   },
   mediaCarouselDots: {
     minHeight: 18,

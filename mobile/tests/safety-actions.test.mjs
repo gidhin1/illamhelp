@@ -4,6 +4,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SafetyActions } from "../src/SafetyActions";
 import { MediaPreviewList } from "../src/MediaPreviewList";
+import { createAppStyles } from "../src/styles";
+import { buildTheme } from "../src/theme";
 import { LegalHelpContent, LegalHelpScreen } from "../src/screens/LegalHelpScreen";
 import { ApiRequestError, blockMember, listSafetyReports, reportSafety } from "../src/api";
 
@@ -15,8 +17,9 @@ vi.mock("react-native", () => ({
   Modal: ({ visible, children }) => visible ? children : null,
   StyleSheet: { create: definition => definition },
   ScrollView: ({ children }) => children,
-  Image: () => null,
-  Pressable: ({ children, disabled, onPress }) => h("button", { disabled, onClick: onPress }, children)
+  Image: ({ accessible, source }) => h("img", { src: source.uri, "aria-hidden": accessible === false }),
+  Pressable: ({ children, disabled, onPress, accessibilityLabel, accessibilityRole }) =>
+    h("button", { disabled, onClick: onPress, "aria-label": accessibilityLabel, role: accessibilityRole }, children)
 }));
 vi.mock("expo-video", () => ({ VideoView: () => null, useVideoPlayer: () => ({}) }));
 vi.mock("../src/components", () => ({
@@ -123,6 +126,51 @@ it("TC-SUP-002-A keeps a report bound to the selected media ID across gallery re
     subjectType: "media", subjectId: video.id, reason: "privacy", details: ""
   }, "actor");
   expect(blockMember).not.toHaveBeenCalled();
+});
+
+it("TC-MED-014-A groups each photo and its caption in one action, separate from reporting and video controls", async () => {
+  const photo = { id: "photo-id", kind: "image", state: "approved", purpose: "job", fileSizeBytes: 500, downloadUrl: "photo.jpg" };
+  const video = { ...photo, id: "video-id", kind: "video", downloadUrl: "clip.mp4" };
+  await act(async () => root.render(h(MediaPreviewList, {
+    items: [photo, video], reporting: { accessToken: "actor", onSessionInvalid }
+  })));
+  const actions = globalThis.document.querySelectorAll('[role="button"][aria-label^="Open full size: job photo"]');
+  expect(actions).toHaveLength(1);
+  expect(actions[0].textContent).toBe("Open full size");
+  const image = actions[0].querySelector('img[aria-hidden="true"]');
+  expect(image).toBeTruthy();
+  expect(button("Report photo")).toBeTruthy();
+  expect(actions[0].contains(button("Report photo"))).toBe(false);
+  await act(async () => image.click());
+  expect(globalThis.document.querySelector('[aria-label="Photo viewer"]')).toBeTruthy();
+  await press("Close");
+  await act(async () => actions[0].querySelector("span").click());
+  expect(globalThis.document.querySelector('[aria-label="Photo viewer"]')).toBeTruthy();
+  await press("Close");
+  const open = [...globalThis.document.querySelectorAll("button")].filter(item => item.textContent === "Open full size");
+  expect(open).toHaveLength(2);
+  await act(async () => open[1].click());
+  expect(globalThis.document.querySelector('[aria-label="Video viewer"]')).toBeTruthy();
+});
+
+it.each(["light", "dark"])("TC-MED-014-A keeps the %s photo caption opaque, high contrast and free to grow", mode => {
+  const { mediaPhotoAction, mediaPhotoCaption } = createAppStyles(buildTheme(mode));
+  const luminance = hex => {
+    expect(hex).toMatch(/^#[0-9a-f]{6}$/i);
+    const [red, green, blue] = hex.slice(1).match(/../g).map(value => {
+      const channel = parseInt(value, 16) / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const fg = luminance(mediaPhotoCaption.color);
+  const bg = luminance(mediaPhotoAction.backgroundColor);
+  expect((Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)).toBeGreaterThanOrEqual(4.5);
+  for (const style of [mediaPhotoAction, mediaPhotoCaption]) {
+    expect(style.position).not.toBe("absolute");
+    expect(style.height).toBeUndefined();
+    expect(style.maxHeight).toBeUndefined();
+  }
 });
 
 it("TC-SES-005-B keeps an open preview on the selected asset and dismisses it when access changes", async () => {

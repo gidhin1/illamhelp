@@ -1,15 +1,15 @@
 source,screens,owner,risk,occurrences,digest
 admin/src/app/audit/page.tsx,SCR-047,Staff tools,critical,0,710d7ca7f91436fd9e6a1eeb259a6bf7aa56f9c028d83f942c21b5cb16bd467e
 admin/src/app/auth/login/page.tsx,SCR-040,Staff tools,critical,0,3d0031804d47fad868209e3e0c0d6581b9f3db3ccce3e127817ffec5c14f020c
-admin/src/app/layout.tsx,SCR-039 SCR-040 SCR-041,Staff tools,critical,0,dea90bfa0b14701fe8a6b7abf9117db4fc304874e7dff2d961af0cef285d0826
+admin/src/app/layout.tsx,SCR-039 SCR-040 SCR-041,Staff tools,critical,0,5c9c9c0ccd49d03f9c4e3593284013ffbbf5fc7b4fa6990d1c7f76d27ea891fb
 admin/src/app/moderation/page.tsx,SCR-042 SCR-043,Staff tools,critical,0,8d8ee63a954a2544986dc037328496350252ba96c64d1728db06e98d3ae623bc
 admin/src/app/not-found.tsx,SCR-048,Staff tools,standard,0,5fbfc028de46e8aea5ed370f6f19a64ee3f82f16a9cc9b6a15ee34087a70d5aa
-admin/src/app/page.tsx,SCR-041,Staff tools,standard,0,8cf00c5d24a6c21de81149c264f90795f0ee2c4e852c101765e25ed41431285c
+admin/src/app/page.tsx,SCR-041,Staff tools,standard,0,fb200d85d3115cadd7907b6d66b151f47d6bf99f13118af38b4c3683f4e0becd
 admin/src/app/safety/page.tsx,SCR-075,Staff tools,critical,0,1633305f6dcbaee4fe7323573fe912ff02b28cda2be802ef85219698a7d74995
 admin/src/app/verifications/page.tsx,SCR-044 SCR-045,Staff tools,critical,0,1e440e59ee2a925188ae980a5ee414095186ea4fd5fc669d9b85a4cf0c8ea7ad
 admin/src/components/NavBar.tsx,SCR-039,Staff tools,critical,1,eea3d42fc330d25df51ef84766b79c382943c46d43340e1d96c26f5cee13c434
 admin/src/components/session/RequireAdminSession.tsx,SCR-039,Staff tools,critical,0,c12f50551bb40d1495ea5f612b91f15baad41efe1006c9526d43a72d5511511a
-admin/src/components/session/SessionProvider.tsx,SCR-039 SCR-040 SCR-041,Staff tools,critical,1,53459fdd87cadbaf2d7450d581e3c1c9df7a2d77d06b13568ac4dc7785f603f8
+admin/src/components/session/SessionProvider.tsx,SCR-039 SCR-040 SCR-041,Staff tools,critical,1,436da326fd2abcf619282bfa6b5fee742ceb25b5d93caaab803ae39f4812652b
 admin/src/components/ui/ReviewMediaPreview.tsx,SCR-074,Staff tools,critical,0,aecf0af56a3f756aafec82e855c8fc16dd5e20023d081e6e63adf3989f3cc0f2
 admin/src/components/ui/ReviewWorkspace.tsx,SCR-046,Staff tools,critical,0,c2c0d62f42c8d24231ccf18e994c64a1fdb390f0d4639335da99e7906fd9f684
 admin/src/components/ui/usePreviewRenewal.ts,SCR-074,Staff tools,critical,2,13624cac4d5bbe5f13c3a362817bab0db58493520a9bde7ffd66f83d00952568
@@ -62,7 +62,7 @@ mobile/app.json,SCR-049 SCR-052,Native apps,critical,1,2d0b59778a1522b020fc2eca6
 mobile/src/AccountDeletionCard.tsx,SCR-068,Native apps,critical,0,1182ed0c7ac9cb2252ae110ce8999e930d26caaaa55e5052ce0421699c7246b6
 mobile/src/AnalyticsConsentBanner.tsx,SCR-070,Privacy and content,critical,10,c0d6af585f815bd27c2da42276edfe94eb5e4603d4d4eb201a50e02c8eae6bd9
 mobile/src/HelpSafety.tsx,SCR-055 SCR-056 SCR-069,Trust and safety,critical,14,a5769f83c8577ac758645caa5ec163602c1344dfc6e813a28d6abfa759b8177f
-mobile/src/MediaPreviewList.tsx,SCR-056 SCR-061 SCR-064 SCR-072,Native apps,critical,32,e5e6ec3ce1421547df4c885d4f0ca865e587e3c8e0f172f4cb0536c07272715f
+mobile/src/MediaPreviewList.tsx,SCR-056 SCR-061 SCR-064 SCR-072,Native apps,critical,29,2e68ab8cd79a9d33890a4fbb15eec4f74a3b1bfda76268878b021ba8c16fb821
 mobile/src/MediaUploadPanel.tsx,SCR-016 SCR-022 SCR-029 SCR-031 SCR-058 SCR-061 SCR-064 SCR-065 SCR-071,Native apps,critical,28,46c9b53a12c6ddd97c1ae4c336e0a01607adca423386e0d54a856bfa33d023db
 mobile/src/SafetyActions.tsx,SCR-055 SCR-056 SCR-069,Trust and safety,critical,12,db2c820d2bd6f76f77ca482163171e6aad52dcbaa83646b5a80bf1b8b480634b
 mobile/src/analytics-preference.ts,SCR-067 SCR-070,Privacy and content,critical,5,3aff3cabf062e74999406e39a3eeb61eda32155cd62869f838a91f4c865d3c75
@@ -127,12 +127,12 @@ packages/shared-types/src/messages/registration.ts,SCR-007 SCR-050,Shared client
 packages/shared-types/src/messages/registrationRecovery.ts,SCR-007 SCR-050,Shared clients,critical,5,6a127ba02f0818a532fa6d1a8e7a131d6eb038a51fe08d916e14f547bec6dff5
 packages/shared-types/src/messages/staff.ts,SCR-039 SCR-040,Shared clients,critical,19,88faa2489e2ec852f8f3e69aa2c95efb20dbfa29b72699156f342303f7f76742
 packages/shared-types/src/messages/staffAudit.ts,SCR-047,Staff tools,critical,67,77a08bd954b7ecfabf5e1d63898fa600b126c523b47a8b625d7c4495765de300
-packages/shared-types/src/messages/staffDashboard.ts,SCR-041,Staff tools,critical,49,39a363c4be65d7b3319ad6a8a0614b1a215aef89e29cd3a90ad1995310692d5a
+packages/shared-types/src/messages/staffDashboard.ts,SCR-041,Staff tools,critical,40,f36afd9e500d21962207460309b3c8bc541b4a92c7347de0f84206bb902d861b
 packages/shared-types/src/messages/staffModeration.ts,SCR-042 SCR-043 SCR-046 SCR-074,Staff tools,critical,161,6159914ba270bbfeae98fcda75cc0cd416745fee35775afefa8a4880548627a0
 packages/shared-types/src/messages/staffNavigation.ts,SCR-039,Staff web,critical,17,91493cbac10590f38e80ea425fab099832e037e8fa0a558a8c49fecfea8ee4bd
 packages/shared-types/src/messages/staffRecovery.ts,SCR-039 SCR-040,Shared clients,critical,4,09151db2684c2403b901af6879d2cd39ce720abd1880d996f2405d94e136c768
 packages/shared-types/src/messages/staffSafety.ts,SCR-075,Staff tools,critical,54,9946047a23f9d0f8c97868d9c172bd253c7aac43e02e64775d29a188d4e7ad9c
-packages/shared-types/src/messages/staffTools.ts,SCR-039 SCR-040 SCR-041 SCR-042 SCR-043 SCR-044 SCR-045 SCR-046 SCR-047 SCR-048 SCR-074 SCR-075,Staff tools,critical,33,749ff4336f4f94799f54dadbae29a5c89189d42da659af74196d4a9a9993070e
+packages/shared-types/src/messages/staffTools.ts,SCR-039 SCR-040 SCR-041 SCR-042 SCR-043 SCR-044 SCR-045 SCR-046 SCR-047 SCR-048 SCR-074 SCR-075,Staff tools,critical,33,2403a91d37f8cb5293346c174aeb1d7c12753f892d59c2871f9144ee8a2e556c
 packages/shared-types/src/messages/staffToolsRecovery.ts,SCR-039,Staff tools,critical,4,8658948eaa6e980ecc5dbb9ce7c39dcde8666bc0e3a79a0774a7f980317d24df
 packages/shared-types/src/messages/staffVerification.ts,SCR-044 SCR-045 SCR-046 SCR-074,Staff tools,critical,87,46deacbf195eca9fa99c456bf0cccf3d4207d20e92eac9203001124d4f7eebf4
 packages/shared-types/src/people.ts,SCR-023 SCR-024 SCR-030 SCR-055 SCR-056,Shared clients,critical,14,b36c4eb82395db7c5e4292d49690a53e2e3a0bea0955206ba437f395845fe905
