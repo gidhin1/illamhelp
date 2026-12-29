@@ -1,18 +1,21 @@
 "use client";
 
 import { mustRecheckMutation } from "@illamhelp/shared-types";
+import { staffTools } from "@illamhelp/shared-types/messages/staffTools";
 import { staffVerification } from "@illamhelp/shared-types/messages/staffVerification";
 
 import { ActionControl } from "@illamhelp/ui-web";
 
 import { useCallback, useRef, useState } from "react";
-import { useStaffQueue } from "@/components/ui/useStaffQueue";
-import { hasPreview } from "@/lib/review";
+import { useStaffQueue, useStaffReadToken } from "@/components/ui/useStaffQueue";
+import { AssignmentPanel } from "./AssignmentPanel";
+import { hasPreview, mustClearRows } from "@/lib/review";
 import { staffWordingReady } from "@/lib/staff-wording";
 
 import { PageShell } from "@/components/PageShell";
 import { BackToQueue, ReviewConfirmation, ReviewReceipt, useReviewWorkspace, type ReviewDecision } from "@/components/ui/ReviewWorkspace";
-import { ReviewMediaPreview } from "@/components/ui/ReviewMediaPreview";
+import { ReviewMediaPreview, usePreviewExpiry } from "@/components/ui/ReviewMediaPreview";
+import { checkedFile, usePreviewRenewal } from "@/components/ui/usePreviewRenewal";
 import { RequireAdminSession } from "@/components/session/RequireAdminSession";
 import { useSession } from "@/components/session/SessionProvider";
 import {
@@ -76,16 +79,16 @@ function documentTypeLabel(documentType: string): string {
 const requestKey = (item: VerificationRecord) => item.id;
 
 function VerificationsContent(): React.JSX.Element {
-    const { accessToken } = useSession();
+    const { accessToken, reviewAccess } = useSession();
     const [statusFilter, setStatusFilter] = useState("pending");
     const [queueSearch, setQueueSearch] = useState("");
     const [queueSortOrder, setQueueSortOrder] = useState<VerificationSortOrder>("oldest");
-    const [reviewingId, setReviewingId] = useState<string | null>(null);
+    const [selection, setSelection] = useState<{ id: string; assignmentId: string } | null>(null);
     const [reviewNotesById, setReviewNotesById] = useState<Record<string, string>>({});
-    const [preview, setPreview] = useState<ModerationDetails | null>(null);
+    const [preview, setPreview] = useState<(ModerationDetails & { request: number }) | null>(null);
     const [previewError, setPreviewError] = useState<string | null>(null);
     const previewRequest = useRef(0);
-    const [seen, setSeen] = useState<string[]>([]);
+    const [seen, setSeen] = useState<ReturnType<typeof checkedFile>[]>([]);
     const [rejectedFile, setRejectedFile] = useState(false);
     const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
     const writing = useRef(false);
@@ -97,12 +100,18 @@ function VerificationsContent(): React.JSX.Element {
     const workspace = useReviewWorkspace("verification-queue-title", "verification-review-title");
 
     const query = queueSearch.trim();
+    const readToken = useStaffReadToken(accessToken);
     const load = useCallback((cursor?: string) => listVerifications({
         status: statusFilter || undefined, limit: 100, cursor, query, newestFirst: queueSortOrder === "newest"
-    }, accessToken!), [accessToken, query, queueSortOrder, statusFilter]);
+    }, readToken()), [readToken, query, queueSortOrder, statusFilter]);
     const queue = useStaffQueue(load, query, requestKey);
     const { items, loading, error, nextCursor } = queue;
-    const selectedRequest = receipt ?? items.find((item) => item.id === reviewingId) ?? null;
+    const assigned = items.find((item) => item.id === selection?.id && item.assignmentId === selection.assignmentId);
+    const selectedRequest = receipt ?? assigned ?? null;
+    const draftKey = assigned ? `${assigned.id}/${assigned.assignmentId}` : null;
+    const activeReview = reviewAccess?.verification && !receipt &&
+        (assigned?.status === "pending" || assigned?.status === "under_review");
+    const { renew, renewing, resetRenewals } = usePreviewRenewal(activeReview ? draftKey : null, accessToken);
 
     function closePreview() {
         previewRequest.current++;
@@ -112,12 +121,68 @@ function VerificationsContent(): React.JSX.Element {
         setPreviewLoadingId(null);
     }
 
+    function forgetDocument(mediaId: string) {
+        setSeen((current) => current.filter((file) => file.mediaId !== mediaId));
+        setDecision(null);
+    }
+
+    function invalidateAssignment(error: unknown) {
+        clearReview();
+        setReviewNotesById({});
+        setQueueNotice(formatUiError(error, staffVerification.changed));
+        queue.refresh();
+    }
+
+    function checkDocuments(playing?: ModerationDetails["media"], opening?: string) {
+        if (!assigned || writing.current || rejectedFile) return;
+        const files = seen.filter(file => file.mediaId !== opening && file.mediaId !== playing?.id);
+        if (playing) files.push(checkedFile(playing));
+        if (!files.length || files.some(file => !assigned.documentMediaIds.includes(file.mediaId))) return;
+        void renew(files, {
+            requestId: assigned.id, ownerUserId: assigned.userId, purpose: "verification_document", state: "approved"
+        }, fresh => {
+            setSeen(current => current.map(file => {
+                const previous = files.find(item => item.mediaId === file.mediaId);
+                if (previous?.expiresAt !== file.expiresAt) return file;
+                const media = fresh.find(item => item.id === file.mediaId && item.checksumSha256 === file.reviewedSha256);
+                return media ? checkedFile(media) : file;
+            }));
+            setPreview(current => {
+                if (!current || current.request !== preview?.request) return current;
+                const media = fresh.find(item => item.id === current.media.id);
+                return media ? { ...current, media } : current;
+            });
+        }, error => {
+            if (mustClearRows(error)) return invalidateAssignment(error);
+            closePreview();
+            setSeen([]);
+            setDecision(null);
+            setPreviewError(formatUiError(error, staffVerification.changed));
+        });
+    }
+
+    function expireDocuments() {
+        const now = Date.now();
+        setSeen((current) => current.filter((file) => file.expiresAt > now));
+        if (preview && Date.parse(preview.media.previewUrlExpiresAt) <= now) {
+            previewRequest.current++;
+            setPreview(null);
+        }
+        setDecision(null);
+        setPreviewError(staffTools.previewExpired);
+    }
+
+    const deadlines = seen.map((file) => file.expiresAt);
+    if (preview) deadlines.push(Date.parse(preview.media.previewUrlExpiresAt));
+    usePreviewExpiry(deadlines.length ? Math.min(...deadlines) : null, expireDocuments);
+
     const onPreviewDocument = async (mediaId: string): Promise<void> => {
-        if (!staffWordingReady() || !accessToken || !selectedRequest?.documentMediaIds.includes(mediaId)) return;
+        if (!activeReview || !staffWordingReady() || !accessToken || !selectedRequest?.documentMediaIds.includes(mediaId)) return;
+        checkDocuments(undefined, mediaId);
         const request = ++previewRequest.current;
         setPreview(null);
         setRejectedFile(false);
-        setSeen((current) => current.filter((id) => id !== mediaId));
+        forgetDocument(mediaId);
         setPreviewLoadingId(mediaId);
         setPreviewError(null);
         try {
@@ -137,9 +202,11 @@ function VerificationsContent(): React.JSX.Element {
                 setPreviewError(staffVerification.unavailable);
                 return;
             }
-            setPreview(details);
+            resetRenewals(mediaId);
+            setPreview({ ...details, request });
         } catch (err) {
             if (request === previewRequest.current) {
+                if (mustClearRows(err)) return invalidateAssignment(err);
                 setPreview(null);
                 setPreviewError(formatUiError(err, staffVerification.previewError));
             }
@@ -153,22 +220,35 @@ function VerificationsContent(): React.JSX.Element {
         notes: string,
         nextDecision: ReviewDecision
     ): Promise<void> => {
-        if (!staffWordingReady() || !accessToken || writing.current || actionLoading || selectedRequest?.id !== requestId) return;
+        if (!staffWordingReady() || !accessToken || writing.current || actionLoading || receipt ||
+            !assigned?.assignmentId || !draftKey || assigned.id !== requestId || selectedRequest?.id !== requestId) return;
         if (nextDecision === "approved" ? !allDocumentsSeen : !canReject) return;
+        if (!rejectedFile && seen.some((file) => file.expiresAt <= Date.now())) {
+            expireDocuments();
+            return;
+        }
+        const reviewedVideos = selectedRequest.documentMediaIds.flatMap((mediaId) => {
+            const video = seen.find((file) => file.mediaId === mediaId && file.video);
+            return video ? [{ mediaId, reviewedSha256: video.reviewedSha256 }] : [];
+        });
         writing.current = true;
         setActionLoading(true);
         setDecisionError(null);
         try {
             const updated = await reviewVerification(
                 requestId,
-                { decision: nextDecision, notes: notes.trim() || undefined },
+                {
+                    assignmentId: assigned.assignmentId, decision: nextDecision, notes: notes.trim() || undefined,
+                    ...(!rejectedFile && reviewedVideos.length ? { reviewedVideos } : {})
+                },
                 accessToken
             );
             setReceipt(updated);
+            setSeen([]);
             queue.refresh();
             setReviewNotesById((previous) => {
                 const next = { ...previous };
-                delete next[requestId];
+                delete next[draftKey];
                 return next;
             });
             closePreview();
@@ -188,16 +268,16 @@ function VerificationsContent(): React.JSX.Element {
         }
     };
 
-    const selectedReviewNotes = selectedRequest ? reviewNotesById[selectedRequest.id] ?? "" : "";
+    const selectedReviewNotes = draftKey ? reviewNotesById[draftKey] ?? "" : "";
     const selectedHasDocuments = (selectedRequest?.documentMediaIds.length ?? 0) > 0;
-    const allDocumentsSeen = selectedHasDocuments && !previewLoadingId && !previewError &&
-        selectedRequest?.documentMediaIds.every((id) => seen.includes(id));
+    const allDocumentsSeen = selectedHasDocuments && !renewing && !previewLoadingId && !previewError &&
+        selectedRequest?.documentMediaIds.every((id) => seen.some((file) => file.mediaId === id));
     const selectedIsComplete = selectedRequest?.status === "approved" || selectedRequest?.status === "rejected";
-    const canReject = selectedHasDocuments && !previewLoadingId && (allDocumentsSeen || rejectedFile) &&
+    const canReject = selectedHasDocuments && !renewing && !previewLoadingId && (allDocumentsSeen || rejectedFile) &&
         selectedReviewNotes.trim().length >= 8;
 
     function clearReview() {
-        setReviewingId(null);
+        setSelection(null);
         setSeen([]);
         setDecision(null);
         setDecisionError(null);
@@ -213,8 +293,10 @@ function VerificationsContent(): React.JSX.Element {
     }
 
     function backToQueue() {
+        setSeen([]);
+        setDecision(null);
         closePreview();
-        if (receipt && !items.some((item) => item.id === receipt.id)) setReviewingId(null);
+        if (receipt && !items.some((item) => item.id === receipt.id)) setSelection(null);
         setReceipt(null);
         workspace.close();
     }
@@ -224,6 +306,9 @@ function VerificationsContent(): React.JSX.Element {
                <div className="admin-review-topbar">
                  <div className="admin-review-title-block">
                     <h1 className="display-title admin-review-title">{staffVerification.title}</h1>
+                    {reviewAccess?.assignment ? (
+                      <a className="review-queue-filters" href="#assignment-title">{staffVerification.assignTitle}</a>
+                    ) : null}
                  </div>
                  <div className="admin-review-segmented review-queue-filters" role="group" aria-label={staffVerification.filter}>
                     {STATUS_OPTS.map((opt) => (
@@ -301,10 +386,10 @@ function VerificationsContent(): React.JSX.Element {
                                                     aria-pressed={selected}
                                                     data-testid={`verification-review-${item.id}`}
                                                     onClick={(event) => {
-                                                        if (reviewingId !== item.id || receipt) clearReview();
+                                                        if (selection?.id !== item.id || selection.assignmentId !== item.assignmentId || receipt) clearReview();
                                                         setReceipt(null);
                                                         setQueueNotice(null);
-                                                        setReviewingId(item.id);
+                                                        setSelection({ id: item.id, assignmentId: item.assignmentId });
                                                         workspace.show(event.currentTarget);
                                                     }}
                                                   >
@@ -364,7 +449,7 @@ function VerificationsContent(): React.JSX.Element {
                                         <Banner tone="info"><strong>{staffVerification.applicantNote}</strong><br /><bdi>{selectedRequest.notes}</bdi></Banner>
                                       ) : null}
 
-                                      <div className="stack">
+                                      {activeReview ? <div className="stack">
                                         <div>
                                           <h3>{staffVerification.privateDocuments}</h3>
                                           <p className="muted-text">{staffVerification.privacy}</p>
@@ -378,17 +463,28 @@ function VerificationsContent(): React.JSX.Element {
                                               const details = preview?.media.id === mediaId ? preview : null;
                                               return (
                                                 <div key={mediaId} className="verification-document-preview">
-                                                  <strong>{seen.includes(mediaId)
+                                                  <strong>{seen.some((file) => file.mediaId === mediaId)
                                                     ? staffVerification.previewed({ count: index + 1 })
                                                     : staffVerification.document({ count: index + 1 })}</strong>
                                                   <bdi dir="ltr" className="verification-queue-id">{mediaId}</bdi>
                                                   {details && previewLoadingId !== mediaId ? (
                                                     <div data-testid={`verification-document-preview-${mediaId}`}>
                                                       <ReviewMediaPreview
+                                                        key={details.request}
                                                         media={details.media}
                                                         alt={staffVerification.previewDescription}
-                                                        onReady={() => setSeen((current) => current.includes(mediaId) ? current : [...current, mediaId])}
-                                                        onFailure={() => setSeen((current) => current.filter((id) => id !== mediaId))}
+                                                        onProgress={() => checkDocuments(details.media)}
+                                                        onReady={() => {
+                                                            if (previewRequest.current !== details.request) return;
+                                                            if (!hasPreview(details.media, mediaId, true)) {
+                                                                expireDocuments();
+                                                                return;
+                                                            }
+                                                            setSeen((current) => [...current.filter((file) => file.mediaId !== mediaId), checkedFile(details.media)]);
+                                                        }}
+                                                        onFailure={() => {
+                                                            if (previewRequest.current === details.request) forgetDocument(mediaId);
+                                                        }}
                                                       />
                                                     </div>
                                                   ) : null}
@@ -406,7 +502,7 @@ function VerificationsContent(): React.JSX.Element {
                                             })}
                                           </div>
                                         )}
-                                      </div>
+                                      </div> : null}
 
                                       {selectedIsComplete ? (
                                         <div className="admin-review-form stack">
@@ -422,7 +518,11 @@ function VerificationsContent(): React.JSX.Element {
                                               maxLength={1000}
                                               value={selectedReviewNotes}
                                               disabled={actionLoading}
-                                              onChange={(event) => setReviewNotesById((previous) => ({ ...previous, [selectedRequest.id]: event.target.value }))}
+                                              onChange={(event) => {
+                                                const value = event.target.value;
+                                                checkDocuments();
+                                                if (draftKey) setReviewNotesById((previous) => ({ ...previous, [draftKey]: value }));
+                                              }}
                                               placeholder={staffVerification.placeholder}
                                             />
                                           </Field>
@@ -442,7 +542,7 @@ function VerificationsContent(): React.JSX.Element {
                                       <ReviewConfirmation
                                         decision={decision}
                                         subject="verification"
-                                        busy={actionLoading}
+                                        busy={actionLoading || renewing}
                                         onClose={() => setDecision(null)}
                                         onConfirm={() => { if (decision) void onReview(selectedRequest.id, selectedReviewNotes, decision); }}
                                       >
@@ -467,11 +567,24 @@ function VerificationsContent(): React.JSX.Element {
     );
 }
 
+function VerificationWorkspace() {
+    const { reviewAccess } = useSession();
+    const [revision, setRevision] = useState(0);
+    return (
+        <>
+            {reviewAccess?.verification ? <VerificationsContent key={revision} /> : null}
+            {reviewAccess?.assignment ? (
+                <AssignmentPanel standalone={!reviewAccess.verification} onChange={() => setRevision(value => value + 1)} />
+            ) : null}
+        </>
+    );
+}
+
 export default function VerificationsPage(): React.JSX.Element {
     return (
         <PageShell>
-            <RequireAdminSession>
-                <VerificationsContent />
+            <RequireAdminSession review="verification">
+                <VerificationWorkspace />
             </RequireAdminSession>
         </PageShell>
     );

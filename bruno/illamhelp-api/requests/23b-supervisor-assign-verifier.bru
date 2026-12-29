@@ -1,0 +1,53 @@
+meta {
+  name: Supervisor Assign Verifier
+  type: http
+  seq: 23
+  tags: [
+    e2e
+  ]
+}
+
+post {
+  url: {{baseUrl}}/admin/oversight/assignments/{{verificationRequestId}}
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{supervisorAccessToken}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "verifier": "{{verifierUsername}}",
+    "revision": "{{assignmentRevision}}"
+  }
+}
+
+script:pre-request {
+  if (!bru.getVar("verificationRequestId") || !bru.getVar("assignmentRevision")) {
+    throw new Error("A matched synthetic request is required.");
+  }
+}
+
+tests {
+  test("supervisor assigns only the fixture request to the verifier", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.body.id).to.equal(bru.getVar("verificationRequestId"));
+    expect(res.body.assignedVerifier).to.equal(bru.getEnvVar("verifierUsername"));
+    expect(res.body.revision).not.to.equal(bru.getVar("assignmentRevision"));
+  });
+}
+
+script:post-response {
+  const row = res.body;
+  if (res.getStatus() !== 200 || row?.id !== bru.getVar("verificationRequestId") ||
+      row.assignedVerifier !== bru.getEnvVar("verifierUsername") || !row.revision ||
+      row.revision === bru.getVar("assignmentRevision")) {
+    bru.runner.setNextRequest(null);
+    throw new Error("Could not confirm the synthetic case assignment.");
+  }
+  bru.setVar("assignedRevision", row.revision);
+  bru.runner.setNextRequest("Admin Verifications List (Pending)");
+}

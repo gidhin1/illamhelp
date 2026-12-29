@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { pickBaseUrl, pickServerTarget } from "./server-targets";
+import { pickBaseUrl, pickServerTarget, serverEnvironment } from "./server-targets";
 
 const adminApiTarget = pickServerTarget(
   process.env.PW_ADMIN_API_BASE_ORIGIN,
@@ -82,21 +82,21 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `PORT="${adminApiPort}" NODE_ENV=test AUTH_RATE_LIMIT_MAX="${adminAuthRateLimitMax}" CORS_ORIGINS="${adminCorsOrigins}" STRICT_ORIGIN_CHECK=true python3 scripts/run-api.py mvn -f api-java/pom.xml spring-boot:run`,
+      command: `${serverEnvironment} PORT="${adminApiPort}" NODE_ENV=test AUTH_RATE_LIMIT_MAX="${adminAuthRateLimitMax}" CORS_ORIGINS="${adminCorsOrigins}" STRICT_ORIGIN_CHECK=true python3 scripts/run-api.py mvn -f api-java/pom.xml spring-boot:run`,
       url: adminApiTarget.healthUrl,
       timeout: 240_000,
       cwd: repoRoot,
       reuseExistingServer: reuseExistingServer || adminApiTarget.reuseExistingServer
     },
     {
-      command: `PW_WEB_BASE_URL="${webBaseUrl}" NEXT_PUBLIC_API_BASE_URL="${adminApiBaseUrl}" bash ./scripts/start-web-playwright.sh`,
+      command: `${serverEnvironment} PW_WEB_BASE_URL="${webBaseUrl}" NEXT_PUBLIC_API_BASE_URL="${adminApiBaseUrl}" bash ./scripts/start-web-playwright.sh`,
       url: webBaseUrl,
       timeout: 240_000,
       cwd: repoRoot,
       reuseExistingServer: reuseExistingServer || webTarget.reuseExistingServer
     },
     {
-      command: `NEXT_PUBLIC_API_BASE_URL="${adminApiBaseUrl}" bash ./scripts/start-admin-playwright.sh`,
+      command: `${serverEnvironment} NEXT_PUBLIC_API_BASE_URL="${adminApiBaseUrl}" bash ./scripts/start-admin-playwright.sh`,
       url: adminBaseUrl,
       timeout: 240_000,
       cwd: repoRoot,

@@ -45,6 +45,7 @@ public class MediaService {
     return mediaPage(items, pageSize, MediaService::mediaAssetRecord);
   }
 
+  @org.springframework.transaction.annotation.Transactional
   public MediaPage<PublicMediaRecord> listProfileMedia(AuthenticatedUser viewer, String username, Integer limit,
       String cursorValue) {
     if (username == null || username.isBlank()) {
@@ -66,6 +67,7 @@ public class MediaService {
     return page;
   }
 
+  @org.springframework.transaction.annotation.Transactional
   public MediaPage<PublicMediaRecord> listJobMedia(AuthenticatedUser viewer, String jobId, Integer limit,
       String cursorValue) {
     int pageSize = pageSize(limit);

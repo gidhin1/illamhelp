@@ -18,12 +18,16 @@
 - Consent request + grant + revoke + can-view checks
 - Admin moderation queue review
 - Admin consent + audit timeline lookup
-- Admin verification review end-to-end (member submit -> admin approve/reject -> user notification)
+- Verification from member submission through supervisor assignment, verifier decision and member notification
 - Mobile account validation, registration, authenticated navigation, job creation, profile editing, and sign out
 
 ## Commands
 
-Run from the repository root against isolated test services. The Make targets start core infrastructure and provision a temporary staff fixture. They can create or change accounts, connections, jobs, uploads and verification decisions.
+Run from the repository root against isolated test services with the current fresh-install schema. The Make targets use a temporary verifier and a separate supervisor. They can create or change accounts, connections, jobs, uploads and verification decisions.
+
+The verifier has explicit verification, moderation and badge grants. The supervisor can assign requests and cannot view their evidence. Each signs in through a separate browser context with a separate authenticator. Playwright removes both fixture identities and credentials from the environment of each server it starts. Keep the test runner and its reports private.
+
+Video decisions require real playback and a checked acknowledgement. For the private-document and approved-profile tests, set `ILLAMHELP_E2E_VIDEO_FIXTURE` to a short synthetic silent MP4 from the isolated harness. Without that path the tests use local FFmpeg to generate a two-second silent colour clip in memory. Never supply a real identity recording.
 
 Use a disposable realm with SMTP delivering only to its private Mailpit inbox.
 For sign-up journeys, set `PW_MAILPIT_BASE_URL` to the loopback inbox origin
@@ -50,7 +54,7 @@ corepack pnpm run test:ui:migration
 ```
 
 Set `PW_MIGRATION_AUTH=true` to include member workflows with real UI
-registration. Set `PW_MIGRATION_ADMIN=true` and supply the temporary staff
+registration. Use an isolated loopback origin for authenticated staff checks. Set `PW_MIGRATION_ADMIN=true` and supply the temporary staff
 fixture credentials to include the authenticated admin display sweep. The
 browser suite can also use existing test deployments of production builds with
 `PW_AUDIT_EXTERNAL=true`, `PW_AUDIT_MEMBER_ORIGIN`, and
@@ -73,23 +77,16 @@ private document use synthetic JPEGs with distinct quarantine and review bytes.
 Use an isolated local test stack with Keycloak, Redis and the media gRPC-Web
 proxy pointing at the test API. Confirm the test realm has the `illamhelp-staff`
 client and staff MFA from the [development bootstrap](../../scripts/keycloak-dev-bootstrap.sh).
-The temporary staff account alone cannot supply a missing client.
-Prepare a **fresh disposable PostgreSQL
-container** with database `staff_review_fixture`, user `postgres`, and an empty
-user table after Flyway runs. Export `STAFF_FIXTURE_DB_CONTAINER` with its
-container name or ID. Start a shell from the repository root with the temporary
-MFA staff account and disposable versioned store.
+Prepare a **fresh disposable PostgreSQL container** with automatic removal enabled, the PostgreSQL port bound only to loopback, database `staff_review_fixture`, user `postgres` and an empty user table after Flyway runs. Export `STAFF_FIXTURE_DB_CONTAINER` with its container name or ID. Complete schema provisioning before invoking the staff wrapper. Start the shell from the repository root with both temporary MFA accounts and a disposable versioned store.
 
 ```bash
 bash scripts/run-with-e2e-admin-env.sh bash scripts/with-media-storage-fixture.sh bash
 ```
 
 In this shell, set `DATABASE_URL`, `POSTGRES_USER` and `POSTGRES_PASSWORD` for
-that database, plus explicit test origins from the table below. Export
+that database, plus explicit loopback test origins. Export
 `MINIO_ENDPOINT="$P12_S3"` and retain the storage credentials supplied by the
-wrapper. Start the test API with these settings and let Flyway finish before
-anyone signs in. Keep the API and store running for the whole suite. Provision
-the data once outside Playwright, then run the UI-only cases.
+wrapper. Start the test API with these settings. Keep the API and store running for the whole suite. The seed checks that the two accounts from the wrapper are the only users and that their four grants match. It assigns all 102 synthetic requests to the verifier. Provision the data once outside Playwright, then run the UI-only cases.
 
 ```bash
 python3 tests/fixtures/staff_review.py
@@ -98,8 +95,8 @@ PW_STAFF_REVIEW_FIXTURE=true PW_HEADLESS=true PW_VIDEO=off \
   --grep 'staff backlog' --retries=0
 ```
 
-Stop the test API before exiting the shell. The wrappers remove the temporary
-account and stop the disposable store. Dispose of the test database container
+Stop the test API before exiting the shell. The wrappers retire both temporary
+accounts and stop the disposable store. Dispose of the test database container
 separately. Keep credentials and traces private.
 
 ## Recovery matrix

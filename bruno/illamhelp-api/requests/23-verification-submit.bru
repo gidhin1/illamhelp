@@ -41,11 +41,18 @@ tests {
 }
 
 script:post-response {
-  if (res.body && res.body.id) {
-    bru.setVar("verificationRequestId", res.body.id);
-    bru.setEnvVar("verificationRequestId", res.body.id);
-    bru.setVar("verificationStatus", res.body.status);
+  const item = res.body;
+  const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  if (res.getStatus() !== 201 || !uuid.test(item?.id) || !uuid.test(item.userId) ||
+      item.userId !== bru.getEnvVar("providerUserId") || item.documentType !== "government_id" ||
+      !["pending", "under_review"].includes(item.status) || item.documentMediaIds?.length !== 1 ||
+      !uuid.test(item.documentMediaIds[0]) || item.documentMediaIds[0] !== bru.getEnvVar("mediaId")) {
+    bru.runner.setNextRequest(null);
+    throw new Error("Assignment stopped. Use only the current provider’s synthetic verification document.");
   }
-  bru.runner.setNextRequest("Admin Verifications List (Pending)");
+  bru.setVar("verificationRequestId", item.id);
+  bru.setEnvVar("verificationRequestId", item.id);
+  bru.setVar("verificationStatus", item.status);
+  bru.setVar("assignmentCursorQuery", "");
+  bru.runner.setNextRequest("Supervisor Assignments");
 }
-

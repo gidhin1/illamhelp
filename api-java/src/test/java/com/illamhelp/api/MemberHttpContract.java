@@ -106,6 +106,19 @@ public abstract class MemberHttpContract {
     return client.send(request(token, path, "PATCH", jsonBody, key), HttpResponse.BodyHandlers.ofString());
   }
 
+  protected void grantReview(UUID user, String... duties) {
+    for (String duty : duties) {
+      database.update("INSERT INTO staff_review_grants(user_id,duty) VALUES (?,?)", user, duty);
+    }
+  }
+
+  protected String assignReview(UUID request, UUID reviewer) {
+    return database.queryForObject("""
+        UPDATE verification_requests SET assigned_verifier_user_id=?, assignment_id=gen_random_uuid()
+        WHERE id=? RETURNING assignment_id::text
+        """, String.class, reviewer, request);
+  }
+
   protected void member(UUID id, String username, String firstName) {
     database.update("INSERT INTO users(id, username, role) VALUES (?, ?, 'both')", id, username);
     database.update("INSERT INTO profiles(user_id, first_name) VALUES (?, ?)", id, firstName);

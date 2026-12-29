@@ -131,6 +131,12 @@ it.each(["ios", "android"])("TC-DAT-005-A on %s stops a saved grant returning af
   await press("Retry saving");
   expect(JSON.parse(saved).analytics).toBe("denied");
   expect(flag).toBe("denied");
+  // A native delete can resolve even though the marker remains.
+  device.clearFlag.mockResolvedValueOnce(undefined);
+  await press("Retry saving");
+  expect(button("Retry saving")).toBeDefined();
+  expect(button("Check again")).toBeUndefined();
+  expect(flag).toBe("denied");
   await press("Retry saving");
   expect(flag).toBeNull();
   expect(button("Retry saving")).toBeUndefined();
@@ -144,15 +150,80 @@ it.each(["ios", "android"])("TC-DAT-005-A on %s stops a saved grant returning af
   expect(sdk.logEvent.mock.calls.map(([name]) => name)).toEqual(["legal_consent_updated", "page_viewed"]);
 });
 
-it("TC-DAT-005-A keeps collection off if the secure withdrawal check fails", async () => {
+it.each(["ios", "android"])("TC-DAT-005-A on %s can explicitly decline when secure storage is unavailable", async platform => {
+  device.platform.OS = platform;
   device.getFlag.mockRejectedValueOnce(new Error("Locked"));
   const analytics = await boot();
   analytics.trackPageView("home");
   expect(device.read).not.toHaveBeenCalled();
   expect(button("Turn on analytics")).toBeUndefined();
+  expect(button("Retry saving")).toBeUndefined();
   expect(sdk.logEvent).not.toHaveBeenCalled();
-  await press("Retry saving");
+  device.getFlag.mockRejectedValueOnce(new Error("Still locked"));
+  await press("Keep analytics off");
   expect(JSON.parse(saved).analytics).toBe("denied");
+  expect(button("Check again")).toBeUndefined();
+  await press("Retry saving");
+  expect(button("Retry saving")).toBeUndefined();
+  expect(sdk.logEvent).not.toHaveBeenCalled();
+});
+
+it.each(["settings", "banner"])("TC-DAT-005-A rechecks a failed read in %s without changing the saved receipt", async screen => {
+  device.getFlag.mockRejectedValueOnce(new Error("Locked"));
+  const analytics = await boot(screen);
+  const { saveAnalyticsPreference } = await import("../src/analytics-preference");
+  expect(button("Retry saving")).toBeUndefined();
+  await act(() => saveAnalyticsPreference(true));
+  device.getFlag.mockRejectedValueOnce(new Error("Locked"));
+  await press("Check again");
+  analytics.trackPageView("home");
+  expect(sdk.logEvent).not.toHaveBeenCalled();
+  expect(device.read).not.toHaveBeenCalled();
+  await press("Check again");
+  expect(device.read).toHaveBeenCalledOnce();
+  expect(button("Check again")).toBeUndefined();
+  expect(device.write).not.toHaveBeenCalled();
+  expect(device.clearFlag).not.toHaveBeenCalled();
+  expect(device.remove).not.toHaveBeenCalled();
+  expect(saved).toBe(JSON.stringify(grant));
+  analytics.trackPageView("home");
+  expect(sdk.logEvent.mock.calls.map(([name]) => name)).toEqual(["page_viewed"]);
+});
+
+it("TC-DAT-005-A a marker found on recheck still blocks the old grant", async () => {
+  flag = "denied";
+  device.getFlag.mockRejectedValueOnce(new Error("Locked"));
+  const analytics = await boot("banner");
+  await press("Check again");
+  expect(button("Retry saving")).toBeDefined();
+  expect(button("Check again")).toBeUndefined();
+  expect(device.read).not.toHaveBeenCalled();
+  analytics.trackPageView("home");
+  expect(sdk.logEvent).not.toHaveBeenCalled();
+  expect(flag).toBe("denied");
+});
+
+it.each(["marker", "receipt"])("TC-DAT-005-A a refusal wins over a delayed %s read", async stage => {
+  device.getFlag.mockRejectedValueOnce(new Error("Locked"));
+  const analytics = await boot("banner");
+  let finish;
+  const delayed = stage === "marker" ? device.getFlag : device.read;
+  delayed.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const { retryAnalyticsRead, saveAnalyticsPreference } = await import("../src/analytics-preference");
+  await act(async () => {
+    const pending = retryAnalyticsRead();
+    await retryAnalyticsRead();
+    await saveAnalyticsPreference(false);
+    finish(stage === "marker" ? null : JSON.stringify(grant));
+    await pending;
+  });
+  expect(device.getFlag).toHaveBeenCalledTimes(3);
+  expect(device.write).toHaveBeenCalledOnce();
+  expect(JSON.parse(saved).analytics).toBe("denied");
+  expect(button("Retry saving")).toBeUndefined();
+  analytics.trackPageView("home");
+  expect(sdk.logEvent).not.toHaveBeenCalled();
+  expect(sdk.setConsent).not.toHaveBeenCalledWith({ analytics: true, ads: false });
 });
 
 it("TC-DAT-005-A declines in memory and warns when every store is unavailable", async () => {

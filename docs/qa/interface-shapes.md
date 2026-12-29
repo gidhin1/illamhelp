@@ -2,7 +2,7 @@
 
 [Interface register](../brd/contracts.md) · [HTTP and RPC regression check](../../api-java/src/test/java/com/illamhelp/api/ApiBoundaryHttpTest.java) · [Lost responses](mutation-recovery.md)
 
-The isolated Spring contract test generates the OpenAPI document. The deployed API omits the generator and Swagger UI. The test document produces 76 schema shapes and 74 route bindings. It includes eight retired media handlers. Its two parameterised People mappings expand to five operations in the active register. The 74 source record definitions in the BRD include declarations outside this projection. The protobuf descriptor contributes 22 messages, three enums and 11 procedures.
+The isolated Spring contract test generates the OpenAPI document. The deployed API omits the generator and Swagger UI. The test document produces 86 schema shapes and 80 route bindings. It includes eight retired media handlers. Its two parameterised People mappings expand to five operations in the active register. The 82 source record definitions in the BRD include declarations outside this projection. The protobuf descriptor contributes 22 messages, three enums and 11 procedures.
 
 Compare `api-java/target/observed-interfaces.txt` with the lines below on an isolated API test run. A change requires reviewing the affected client requests, validation, audiences, tests and BRD before replacing the corresponding entries. Do not approve by copying the generated file blindly. The check deliberately excludes operation IDs, server addresses, examples and explanatory metadata.
 
@@ -19,7 +19,11 @@ HTTP AddressPermission {applicationId!={format="uuid", type="string"}, revision!
 HTTP Application {createdAt={format="date-time", type="string"}, id={format="uuid", type="string"}, job="Card", status="string"}
 HTTP ApplicationRecord {createdAt="string", id="string", jobId="string", message="string", providerUserId="string", status="string", updatedAt="string"}
 HTTP ApplyJobRequest {message={maxLength=500, minLength=4, type="string"}}
-HTTP AuditTimelineEvent {actorUserId="string", createdAt="string", eventType="string", id="string", metadata={}, purpose="string", targetUserId="string"}
+HTTP AssignVerifierRequest {revision!={minLength=1, pattern="(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", type="string"}, verifier!={maxLength=120, minLength=0, pattern="[^\\p{Cs}\\p{Cc}]+", type="string"}}
+HTTP AssignmentItem {assignedVerifier="string", createdAt="string", id="string", revision="string"}
+HTTP AssignmentListRequest {cursor="string", limit={format="int32", maximum=100, minimum=1, type="integer"}}
+HTTP AssignmentPage {items={items="AssignmentItem", type="array"}, limit={format="int32", type="integer"}, nextCursor="string"}
+HTTP AuditTimelineEvent {actorUserId="string", createdAt="string", eventType="string", id="string", metadata={}, targetUserId="string"}
 HTTP AuthSession {accessToken="string", expiresIn={format="int64", type="integer"}, publicUserId="string", refreshExpiresIn={format="int64", type="integer"}, refreshToken="string", roles={items="string", type="array"}, scope="string", tokenType="string", userId="string", userType="string", username="string"}
 HTTP AuthenticatedUser {publicUserId="string", roles={items="string", type="array"}, tokenSubject="string", userId="string", userType="string"}
 HTTP BadgeReceipt {verified="boolean"}
@@ -31,7 +35,7 @@ HTTP Confirmation {text="string"}
 HTTP ConnectionListResponse {items={items="ConnectionRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string"}
 HTTP ConnectionRecord {decidedAt="string", id="string", invitationId="string", requestedAt="string", requestedByUserId="string", status="string", userAId="string", userBId="string"}
 HTTP ConnectionRequest {targetUserId!={maxLength=64, minLength=3, pattern="^[a-zA-Z0-9._-]+$", type="string"}}
-HTTP ConsentGrantRecord {expiresAt="string", grantedAt="string", grantedFields={}, granteeUserId="string", id="string", ownerUserId="string", purpose="string", revokeReason="string", revokedAt="string", status="string"}
+HTTP ConsentGrantRecord {expiresAt="string", grantedAt="string", grantedFields={}, granteeUserId="string", id="string", ownerUserId="string", revokedAt="string", status="string"}
 HTTP ConsentPageAccessRequestRecord {items={items="AccessRequestRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string"}
 HTTP ConsentPageGrantRecord {items={items="GrantRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string"}
 HTTP CreateJobRequest {category!={maxLength=64, minLength=2, type="string"}, description!={maxLength=1000, minLength=10, type="string"}, locationLabel={maxLength=160, minLength=0, type="string"}, locationLatitude={format="double", maximum=90.0, minimum=-90.0, type="number"}, locationLongitude={format="double", maximum=180.0, minimum=-180.0, type="number"}, locationText!={maxLength=160, minLength=2, type="string"}, title!={maxLength=120, minLength=4, type="string"}, visibility!={minLength=1, pattern="public|connections_only", type="string"}}
@@ -71,6 +75,8 @@ HTTP RegisterRequest {acceptanceSource!={minLength=1, type="string"}, acceptedLe
 HTTP Relationship {decidedAt="string", displayName="string", id="string", invitationId="string", locationLabel="string", requestedAt="string", requestedByUserId="string", serviceCategories={items="string", type="array"}, status="string", userAId="string", userBId="string"}
 HTTP Request {acceptedPrivacyPolicyVersion!={minLength=1, type="string"}, acceptedTermsVersion!={minLength=1, type="string"}, firstName!={maxLength=80, minLength=2, type="string"}, lastName={maxLength=80, minLength=0, type="string"}, username!={maxLength=64, minLength=3, pattern="^[a-zA-Z0-9._-]+$", type="string"}}
 HTTP RequestAccessRequest {connectionId!={minLength=1, pattern="(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", type="string"}, ownerUserId!={maxLength=64, minLength=3, pattern="^[a-zA-Z0-9._-]+$", type="string"}, purpose!={maxLength=200, minLength=3, pattern="[^\\p{Cs}\\x00]+", type="string"}, requestedFields!={items={pattern="phone|alternate_phone|email|full_address", type="string"}, maxItems=4, minItems=1, type="array"}}
+HTTP ReviewAccess {assignment="boolean", badge="boolean", moderation="boolean", verification="boolean"}
+HTTP ReviewedVideo {mediaId!={minLength=1, pattern="[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", type="string"}, reviewedSha256!={minLength=1, pattern="[a-f0-9]{64}", type="string"}}
 HTTP RevokeAccessRequest {reason!={maxLength=300, minLength=3, type="string"}}
 HTTP RevokeAssignmentRequest {applicationId!={format="uuid", type="string"}, reason={maxLength=240, minLength=2, type="string"}}
 HTTP SafetyReceipt {createdAt="string", id="string", status="string"}
@@ -82,16 +88,17 @@ HTTP SharingPage {editToken="string", items={items="SharingRecipient", type="arr
 HTTP SharingRecipient {fields={items="string", type="array"}, userId="string"}
 HTTP Status {complete="boolean", privacyPolicyVersion="string", termsVersion="string"}
 HTTP SubmitVerificationRequest {documentMediaIds!={items={minLength=1, pattern="(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", type="string"}, maxItems=5, minItems=1, type="array"}, documentType!={maxLength=50, minLength=0, type="string"}, notes={maxLength=500, minLength=0, type="string"}}
+HTTP TimelineAccessRequest {createdAt="string", id="string", ownerUserId="string", requestedFields={}, requesterUserId="string", resolvedAt="string", status="string"}
 HTTP TimelineRequest {cursor="string", limit={format="int32", maximum=200, minimum=1, type="integer"}, memberId!={minLength=1, type="string"}, section={pattern="accessRequests|consentGrants|auditEvents", type="string"}}
-HTTP TimelineResponse {accessRequests={items="AccessRequestRecord", type="array"}, auditEvents={items="AuditTimelineEvent", type="array"}, consentGrants={items="ConsentGrantRecord", type="array"}, limit={format="int32", type="integer"}, member="MemberRecord", nextAccessRequestsCursor="string", nextAuditEventsCursor="string", nextConsentGrantsCursor="string"}
+HTTP TimelineResponse {accessRequests={items="TimelineAccessRequest", type="array"}, auditEvents={items="AuditTimelineEvent", type="array"}, consentGrants={items="ConsentGrantRecord", type="array"}, limit={format="int32", type="integer"}, member="MemberRecord", nextAccessRequestsCursor="string", nextAuditEventsCursor="string", nextConsentGrantsCursor="string"}
 HTTP UnreadCountResponse {unreadCount={format="int32", type="integer"}}
 HTTP UpdateProfileRequest {alternatePhone={maxLength=20, minLength=8, pattern="^[+0-9][0-9\\s-]{7,19}$", type="string"}, area={maxLength=80, minLength=0, type="string"}, city={maxLength=80, minLength=0, type="string"}, clearFields={items={minLength=1, type="string"}, maxItems=7, minItems=0, type="array"}, editToken!={maxLength=36, minLength=0, type="string"}, email={format="email", maxLength=120, minLength=0, type="string"}, firstName={maxLength=80, minLength=2, type="string"}, fullAddress={maxLength=240, minLength=5, type="string"}, lastName={maxLength=80, minLength=0, type="string"}, phone={maxLength=20, minLength=8, pattern="^[+0-9][0-9\\s-]{7,19}$", type="string"}, serviceCategories={items="string", maxItems=20, minItems=0, type="array"}, sharingToken={maxLength=128, minLength=0, type="string"}}
 HTTP UpdatedCountResponse {updated={format="int32", type="integer"}}
 HTTP VerificationListRequest {cursor="string", limit={format="int32", maximum=100, minimum=1, type="integer"}, newestFirst="boolean", query={maxLength=100, minLength=0, type="string"}, status={pattern="pending|under_review|approved|rejected", type="string"}}
 HTTP VerificationNotice {code="string"}
 HTTP VerificationPage {items={items="VerificationRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string", total={format="int64", type="integer"}}
-HTTP VerificationRecord {bookingEligible="boolean", createdAt="string", documentMediaIds={items="string", type="array"}, documentType="string", id="string", notes="string", reviewedAt="string", reviewerNotes="string", reviewerUserId="string", status="string", updatedAt="string", userId="string"}
-HTTP VerificationReviewRequest {decision!={minLength=1, pattern="approved|rejected", type="string"}, notes={maxLength=1000, minLength=0, pattern="[^\\p{Cs}\\x00]*", type="string"}}
+HTTP VerificationRecord {assignmentId="string", bookingEligible="boolean", createdAt="string", documentMediaIds={items="string", type="array"}, documentType="string", id="string", notes="string", reviewedAt="string", reviewerNotes="string", reviewerUserId="string", status="string", updatedAt="string", userId="string"}
+HTTP VerificationReviewRequest {assignmentId!={minLength=1, pattern="(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", type="string"}, decision!={minLength=1, pattern="approved|rejected", type="string"}, notes={maxLength=1000, minLength=0, pattern="[^\\p{Cs}\\x00]*", type="string"}, reviewedVideos={items="ReviewedVideo", maxItems=5, minItems=0, type="array"}}
 HTTP VerifyMemberRequest {verified!="boolean"}
 Message CompleteUploadRequest 1 media_id:STRING, 2 etag:STRING
 Message CreateUploadTicketRequest 1 kind:MediaKind, 2 content_type:STRING, 3 file_size_bytes:INT64, 4 checksum_sha256:STRING, 5 original_file_name:STRING, 6 purpose:MediaPurpose, 7 job_id:STRING
@@ -113,7 +120,7 @@ Message ModerationQueuePage 1 items:ModerationQueueItem[], 2 limit:INT32, 3 next
 Message ProcessModerationJobsRequest 1 limit:INT32
 Message ProcessModerationJobsResponse 1 selected:INT32, 2 processed:INT32, 3 technical_approved:INT32, 4 technical_rejected:INT32, 5 ai_completed:INT32, 6 errors:INT32
 Message RequestMediaReviewRequest 1 media_id:STRING
-Message ReviewMediaRequest 1 media_id:STRING, 2 decision:STRING, 3 reason_code:STRING, 4 notes:STRING, 5 reviewed_sha256:STRING
+Message ReviewMediaRequest 1 media_id:STRING, 2 decision:STRING, 3 reason_code:STRING, 4 notes:STRING, 5 reviewed_sha256:STRING, 6 playback_confirmed:BOOL
 Message UploadTicket 1 upload_url:STRING, 2 expires_at:STRING, 3 required_headers:RequiredHeadersEntry[], 4 media_id:STRING, 5 bucket_name:STRING, 6 object_key:STRING
 RPC media.AdminMediaService.GetModerationDetails GetModerationDetailsRequest -> ModerationDetails
 RPC media.AdminMediaService.ListModerationQueue ListModerationQueueRequest -> ModerationQueuePage
@@ -128,6 +135,8 @@ RPC media.MediaService.ListVerificationDocuments ListVerificationDocumentsReques
 RPC media.MediaService.RequestMediaReview RequestMediaReviewRequest -> MediaAsset
 Route GET /api/admin/media/moderation-queue {response.200={}}
 Route GET /api/admin/media/{mediaId}/moderation {path.mediaId!="string", response.200={}}
+Route GET /api/admin/oversight/assignments {query.request!="AssignmentListRequest", response.200={*/*="AssignmentPage"}}
+Route GET /api/admin/oversight/review-access {response.200={*/*="ReviewAccess"}}
 Route GET /api/admin/oversight/timeline {query.request!="TimelineRequest", response.200={*/*="TimelineResponse"}}
 Route GET /api/admin/oversight/verifications {query.request!="VerificationListRequest", response.200={*/*="VerificationPage"}}
 Route GET /api/auth/me {response.200={*/*="AuthenticatedUser"}}
@@ -165,6 +174,7 @@ Route PATCH /api/notifications/{id}/read {path.id!="string", response.200={*/*="
 Route PATCH /api/profiles/me {body!={application/json="UpdateProfileRequest"}, response.200={*/*="ProfileRecord"}}
 Route POST /api/admin/media/moderation/process {response.200={}}
 Route POST /api/admin/media/{mediaId}/review {path.mediaId!="string", response.200={}}
+Route POST /api/admin/oversight/assignments/{id} {body!={application/json="AssignVerifierRequest"}, path.id!={pattern="(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", type="string"}, response.200={*/*="AssignmentItem"}}
 Route POST /api/admin/oversight/verifications/{id}/review {body!={application/json="VerificationReviewRequest"}, path.id!={pattern="(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", type="string"}, response.201={*/*="VerificationRecord"}}
 Route POST /api/auth/account-deletion {body!={application/json="Confirmation"}, response.202={*/*="Receipt"}}
 Route POST /api/auth/login {body!={application/json="LoginRequest"}, response.201={*/*="AuthSession"}}

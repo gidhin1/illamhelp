@@ -35,19 +35,22 @@ tests {
 }
 
 script:post-response {
-  const existing = res.body;
-  if (
-    existing &&
-    typeof existing === "object" &&
-    typeof existing.id === "string" &&
-    (existing.status === "pending" || existing.status === "under_review")
-  ) {
-    bru.setVar("verificationRequestId", existing.id);
-    bru.setEnvVar("verificationRequestId", existing.id);
-    bru.setVar("verificationStatus", existing.status);
-    bru.runner.setNextRequest("Admin Verifications List (Pending)");
+  if (res.getStatus() === 200 && (res.body == null || ["approved", "rejected"].includes(res.body.status))) {
+    bru.runner.setNextRequest("Verification Submit");
     return;
   }
-
-  bru.runner.setNextRequest("Verification Submit");
+  const item = res.body;
+  const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  if (res.getStatus() !== 200 || !uuid.test(item?.id) || !uuid.test(item.userId) ||
+      item.userId !== bru.getEnvVar("providerUserId") || item.documentType !== "government_id" ||
+      !["pending", "under_review"].includes(item.status) || item.documentMediaIds?.length !== 1 ||
+      !uuid.test(item.documentMediaIds[0]) || item.documentMediaIds[0] !== bru.getEnvVar("mediaId")) {
+    bru.runner.setNextRequest(null);
+    throw new Error("Assignment stopped. Use only the current provider’s synthetic verification document.");
+  }
+  bru.setVar("verificationRequestId", item.id);
+  bru.setEnvVar("verificationRequestId", item.id);
+  bru.setVar("verificationStatus", item.status);
+  bru.setVar("assignmentCursorQuery", "");
+  bru.runner.setNextRequest("Supervisor Assignments");
 }

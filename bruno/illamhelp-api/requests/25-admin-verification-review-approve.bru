@@ -20,8 +20,15 @@ headers {
 
 body:json {
   {
+    "assignmentId": "{{assignmentId}}",
     "decision": "approved",
     "notes": "Approved by Bruno E2E admin flow"
+  }
+}
+
+script:pre-request {
+  if (!bru.getVar("assignmentId") || bru.getVar("assignmentId") !== bru.getVar("assignedRevision")) {
+    throw new Error("An assigned fixture review is required.");
   }
 }
 

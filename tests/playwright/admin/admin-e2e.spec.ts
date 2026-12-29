@@ -1,12 +1,16 @@
 import { freshStaffCode } from "../utils/staff-code";
-import { confirmVerificationPhoto } from "../utils/worker-verification";
+import {
+  assignVerificationByUi, confirmVerificationPhoto, openSupervisorPortal, openVerificationQueue, submitGovernmentId
+} from "../utils/worker-verification";
 import { expect, Locator, Page, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 
 import { checkAuditScope } from "./staff-audit";
 import { checkVerificationScope } from "./staff-verification";
 import { loginByUi, registerByUi, makeUser, parseMemberId } from "../utils/flow-helpers";
+import { requireLocalPage } from "../utils/email-verification";
 
 const adminBaseUrl = process.env.PW_ADMIN_BASE_URL ?? "http://localhost:3103";
 const webBaseUrl = process.env.PW_WEB_BASE_URL ?? "http://localhost:3000";
@@ -68,6 +72,7 @@ async function loginAdminPortalByUi(page: Page, user: AdminPortalUser): Promise<
   }
 
   await expect(userInput).toBeVisible({ timeout: 10_000 });
+  requireLocalPage(page, adminBaseUrl);
   await userInput.fill(user.username);
   await page.getByLabel("Password").fill(user.password);
   await page.getByLabel("Authenticator code").fill(await freshStaffCode());
@@ -264,6 +269,23 @@ test("admin moderation status filter cycles through queue states safely", async 
   }
 });
 
+test("TC-ADM-003-A supervisor cannot open moderation or read private verification evidence", async ({ page }) => {
+  test.setTimeout(45_000);
+  const unexpected: string[] = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (/\/(ListModerationQueue|GetModerationDetails|oversight\/verifications)$/.test(path)) unexpected.push(path);
+  });
+  await openSupervisorPortal(page);
+  await expect(page.getByTestId("verification-queue-search")).toHaveCount(0);
+  await expect(page.getByText("Private documents", { exact: true })).toHaveCount(0);
+  await page.goto(adminBaseUrl + "/moderation");
+  await expect(page.getByRole("heading", { name: "Contact your administrator to check your staff access." })).toBeVisible();
+  await expect(page.getByTestId("moderation-details-panel")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Run automated checks" })).toHaveCount(0);
+  expect(unexpected).toEqual([]);
+});
+
 test("admin verifications page supports filter and refresh interactions", async ({ page }) => {
   const adminUser = readAdminPortalUser();
   await loginAdminPortalByUi(page, adminUser);
@@ -352,7 +374,7 @@ const verificationOutcomes = [
 
 for (const outcome of verificationOutcomes) {
   test(`admin portal E2E verification lifecycle: ${outcome.decision} decision reaches the member TC-REL-004-A TC-VER-007-A`, async ({ browser }, testInfo) => {
-    test.setTimeout(30_000);
+    test.setTimeout(60_000);
     const member = makeUser("both");
     const adminUser = readAdminPortalUser();
     const shortId = Date.now().toString(36).slice(-4);
@@ -375,13 +397,14 @@ for (const outcome of verificationOutcomes) {
       await expect(memberPage.getByRole("checkbox", { name: /Latest upload/ })).toBeVisible();
       await memberPage.getByLabel("Notes for the reviewer (optional)").fill(submissionNote);
       await confirmVerificationPhoto(memberPage);
-      await memberPage.getByRole("button", { name: "Submit verification request" }).click();
+      const requestId = await submitGovernmentId(memberPage, memberUserId);
       await expect(
         memberPage.getByRole("status").filter({ hasText: "Request sent. Check this page for the review result." })
       ).toBeVisible();
       await expect(memberPage.getByText("Pending review").first()).toBeVisible();
       await memberPage.screenshot({ path: testInfo.outputPath("verification-submitted.png") });
 
+      await assignVerificationByUi(browser, requestId);
       await loginAdminPortalByUi(adminPage, adminUser);
       await clickAdminNav(adminPage, "Verifications");
       await adminPage.getByRole("button", { name: /^All statuses$/i }).first().click();
@@ -504,6 +527,89 @@ async function openApprovedProfileMedia(page: Page, memberId: string): Promise<v
   await expect(ownerInput).toHaveValue(memberId);
 }
 
+// Private evidence always uses a silent synthetic clip. The disposable harness
+// can supply the same MP4 when the encoders run inside an isolated container.
+function silentReviewVideo() {
+  if (process.env.ILLAMHELP_E2E_VIDEO_FIXTURE) return path.resolve(process.env.ILLAMHELP_E2E_VIDEO_FIXTURE);
+  const buffer = execFileSync("ffmpeg", [
+    "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=teal:s=160x96:r=15:d=2",
+    "-an", "-threads", "1", "-c:v", "libx264", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1"
+  ], { env: { PATH: process.env.PATH }, timeout: 10_000 });
+  return { name: "synthetic-review.mp4", mimeType: "video/mp4", buffer };
+}
+
+async function confirmDecodedPlayback(page: Page, preview: Locator, decision: Locator) {
+  const acknowledgement = page.getByRole("checkbox", { name: "I’ve reviewed this video.", exact: true });
+  await expect(preview).toBeVisible();
+  await expect.poll(() => preview.evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0);
+  await expect(acknowledgement).toBeDisabled();
+  await expect(decision).toBeDisabled();
+  await preview.evaluate(async (video: HTMLVideoElement) => {
+    video.muted = true;
+    await video.play();
+  });
+  await expect.poll(() => preview.evaluate((video: HTMLVideoElement) =>
+    !video.error && !video.seeking && video.readyState >= video.HAVE_CURRENT_DATA && video.currentTime > 0
+  )).toBe(true);
+  await expect(acknowledgement).toBeEnabled();
+  await expect(decision).toBeDisabled();
+  await acknowledgement.check();
+  await expect(decision).toBeEnabled();
+  await acknowledgement.uncheck();
+  await expect(decision).toBeDisabled();
+  await acknowledgement.check();
+  await expect(decision).toBeEnabled();
+}
+
+test("TC-VER-007-B assigned staff must play and confirm a private video before deciding", async ({ browser }) => {
+  test.setTimeout(100_000);
+  const member = await browser.newPage();
+  const staff = await browser.newPage();
+  try {
+    const { userId } = await registerByUi(member, makeUser("both"), webBaseUrl);
+    await clickWebNav(member, "Verify");
+    await member.getByLabel("Choose private verification document").setInputFiles(silentReviewVideo());
+    await member.getByRole("button", { name: "Upload private document" }).click();
+    await member.getByRole("checkbox", { name: /^Video 1 · .*Latest upload/ }).check();
+    await member.getByRole("checkbox", { name: /I’ve reviewed these documents/ }).check();
+    const request = await submitGovernmentId(member, userId);
+
+    await openVerificationQueue(staff);
+    const search = staff.getByTestId("verification-queue-search");
+    const row = staff.getByTestId(`verification-review-${request}`);
+    const [unassigned] = await Promise.all([
+      staff.waitForResponse(r => r.request().method() === "GET" && new URL(r.url()).searchParams.get("query") === request),
+      search.fill(request)
+    ]);
+    expect(unassigned.status()).toBe(200);
+    expect(await unassigned.json()).toMatchObject({ items: [], total: 0 });
+    await expect(row).toHaveCount(0);
+    await assignVerificationByUi(browser, request);
+    await staff.getByRole("button", { name: "Refresh queue", exact: true }).click();
+    await row.click();
+    const review = staff.getByTestId("verification-review-panel");
+    const video = review.locator("video");
+    const open = review.getByRole("button", { name: "Preview document", exact: true });
+    await open.click();
+    await expect(async () => {
+      if (await review.getByText(/no safe preview/i).isVisible()) await open.click();
+      await expect(video).toBeVisible({ timeout: 1_500 });
+    }).toPass({ timeout: 45_000, intervals: [500, 1_000, 2_000] });
+    const approve = review.getByRole("button", { name: "Approve verification", exact: true });
+    await confirmDecodedPlayback(staff, video, approve);
+    await review.getByRole("button", { name: "Refresh preview", exact: true }).click();
+    await confirmDecodedPlayback(staff, video, approve);
+    await approve.click();
+    await staff.getByRole("dialog").getByRole("button", { name: "Confirm approval" }).click();
+    await expect(staff.getByText("Verification approved successfully.", { exact: true })).toBeVisible();
+    await expect(review.locator("video")).toHaveCount(0);
+    await member.getByRole("button", { name: "Refresh verification" }).click();
+    await expect(member.getByText("Approved", { exact: true })).toBeVisible();
+  } finally {
+    await Promise.all([member.close(), staff.close()]);
+  }
+});
+
 for (const [media, decision] of [["profile", "approved"], ["job", "approved"], ["profile", "rejected"], ["job", "rejected"]] as const) {
   const approved = decision === "approved";
   const scenario = approved ? `admin approves a ${media} video and a member can play it`
@@ -539,7 +645,8 @@ for (const [media, decision] of [["profile", "approved"], ["job", "approved"], [
 
       // The multi-audio profile fixture cannot produce a review copy with full audio coverage.
       await memberPage.getByLabel(media === "job" ? "Choose job photos or videos" : "Choose photos or videos").setInputFiles(
-        speechFixture ?? path.resolve("tests/playwright/fixtures", "sample-video-640x360.mp4")
+        speechFixture ?? (media === "profile" && approved
+          ? silentReviewVideo() : path.resolve("tests/playwright/fixtures", "sample-video-640x360.mp4"))
       );
       await memberPage.getByRole("button", { name: "Upload for review", exact: true }).click();
       if (media === "profile") {
@@ -594,12 +701,11 @@ for (const [media, decision] of [["profile", "approved"], ["job", "approved"], [
       const preview = adminPage.getByTestId("moderation-preview-video");
       await expect(preview).toHaveCount(0);
       await adminPage.getByRole("button", { name: "Preview upload", exact: true }).click();
-      await expect(preview).toBeVisible();
-      await expect.poll(() => preview.evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0);
       const reject = adminPage.getByRole("button", { name: "Reject upload", exact: true });
       await expect(reject).toBeDisabled();
+      if (!approved) await adminPage.getByLabel("Rejection reason").selectOption("policy_unrelated_media");
+      await confirmDecodedPlayback(adminPage, preview, approved ? adminPage.getByTestId("moderation-approve") : reject);
       if (!approved) {
-        await adminPage.getByLabel("Rejection reason").selectOption("policy_unrelated_media");
         await adminPage.getByLabel("Moderator notes").fill("The video does not show the service.");
         await reject.click();
         await adminPage.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();

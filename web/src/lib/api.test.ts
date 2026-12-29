@@ -25,7 +25,6 @@ import {
   listConnections,
   listConsentRequests,
   listConsentRequestsPage,
-  listVerifications,
   listJobInventory,
   listMyMediaPage,
   listNotifications,
@@ -515,21 +514,17 @@ describe("web API client", () => {
   it("encodes IDs and cursor parameters for profile and consent pages", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ userId: "member/name" }))
-      .mockResolvedValueOnce(jsonResponse({ items: [], limit: 50, nextCursor: null }))
-      .mockResolvedValueOnce(jsonResponse({ items: [], limit: 20, nextCursor: null }));
+      .mockResolvedValueOnce(jsonResponse({ items: [], limit: 50, nextCursor: null }));
     vi.stubGlobal("fetch", fetchMock);
 
     await getProfileByUserId("member/name", "token");
     await listConsentRequestsPage("token", "request/id");
-    await listVerifications({ status: "pending", limit: 20, cursor: "verify/id" }, "admin-token");
 
     expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/profiles/member%2Fname");
     expect(fetchMock.mock.calls[1][0]).toBe(
       "http://localhost:4000/api/consent/requests?cursor=request%2Fid"
     );
-    expect(fetchMock.mock.calls[2][0]).toBe(
-      "http://localhost:4000/api/admin/oversight/verifications?status=pending&limit=20&cursor=verify%2Fid"
-    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("builds search requests and profile patches from trimmed customer input", async () => {

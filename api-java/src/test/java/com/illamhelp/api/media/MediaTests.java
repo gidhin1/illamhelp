@@ -5,7 +5,9 @@ import static com.illamhelp.api.TestFixtures.properties;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -29,11 +31,24 @@ class MediaTests {
     var audit = mock(AuditService.class);
     var service = new MediaMutationService(repository, audit, mock(InternalEventsService.class));
     String mediaId = "00000000-0000-0000-0000-000000000003";
-    when(repository.enqueueOwnerAppeal("owner", mediaId)).thenReturn(1, 0);
-    when(repository.findOwnedMedia("owner", mediaId)).thenReturn(Map.of("id", mediaId, "state", "appeal_pending"));
+    when(repository.lockUploadOwner("owner")).thenReturn("owner");
+    when(repository.findOwnedMedia("owner", mediaId))
+        .thenReturn(Map.of("id", mediaId, "state", "rejected", "appealEligible", true))
+        .thenReturn(Map.of("id", mediaId, "state", "appeal_pending"));
+    when(repository.enqueueOwnerAppeal("owner", mediaId)).thenReturn(1);
 
     assertThat(service.requestReview("owner", mediaId).state()).isEqualTo("appeal_pending");
     assertThat(service.requestReview("owner", mediaId).state()).isEqualTo("appeal_pending");
+    var order = inOrder(repository);
+    order.verify(repository).lockUploadOwner("owner");
+    order.verify(repository).findOwnedMedia("owner", mediaId);
+    order.verify(repository).reviewBacklogFull("owner", false);
+    order.verify(repository).enqueueOwnerAppeal("owner", mediaId);
+    order.verify(repository).findOwnedMedia("owner", mediaId);
+    order.verify(repository).lockUploadOwner("owner");
+    order.verify(repository).findOwnedMedia("owner", mediaId);
+    order.verifyNoMoreInteractions();
+    verify(repository, never()).outstandingUploadLimitReached(anyString());
     verify(audit).logEvent("owner", null, "media_review_requested", null, Map.of("mediaId", mediaId));
   }
 
@@ -43,14 +58,55 @@ class MediaTests {
     var audit = mock(AuditService.class);
     var service = new MediaMutationService(repository, audit, mock(InternalEventsService.class));
     String mediaId = "00000000-0000-0000-0000-000000000003";
+    when(repository.lockUploadOwner("owner")).thenReturn("owner");
+    when(repository.lockUploadOwner("other")).thenReturn("other");
     when(repository.findOwnedMedia("owner", mediaId)).thenReturn(Map.of("state", "rejected"));
 
+    assertThatThrownBy(() -> service.requestReview("missing", mediaId))
+        .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.NOT_FOUND));
     assertThatThrownBy(() -> service.requestReview("other", mediaId)).isInstanceOf(ApiException.class)
         .hasMessage("Media not found");
     assertThatThrownBy(() -> service.requestReview("owner", mediaId)).isInstanceOf(ApiException.class)
         .hasMessage("A review is unavailable for this upload");
     assertThatThrownBy(() -> service.requestReview("owner", "invalid")).isInstanceOf(ApiException.class)
         .hasMessage("Invalid media ID");
+    verify(repository, never()).findOwnedMedia("missing", mediaId);
+    verify(repository, never()).reviewBacklogFull(anyString(), anyBoolean());
+    verify(repository, never()).enqueueOwnerAppeal(anyString(), anyString());
+    verifyNoInteractions(audit);
+  }
+
+  @Test
+  void aFullBacklogRejectsAnEligibleAppealBeforeEnqueue() {
+    var repository = mock(MediaAssetRepository.class);
+    var audit = mock(AuditService.class);
+    var service = new MediaMutationService(repository, audit, mock(InternalEventsService.class));
+    String mediaId = "00000000-0000-0000-0000-000000000003";
+    when(repository.lockUploadOwner("owner")).thenReturn("owner");
+    when(repository.findOwnedMedia("owner", mediaId)).thenReturn(Map.of("state", "rejected", "appealEligible", true));
+    when(repository.reviewBacklogFull("owner", false)).thenReturn(true);
+
+    assertThatThrownBy(() -> service.requestReview("owner", mediaId))
+        .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
+    verify(repository, never()).enqueueOwnerAppeal(anyString(), anyString());
+    verifyNoInteractions(audit);
+  }
+
+  @Test
+  void anAppealThatLosesEligibilityDuringEnqueueDoesNotProduceAnAudit() {
+    var repository = mock(MediaAssetRepository.class);
+    var audit = mock(AuditService.class);
+    var service = new MediaMutationService(repository, audit, mock(InternalEventsService.class));
+    String mediaId = "00000000-0000-0000-0000-000000000003";
+    when(repository.lockUploadOwner("owner")).thenReturn("owner");
+    when(repository.findOwnedMedia("owner", mediaId))
+        .thenReturn(Map.of("state", "rejected", "appealEligible", true))
+        .thenReturn(Map.of("state", "rejected", "appealEligible", false));
+    when(repository.enqueueOwnerAppeal("owner", mediaId)).thenReturn(0);
+
+    assertThatThrownBy(() -> service.requestReview("owner", mediaId))
+        .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT));
+    verify(repository).enqueueOwnerAppeal("owner", mediaId);
     verifyNoInteractions(audit);
   }
 
@@ -92,7 +148,7 @@ class MediaTests {
     var repository = mock(MediaAssetRepository.class);
     var storage = mock(StorageService.class);
     var service = new MediaService(repository, properties(), storage, mock(MediaMutationService.class),
-        new MediaAccessPolicy(repository), mock(AuditService.class));
+        new MediaAccessPolicy(repository, mock(com.illamhelp.api.auth.StaffDecisionGuard.class)), mock(AuditService.class));
     String viewerId = "10000000-0000-4000-8000-000000000001";
     String ownerId = "10000000-0000-4000-8000-000000000002";
     var viewer = new AuthenticatedUser(viewerId, "viewer", List.of("both"), "both", viewerId);

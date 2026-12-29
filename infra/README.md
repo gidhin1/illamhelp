@@ -19,6 +19,33 @@ Run `make backend-preflight` before starting. The [API launcher](../scripts/run-
 
 `make init-env` preserves an existing file. If preflight reports missing names, compare the key names with the template. Restore the intended credentials for an existing environment. For a new environment use the template's media account name and generate independent secrets for the media and identity clients. Avoid copying bootstrap passwords into either field.
 
+## Lightweight local services
+
+Use a local Docker context with `DOCKER_HOST` unset. Keep the original project stopped while using the same ports. Check `make backend-preflight` and fill missing entries in the ignored `.env` without changing existing secrets. The API needs its own `KEYCLOAK_SERVICE_SECRET`, `MEDIA_ACCESS_KEY` and `MEDIA_SECRET_KEY`. Keep these stable and independent from bootstrap credentials. The lightweight project uses the file's credentials and actual loopback port bindings. Other projects' exported credentials and API URLs are ignored.
+
+1. On first use, run `make prepare-lite`. It checks for existing containers and volumes before provisioning the separate `illamhelp-lite` project. It leaves the default project alone.
+2. Run `make backend-lite` for each session, then `make health`. Starting existing containers does not rebuild the issuer or rewrite its credentials. Avoid running another backend on these ports.
+3. Stop the foreground API before `make dev-lite-stop`. This preserves containers and volumes, and leaves the issuer and its in-memory mail inbox running. The scanner can take 30 seconds to stop.
+
+If first setup was interrupted, inspect the project before retrying. Run these from the repository root in a local shell with the same settings as first setup.
+
+```sh
+lite() {
+  env -i PATH="$PATH" HOME="$HOME" DOCKER_CONTEXT="${DOCKER_CONTEXT:-}" DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" \
+    docker compose --project-name illamhelp-lite --env-file .env \
+    -f infra/docker-compose.yml -f infra/docker-compose.lite.yml "$@"
+}
+lite ps -a
+```
+
+Only for a known, newly created project with unchanged credentials, resume from the first unfinished step. Skip completed steps. If ownership or credentials are uncertain, stop and recover the original settings first.
+
+```sh
+lite up --no-recreate --wait --wait-timeout 300 postgres redis minio nats opa media-grpc-web clamav keycloak mailpit
+lite up --no-deps --no-recreate --exit-code-from minio-init minio-init
+bash scripts/keycloak-dev-bootstrap.sh --lite
+```
+
 ## Service sets
 
 | Command | Services and default host ports |

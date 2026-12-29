@@ -1,0 +1,23 @@
+# The project name isolates networks and named volumes. Also override the
+# explicit container names so the original containers can stay on disk.
+services:
+  postgres:
+    container_name: illamhelp-lite-postgres
+  redis:
+    container_name: illamhelp-lite-redis
+  minio:
+    container_name: illamhelp-lite-minio
+  minio-init:
+    container_name: illamhelp-lite-minio-init
+  nats:
+    container_name: illamhelp-lite-nats
+  keycloak:
+    container_name: illamhelp-lite-keycloak
+  mailpit:
+    container_name: illamhelp-lite-mailpit
+  opa:
+    container_name: illamhelp-lite-opa
+  clamav:
+    container_name: illamhelp-lite-clamav
+  media-grpc-web:
+    container_name: illamhelp-lite-media-grpc-web

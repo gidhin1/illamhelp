@@ -1,5 +1,33 @@
 # Local verification record
 
+## Lightweight startup and native analytics recovery
+
+**29 December 2026** · [Paired simulator setup](automation.md#paired-simulator-startup) · [Consent rules](../brd/membership.md#optional-analytics-and-attribution)
+
+The isolated project started and resumed with PostgreSQL search selected and OpenSearch stopped. The Mac and Pixel 10 emulator received HTTP 200 from the health endpoint. Safari on the iPhone 17 Pro Max simulator displayed the same healthy API and dependency status. Both simulator windows were visible. A scoped service token and a scoped bucket listing succeeded. These checks did not exercise a member login or a search. The original project stayed stopped with its containers and volumes intact.
+
+For TC-ANA-001-A and TC-DAT-005-A, the installed iPhone debug binary lacked the simulator signing entitlements. A signed in-place build reopened twice without a false save retry and preserved the existing analytics receipt byte for byte. Tests simulated unavailable secure storage, failed withdrawal, an ineffective marker deletion and a late read after refusal. All 348 mobile tests and 28 launcher and staff-fixture checks passed. Physical device failure injection remains separate.
+
+Starting Metro after the backend hit the memory guard on a 16 GB Mac. Starting both clients first, then the backend, allowed the checks to complete. Memory pressure remained elevated during the combined run. The test backend was stopped afterward. Host video review tools were unavailable.
+
+## Staff review duties, video playback and appeal capacity
+
+**29 December 2026** · [Trust requirements](../brd/trust-operations.md) · [Test setup](automation.md#staff-assignments-playback-and-appeal-capacity)
+
+| Check | Local observation |
+|---|---|
+| TC-ADM-003-A, TC-ADM-009-A and TC-VER-004-A | Fresh PostgreSQL tests exercised independent grants, supervisor-only assignment, conflicting revisions, withdrawal, reassignment, cross-case requests, timeline redaction and manual badge access. Unit tests also cover missing owners before signing or committing. |
+| TC-VER-007-B, TC-MOD-004-A and TC-SCR-074-B | Staff component tests covered metadata, seeking, advancing video, playback errors, expiry, case switches, five clips, confirmation and bounded renewal. Ordinary token renewal retained a live review. Changed authority cleared it. Terminal requests have no preview controls. |
+| TC-MED-006-B | At 63 unfinished public uploads the appeal and a new ticket could not both reserve the last slot. Both orders, a pending replay at capacity, separate document capacity, release and retry passed. Member web and native component tests kept the rejection visible on 429 and retried successfully. |
+| Clients and fixtures | Frozen offline install, lint, type checks, both web production builds and 1,162 client tests passed. This includes 184 staff, 454 member web, 342 mobile and 182 shared package tests. 252 QA checks, five media checks and four capacity checks passed. Synthetic account cleanup tests cover lost issuer and database replies and collisions. |
+| Browser | 26 Chromium checks passed on disposable services. Sixteen covered dashboard, ordinary media, assigned verification and redacted history at 1366 and 390 pixels in both themes with 108 uploads, 102 cases and 101 records per history. Six more checked supervisor isolation, both member decisions, private video confirmation, ordinary video playback and photo appeal. One member web and three Expo Web journeys passed. |
+| Staff and API | The packaged API passed 44 Bruno requests and 86 checks, including the supervisor handoff. The staff session exercise passed MFA, application and issuer withdrawal and replay refusal. The database confirmed that approved Government ID evidence preceded booking. |
+| Android and iPhone | A temporary Pixel 10 emulator and iPhone 17e simulator rendered the current native panel in both themes. A local fixture invoked the panel action, returned gRPC resource exhaustion, then accepted the retry. Both displayed the capacity message, retained the rejection and replaced it with the pending receipt. Another window interrupted the dark-mode captures. Visibility checks stopped the capture, and both screens were confirmed in view for the error and receipt. These were synthetic component checks in existing native hosts. Signed builds, physical phones and live device uploads remain separate. |
+| Package | 633 API tests passed with no skips on a clean run. Coverage passed and a separate offline rebuild matched byte for byte. A preceding run overlapped workspace tests and failed one silent WebM inspection. All 36 encoder cases passed on the separate run with the original time limits. |
+
+The browser checks and local fixtures cannot establish hosted staff provisioning, periodic access reviews, elevated authentication for exceptional changes or independent release approval. Direct links may remain usable for up to 60 seconds after withdrawal. Playback confirmation records the reviewer’s statement and the identity of the copy. It cannot attest to every frame viewed.
+
+
 ## Job addresses, sharing purpose and verification attachments
 
 **29 December 2026** · [Privacy rules](../PII_CONSENT_POLICY.md) · [Reproduction](automation.md#job-addresses-purpose-and-verification-uploads)

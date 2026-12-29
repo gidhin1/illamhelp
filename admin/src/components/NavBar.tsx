@@ -23,18 +23,18 @@ const webAppUrl = process.env.NEXT_PUBLIC_WEB_APP_URL?.replace(/\/$/, "") ?? "ht
 
 export function NavBar(): React.JSX.Element | null {
   const pathname = usePathname();
-  const { user, hasAdminAccess, signOut } = useSession();
+  const { user, hasAdminAccess, reviewAccess, signOut } = useSession();
   if (!user || !hasAdminAccess || pathname === "/auth/login") return null;
   const signOutLabel = readStaff(staff)?.signOut ?? staffRecovery.signOut;
   const navLinks = [
     { href: "/", label: staffNavigation.dashboard, Icon: LayoutDashboard },
-    { href: "/moderation", label: staffNavigation.moderation, Icon: ShieldAlert },
-    {
+    ...(reviewAccess?.moderation ? [{ href: "/moderation", label: staffNavigation.moderation, Icon: ShieldAlert }] : []),
+    ...(reviewAccess?.verification || reviewAccess?.assignment ? [{
       href: "/verifications",
       label: staffNavigation.verifications,
       shortLabel: staffNavigation.verificationShort,
       Icon: BadgeCheck
-    },
+    }] : []),
     { href: "/audit", label: staffNavigation.audit, shortLabel: staffNavigation.auditShort, Icon: FileSearch }
   ];
 

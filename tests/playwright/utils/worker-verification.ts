@@ -30,10 +30,10 @@ export async function checkPausedWorker(page: Page) {
   await page.getByRole("button", { name: "Keep booking" }).click();
 }
 
-export async function openVerificationQueue(page: Page) {
+async function openStaffPortal(page: Page, actor: "admin" | "supervisor") {
   requireLocalServices();
-  const username = process.env.E2E_ADMIN_USERNAME?.trim();
-  const password = process.env.E2E_ADMIN_PASSWORD?.trim();
+  const username = (actor === "admin" ? process.env.E2E_ADMIN_USERNAME : process.env.E2E_SUPERVISOR_USERNAME)?.trim();
+  const password = (actor === "admin" ? process.env.E2E_ADMIN_PASSWORD : process.env.E2E_SUPERVISOR_PASSWORD)?.trim();
   if (!username || !password) throw new Error("Use the temporary E2E staff fixture for verification review.");
 
   const origin = localOrigin(process.env.PW_ADMIN_BASE_URL!);
@@ -43,11 +43,75 @@ export async function openVerificationQueue(page: Page) {
   requireLocalPage(page, origin);
   await page.getByLabel("Username or email").fill(username);
   await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByLabel("Authenticator code").fill(await freshStaffCode());
-  await page.getByRole("main").getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByLabel("Authenticator code").fill(await freshStaffCode(actor));
+  const [access] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "GET" && r.url().endsWith("/admin/oversight/review-access")),
+    page.getByRole("main").getByRole("button", { name: "Sign in", exact: true }).click()
+  ]);
+  expect(access.status()).toBe(200);
+  const reviewer = actor === "admin";
+  expect(await access.json()).toEqual({
+    moderation: reviewer, verification: reviewer, assignment: !reviewer, badge: reviewer
+  });
+  await expect(page.getByRole("heading", { name: "Review work", exact: true })).toBeVisible();
+  requireLocalPage(page, origin);
+}
+
+export async function openVerificationQueue(page: Page) {
+  await openStaffPortal(page, "admin");
   await page.getByRole("link", { name: "Verifications", exact: true }).first().click();
   await expect(page.getByRole("heading", { name: "Review verification requests" })).toBeVisible();
-  requireLocalPage(page, origin);
+  await expect(page.getByRole("heading", { name: "Assign verification requests" })).toHaveCount(0);
+  requireLocalPage(page, process.env.PW_ADMIN_BASE_URL!);
+}
+
+export async function openSupervisorPortal(page: Page) {
+  await openStaffPortal(page, "supervisor");
+  await expect(page.getByRole("link", { name: "Moderation", exact: true })).toHaveCount(0);
+  await page.getByRole("link", { name: "Assign verification requests", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Assign verification requests", exact: true })).toBeVisible();
+  await expect(page.getByTestId("verification-review-panel")).toHaveCount(0);
+  requireLocalPage(page, process.env.PW_ADMIN_BASE_URL!);
+}
+
+// A separate browser context keeps the supervisor's login out of the verifier's tab.
+export async function assignVerificationByUi(browser: Browser, requestId: string) {
+  expect(requestId).toMatch(UUID_PATTERN);
+  const verifier = process.env.E2E_ADMIN_USERNAME?.trim();
+  const supervisor = process.env.E2E_SUPERVISOR_USERNAME?.trim();
+  if (!supervisor || !verifier || verifier === supervisor) throw new Error("Use two distinct fixture staff accounts.");
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await openSupervisorPortal(page);
+    const inputs = page.locator('[data-testid^="assignment-verifier-"]');
+    await expect(inputs.first()).toBeVisible();
+    const input = page.getByTestId(`assignment-verifier-${requestId}`);
+    const more = page.getByRole("button", { name: "Load more assignments" });
+    while (!(await input.count()) && await more.isVisible()) {
+      const count = await inputs.count();
+      await more.click();
+      await expect.poll(() => inputs.count()).toBeGreaterThan(count);
+    }
+    await expect(input).toBeVisible();
+    const assign = page.getByTestId(`assignment-submit-${requestId}`);
+    await input.fill(supervisor);
+    await expect(assign).toBeDisabled();
+    await input.fill(verifier);
+    await expect(assign).toBeEnabled();
+    const [reply] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith(`/oversight/assignments/${requestId}`)),
+      assign.click()
+    ]);
+    expect(reply.status()).toBe(200);
+    const item = await reply.json();
+    expect(Object.keys(item).sort()).toEqual(["assignedVerifier", "createdAt", "id", "revision"]);
+    expect(item.id).toBe(requestId);
+    expect(item.revision).toMatch(UUID_PATTERN);
+    expect(item.assignedVerifier === verifier).toBe(true);
+    await expect(page.getByText("Verifier assigned.", { exact: true })).toBeVisible();
+  } finally {
+    await page.close();
+  }
 }
 
 export async function confirmVerificationPhoto(page: Page) {
@@ -70,7 +134,9 @@ export async function submitGovernmentId(page: Page, memberUserId: string) {
     page.getByRole("button", { name: "Submit verification request" }).click()
   ]);
   expect(response.ok()).toBe(true);
-  const { id, userId, documentType } = await response.json();
+  const result = await response.json();
+  expect("assignmentId" in result).toBe(false);
+  const { id, userId, documentType } = result;
   expect(userId).toBe(memberUserId);
   expect(documentType).toBe("government_id");
   expect(id).toMatch(UUID_PATTERN);
@@ -144,6 +210,7 @@ export async function approveBookingWorker(browser: Browser, credentials: Member
     const requestId = await submitGovernmentId(member, userId);
     await expect(member.getByText("Pending review", { exact: true })).toBeVisible();
 
+    await assignVerificationByUi(browser, requestId);
     await openVerificationQueue(staff);
     await reviewVerificationByUi(staff, userId, requestId, "Government ID reviewed for the booking test.", "approved");
     await member.getByRole("button", { name: "Refresh verification" }).click();

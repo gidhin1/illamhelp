@@ -47,6 +47,9 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
       """, nativeQuery = true)
   String lockStaffRole(@Param("id") UUID id);
 
+  @Query(value = "SELECT duty FROM staff_review_grants WHERE user_id=:id ORDER BY duty FOR SHARE", nativeQuery = true)
+  java.util.List<String> lockReviewDuties(@Param("id") UUID id);
+
   @Modifying
   @Query(value = "INSERT INTO users (id,role,username) VALUES (:id,'pending_email',:name) ON CONFLICT DO NOTHING", nativeQuery = true)
   int reserveMember(@Param("id") UUID id, @Param("name") String name);

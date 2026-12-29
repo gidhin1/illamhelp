@@ -1,5 +1,10 @@
 import { spawnSync } from "node:child_process";
 
+// Only the test worker signs in. Keep both temporary identities out of the
+// servers, their child processes and the local readiness probe.
+export const serverEnvironment = "env -u E2E_ADMIN_USERNAME -u E2E_ADMIN_PASSWORD -u E2E_ADMIN_OTP_SECRET -u E2E_ADMIN_USER_ID " +
+  "-u E2E_SUPERVISOR_USERNAME -u E2E_SUPERVISOR_PASSWORD -u E2E_SUPERVISOR_OTP_SECRET -u E2E_SUPERVISOR_USER_ID";
+
 function isUrlReachable(url: string): boolean {
   const result = spawnSync(
     process.execPath,
@@ -20,7 +25,8 @@ fetch(url, { signal: controller.signal })
       url
     ],
     {
-      stdio: "ignore"
+      stdio: "ignore",
+      env: { PATH: process.env.PATH }
     }
   );
 

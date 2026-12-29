@@ -3,15 +3,30 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppButton } from "./components";
 import { StyleSheet, Text, View } from "react-native";
 
-import { saveAnalyticsPreference, useAnalyticsPreference } from "./analytics-preference";
+import { retryAnalyticsRead, saveAnalyticsPreference, useAnalyticsPreference } from "./analytics-preference";
 import { useAppTheme } from "./theme-context";
+
+export function AnalyticsRecoveryActions({ recovery, saving, testID }: {
+  recovery: "read" | "withdraw";
+  saving: boolean;
+  testID?: string;
+}): JSX.Element {
+  return <>
+    {recovery === "read" ? (
+      <AppButton label="Check again" disabled={saving} onPress={() => void retryAnalyticsRead()} />
+    ) : null}
+    <AppButton label={recovery === "read" ? "Keep analytics off" : "Retry saving"}
+      variant={recovery === "read" ? "secondary" : "primary"} disabled={saving} testID={testID}
+      onPress={() => void saveAnalyticsPreference(false)} />
+  </>;
+}
 
 export function AnalyticsConsentBanner({ inline = false }: { inline?: boolean } = {}): JSX.Element | null {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const { choice, ready, saving, error, retryWithdrawal } = useAnalyticsPreference();
+  const { choice, ready, saving, error, recovery } = useAnalyticsPreference();
 
-  if (!ready || (choice.updatedAt && !retryWithdrawal)) return null;
+  if (!ready || (choice.updatedAt && !recovery)) return null;
 
   const styles = StyleSheet.create({
     banner: {
@@ -46,12 +61,12 @@ export function AnalyticsConsentBanner({ inline = false }: { inline?: boolean } 
 
   });
 
-  if (retryWithdrawal) {
+  if (recovery) {
     return (
       <View style={styles.banner} accessibilityLabel="Analytics privacy choice">
         <Text style={styles.title}>Analytics are off</Text>
         {error ? <Text style={styles.body} accessibilityRole="alert">{error}</Text> : null}
-        <AppButton label="Retry saving" disabled={saving} onPress={() => void saveAnalyticsPreference(false)} />
+        <AnalyticsRecoveryActions recovery={recovery} saving={saving} />
       </View>
     );
   }

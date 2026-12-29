@@ -2,7 +2,7 @@
 
 [Search requirements](brd/marketplace.md) · [Media policy](MEDIA_MODERATION_POLICY.md) · [Operational gaps](brd/trust-operations.md) · [Release decisions](brd/acceptance.md)
 
-PostgreSQL controls job visibility. General search can use OpenSearch for public candidates. Discover has its own retrieval and ranking path. Automated media checks can reject confirmed technical violations. **Staff still decide whether job and profile media may be published.** Verification requests have a separate decision workflow. Document previews require a matching active verification request. Restrict access by individual assignment and entitlement before launch under VER-004.
+PostgreSQL controls job visibility. General search can use OpenSearch for public candidates. Discover has its own retrieval and ranking path. Automated media checks can reject confirmed technical violations. **Staff still decide whether job and profile media may be published.** Verification requests have a separate decision workflow. Document previews require a matching active verification request. Each preview requires the current verification grant and supervisor assignment for that request. VER-004 tracks the remaining evidence controls.
 
 ## General job search
 

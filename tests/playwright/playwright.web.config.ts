@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { pickBaseUrl, pickServerTarget } from "./server-targets";
+import { pickBaseUrl, pickServerTarget, serverEnvironment } from "./server-targets";
 
 const initialRepoRoot = existsSync(resolve(process.cwd(), "web", "package.json"))
   ? process.cwd()
@@ -96,21 +96,21 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `PORT="${apiPort}" NODE_ENV=test AUTH_RATE_LIMIT_MAX="${playwrightAuthRateLimitMax}" CORS_ORIGINS="${corsOrigins}" STRICT_ORIGIN_CHECK=true python3 scripts/run-api.py mvn -f api-java/pom.xml spring-boot:run`,
+      command: `${serverEnvironment} PORT="${apiPort}" NODE_ENV=test AUTH_RATE_LIMIT_MAX="${playwrightAuthRateLimitMax}" CORS_ORIGINS="${corsOrigins}" STRICT_ORIGIN_CHECK=true python3 scripts/run-api.py mvn -f api-java/pom.xml spring-boot:run`,
       url: apiTarget.healthUrl,
       timeout: 240_000,
       cwd: repoRoot,
       reuseExistingServer: reuseExistingServer || apiTarget.reuseExistingServer
     },
     {
-      command: `NEXT_PUBLIC_API_BASE_URL="${apiBaseUrl}" NEXT_PUBLIC_GA4_MEASUREMENT_ID="${ga4MeasurementId}" NEXT_PUBLIC_E2E_ANALYTICS_CONSENT="${e2eAnalyticsConsent}" bash ./scripts/start-web-playwright.sh`,
+      command: `${serverEnvironment} NEXT_PUBLIC_API_BASE_URL="${apiBaseUrl}" NEXT_PUBLIC_GA4_MEASUREMENT_ID="${ga4MeasurementId}" NEXT_PUBLIC_E2E_ANALYTICS_CONSENT="${e2eAnalyticsConsent}" bash ./scripts/start-web-playwright.sh`,
       url: webBaseUrl,
       timeout: 240_000,
       cwd: repoRoot,
       reuseExistingServer: reuseExistingServer || webTarget.reuseExistingServer
     },
     {
-      command: `NEXT_PUBLIC_API_BASE_URL="${apiBaseUrl}" PW_ADMIN_BASE_URL="${adminBaseUrl}" bash ./scripts/start-admin-playwright.sh`,
+      command: `${serverEnvironment} NEXT_PUBLIC_API_BASE_URL="${apiBaseUrl}" PW_ADMIN_BASE_URL="${adminBaseUrl}" bash ./scripts/start-admin-playwright.sh`,
       url: adminBaseUrl,
       timeout: 240_000,
       cwd: repoRoot,

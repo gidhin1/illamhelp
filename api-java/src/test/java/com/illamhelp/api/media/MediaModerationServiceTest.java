@@ -261,6 +261,7 @@ class MediaModerationServiceTest {
   private void screened(MediaAssetRepository repository, StorageService storage) {
     var fields = new java.util.HashMap<String,Object>();
     fields.put("reviewProof","proof");
+    fields.put("ownerUserId","owner");
     fields.putAll(Map.of("bucketName","quarantine", "objectKey","file","fileSizeBytes",5L,"contentType","image/png",
         "checksumSha256","source","completionEtag","tag","state","human_review_pending","purpose","profile"));
     fields.putAll(Map.of("screenedSha256","source","screenedEtag","tag","reviewBucket","approved","reviewKey","review/key",
@@ -275,21 +276,39 @@ class MediaModerationServiceTest {
     var repository = mock(MediaAssetRepository.class);
     var storage = mock(StorageService.class);
     var service = service(repository, mock(NotificationService.class), mock(AuditService.class), storage);
-    when(repository.findModerationMedia("media")).thenReturn(Map.of("state","human_review_pending"));
-    assertThat(service.getModerationDetails("staff","media",null).media().previewUrl()).isEmpty();
+    when(repository.lockReviewOwner("owner")).thenReturn("owner");
+    when(repository.findModerationMedia("media")).thenReturn(Map.of("state","human_review_pending", "ownerUserId","owner"));
+    assertThat(service.getModerationDetails(staff,"media",null).media().previewUrl()).isEmpty();
     screened(repository, storage);
     when(storage.headObject("quarantine","file")).thenReturn(new StorageService.UploadedObject("image/png",5L,"source","other"));
-    assertThat(service.getModerationDetails("staff","media",null).media().previewUrl()).isEmpty();
+    assertThat(service.getModerationDetails(staff,"media",null).media().previewUrl()).isEmpty();
     assertThatThrownBy(() -> service.reviewMedia(staff,"media",new MediaModerationService.ReviewMediaInput(
-        "approved",null,null,"sha"))).isInstanceOf(ApiException.class);
+        "approved",null,null,"sha", false))).isInstanceOf(ApiException.class);
     screened(repository,storage);
     when(storage.matchesReviewCopy(org.mockito.ArgumentMatchers.eq(false),any())).thenReturn(false);
-    assertThat(service.getModerationDetails("staff","media",null).media().previewUrl()).isEmpty();
+    assertThat(service.getModerationDetails(staff,"media",null).media().previewUrl()).isEmpty();
     verify(storage,org.mockito.Mockito.never()).presignedGet(any(),any(),any());
     for (String reason : List.of("", "manual", "policy_unknown")) {
       assertThatThrownBy(() -> service.reviewMedia(staff,"media",new MediaModerationService.ReviewMediaInput(
-          "rejected",reason,null,"sha"))).hasMessageContaining("valid reason");
+          "rejected",reason,null,"sha", false))).hasMessageContaining("valid reason");
     }
+  }
+
+  @Test
+  void disappearingOwnerStopsPreviewBeforeTheFinalMediaLock() {
+    var repository = mock(MediaAssetRepository.class);
+    var storage = mock(StorageService.class);
+    var service = service(repository, mock(NotificationService.class), mock(AuditService.class), storage);
+    screened(repository, storage);
+    assertThatThrownBy(() -> service.getModerationDetails(staff, "media", null))
+        .hasMessageContaining("Media asset not found");
+    verify(repository).lockReviewOwner("owner");
+    verify(repository).findModerationMedia("media");
+    assertThatThrownBy(() -> service.reviewMedia(staff, "media",
+        new MediaModerationService.ReviewMediaInput("approved", null, null, "sha", false)))
+        .hasMessageContaining("Media asset not found");
+    verify(repository, org.mockito.Mockito.never()).findPendingHumanReviewJobId("media");
+    verify(storage, org.mockito.Mockito.never()).presignedGet(any(), any(), any());
   }
 
   @Test
@@ -299,11 +318,12 @@ class MediaModerationServiceTest {
     MediaModerationService service = service(repository, mock(NotificationService.class),
         mock(AuditService.class), storage);
     screened(repository, storage);
+    when(repository.lockReviewOwner("owner")).thenReturn("owner");
     when(repository.listModerationJobs("media")).thenReturn(List.of());
     when(storage.presignedGet("approved", "review/key", "pin")).thenReturn(
         new StorageService.PresignedGetTicket("signed", "expires"));
 
-    MediaModerationService.ModerationMedia media = service.getModerationDetails("staff", "media", null).media();
+    MediaModerationService.ModerationMedia media = service.getModerationDetails(staff, "media", null).media();
 
     assertThat(media.previewUrl()).isEqualTo("signed");
     assertThat(media.previewUrlExpiresAt()).isEqualTo("expires");
@@ -316,17 +336,17 @@ class MediaModerationServiceTest {
         mock(AuditService.class), mock(StorageService.class));
     when(repository.listModerationQueue("human_review", "pending", null, "sample case", true, null, null, 101)).thenReturn(List.of());
 
-    assertThat(service.listModerationQueue("staff", "human_review", "pending", 100, " Sample Case ", true, null, null).items()).isEmpty();
+    assertThat(service.listModerationQueue(staff, "human_review", "pending", 100, " Sample Case ", true, null, null).items()).isEmpty();
     verify(repository).listModerationQueue("human_review", "pending", null, "sample case", true, null, null, 101);
-    assertThatThrownBy(() -> service.listModerationQueue("staff", null, null, 101, "", true, null, null))
+    assertThatThrownBy(() -> service.listModerationQueue(staff, null, null, 101, "", true, null, null))
         .isInstanceOf(ApiException.class).hasMessageContaining("page size");
-    assertThatThrownBy(() -> service.listModerationQueue("staff", null, null, 1, "", true, null, "verification_document"))
+    assertThatThrownBy(() -> service.listModerationQueue(staff, null, null, 1, "", true, null, "verification_document"))
         .isInstanceOf(ApiException.class).hasMessageContaining("media purpose");
-    assertThatThrownBy(() -> service.listModerationQueue("staff", "manual", "pending", 10, "", false, null, null))
+    assertThatThrownBy(() -> service.listModerationQueue(staff, "manual", "pending", 10, "", false, null, null))
         .isInstanceOf(ApiException.class).hasMessage("Unsupported moderation stage");
-    assertThatThrownBy(() -> service.listModerationQueue("staff", "human_review", "done", 10, "", false, null, null))
+    assertThatThrownBy(() -> service.listModerationQueue(staff, "human_review", "done", 10, "", false, null, null))
         .isInstanceOf(ApiException.class).hasMessage("Unsupported moderation status");
-    assertThatThrownBy(() -> service.listModerationQueue("staff", null, "pending", 10, "a".repeat(161), false, null, null))
+    assertThatThrownBy(() -> service.listModerationQueue(staff, null, "pending", 10, "a".repeat(161), false, null, null))
         .isInstanceOf(ApiException.class).hasMessage("Search must be 160 characters or fewer");
   }
 
@@ -337,17 +357,18 @@ class MediaModerationServiceTest {
     var storage = mock(StorageService.class);
     screened(repository, storage);
     MediaModerationService service = service(repository, notifications, mock(AuditService.class), storage);
+    when(repository.lockReviewOwner("owner")).thenReturn("owner");
     when(repository.findPendingHumanReviewJobId("media")).thenReturn("review");
     when(repository.completeHumanReviewJob(org.mockito.ArgumentMatchers.eq("review"), org.mockito.ArgumentMatchers.eq("approved"),
         org.mockito.ArgumentMatchers.eq("admin"), org.mockito.ArgumentMatchers.isNull(), anyString())).thenReturn(1);
     when(repository.updateHumanReviewState("media", "approved", null, "proof")).thenReturn(Map.of("ownerUserId", "owner"));
 
-    assertThat(service.reviewMedia(admin, "media", new MediaModerationService.ReviewMediaInput("approved", null, null, "sha"))
+    assertThat(service.reviewMedia(admin, "media", new MediaModerationService.ReviewMediaInput("approved", null, null, "sha", false))
         .ownerUserId()).isEqualTo("owner");
     verify(notifications).create(org.mockito.ArgumentMatchers.eq("owner"),
         org.mockito.ArgumentMatchers.eq("media_approved"), anyString(), anyString(), any());
     assertThatThrownBy(() -> service.reviewMedia(admin, "media",
-        new MediaModerationService.ReviewMediaInput("perhaps", null, null, "sha")))
+        new MediaModerationService.ReviewMediaInput("perhaps", null, null, "sha", false)))
         .isInstanceOf(ApiException.class).hasMessage("Unsupported media review decision");
   }
 
@@ -360,14 +381,14 @@ class MediaModerationServiceTest {
     screened(repository, storage);
     var service = service(repository, notifications, audit, storage);
     var denied = new ApiException(org.springframework.http.HttpStatus.FORBIDDEN, "Access withdrawn");
-    org.mockito.Mockito.doThrow(denied).when(guard).requireCurrent(staff);
+    org.mockito.Mockito.doNothing().doThrow(denied).when(guard).requireDuty(staff, "moderation");
 
     assertThatThrownBy(() -> service.reviewMedia(staff, "media",
-        new MediaModerationService.ReviewMediaInput("approved", null, null, "sha"))).isSameAs(denied);
+        new MediaModerationService.ReviewMediaInput("approved", null, null, "sha", false))).isSameAs(denied);
     var order = org.mockito.Mockito.inOrder(storage, guard);
     order.verify(storage).headObject("quarantine", "file");
     order.verify(storage).matchesReviewCopy(org.mockito.ArgumentMatchers.eq(false), any());
-    order.verify(guard).requireCurrent(staff);
+    order.verify(guard).requireDuty(staff, "moderation");
     verify(repository).findModerationMedia("media");
     org.mockito.Mockito.verifyNoMoreInteractions(repository);
     verifyNoInteractions(notifications, audit);
@@ -380,12 +401,13 @@ class MediaModerationServiceTest {
     var storage = mock(StorageService.class);
     screened(repository, storage);
     MediaModerationService service = service(repository, notifications, mock(AuditService.class), storage);
+    when(repository.lockReviewOwner("owner")).thenReturn("owner");
     when(repository.findPendingHumanReviewJobId("media")).thenReturn("review");
     when(repository.completeHumanReviewJob(org.mockito.ArgumentMatchers.eq("review"), org.mockito.ArgumentMatchers.eq("approved"),
         org.mockito.ArgumentMatchers.eq("admin"), org.mockito.ArgumentMatchers.isNull(), anyString())).thenReturn(0);
 
     assertThatThrownBy(() -> service.reviewMedia(admin, "media",
-        new MediaModerationService.ReviewMediaInput("approved", null, null, "sha")))
+        new MediaModerationService.ReviewMediaInput("approved", null, null, "sha", false)))
         .isInstanceOf(ApiException.class).hasMessage("No matching review is pending. Refresh the review queue.");
     verifyNoInteractions(notifications);
   }

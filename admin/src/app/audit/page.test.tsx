@@ -14,7 +14,11 @@ vi.mock("@/components/PageShell", () => ({ PageShell: ({ children }: { children:
 vi.mock("@/components/session/RequireAdminSession", () => ({
   RequireAdminSession: ({ children }: { children: ReactNode }) => children
 }));
-vi.mock("@/components/session/SessionProvider", () => ({ useSession: () => ({ accessToken: "fixture" }) }));
+vi.mock("@/components/session/SessionProvider", () => ({
+  useSession: () => ({ accessToken: "fixture", reviewAccess: {
+    badge: false, assignment: false, verification: false, moderation: false
+  } })
+}));
 vi.mock("@/lib/api", async original => ({
   ...await original<typeof import("@/lib/api")>(), fetchMemberTimeline: vi.fn()
 }));
@@ -22,7 +26,7 @@ vi.mock("@illamhelp/shared-types/messages/staffAudit", async original => {
   const { staffAudit: copy } = await original<typeof import("@illamhelp/shared-types/messages/staffAudit")>();
   return {
     staffAudit: {
-      ...copy, title: "اختبار ⟦Activity⟧", approved: "⟦decision⟧", alternatePhone: "⟦backup number⟧",
+      ...copy, title: "اختبار ⟦Activity⟧", approved: "⟦decision⟧", alternatePhone: "⟦backup दूरभाष⟧",
       expired: "⟦ended⟧", both: "⟦combined⟧", olderEvents: "⟦previous events⟧"
     }
   };
@@ -35,16 +39,16 @@ const timeline: AdminTimelineResponse = {
   accessRequests: Array.from({ length: 5 }, (_, index) => ({
     id: String(index), ownerUserId: "case_123", requesterUserId: "other_" + index,
     requestedFields: [index ? "email" : "alternate_phone"], status: index ? "pending" : "approved",
-    purpose: "Repair घर " + index, createdAt: date, resolvedAt: null
+    createdAt: date, resolvedAt: null
   })),
-  consentGrants: [{
-    id: "grant", ownerUserId: "case_123", granteeUserId: "other_0", grantedFields: ["phone"],
-    status: "expired", purpose: "Repair", grantedAt: date, expiresAt: date, revokedAt: null,
-    revokeReason: "private note"
-  }],
+  consentGrants: Array.from({ length: 5 }, (_, index) => ({
+    id: "grant_" + index, ownerUserId: "case_123", granteeUserId: "other_" + index, grantedFields: ["phone"],
+    status: "expired", grantedAt: date, expiresAt: date, revokedAt: null
+  })),
   auditEvents: Array.from({ length: 10 }, (_, index) => ({
-    id: String(index), actorUserId: "other_0", targetUserId: "case_123", eventType: "member_timeline_viewed",
-    metadata: { notes: "private note" }, purpose: null, createdAt: date
+    id: String(index), actorUserId: "other_0", targetUserId: "case_123",
+    eventType: index ? "member_timeline_viewed" : "member_verification_changed",
+    metadata: index ? {} : { verified: true }, createdAt: date
   }))
 };
 const fetchTimeline = vi.mocked(fetchMemberTimeline);
@@ -79,7 +83,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("TC-LNG-004-C filters visible labels and preserves audit identifiers and mixed-script evidence", () => {
+it("TC-ADM-003-A keeps the redacted timeline available without providing a manual badge action", () => {
+  const summary = host.querySelector('[data-testid="timeline-member-summary"]')!;
+  expect(summary.textContent).toContain(timeline.member.publicUserId);
+  expect(summary.querySelector("button, input, a")).toBeNull();
+  expect(host.textContent).not.toMatch(/private note|change badge|remove badge|set verified/i);
+  expect(host.querySelector('[data-testid="timeline-audit-events"]')?.textContent).toContain("member_verification_changed");
+  for (const [section, columns] of [["access-requests", 4], ["consent-grants", 4], ["audit-events", 3]] as const) {
+    const card = host.querySelector(`[data-testid="timeline-${section}"]`)!;
+    expect(card.querySelectorAll("thead th")).toHaveLength(columns);
+    expect(card.querySelectorAll("tbody tr:first-child td")).toHaveLength(columns);
+  }
+});
+
+it("TC-LNG-004-C filters visible labels and preserves audit identifiers and mixed-script field labels", () => {
   expect(fetchTimeline).toHaveBeenCalledWith("case_123", "fixture", 100);
   expect(host.querySelector("h1")?.textContent).toBe(staffAudit.title);
   expect(host.querySelector("h2 bdi")?.textContent).toBe("case_123");
@@ -93,15 +110,17 @@ it("TC-LNG-004-C filters visible labels and preserves audit identifiers and mixe
     for (const layout of ["tbody tr", "article"]) {
       const rows = host.querySelectorAll(requests + " " + layout);
       expect(rows).toHaveLength(1);
-      expect(rows[0].textContent).toContain("Repair घर 0");
+      expect(rows[0].textContent).toContain(staffAudit.alternatePhone);
       expect(rows[0].textContent).toContain(staffAudit.requester({ memberId: "other_0" }));
     }
   }
   const events = '[data-testid="timeline-audit-events"]';
   expect(host.querySelector(events + ' bdi[dir="ltr"]')?.textContent).toBe("other_0 → case_123");
-  input(events + ' input[type="search"]', "private note");
-  expect(host.querySelector(events + " table")).toBeNull();
-  expect(host.querySelector(events + " article")).toBeNull();
+  for (const [section, query] of [[requests, "private note"], ['[data-testid="timeline-consent-grants"]', "private note"], [events, "true"]]) {
+    input(section + ' input[type="search"]', query);
+    expect(host.querySelector(section + " table")).toBeNull();
+    expect(host.querySelector(section + " article")).toBeNull();
+  }
 });
 
 it("TC-SCR-047-A replaces missing member details with safe lookup instructions", async () => {

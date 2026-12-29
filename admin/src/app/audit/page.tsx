@@ -31,7 +31,7 @@ import {
 } from "@/lib/api";
 import { appendTimeline, checkTimelineMember, mustClearRows, TimelineMemberChangedError, timelineCursor } from "@/lib/review";
 
-// IDs, event types and member-entered purposes stay literal audit evidence.
+// IDs and event types stay literal audit evidence.
 // Contact field and status codes have labels. Filter on those same labels.
 const memberIdExample = "member_abc123";
 const roleLabels = new Map([
@@ -191,11 +191,6 @@ function AuditContent(): React.JSX.Element {
       cell: ({ row }) => <bdi>{fieldList(row.original.requestedFields)}</bdi>
     },
     {
-      accessorKey: "purpose",
-      header: staffAudit.purpose,
-      cell: ({ row }) => <bdi className="muted-text">{row.original.purpose}</bdi>
-    },
-    {
       accessorKey: "createdAt",
       header: staffAudit.date,
       cell: ({ row }) => <bdi>{formatDate(row.original.createdAt)}</bdi>
@@ -224,11 +219,6 @@ function AuditContent(): React.JSX.Element {
       cell: ({ row }) => <bdi>{fieldList(row.original.grantedFields)}</bdi>
     },
     {
-      accessorKey: "purpose",
-      header: staffAudit.purpose,
-      cell: ({ row }) => <bdi className="muted-text">{row.original.purpose}</bdi>
-    },
-    {
       accessorKey: "grantedAt",
       header: staffAudit.date,
       cell: ({ row }) => <bdi>{formatDate(row.original.grantedAt)}</bdi>
@@ -249,11 +239,6 @@ function AuditContent(): React.JSX.Element {
           <bdi>{row.original.actorUserId ?? staffAudit.system}</bdi> → <bdi>{row.original.targetUserId ?? staffAudit.notApplicable}</bdi>
         </bdi>
       )
-    },
-    {
-      accessorKey: "purpose",
-      header: staffAudit.context,
-      cell: ({ row }) => <bdi className="muted-text">{row.original.purpose || "-"}</bdi>
     },
     {
       accessorKey: "createdAt",
@@ -333,7 +318,7 @@ function AuditContent(): React.JSX.Element {
                   <VisibleRows key={starts.accessRequests} label={staffAudit.filterRequests}
                     hint={staffAudit.findSharing}
                     rows={timeline.accessRequests.slice(starts.accessRequests, starts.accessRequests + pageSize)}
-                    fields={row => [row.requesterUserId, row.ownerUserId, statusLabel(row.status), fieldList(row.requestedFields), row.purpose, formatDate(row.createdAt)]}>
+                    fields={row => [row.requesterUserId, row.ownerUserId, statusLabel(row.status), fieldList(row.requestedFields), formatDate(row.createdAt)]}>
                     {rows => <DataTable ariaLabel={staffAudit.requests} columns={accessColumns} manualPagination data={rows} />}
                   </VisibleRows>
                 )}
@@ -349,7 +334,7 @@ function AuditContent(): React.JSX.Element {
                   <VisibleRows key={starts.consentGrants} label={staffAudit.filterGrants}
                     hint={staffAudit.findSharing}
                     rows={timeline.consentGrants.slice(starts.consentGrants, starts.consentGrants + pageSize)}
-                    fields={row => [row.ownerUserId, row.granteeUserId, statusLabel(row.status), fieldList(row.grantedFields), row.purpose, formatDate(row.grantedAt)]}>
+                    fields={row => [row.ownerUserId, row.granteeUserId, statusLabel(row.status), fieldList(row.grantedFields), formatDate(row.grantedAt)]}>
                     {rows => <DataTable ariaLabel={staffAudit.approvals} columns={grantColumns} manualPagination data={rows} />}
                   </VisibleRows>
                 )}
@@ -366,7 +351,7 @@ function AuditContent(): React.JSX.Element {
                 <VisibleRows key={starts.auditEvents} label={staffAudit.filterEvents}
                   hint={staffAudit.findEvents}
                   rows={timeline.auditEvents.slice(starts.auditEvents, starts.auditEvents + pageSize)}
-                  fields={row => [row.actorUserId ?? staffAudit.system, row.targetUserId ?? staffAudit.notApplicable, row.eventType, row.purpose || "-", formatDate(row.createdAt)]}>
+                  fields={row => [row.actorUserId ?? staffAudit.system, row.targetUserId ?? staffAudit.notApplicable, row.eventType, formatDate(row.createdAt)]}>
                   {rows => <DataTable ariaLabel={staffAudit.events} columns={auditColumns} manualPagination data={rows} />}
                 </VisibleRows>
               )}

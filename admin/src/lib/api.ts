@@ -4,12 +4,6 @@ import { createMediaClient, type ModerationDetails, type ModerationProcessResult
 
 export type AppRole = "both" | "seeker" | "provider" | "admin" | "support";
 
-type MetadataValue = unknown;
-
-interface MetadataDto {
-  [key: string]: MetadataValue;
-}
-
 export interface ApiErrorPayload {
   code?: string;
   statusCode?: number;
@@ -95,7 +89,6 @@ export interface AdminTimelineResponse {
     requesterUserId: string;
     ownerUserId: string;
     requestedFields: string[];
-    purpose: string;
     status: string;
     createdAt: string;
     resolvedAt: string | null;
@@ -105,20 +98,17 @@ export interface AdminTimelineResponse {
     ownerUserId: string;
     granteeUserId: string;
     grantedFields: string[];
-    purpose: string;
     status: string;
     grantedAt: string;
     expiresAt: string | null;
     revokedAt: string | null;
-    revokeReason: string | null;
   }>;
   auditEvents: Array<{
     id: string;
     eventType: string;
-    purpose: string | null;
     actorUserId: string | null;
     targetUserId: string | null;
-    metadata: MetadataDto;
+    metadata: { verified?: boolean };
     createdAt: string;
   }>;
 }
@@ -152,7 +142,8 @@ async function apiRequest<T>(
   const expire = accessToken ? staffExpiry.capture(accessToken) : undefined;
   // The identity check handles its own denial and ends the session. A denied
   // staff action may be specific to one record and calls for a fresh check.
-  const deny = accessToken && path.startsWith("/admin/") ? staffAccessDenied.capture(accessToken) : undefined;
+  const deny = accessToken && path.startsWith("/admin/") && path !== "/admin/oversight/review-access"
+    ? staffAccessDenied.capture(accessToken) : undefined;
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     signal: options.signal ?? AbortSignal.timeout(30_000),
@@ -200,6 +191,23 @@ export function logoutStaff(refreshToken: string): Promise<unknown> {
 
 export function authMe(accessToken: string): Promise<AuthenticatedUser> {
   return apiRequest<AuthenticatedUser>("/auth/me", { cache: "no-store" }, accessToken);
+}
+
+export interface ReviewAccess {
+  moderation: boolean;
+  verification: boolean;
+  assignment: boolean;
+  badge: boolean;
+}
+
+export async function getReviewAccess(accessToken: string): Promise<ReviewAccess> {
+  const access = await apiRequest<ReviewAccess>("/admin/oversight/review-access", { cache: "no-store" }, accessToken);
+  if (typeof access?.moderation !== "boolean" || typeof access.verification !== "boolean" ||
+      typeof access.assignment !== "boolean" || typeof access.badge !== "boolean") {
+    throw new Error("Invalid review access");
+  }
+  const { moderation, verification, assignment, badge } = access;
+  return { moderation, verification, assignment, badge };
 }
 
 export function listModerationQueue(
@@ -318,10 +326,49 @@ export interface CursorPageResponse<T> {
   total: number;
 }
 
+export type AssignedVerification = VerificationRecord & { assignmentId: string };
+export interface VerificationAssignment {
+  id: string;
+  createdAt: string;
+  revision: string;
+  assignedVerifier: string | null;
+}
+
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const validId = (value: unknown): value is string => typeof value === "string" && uuid.test(value);
+
+function validAssignment(row: VerificationAssignment) {
+  return validId(row?.id) && validId(row.revision) && Object.keys(row).length === 4 && nonBlankText(row.createdAt) &&
+    Number.isFinite(Date.parse(row.createdAt)) &&
+    (row.assignedVerifier === null || nonBlankText(row.assignedVerifier));
+}
+
+export async function listAssignments(accessToken: string, cursor?: string) {
+  const params = new URLSearchParams({ limit: "20" });
+  if (cursor) params.set("cursor", cursor);
+  const page = await apiRequest<Omit<CursorPageResponse<VerificationAssignment>, "total">>(
+    `/admin/oversight/assignments?${params}`, { cache: "no-store" }, accessToken);
+  if (!Array.isArray(page?.items) || !Number.isInteger(page.limit) || page.limit < 1 || page.limit > 20 ||
+      page.items.length > page.limit || !page.items.every(validAssignment) ||
+      new Set(page.items.map(item => item.id)).size !== page.items.length ||
+      (page.nextCursor !== null && !nonBlankText(page.nextCursor))) throw new Error("Invalid assignment queue");
+  return page;
+}
+
+export async function assignVerifier(id: string, verifier: string, revision: string, accessToken: string) {
+  if (!validId(id) || !validId(revision) || !nonBlankText(verifier)) throw new Error("Invalid assignment");
+  const result = await apiRequest<VerificationAssignment>(`/admin/oversight/assignments/${id}`, {
+    method: "POST", body: JSON.stringify({ verifier, revision })
+  }, accessToken);
+  if (!validAssignment(result) || result.id !== id || result.revision === revision ||
+      result.assignedVerifier?.toLowerCase() !== verifier.toLowerCase()) throw new Error("Missing assignment receipt");
+  return result;
+}
+
 export function listVerifications(
   params: { status?: string; limit?: number; cursor?: string; query?: string; newestFirst?: boolean },
   accessToken: string
-): Promise<CursorPageResponse<VerificationRecord>> {
+): Promise<CursorPageResponse<AssignedVerification>> {
   const qs = new URLSearchParams();
   if (params.status) qs.set("status", params.status);
   if (params.limit != null) qs.set("limit", String(params.limit));
@@ -329,7 +376,7 @@ export function listVerifications(
   if (params.query) qs.set("query", params.query);
   if (params.newestFirst !== undefined) qs.set("newestFirst", String(params.newestFirst));
   const q = qs.toString();
-  return apiRequest<CursorPageResponse<VerificationRecord>>(
+  return apiRequest<CursorPageResponse<AssignedVerification>>(
     q ? `/admin/oversight/verifications?${q}` : "/admin/oversight/verifications",
     { cache: "no-store" },
     accessToken
@@ -337,7 +384,7 @@ export function listVerifications(
     if (!Array.isArray(page?.items) || !Number.isSafeInteger(page.total) || page.total < page.items.length ||
         !Number.isInteger(page.limit) || page.limit < 1 || page.limit > 100 || page.items.length > page.limit ||
         (page.nextCursor !== null && !nonBlankText(page.nextCursor)) ||
-        !page.items.every(isVerification)) {
+        !page.items.every(row => isVerification(row) && validId(row.assignmentId))) {
       throw new Error("Invalid verification queue");
     }
     return page;
@@ -362,11 +409,17 @@ function isVerification(record: VerificationRecord): boolean {
     (record.reviewedAt === null || nonBlankText(record.reviewedAt));
 }
 
-export function reviewVerification(
+export async function reviewVerification(
   requestId: string,
-  payload: { decision: "approved" | "rejected"; notes?: string },
+  payload: {
+    decision: "approved" | "rejected";
+    notes?: string;
+    assignmentId: string;
+    reviewedVideos?: { mediaId: string; reviewedSha256: string }[];
+  },
   accessToken: string
 ): Promise<VerificationRecord> {
+  if (!validId(payload.assignmentId)) throw new Error("Missing review assignment");
   return apiRequest<VerificationRecord>(
     `/admin/oversight/verifications/${requestId}/review`,
     {

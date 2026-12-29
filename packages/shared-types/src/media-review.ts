@@ -11,4 +11,8 @@ export function pendingMediaReviewLabel(state: string): string {
 }
 
 export const mediaAppealReceipt = "Review requested. Your upload stays hidden while we review it.";
-export const mediaAppealError = "We couldn’t request a review. Try again.";
+export function mediaAppealError(error: unknown): string {
+  return error instanceof Error && "statusCode" in error && error.statusCode === 429
+    ? "We couldn’t queue your review. Wait for a review to finish or try again later."
+    : "We couldn’t request a review. Try again.";
+}

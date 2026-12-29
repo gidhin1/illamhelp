@@ -2,9 +2,10 @@ import { staffTools } from "@illamhelp/shared-types/messages/staffTools";
 import { formatUiError, type CursorPageResponse } from "./api";
 import { appendRows, mustClearRows } from "./review";
 
-export type QueueLoader<T> = (cursor?: string) => Promise<CursorPageResponse<T>>;
+type StaffPage<T> = Omit<CursorPageResponse<T>, "total"> & { total?: number };
+export type QueueLoader<T> = (cursor?: string) => Promise<StaffPage<T>>;
 export type QueueResult<T> = {
-  page?: CursorPageResponse<T>;
+  page?: StaffPage<T>;
   error?: string;
   loadingMore?: boolean;
 };
@@ -24,7 +25,7 @@ export function createStaffQueue<T>(rowKey: (item: T) => string) {
     load: QueueLoader<T>,
     receive: (result: QueueResult<T>) => void,
     search: string,
-    previous?: CursorPageResponse<T>
+    previous?: StaffPage<T>
   ) {
     cancel();
     const id = generation;

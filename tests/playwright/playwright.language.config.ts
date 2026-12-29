@@ -1,3 +1,4 @@
+import { serverEnvironment } from "./server-targets";
 import { defineConfig } from "@playwright/test";
 
 const sample = process.env.PW_LANGUAGE_SAMPLE;
@@ -19,7 +20,7 @@ export default defineConfig({
   retries: 0,
   use: { headless: true, trace: "off", video: "off", screenshot: "off" },
   webServer: Object.entries(targets).map(([app, port]) => ({
-    command: `env -u E2E_ADMIN_USERNAME -u E2E_ADMIN_PASSWORD -u E2E_ADMIN_OTP_SECRET node node_modules/next/dist/bin/next start -H 127.0.0.1 -p ${port}`,
+    command: `${serverEnvironment} node node_modules/next/dist/bin/next start -H 127.0.0.1 -p ${port}`,
     cwd: `../../${app}`,
     url: `http://127.0.0.1:${port}/auth/login`,
     reuseExistingServer: false

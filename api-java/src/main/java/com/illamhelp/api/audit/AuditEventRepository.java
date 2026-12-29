@@ -35,7 +35,7 @@ public interface AuditEventRepository extends JpaRepository<AuditEventEntity, UU
 
   @Query(value = """
       SELECT r.id, requester.username AS "requesterUserId", owner.username AS "ownerUserId",
-             r.requested_fields AS "requestedFields", r.purpose, r.status::text,
+             r.requested_fields AS "requestedFields", r.status::text,
              r.created_at AS "createdAt", r.resolved_at AS "resolvedAt"
       FROM pii_access_requests r
       JOIN users requester ON requester.id = r.requester_user_id JOIN users owner ON owner.id = r.owner_user_id
@@ -49,9 +49,9 @@ public interface AuditEventRepository extends JpaRepository<AuditEventEntity, UU
 
   @Query(value = """
       SELECT g.id, owner.username AS "ownerUserId", grantee.username AS "granteeUserId",
-             g.granted_fields AS "grantedFields", g.purpose, effective_grant_status(g) AS status,
+             g.granted_fields AS "grantedFields", effective_grant_status(g) AS status,
              g.granted_at AS "grantedAt", g.expires_at AS "expiresAt",
-             g.revoked_at AS "revokedAt", g.revoke_reason AS "revokeReason"
+             g.revoked_at AS "revokedAt"
       FROM pii_consent_grants g
       JOIN users owner ON owner.id = g.owner_user_id JOIN users grantee ON grantee.id = g.grantee_user_id
       WHERE (g.owner_user_id = cast(:userId as uuid) OR g.grantee_user_id = cast(:userId as uuid))
@@ -63,8 +63,11 @@ public interface AuditEventRepository extends JpaRepository<AuditEventEntity, UU
       @Param("cursorId") String cursorId, @Param("limit") int limit);
 
   @Query(value = """
-      SELECT ae.id, ae.event_type AS "eventType", ae.purpose, actor.username AS "actorUserId",
-             target.username AS "targetUserId", ae.metadata::text AS metadata, ae.created_at AS "createdAt"
+      SELECT ae.id, ae.event_type AS "eventType", actor.username AS "actorUserId",
+             target.username AS "targetUserId", ae.created_at AS "createdAt",
+             CASE WHEN ae.event_type = 'member_verification_changed'
+                    AND jsonb_typeof(ae.metadata->'verified') = 'boolean'
+                  THEN (ae.metadata->>'verified')::boolean END AS verified
       FROM audit_events ae LEFT JOIN users actor ON actor.id = ae.actor_user_id LEFT JOIN users target ON target.id = ae.target_user_id
       WHERE (ae.actor_user_id = cast(:userId as uuid) OR ae.target_user_id = cast(:userId as uuid))
         AND (cast(:cursorTime as text) IS NULL

@@ -19,6 +19,8 @@ import {
   AuthenticatedUser,
   ApiRequestError,
   authMe,
+  getReviewAccess,
+  type ReviewAccess,
   staffAccessDenied,
   staffExpiry
 } from "@/lib/api";
@@ -29,12 +31,13 @@ interface SessionView {
   loginId: string | null;
   accessToken: string | null;
   user: AuthenticatedUser | null;
+  reviewAccess: ReviewAccess | null;
   loading: boolean;
   error: AccessIssue | null;
 }
 
 const checkingAccess: SessionView = {
-  loginId: null, accessToken: null, user: null, loading: true, error: null
+  loginId: null, accessToken: null, user: null, reviewAccess: null, loading: true, error: null
 };
 
 interface SessionContextValue extends SessionView {
@@ -85,9 +88,11 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
       checkingIdentity = true;
       const me = await authMe(session.accessToken);
       if (request !== check.current) return;
+      const reviewAccess = checkAdminAccess(me) ? await getReviewAccess(session.accessToken) : null;
+      if (request !== check.current) return;
       const active = readSession();
       if (active?.loginId !== initial.loginId || active.accessToken !== expected) return clearView(false);
-      setView({ loginId: session.loginId, accessToken: expected, user: me, error: null, loading: false });
+      setView({ loginId: session.loginId, accessToken: expected, user: me, reviewAccess, error: null, loading: false });
     } catch (requestError) {
       if (request !== check.current) return;
       const active = readSession();
@@ -145,16 +150,19 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
         }
         const receivedAt = Date.now();
         let me: AuthenticatedUser;
+        let reviewAccess: ReviewAccess;
         try {
           me = await authMe(candidate.accessToken);
+          if (!isCurrent()) return false;
+          if (!confirmedMember(me, candidate.userId, candidate.publicUserId)) return refuse("verifyFailed");
+          if (!checkAdminAccess(me)) return refuse("contactAdmin");
+          reviewAccess = await getReviewAccess(candidate.accessToken);
         } catch (error) {
           if (!isCurrent()) return false;
           return refuse(error instanceof ApiRequestError && error.statusCode === 403 &&
             error.code === "STAFF_ACCESS_UNAVAILABLE" ? "contactAdmin" : "verifyFailed");
         }
         if (!isCurrent()) return false;
-        if (!confirmedMember(me, candidate.userId, candidate.publicUserId)) return refuse("verifyFailed");
-        if (!checkAdminAccess(me)) return refuse("contactAdmin");
         const expiresIn = candidate.expiresIn - (Date.now() - receivedAt) / 1000;
         if (expiresIn <= 0) return refuse("expired");
 
@@ -164,7 +172,7 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
         candidate = undefined;
         const accepted = saveSession(verified);
         check.current++;
-        setView({ loginId: accepted.loginId, accessToken: accepted.accessToken, user: me, error: null, loading: false });
+        setView({ loginId: accepted.loginId, accessToken: accepted.accessToken, user: me, reviewAccess, error: null, loading: false });
         return true;
       } catch (error) {
         if (!isCurrent()) return false;
@@ -255,7 +263,7 @@ export function SessionProvider({ children }: { children: ReactNode }): React.JS
     () => ({
       ...(verifying ? { ...checkingAccess, loginId: view.loginId } : view),
       verifying,
-      hasAdminAccess: !verifying && checkAdminAccess(view.user),
+      hasAdminAccess: !verifying && !!view.reviewAccess && checkAdminAccess(view.user),
       applyAuthSession,
       refreshUser,
       signOut

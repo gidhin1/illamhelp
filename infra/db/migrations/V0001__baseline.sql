@@ -469,6 +469,13 @@ CREATE TABLE job_search_delivery_failures (
   failed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- A successful staff login never confers a review duty.
+CREATE TABLE staff_review_grants (
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  duty TEXT NOT NULL CHECK (duty IN ('moderation', 'verification', 'assignment', 'badge')),
+  PRIMARY KEY (user_id, duty)
+);
+
 CREATE TABLE verification_requests (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id),
@@ -476,6 +483,8 @@ CREATE TABLE verification_requests (
   document_type TEXT NOT NULL,
   notes TEXT,
   status verification_status NOT NULL DEFAULT 'pending',
+  assigned_verifier_user_id UUID REFERENCES users(id) ON DELETE SET NULL CHECK (assigned_verifier_user_id <> user_id),
+  assignment_id UUID NOT NULL DEFAULT gen_random_uuid(),
   reviewer_user_id UUID REFERENCES users(id),
   reviewer_notes TEXT,
   reviewed_at TIMESTAMPTZ,
@@ -483,6 +492,45 @@ CREATE TABLE verification_requests (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE INDEX verification_assignee_queue ON verification_requests (assigned_verifier_user_id, created_at, id);
+
+-- Serialize grants with role changes. A duty is revoked and reissued, never transferred.
+CREATE FUNCTION check_review_grant() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    RAISE EXCEPTION 'Revoke and reissue staff duties instead of changing them';
+  END IF;
+  PERFORM 1 FROM users WHERE id = NEW.user_id AND role IN ('admin', 'support') FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'A staff account is required';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER check_review_grant BEFORE INSERT OR UPDATE ON staff_review_grants
+  FOR EACH ROW EXECUTE FUNCTION check_review_grant();
+
+CREATE FUNCTION revoke_review_duties() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  DELETE FROM staff_review_grants WHERE user_id = OLD.id;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER withdraw_review_duties AFTER UPDATE OF role ON users
+  FOR EACH ROW WHEN (OLD.role IS DISTINCT FROM NEW.role) EXECUTE FUNCTION revoke_review_duties();
+
+-- Regranting a duty must never revive an old case assignment or a stale decision.
+CREATE FUNCTION clear_verification_assignments() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE verification_requests SET assigned_verifier_user_id = NULL,
+    assignment_id = gen_random_uuid(), updated_at = now()
+  WHERE assigned_verifier_user_id = OLD.user_id;
+  RETURN OLD;
+END;
+$$;
+CREATE TRIGGER withdraw_verification_assignments AFTER DELETE ON staff_review_grants
+  FOR EACH ROW WHEN (OLD.duty = 'verification') EXECUTE FUNCTION clear_verification_assignments();
 
 -- Match the ordered, private proof checked by VerificationEvidence at staff review.
 -- No object keys or document details are copied into jobs, member responses or alerts.

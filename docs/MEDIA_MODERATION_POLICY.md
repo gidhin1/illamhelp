@@ -4,7 +4,7 @@
 
 This policy covers service photos and videos attached to jobs and member profiles, including portfolios, work evidence and before-and-after examples. [Trust operations](brd/trust-operations.md) tracks which controls are implemented and which still need release evidence.
 
-Verification documents stay out of member galleries and ordinary moderation lists. File safety and duration checks apply. Public contact-overlay rules do not apply to identity evidence. Staff preview requires an active verification request for that owner and document. Individual reviewer assignment and entitlement checks remain open under VER-004 and ADM-003.
+Verification documents stay out of member galleries and ordinary moderation lists. File safety and duration checks apply. Public contact-overlay rules do not apply to identity evidence. Staff preview requires an active verification request for that owner and document. Only a verifier with an explicit duty and a current supervisor assignment can preview those documents. VER-004 and ADM-003 track remaining operational checks.
 
 ## Policy Principles
 
@@ -37,11 +37,13 @@ Verification documents stay out of member galleries and ordinary moderation list
 
 ## Media states
 
-A ticket begins in `uploaded`. Confirmation sends an eligible job or profile item to `scanning`. A technical rejection ends in `rejected`. Items requiring staff review enter `human_review_pending`. A successful review request on an eligible rejection enters `appeal_pending`. A staff decision records `approved` or `rejected`. The [schema](../infra/db/migrations/V0001__baseline.sql) also defines `ai_reviewed` and `appeal_resolved`. Neither permits member playback.
+A ticket begins in `uploaded`. Confirmation sends an eligible job or profile item to `scanning`. A technical rejection ends in `rejected`. Items requiring staff review enter `human_review_pending`. A successful review request on an eligible rejection enters `appeal_pending`. An appeal must reserve capacity under the same owner lock as a new public upload. When all 64 slots are occupied, keep the rejection unchanged and allow retry later. Replaying an existing pending appeal requires no new slot. A staff decision records `approved` or `rejected`. The [schema](../infra/db/migrations/V0001__baseline.sql) also defines `ai_reviewed` and `appeal_resolved`. Neither permits member playback.
 
-**Safe files and private documents.** Require a clean malware result, complete digest check and sanitized copy before preview. Identity evidence skips public content rules. Only its matching active request can open the private copy. File clearance never verifies identity. A reviewer must check visible content, reject private identifiers, select an allowed reason and confirm the checksum of the copy reviewed. Missing evidence blocks publication. See [scanner operation](SEARCH_MODERATION.md#queue-operations-and-access).
+**Safe files and private documents.** Require a clean malware result, complete digest check and sanitized copy before preview. Identity evidence skips public content rules. Only the verifier assigned by a supervisor can open the private copy through its active request. Grant ordinary moderation separately. A supervisor may assign cases without seeing evidence. File clearance never verifies identity. A reviewer must check visible content, reject private identifiers, select an allowed reason and confirm the checksum of the copy reviewed. Missing evidence blocks publication. See [scanner operation](SEARCH_MODERATION.md#queue-operations-and-access).
 
-**Concurrent decisions.** Check the file and preview before opening the decision transaction. Recheck the reviewer’s staff role under lock before committing. If access has changed, close the preview and sign in again. Only the winning decision sends an owner notice. If a reply is lost, reload the item and verify the recorded reviewer and outcome before deciding whether anything remains to do.
+**Video review.** Require decoded playback to advance and the reviewer to confirm the clip. Bind the decision to the screened copy and, for a verification case, each reviewed video digest and current assignment. These checks record a reviewer’s statement. They cannot prove a person watched every frame. Failed playback, expiry or a changed file requires another preview. A terminal technical rejection never requires opening an unsafe file.
+
+**Concurrent decisions.** Check the file and preview before opening the decision transaction. Recheck the reviewer’s current role, duty and any required assignment under lock before committing. If access has changed, close the preview and sign in again. Only the winning decision sends an owner notice. If a reply is lost, reload the item and verify the recorded reviewer and outcome before deciding whether anything remains to do.
 
 ## Download Policy
 

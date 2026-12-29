@@ -41,6 +41,26 @@ For a combined session, run `make dev` **instead of** starting the API and membe
 
 Both service sets start ClamAV for uploads. Wait for its health check before testing media or identity verification. Local video review also needs FFmpeg and ffprobe on your PATH. If a safety check is unavailable, affected files stay private. See [local media setup](infra/README.md#configure-local-services).
 
+### Lightweight development on Mac
+
+For signed-out screen work, run `make dev-mobile-ui` with the existing Android and iPhone debug apps. It brings both simulators forward and runs one Metro worker without starting Docker. See [paired simulator setup](mobile/README.md#paired-simulators-on-mac) for device selection, local API access and session persistence.
+
+For API work, use the [isolated lightweight stack](infra/README.md#lightweight-local-services). Run `make prepare-lite` **once** after configuring `.env` and freeing the local ports. It starts a separate project with its own database, accounts and media. Existing development logins and records stay in the original project.
+
+Run `make backend-lite` to start or resume the API. It waits for core services including ClamAV, uses PostgreSQL search and limits Java to two processors and a 512 MiB heap. Normal retention jobs apply inside the lightweight project. Keep OpenSearch, Kubernetes, native builds and full test runs separate.
+
+On a memory-constrained Mac, start `make dev-mobile-ui` first and wait for both apps to render. Then run `make backend-lite` in a second terminal and check `make health`. Keep the existing Metro running. If the API is already up and Metro is stopped, use the live command below.
+
+After `make health` passes, use just the client you need in a second terminal.
+
+| Task | Command |
+|---|---|
+| Android and iPhone with the local API | `make dev-mobile-live` |
+| Member web with the local API | `make dev-web` |
+| Staff web with the local API | `make dev-admin` |
+
+Stop the foreground API and client before running `make dev-lite-stop`. This stops the lightweight services except Keycloak and Mailpit, which share networking. Stopping Mailpit clears its in-memory inbox. Docker Desktop can enter Resource Saver when all containers are stopped.
+
 ## Verify changes
 
 | Check | Entry point |

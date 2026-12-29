@@ -1,3 +1,4 @@
+import { serverEnvironment } from "./server-targets";
 import { defineConfig, devices } from '@playwright/test';
 
 const firefoxEndpoint = process.env.PW_FIREFOX_WS_ENDPOINT;
@@ -10,8 +11,8 @@ export default defineConfig({
   use: { headless: true, screenshot: 'off', trace: 'off', video: 'off' },
   reporter: [['list'], ['html', { outputFolder: './reports/migration', open: 'never' }]],
   webServer: process.env.PW_AUDIT_EXTERNAL === 'true' ? undefined : [
-    { command: 'corepack pnpm --filter @illamhelp/web exec next start -H 127.0.0.1 -p 3200', url: 'http://127.0.0.1:3200', reuseExistingServer: false, cwd: '../..' },
-    { command: 'corepack pnpm --filter @illamhelp/admin exec next start -H 127.0.0.1 -p 3203', url: 'http://127.0.0.1:3203', reuseExistingServer: false, cwd: '../..' },
+    { command: `${serverEnvironment} corepack pnpm --filter @illamhelp/web exec next start -H 127.0.0.1 -p 3200`, url: 'http://127.0.0.1:3200', reuseExistingServer: false, cwd: '../..' },
+    { command: `${serverEnvironment} corepack pnpm --filter @illamhelp/admin exec next start -H 127.0.0.1 -p 3203`, url: 'http://127.0.0.1:3203', reuseExistingServer: false, cwd: '../..' },
   ],
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },

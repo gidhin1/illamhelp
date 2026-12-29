@@ -49,6 +49,14 @@ public class VerificationEvidence {
     }
   }
 
+  String confirmations(List<VerificationService.ReviewedVideo> videos) {
+    try {
+      return json.writeValueAsString(videos);
+    } catch (JsonProcessingException invalid) {
+      throw unavailable();
+    }
+  }
+
   private ApiException unavailable() {
     return new ApiException(HttpStatus.CONFLICT,
         "Every document must pass screening before approval. Refresh the request and check each document.");

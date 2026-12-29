@@ -181,6 +181,8 @@ def staff_tool_screens(namespace, key):
         # The queue and the selected upload's history share statuses and reasons.
         return ("SCR-042", "SCR-043")
     if namespace == "staffVerification":
+        if key.startswith("assign"):
+            return ("SCR-044",)
         if key in {"title", "filter", "all", "queue", "showing", "refresh", "find", "searchHint", "order",
                    "oldest", "newest", "loading", "empty", "emptySearch", "emptyStatus", "requests", "memberId",
                    "documents", "loadingMore", "loadMore", "unconfirmed"}:
@@ -200,7 +202,7 @@ def staff_tool_screens(namespace, key):
     if key in {"back", "approveUpload", "rejectUpload", "approveVerification", "rejectVerification",
                "cancel", "approve", "reject"}:
         return ("SCR-046",)
-    if key in {"noPreview", "previewFailed"}:
+    if key in {"noPreview", "previewFailed", "playbackHint", "playbackConfirmation", "previewExpired"}:
         return ("SCR-074",)
     if key == "queueFailed":
         return ("SCR-042", "SCR-044")

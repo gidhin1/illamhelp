@@ -2,6 +2,7 @@
 
 import { useState, type SyntheticEvent } from "react";
 import { staffToolsRecovery } from "@illamhelp/shared-types/messages/staffToolsRecovery";
+import { staffTools } from "@illamhelp/shared-types/messages/staffTools";
 import { staffWordingReady } from "@/lib/staff-wording";
 import { LinkButton } from "@/components/ui/LinkButton";
 
@@ -37,13 +38,24 @@ function StaffWorkspace({ children, signOut }: { children: React.JSX.Element; si
     onSubmitCapture={checkWording}>{children}</div>;
 }
 
-export function RequireAdminSession({ children }: { children: React.JSX.Element }): React.JSX.Element {
-  const { loginId, loading, user, error, hasAdminAccess, refreshUser, signOut } = useSession();
+export function RequireAdminSession({ children, review }: {
+  children: React.JSX.Element;
+  review?: "moderation" | "verification";
+}): React.JSX.Element {
+  const { loginId, loading, user, error, hasAdminAccess, reviewAccess, refreshUser, signOut } = useSession();
 
   // A wording problem must not restart a verified review. A new operator or role must.
   if (!loading && user && hasAdminAccess) {
-    const workspace = JSON.stringify([loginId, user.userId, [...user.roles].sort()]);
-    return <StaffWorkspace key={workspace} signOut={signOut}>{children}</StaffWorkspace>;
+    const workspace = JSON.stringify([loginId, user.userId, [...user.roles].sort(), reviewAccess]);
+    const permitted = !review || reviewAccess?.[review] || (review === "verification" && reviewAccess?.assignment);
+    return <StaffWorkspace key={workspace} signOut={signOut}>
+      {permitted ? children : (
+        <Card className="stack" style={{ margin: "var(--spacing-xl)" }}>
+          <h1>{staffTools.staffAccess}</h1>
+          <LinkButton href="/">{staffTools.dashboard}</LinkButton>
+        </Card>
+      )}
+    </StaffWorkspace>;
   }
 
   const copy = readStaffCopy();

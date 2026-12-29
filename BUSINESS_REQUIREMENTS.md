@@ -174,7 +174,7 @@ The following owners are roles to assign. No decision, staffing level, buyer, sp
 | DEC-009 | Finance, counsel and sponsor, before the first real booking | Free service, fees, partner subsidy or payment handling, worker classification, invoicing, reporting and tax responsibilities under IND-010 and IND-011 | Evaluate direct household-to-worker payment even if IllamHelp charges nothing. Existing status acknowledgments do not establish settlement or commission. |
 | DEC-010 | Product and QA, before expanding discovery | Relevance labels, language cohorts, test duration, eligible traffic, benefit and harm thresholds | Use measured, authorized chronological behavior. Gate ranking and model changes independently. |
 | DEC-011 | Engineering and release owner, before distribution | Permanent app IDs, account ownership, signing custody, target devices, support lifetime and emergency withdrawal process | Keep production signing material and identities outside source and demo builds. |
-| DEC-012 | Trust and security, before granting staff access | Role separation, privileged overrides, audit access, conflict handling and approval for emergency access | Narrow privileges. Deny exceptional disclosure until an approved process exists. |
+| DEC-012 | Trust and security, before granting staff access | Confirm access owners, step-up, periodic review and any emergency process | Staff may read a redacted timeline. Grant moderation, verification, supervisor assignment and manual badge changes separately. Each verifier needs a case assigned by another authorised person. Keep exceptional disclosure disabled. |
 
 ## Acceptance and change control
 

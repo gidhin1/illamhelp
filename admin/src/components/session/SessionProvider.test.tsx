@@ -11,7 +11,7 @@ import { staffDashboard } from "@illamhelp/shared-types/messages/staffDashboard"
 import { staffAudit } from "@illamhelp/shared-types/messages/staffAudit";
 import { staffModeration } from "@illamhelp/shared-types/messages/staffModeration";
 import { staffVerification } from "@illamhelp/shared-types/messages/staffVerification";
-import { ApiRequestError, authMe, listModerationQueue, listVerifications, logoutStaff, refreshStaff, staffExpiry, type AuthenticatedUser, type AuthSessionResponse } from "@/lib/api";
+import { ApiRequestError, authMe, getReviewAccess, listModerationQueue, listVerifications, logoutStaff, refreshStaff, staffExpiry, type AuthenticatedUser, type AuthSessionResponse } from "@/lib/api";
 import { rpcResponse } from "../../../../packages/media-client/test/fixture";
 import { SessionProvider, useSession } from "./SessionProvider";
 import { RequireAdminSession } from "./RequireAdminSession";
@@ -21,7 +21,7 @@ vi.mock("@/components/ui/LinkButton", () => ({ LinkButton: "a" }));
 vi.mock("@/components/ui/primitives", () => ({ Card: "section", Button: "button" }));
 vi.mock("@/lib/api", async (original) => ({
   ...await original<typeof import("@/lib/api")>(),
-  authMe: vi.fn(), refreshStaff: vi.fn(), logoutStaff: vi.fn()
+  authMe: vi.fn(), getReviewAccess: vi.fn(), refreshStaff: vi.fn(), logoutStaff: vi.fn()
 }));
 
 const staffA: AuthenticatedUser = {
@@ -73,6 +73,7 @@ async function mountReview() {
 describe("staff account boundaries", () => {
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.mocked(getReviewAccess).mockResolvedValue({ badge: false, moderation: true, verification: true, assignment: false });
     vi.mocked(logoutStaff).mockResolvedValue({});
     host = document.createElement("div");
     root = createRoot(host);
@@ -82,6 +83,47 @@ describe("staff account boundaries", () => {
     sessionStorage.clear();
     vi.resetAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("TC-ADM-003-A rechecks duties on focus, clears a changed workspace and blocks a failed validation", async () => {
+    await mountReview();
+    expect(getReviewAccess).toHaveBeenCalledExactlyOnceWith(loginA.accessToken);
+    const restricted = { badge: false, moderation: false, verification: false, assignment: true };
+    vi.mocked(getReviewAccess).mockResolvedValueOnce(restricted);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(session.reviewAccess).toEqual(restricted);
+    expect(host.textContent).not.toContain("private draft");
+    vi.mocked(getReviewAccess).mockRejectedValueOnce(new TypeError("private-marker"));
+    await act(async () => { await session.refreshUser(); });
+    expect(session.reviewAccess).toBeNull();
+    expect(session.hasAdminAccess).toBe(false);
+    expect(host.textContent).not.toMatch(/private-marker|reviewer-a/);
+    expect(host.textContent).toContain("Retry access check");
+    expect(getReviewAccess).toHaveBeenCalledTimes(3);
+  });
+
+  it("TC-ADM-003-A rejects a late review grant after sign-out", async () => {
+    await mountReview();
+    const pending = deferred<Awaited<ReturnType<typeof getReviewAccess>>>();
+    vi.mocked(getReviewAccess).mockReturnValueOnce(pending.promise);
+    await act(async () => { void session.refreshUser(); });
+    expect(getReviewAccess).toHaveBeenCalledTimes(2);
+    act(() => session.signOut());
+    await act(async () => { pending.resolve({ badge: false, moderation: true, verification: true, assignment: true }); });
+    expect(session.reviewAccess).toBeNull();
+    expect(session.hasAdminAccess).toBe(false);
+    expect(host.textContent).toContain("Sign in required");
+    expect(readSession()).toBeNull();
+  });
+
+  it("TC-ADM-003-A drops stale workspace actions when just badge authority is withdrawn", async () => {
+    vi.mocked(getReviewAccess).mockResolvedValueOnce({ moderation: true, verification: true, assignment: false, badge: true });
+    await mountReview();
+    expect(session.reviewAccess?.badge).toBe(true);
+    await act(async () => { await session.refreshUser(); });
+    expect(session.reviewAccess?.badge).toBe(false);
+    expect(session.hasAdminAccess).toBe(true);
+    expect(host.textContent).not.toContain("private draft");
   });
 
   it.each([401, 403])("TC-SES-002-B handles a dashboard request started on first access (status %i)", async status => {

@@ -30,9 +30,7 @@ public class MediaMutationService {
     if (mediaAssetRepository.outstandingUploadLimitReached(userId)) {
       throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "Finish your pending uploads before starting another.");
     }
-    if (mediaAssetRepository.reviewBacklogFull(userId, "verification_document".equals(purpose))) {
-      throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "Your uploads are waiting for review. Try again after a review finishes.");
-    }
+    requireReviewCapacity(userId, "verification_document".equals(purpose));
     mediaAssetRepository.insertAsset(mediaId, userId, profileUserId, jobId, purpose, kind, bucket, objectKey, contentType,
         fileSizeBytes, checksumSha256);
     auditService.logEvent(userId, null, "media_upload_ticket_created", null,
@@ -47,15 +45,36 @@ public class MediaMutationService {
     } catch (IllegalArgumentException exception) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid media ID");
     }
+    // An appeal returns a rejected asset to the same backlog that upload tickets reserve.
+    if (mediaAssetRepository.lockUploadOwner(userId) == null) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Media not found");
+    }
+    var asset = ownedMediaForReview(userId, mediaId);
+    if ("appeal_pending".equals(asset.state())) return asset;
+    if (!asset.appealEligible()) {
+      throw new ApiException(HttpStatus.CONFLICT, "A review is unavailable for this upload");
+    }
+    requireReviewCapacity(userId, false);
     int queued = mediaAssetRepository.enqueueOwnerAppeal(userId, mediaId);
+    var updated = ownedMediaForReview(userId, mediaId);
+    if (queued == 1) {
+      auditService.logEvent(userId, null, "media_review_requested", null, Map.of("mediaId", mediaId));
+    } else if (!"appeal_pending".equals(updated.state())) {
+      throw new ApiException(HttpStatus.CONFLICT, "A review is unavailable for this upload");
+    }
+    return updated;
+  }
+
+  private void requireReviewCapacity(String userId, boolean verification) {
+    if (mediaAssetRepository.reviewBacklogFull(userId, verification)) {
+      throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "Your uploads are waiting for review. Try again after a review finishes.");
+    }
+  }
+
+  private MediaService.MediaAssetRecord ownedMediaForReview(String userId, String mediaId) {
     Map<String, Object> asset = mediaAssetRepository.findOwnedMedia(userId, mediaId);
     if (asset == null || asset.isEmpty()) {
       throw new ApiException(HttpStatus.NOT_FOUND, "Media not found");
-    }
-    if (queued == 1) {
-      auditService.logEvent(userId, null, "media_review_requested", null, Map.of("mediaId", mediaId));
-    } else if (!"appeal_pending".equals(asset.get("state"))) {
-      throw new ApiException(HttpStatus.CONFLICT, "A review is unavailable for this upload");
     }
     return MediaService.mediaAssetRecord(asset);
   }

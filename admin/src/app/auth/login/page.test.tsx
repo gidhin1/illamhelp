@@ -8,13 +8,13 @@ import { staff } from "@illamhelp/shared-types/messages/staff";
 import { staffRecovery } from "@illamhelp/shared-types/messages/staffRecovery";
 import { SessionProvider } from "@/components/session/SessionProvider";
 import { readSession } from "@/components/session/session-storage";
-import { ApiRequestError, authMe, login, logoutStaff, type AuthenticatedUser, type AuthSessionResponse } from "@/lib/api";
+import { ApiRequestError, authMe, getReviewAccess, login, logoutStaff, type AuthenticatedUser, type AuthSessionResponse } from "@/lib/api";
 import AdminLoginPage from "./page";
 
 const router = vi.hoisted(() => ({ replace: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router, usePathname: () => "/auth/login" }));
 vi.mock("@/lib/api", async original => ({
-  ...await original<typeof import("@/lib/api")>(), login: vi.fn(), authMe: vi.fn(), logoutStaff: vi.fn()
+  ...await original<typeof import("@/lib/api")>(), login: vi.fn(), authMe: vi.fn(), getReviewAccess: vi.fn(), logoutStaff: vi.fn()
 }));
 
 const original = { shared: { ...identity }, staff: { ...staff } };
@@ -35,6 +35,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+  vi.mocked(getReviewAccess).mockResolvedValue({ badge: false, moderation: true, verification: true, assignment: false });
   vi.mocked(logoutStaff).mockResolvedValue({});
   vi.mocked(authMe).mockResolvedValue(confirmed);
 });
@@ -131,7 +132,20 @@ it("TC-SES-007-A sends one MFA request and enters only after access is confirmed
   expect(router.replace).not.toHaveBeenCalled();
   await act(async () => { resolve(grant); });
   expect(authMe).toHaveBeenCalledExactlyOnceWith(grant.accessToken);
+  expect(getReviewAccess).toHaveBeenCalledExactlyOnceWith(grant.accessToken);
   expect(router.replace).toHaveBeenCalledExactlyOnceWith("/");
+});
+
+it("TC-ADM-003-A refuses to persist staff credentials if the review duties cannot be verified", async () => {
+  vi.mocked(login).mockResolvedValueOnce(grant);
+  vi.mocked(getReviewAccess).mockRejectedValueOnce(new Error(privateMessage));
+  await openPage();
+  fill();
+  await act(async () => { submit(); });
+  expect(readSession()).toBeNull();
+  expect(logoutStaff).toHaveBeenCalledExactlyOnceWith(grant.refreshToken);
+  expect(router.replace).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain(privateMessage);
 });
 
 it("TC-ADM-002-A explains withdrawn access and never enters a rejected workspace", async () => {

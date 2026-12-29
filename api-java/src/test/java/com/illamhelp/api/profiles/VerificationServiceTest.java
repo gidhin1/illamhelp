@@ -49,16 +49,16 @@ class VerificationServiceTest {
   @Test
   void accessLostDuringEvidenceCheckPreventsApprovalAndSideEffects() {
     stubPendingReview();
-    doThrow(new ApiException(HttpStatus.FORBIDDEN, "Access changed.")).when(guard).requireCurrent(REVIEWER);
+    org.mockito.Mockito.doNothing().doThrow(new ApiException(HttpStatus.FORBIDDEN, "Access changed.")).when(guard).requireDuty(REVIEWER, "verification");
 
     assertThatExceptionOfType(ApiException.class).isThrownBy(() ->
-        service.review("request", REVIEWER, new VerificationService.ReviewVerificationInput("approved", null)))
+        service.review("request", REVIEWER, new VerificationService.ReviewVerificationInput("approved", null, "assignment", null)))
         .satisfies(error -> assertThat(error.status()).isEqualTo(HttpStatus.FORBIDDEN));
 
     var order = inOrder(repository, evidence, guard);
-    order.verify(repository).findReviewTarget("request");
+    order.verify(repository).findReviewTarget("request", "reviewer", "assignment");
     order.verify(evidence).approvalProof(any());
-    order.verify(guard).requireCurrent(REVIEWER);
+    order.verify(guard).requireDuty(REVIEWER, "verification");
     verifyNoMoreInteractions(repository);
     verifyNoInteractions(audit, profiles, notifications);
   }
@@ -66,10 +66,10 @@ class VerificationServiceTest {
   @Test
   void losingAConcurrentReviewDoesNotVerifyTheApplicantOrPublishSideEffects() {
     stubPendingReview();
-    when(repository.reviewUpdate("request", "reviewer", "approved", "Checked evidence", null)).thenReturn(null);
+    when(repository.reviewUpdate("request", "reviewer", "approved", "Checked evidence", null, "assignment", "[]")).thenReturn(null);
 
     assertThatExceptionOfType(ApiException.class).isThrownBy(() ->
-        service.review("request", REVIEWER, new VerificationService.ReviewVerificationInput("approved", "Checked evidence")))
+        service.review("request", REVIEWER, new VerificationService.ReviewVerificationInput("approved", "Checked evidence", "assignment", null)))
         .satisfies(error -> assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT));
 
     verifyNoInteractions(audit, profiles, notifications);
@@ -81,12 +81,12 @@ class VerificationServiceTest {
     var updated = mock(VerificationRequestRepository.VerificationRecordRow.class);
     when(updated.getStatus()).thenReturn("rejected");
     when(updated.getReviewerNotes()).thenReturn("Upload a current certificate.");
-    when(repository.reviewUpdate("request", "reviewer", "rejected", "Upload a current certificate.", "[]")).thenReturn(updated);
+    when(repository.reviewUpdate("request", "reviewer", "rejected", "Upload a current certificate.", "[]", "assignment", "[]")).thenReturn(updated);
 
     var result = service.review("request", REVIEWER,
-        new VerificationService.ReviewVerificationInput("rejected", "Upload a current certificate."));
+        new VerificationService.ReviewVerificationInput("rejected", "Upload a current certificate.", "assignment", null));
 
-    verify(guard).requireCurrent(REVIEWER);
+    verify(guard, org.mockito.Mockito.times(2)).requireDuty(REVIEWER, "verification");
     verifyNoInteractions(evidence);
     assertThat(result.status()).isEqualTo("rejected");
     assertThat(result.reviewerNotes()).isEqualTo("Upload a current certificate.");
@@ -102,9 +102,9 @@ class VerificationServiceTest {
     stubPendingReview();
     var updated = mock(VerificationRequestRepository.VerificationRecordRow.class);
     when(updated.getStatus()).thenReturn("approved");
-    when(repository.reviewUpdate("request", "reviewer", "approved", null, null)).thenReturn(updated);
+    when(repository.reviewUpdate("request", "reviewer", "approved", null, null, "assignment", "[]")).thenReturn(updated);
 
-    assertThat(service.review("request", REVIEWER, new VerificationService.ReviewVerificationInput("approved", null)).status())
+    assertThat(service.review("request", REVIEWER, new VerificationService.ReviewVerificationInput("approved", null, "assignment", null)).status())
         .isEqualTo("approved");
 
     verify(profiles).setVerified("applicant", true);
@@ -116,6 +116,6 @@ class VerificationServiceTest {
     var target = mock(VerificationRequestRepository.ReviewTargetRow.class);
     when(target.getUserId()).thenReturn("applicant");
     when(target.getStatus()).thenReturn("pending");
-    when(repository.findReviewTarget("request")).thenReturn(target);
+    when(repository.findReviewTarget("request", "reviewer", "assignment")).thenReturn(target);
   }
 }
