@@ -31,6 +31,8 @@ New Android sessions use a read-only AVD with two cores, host graphics and a 204
 
 When Metro is ready, open IllamHelp in both windows. The paired modes serve native debug bundles on `127.0.0.1:8081` with one worker and use the app's local API and media defaults. They ignore inherited Expo public overrides and dotenv files. **UI mode uses the real app.** An already running API can receive requests. Use `make dev-mobile` for configured hosted login or a different server. Stop Metro before changing modes.
 
+The paired launcher accepts native development connections on `/message` and `/inspector/device` so the clients do not keep reconnecting. It does not forward commands or inspector traffic. Use `make dev-mobile` for a debugging session.
+
 If memory pressure stays elevated for 30 seconds, startup stops before adding another device or Metro. Leave existing sessions open, finish any builds and retry. Run native builds, full test suites and local Kubernetes checks separately.
 
 For a low-memory live session, let both apps load in UI mode before starting `make backend-lite` separately. Keep a single Metro process. The mobile clients use the same local API defaults in both modes.
