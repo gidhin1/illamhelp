@@ -8,6 +8,7 @@ async function receipt(page: Page) {
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Report received" })).toBeVisible();
   const status = dialog.getByRole("status");
+  await expect(status).toContainText("Find your case reference and status in Help under My reports.");
   await expect(status).toContainText(UUID_PATTERN);
   return (await status.innerText()).match(UUID_PATTERN)![0];
 }
@@ -97,6 +98,9 @@ for (const mobile of [false, true]) {
           await reporter.reload();
           await expect(reporter.getByText(first)).toHaveCount(0);
           const history = await openReports(reporter);
+          const receipts = history.getByLabel("Case references and status");
+          await expect(receipts.getByText(/^Submitted /)).toHaveCount(2);
+          await expect(receipts.getByText("Received", { exact: true })).toHaveCount(2);
           await expect(history.getByText(second)).toBeVisible();
           await expect(history.getByText(first)).toBeVisible();
           await expect(history).not.toContainText(note);
@@ -118,9 +122,11 @@ for (const mobile of [false, true]) {
             await expect(history.getByText(first)).toHaveCount(0);
             await history.getByRole("button", { name: "Older reports" }).click();
             await expect(history.getByText(first)).toBeVisible();
+            await expect(receipts.getByText("Received", { exact: true })).toHaveCount(1);
             await expect(history.getByText(second)).toHaveCount(0);
             await history.getByRole("button", { name: "Latest reports" }).click();
             await expect(history.getByText(latest)).toBeVisible();
+            await expect(receipts.getByText("Received", { exact: true })).toHaveCount(5);
             expect(new URL(reporter.url()).search).toBe("");
           }
         } finally {

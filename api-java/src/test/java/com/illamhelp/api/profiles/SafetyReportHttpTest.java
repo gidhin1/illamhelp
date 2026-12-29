@@ -188,7 +188,8 @@ class SafetyReportHttpTest extends MemberHttpContract {
     for (String bad : new String[]{body("member", "private marker", "other", null),
         body("job", "1-1-1-1-1", "threat", null), body("unknown", target, "threat", null),
         body("media", "private marker", "privacy", null), body("member", target, "invalid", null),
-        body("member", target, "other", "  "), body("member", target, "other", "x".repeat(501))}) {
+        body("member", target, "other", "  "), body("member", target, "other", "\u00a0\ufeff"),
+        body("member", target, "other", "x".repeat(501))}) {
       var response = send(WEB, PATH, bad);
       assertThat(response.statusCode()).isEqualTo(400);
       assertThat(response.body()).doesNotContain("private marker", "xxx");

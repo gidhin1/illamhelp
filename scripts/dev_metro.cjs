@@ -16,9 +16,24 @@ async function start() {
   const expo = require.resolve("expo", { paths: [process.cwd()] });
   const cli = require.resolve("@expo/cli", { paths: [expo] });
   const metro = require(require.resolve("metro", { paths: [cli] }));
+  const { WebSocketServer } = require(require.resolve("ws", { paths: [cli] }));
+  // Native clients retry rejected upgrades indefinitely. Keep these sockets open
+  // without relaying commands or inspector traffic. Metro still handles /hot.
+  const nativeSockets = new WebSocketServer({
+    noServer: true,
+    clientTracking: false,
+    maxPayload: 64 * 1024,
+  });
+  nativeSockets.on("connection", socket => {
+    socket.on("error", () => socket.terminate());
+  });
   // One worker runs in the Metro process, avoiding a second copy of the JS heap.
   const config = await metro.loadConfig({ cwd: process.cwd(), maxWorkers: 1, port: 8081 });
-  await metro.runServer(config, { host: "127.0.0.1", unstable_extraMiddleware: [status] });
+  await metro.runServer(config, {
+    host: "127.0.0.1",
+    unstable_extraMiddleware: [status],
+    websocketEndpoints: { "/message": nativeSockets, "/inspector/device": nativeSockets },
+  });
   console.log("Metro is ready on 127.0.0.1:8081. Open IllamHelp in both simulators.");
 }
 

@@ -4,7 +4,7 @@ import { needsPageRestart, SAFETY_COPY, type SafetyReportPage } from "@illamhelp
 import { Dialog } from "@illamhelp/ui-web/dialog";
 import { useEffect, useId, useState } from "react";
 import { useSession } from "@/components/session/SessionProvider";
-import { Banner, Button, Card } from "@/components/ui/primitives";
+import { Banner, Button, Card, StatusLabel } from "@/components/ui/primitives";
 import { ApiRequestError, formatDate, listSafetyReports } from "@/lib/api";
 import { LoginChanged, SafetyDialog, useSafetyLogin } from "./SafetyActions";
 
@@ -57,10 +57,11 @@ function ReportHistory({ token, login, onClose }: SafetySession & { onClose: () 
         {error ? <Banner tone="error">{error.message}</Banner>
           : !page ? <p role="status">Loading reports…</p>
           : page.items.length === 0 ? <p role="status">No reports yet.</p>
-          : <dl className="legal-details" aria-label="Case references" aria-live="polite">
+          : <dl className="legal-details" aria-label="Case references and status" aria-live="polite">
             {page.items.map(item => <div key={item.id} className="card-list-row">
-              <dt>Received <time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time></dt>
+              <dt>{SAFETY_COPY.submitted} <time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time></dt>
               <dd>{item.id}</dd>
+              <dd><StatusLabel>{SAFETY_COPY.status[item.status]}</StatusLabel></dd>
             </div>)}
           </dl>}
       </div>

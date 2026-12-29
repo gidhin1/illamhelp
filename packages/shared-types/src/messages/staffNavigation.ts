@@ -7,6 +7,8 @@ export const staffNavigation = {
   moderation: "Moderation",
   verifications: "Verifications",
   verificationShort: "Verification",
+  safety: "Safety reports",
+  safetyShort: "Safety",
   audit: "Audit contact sharing",
   auditShort: "Audit",
   admin: "Admin",

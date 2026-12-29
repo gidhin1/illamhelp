@@ -40,14 +40,15 @@ function StaffWorkspace({ children, signOut }: { children: React.JSX.Element; si
 
 export function RequireAdminSession({ children, review }: {
   children: React.JSX.Element;
-  review?: "moderation" | "verification";
+  review?: "moderation" | "verification" | "safety";
 }): React.JSX.Element {
   const { loginId, loading, user, error, hasAdminAccess, reviewAccess, refreshUser, signOut } = useSession();
 
   // A wording problem must not restart a verified review. A new operator or role must.
   if (!loading && user && hasAdminAccess) {
     const workspace = JSON.stringify([loginId, user.userId, [...user.roles].sort(), reviewAccess]);
-    const permitted = !review || reviewAccess?.[review] || (review === "verification" && reviewAccess?.assignment);
+    const permitted = !review || reviewAccess?.[review] ||
+      (review === "verification" && reviewAccess?.assignment) || (review === "safety" && reviewAccess?.safetyLead);
     return <StaffWorkspace key={workspace} signOut={signOut}>
       {permitted ? children : (
         <Card className="stack" style={{ margin: "var(--spacing-xl)" }}>

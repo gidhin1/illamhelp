@@ -65,6 +65,29 @@ Playwright Firefox server for local browser coverage. Set
 The smoke tests create their own members, job posts, and alerts. Authenticated
 browser checks use visible sign-in, sign-out, and consent controls.
 
+## Assigned safety reports
+
+The ordinary verifier and supervisor must be denied access to `/safety`. Run
+the [safety journey](admin/safety.spec.ts) separately against a fresh disposable
+stack. The temporary `E2E_SUPERVISOR_*` login needs only the `safety_lead`
+duty for reports and the separate `E2E_ADMIN_*` login needs only `safety`.
+The standard staff wrapper alone does not supply these duties. Start with no
+assigned reports. Use explicit `127.0.0.1` origins for `PW_ADMIN_BASE_URL`,
+`PW_WEB_BASE_URL` and `PW_ADMIN_API_BASE_ORIGIN`. Set `PW_ADMIN_API_BASE_URL`
+to the same API origin with `/api` appended. Use the private inbox and
+disposable realm above.
+
+```bash
+PW_DISPOSABLE_SIGNUP=true PW_SAFETY_REVIEW=1 PW_HEADLESS=true PW_VIDEO=off \
+  corepack pnpm exec playwright test -c tests/playwright/playwright.admin.config.ts \
+  tests/playwright/admin/safety.spec.ts --retries=0
+```
+
+The four Chromium cases each register a member and file a synthetic report.
+They check assignment, private review, confirmation and member status at
+1366 and 390 px in both themes. Two cases close and two remain escalated.
+Keep failure reports private and retire the disposable accounts after the run.
+
 ## Staff queue and preview checks
 
 The opt-in `staff backlog` group runs four cases at 1366 and 390 px in light

@@ -2,6 +2,7 @@
 import { interpolate, cardinal } from "./format";
 export const staffDashboard = {
   title: "Review work",
+  safety: "Open safety reports",
   uploads: "Review uploads",
   timeout: "Uploads took too long to load. Check your connection and retry.",
   loadError: "Couldn’t load uploads. Refresh the queue to try again.",

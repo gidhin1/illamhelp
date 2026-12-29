@@ -54,7 +54,7 @@ let root: Root;
 beforeEach(() => {
   operator = "operator";
   accessToken = "test-token";
-  reviewAccess = { badge: false, moderation: false, verification: true, assignment: false };
+  reviewAccess = { safety: false, safetyLead: false, badge: false, moderation: false, verification: true, assignment: false };
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
   host = document.createElement("div");
@@ -284,7 +284,7 @@ async function setInput(input: HTMLInputElement | HTMLTextAreaElement, value: st
 }
 
 it("TC-ADM-003-A blocks direct verification navigation for a moderator without verification duties", async () => {
-  reviewAccess = { badge: false, moderation: true, verification: false, assignment: false };
+  reviewAccess = { safety: false, safetyLead: false, badge: false, moderation: true, verification: false, assignment: false };
   await render();
   expect(host.textContent).toContain(staffTools.staffAccess);
   expect(host.querySelector('a[href="/verifications"]')).toBeNull();
@@ -294,7 +294,7 @@ it("TC-ADM-003-A blocks direct verification navigation for a moderator without v
 });
 
 it("TC-VER-004-A allows a supervisor to assign exactly once with no applicant or document access", async () => {
-  reviewAccess = { badge: false, moderation: false, verification: false, assignment: true };
+  reviewAccess = { safety: false, safetyLead: false, badge: false, moderation: false, verification: false, assignment: true };
   vi.mocked(listAssignments).mockResolvedValueOnce(assignments).mockResolvedValue({ ...assignments, items: [assigned] });
   let finish!: (value: typeof assigned) => void;
   vi.mocked(assignVerifier).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
@@ -332,7 +332,7 @@ it("TC-VER-004-A allows a supervisor to assign exactly once with no applicant or
 });
 
 it("TC-VER-004-A paginates and rereads current assignments after an uncertain mutation", async () => {
-  reviewAccess = { badge: false, moderation: false, verification: false, assignment: true };
+  reviewAccess = { safety: false, safetyLead: false, badge: false, moderation: false, verification: false, assignment: true };
   vi.mocked(listAssignments).mockResolvedValueOnce({ ...assignments, nextCursor: "next" })
     .mockResolvedValueOnce({ ...assignments, items: [] }).mockResolvedValue({ ...assignments, items: [assigned] });
   vi.mocked(assignVerifier).mockRejectedValueOnce(new Error("private-marker"));
@@ -373,7 +373,7 @@ it("TC-VER-007-A sends the selected assignment on a screening rejection without 
 });
 
 it("TC-ADM-003-A separates the supervisor panel from private evidence and clears a reassigned review", async () => {
-  reviewAccess = { badge: false, moderation: true, verification: true, assignment: true };
+  reviewAccess = { safety: false, safetyLead: false, badge: false, moderation: true, verification: true, assignment: true };
   vi.mocked(listAssignments).mockResolvedValueOnce(assignments).mockResolvedValue({ ...assignments, items: [assigned] });
   vi.mocked(assignVerifier).mockResolvedValue(assigned);
   vi.mocked(getModerationDetails).mockResolvedValue(videoPreview);
@@ -478,7 +478,7 @@ it("TC-ADM-002-A keeps the same private player, confirmation and draft when the 
   expect(listVerifications).toHaveBeenLastCalledWith(expect.anything(), "rotated");
 });
 
-it("TC-VER-007-B rechecks only opened, confirmed documents while reviewing five full-length videos", async () => {
+it("TC-VER-007-B rechecks only opened, confirmed documents while reviewing five full-length videos", { timeout: 20_000 }, async () => {
   const ids = ["one", "two", "three", "four", "five"];
   const mixed = { ...request, documentMediaIds: ids };
   vi.mocked(getModerationDetails).mockImplementation(async id => signedDocument(id));

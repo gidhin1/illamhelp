@@ -260,14 +260,24 @@ assert os.environ["OPENSEARCH_ENABLED"] == "false" and os.environ["JOB_SEARCH_PR
                 "cd mobile && NODE_ENV=development node ../scripts/dev_metro.cjs",
             ])
 
-    def test_mobile_server_ignores_staging_env_and_binds_loopback(self):
+    def test_mobile_server_ignores_staging_env_and_keeps_native_sockets_on_loopback(self):
         with tempfile.TemporaryDirectory() as folder:
             modules = Path(folder) / "node_modules"
             for name in ["expo", "@expo/cli", "metro"]:
                 (modules / name).mkdir(parents=True)
                 (modules / name / "index.js").touch()
+            ws = modules / "@expo/cli/node_modules/ws"
+            ws.mkdir(parents=True)
+            (ws / "index.js").write_text("""
+const { EventEmitter } = require('node:events');
+exports.WebSocketServer = class extends EventEmitter {
+  constructor(options) { super(); this.options = options; }
+};
+""")
             (modules / "metro/index.js").write_text("""
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { WebSocketServer } = require('@expo/cli/node_modules/ws');
 exports.loadConfig = options => options;
 exports.runServer = (config, server) => {
   assert.equal(config.maxWorkers, 1);
@@ -281,6 +291,25 @@ exports.runServer = (config, server) => {
   assert.equal(result, 'packager-status:running');
   probe({url:'/index.bundle'}, {}, () => result = 'next');
   assert.equal(result, 'next');
+  const endpoints = server.websocketEndpoints;
+  assert.deepEqual(Object.keys(endpoints).sort(), ['/inspector/device', '/message']);
+  for (const [path, endpoint] of Object.entries(endpoints)) {
+    assert.ok(endpoint instanceof WebSocketServer);
+    assert.equal(endpoint.options.noServer, true);
+    assert.equal(endpoint.options.clientTracking, false);
+    assert.ok(endpoint.options.maxPayload > 0 && endpoint.options.maxPayload <= 64 * 1024);
+    const clients = ['ios', 'android'].map(platform => {
+      const socket = new EventEmitter();
+      socket.terminate = () => socket.closed = true;
+      endpoint.emit('connection', socket, {url: path + '?platform=' + platform});
+      return socket;
+    });
+    assert.equal(clients[0].emit('message', 'ignored'), false);
+    assert.ok(clients.every(socket => !socket.closed));
+    clients[0].emit('error', new Error('bad frame'));
+    assert.ok(clients[0].closed);
+    assert.ok(!clients[1].closed);
+  }
 };
 """)
             env = dict(os.environ, EXPO_PUBLIC_API_BASE_URL="https://example.invalid", RCT_METRO_PORT="9001")

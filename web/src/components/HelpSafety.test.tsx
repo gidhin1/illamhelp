@@ -75,7 +75,7 @@ it("TC-HLP-004-A discards private drafts while a replacement login is loading", 
 });
 
 it("TC-REL-004-A preserves the original reference on a lost reply and retries with the original key", async () => {
-  send.mockRejectedValueOnce(new Error("lost reply")).mockResolvedValueOnce(Response.json(receipt));
+  send.mockRejectedValueOnce(new Error("lost reply")).mockResolvedValueOnce(Response.json({ ...receipt, status: "in_review" }));
   render(<HelpSafety />);
   click("Report a concern");
   edit("Member ID", "IH-12345");
@@ -90,14 +90,68 @@ it("TC-REL-004-A preserves the original reference on a lost reply and retries wi
   }
   click("Retry report");
   await screen.findByText(receipt.id);
+  expect(screen.getByRole("heading", { name: "Review in progress" })).toBeTruthy();
+  expect(screen.queryByText("Report received")).toBeNull();
   const [first, retry] = send.mock.calls.map(([, options]) => options);
   expect(first.body).toBe(retry.body);
   expect(first.headers.get("Idempotency-Key")).toBeTruthy();
   expect(first.headers.get("Idempotency-Key")).toBe(retry.headers.get("Idempotency-Key"));
 });
 
+it.each([
+  ["received", "Received"],
+  ["in_review", "Review in progress"],
+  ["escalated", "Escalated"],
+  ["closed", "Closed"],
+])("TC-HLP-004-A shows the %s status separately from the submission date and clears it on close", async (status, label) => {
+  send.mockResolvedValueOnce(Response.json({ items: [{ ...receipt, status }], nextCursor: null }));
+  render(<HelpSafety />);
+  click("My reports");
+  await screen.findByText(receipt.id);
+  expect(screen.getByText(label)).toBeTruthy();
+  expect(screen.getByText("Submitted").querySelector("time")?.dateTime).toBe(receipt.createdAt);
+  expect(screen.getByText(SAFETY_COPY.historyHint)).toBeTruthy();
+  click("Close");
+  expect(screen.queryByText(label)).toBeNull();
+  expect(screen.queryByText(receipt.id)).toBeNull();
+});
+
+it("TC-HLP-004-A rejects a whole page with private or unknown fields and can retry safely", async () => {
+  const other = { ...receipt, id };
+  send.mockResolvedValueOnce(Response.json({ items: [receipt, { ...other, staffName: "private" }], nextCursor: "older" }))
+    .mockResolvedValueOnce(Response.json({ items: [receipt, { ...other, status: "private" }], nextCursor: null }))
+    .mockResolvedValueOnce(Response.json({ items: [{ ...receipt, status: "closed" }], nextCursor: null }));
+  render(<HelpSafety />);
+  click("My reports");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await screen.findByText("We couldn’t load your reports. Try again.");
+    expect(screen.queryByText(/private/)).toBeNull();
+    expect(screen.queryByText(id)).toBeNull();
+    expect(screen.queryByText(receipt.id)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Older reports" })).toBeNull();
+    click("Retry");
+  }
+  await screen.findByText("Closed");
+  expect(screen.getByText(receipt.id)).toBeTruthy();
+});
+
+it("TC-HLP-004-A reloads the latest status for the same reference when My reports reopens", async () => {
+  send.mockResolvedValueOnce(Response.json({ items: [receipt], nextCursor: null }))
+    .mockResolvedValueOnce(Response.json({ items: [{ ...receipt, status: "in_review" }], nextCursor: null }));
+  render(<HelpSafety />);
+  click("My reports");
+  await screen.findByText("Received");
+  expect(screen.getByText(receipt.id)).toBeTruthy();
+  click("Close");
+  click("My reports");
+  expect(screen.queryByText("Received")).toBeNull();
+  await screen.findByText("Review in progress");
+  expect(screen.getByText(receipt.id)).toBeTruthy();
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
 it("TC-HLP-004-A waits for opt-in, replaces each window, retries and recovers an expired page", async () => {
-  send.mockResolvedValueOnce(Response.json({ items: [{ ...receipt, details: "hidden" }], nextCursor: "older" }))
+  send.mockResolvedValueOnce(Response.json({ items: [receipt], nextCursor: "older" }))
     .mockResolvedValueOnce(Response.json({ message: "internal secret" }, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ items: [{ ...receipt, id }], nextCursor: "last" }))
     .mockResolvedValueOnce(Response.json({ message: "internal secret" }, { status: 400 }))
@@ -106,7 +160,7 @@ it("TC-HLP-004-A waits for opt-in, replaces each window, retries and recovers an
   expect(send).not.toHaveBeenCalled();
   click("My reports");
   await screen.findByText(receipt.id);
-  expect(screen.queryByText("hidden")).toBeNull();
+  expect(screen.getByText("Received")).toBeTruthy();
   click("Older reports");
   await screen.findByText("We couldn’t load your reports. Try again.");
   expect(screen.queryByText(receipt.id)).toBeNull();
@@ -141,19 +195,21 @@ it("TC-HLP-004-A aborts a closed history and ignores late receipts after a hoste
   expect(send.mock.calls[0][1].signal.aborted).toBe(true);
   click("My reports");
   document.cookie = WEB_SESSION_MARKER + "=" + "b".repeat(43);
-  finish(Response.json({ items: [receipt], nextCursor: null }));
+  finish(Response.json({ items: [{ ...receipt, status: "closed" }], nextCursor: null }));
   await screen.findByText("Sign-in changed");
   expect(screen.queryByText(receipt.id)).toBeNull();
+  expect(screen.queryByText("Closed")).toBeNull();
 });
 
 it("TC-HLP-004-A clears a visible bearer receipt on tab replacement and closes the history on sign-out", async () => {
   session.hostedLogin = null;
   session.accessToken = "first";
   writeAccessToken("first");
-  send.mockResolvedValueOnce(Response.json({ items: [receipt], nextCursor: "older" }));
+  send.mockResolvedValueOnce(Response.json({ items: [{ ...receipt, status: "escalated" }], nextCursor: "older" }));
   const view = render(<HelpSafety />);
   click("My reports");
   await screen.findByText(receipt.id);
+  expect(screen.getByText("Escalated")).toBeTruthy();
   const [url, options] = send.mock.calls[0];
   expect(url.endsWith("/api/safety/reports")).toBe(true);
   expect(options.headers.get("Authorization")).toBe("Bearer first");
@@ -162,6 +218,7 @@ it("TC-HLP-004-A clears a visible bearer receipt on tab replacement and closes t
   act(() => { window.dispatchEvent(new StorageEvent("storage", { key: SESSION_CHANGE })); });
   expect(screen.getByText("Sign-in changed")).toBeTruthy();
   expect(screen.queryByText(receipt.id)).toBeNull();
+  expect(screen.queryByText("Escalated")).toBeNull();
   session.accessToken = "";
   view.rerender(<HelpSafety />);
   expect(screen.queryByRole("dialog")).toBeNull();

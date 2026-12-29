@@ -1,5 +1,21 @@
 # Local verification record
 
+## Confidential safety reports
+
+**29 December 2026** · [Safety and support](../brd/trust-operations.md#safety-reports-and-human-support) · [Test setup](automation.md#confidential-safety-reports)
+
+| Check | Local observation |
+|---|---|
+| TC-INT-003-H76 and TC-INT-006-H77–H79 | The packaged API passed 656 tests on fresh services with no skips. The 23 staff safety cases covered separate grants, assignment, reopening after handoff, escalation, closure, stale and competing decisions, actor-bound paging and conflicts after a booking or invitation changed. |
+| TC-INT-006-H69 and SUP-002 | The API returned the reporter’s own references, submission times and stages. Replayed submissions returned current progress. A different account could not read the report. |
+| Clients | Lint, type checks, both web builds and 1,217 tests passed across 216 staff, 460 member web, 354 mobile and 187 shared package tests. A web retry after a timeout and then a receipt with a private reporter field kept the same command key until a valid response arrived. |
+| TC-SCR-075-A and TC-HLP-004-A | Four Chromium journeys passed without retries on fresh local services. Each exercised member registration and reporting, two separate staff logins with MFA, assignment, deliberate opening, confirmation and the member history. Both staff and member pages ran at 1366 and 390 pixels in both themes. The light cases closed and the dark cases escalated. Temporary account cleanup succeeded. |
+| Android and iPhone | In the installed debug clients, a private fixture opened My reports with four synthetic receipts. Both themes showed each complete reference and stage without clipping. This isolated rendering check bypassed navigation and persistence. Live submission, account switching and restart recovery still need device checks. The Android preview used a light system bar even in dark mode. Check the full app shell separately. |
+| Paired launcher | With both simulators running, the loopback Metro listener answered its status probe. The client sockets stayed connected after restart with one socket in TIME_WAIT at the last sample before stopping the preview. The earlier run had exhausted local ports. The 13 launcher checks passed. This short observation does not establish long-session stability. |
+| Traceability | 265 QA, five moderation and four capacity tests passed. The catalogue covers 454 BRD IDs, 713 designs and 26 controls. The register and notice checks reconciled 817 fields and 119 copies, including internal references for replaced invitations. These are design and inventory counts. |
+
+Independent implementation review found no blocking issue in the reviewed flow. Historical conflict checks depend on retaining the underlying records. A visible tab can retain previously disclosed text until it closes or becomes hidden. Staffing, monitored contacts, response deadlines, retention approval, live access, appeals and operational rehearsals remain open. No real safety duties were granted.
+
 ## Lightweight startup and native analytics recovery
 
 **29 December 2026** · [Paired simulator setup](automation.md#paired-simulator-startup) · [Consent rules](../brd/membership.md#optional-analytics-and-attribution)

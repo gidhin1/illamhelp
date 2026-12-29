@@ -67,6 +67,12 @@ function ActivitySearch() {
   );
 }
 
+function SafetyLink() {
+  const { reviewAccess } = useSession();
+  if (!reviewAccess?.safetyLead && !reviewAccess?.safety) return null;
+  return <div><Link href="/safety" className="button ghost">{copy.safety}</Link></div>;
+}
+
 function DashboardContent() {
   const { reviewAccess } = useSession();
   if (reviewAccess?.moderation) return <ModerationDashboard />;
@@ -74,6 +80,7 @@ function DashboardContent() {
     <div className="stack admin-workbench-shell">
       <h1 className="display-title">{copy.title}</h1>
       <VerificationLink />
+      <SafetyLink />
       <ActivitySearch />
     </div>
   );
@@ -214,6 +221,7 @@ function ModerationDashboard(): React.JSX.Element {
               </div>
               <div><Link href="/moderation" className="button ghost">{copy.viewQueue}</Link></div>
               <VerificationLink />
+              <SafetyLink />
             </Card>
           </div>
 

@@ -3,8 +3,9 @@ import { staffDashboard, matchesPackagedText as dashboardMatches } from "@illamh
 import { staffAudit, matchesPackagedText as auditMatches } from "@illamhelp/shared-types/messages/staffAudit";
 import { staffModeration, matchesPackagedText as uploadsMatch } from "@illamhelp/shared-types/messages/staffModeration";
 import { staffVerification, matchesPackagedText as verificationMatches } from "@illamhelp/shared-types/messages/staffVerification";
+import { staffSafety, matchesPackagedText as safetyMatches } from "@illamhelp/shared-types/messages/staffSafety";
 
 export function staffWordingReady(): boolean {
   return toolsMatch(staffTools) && dashboardMatches(staffDashboard) && auditMatches(staffAudit) &&
-    uploadsMatch(staffModeration) && verificationMatches(staffVerification);
+    uploadsMatch(staffModeration) && verificationMatches(staffVerification) && safetyMatches(staffSafety);
 }

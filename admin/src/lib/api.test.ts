@@ -4,6 +4,12 @@ import { staffTools } from "@illamhelp/shared-types/messages/staffTools";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  assignSafetyCase,
+  decideSafetyCase,
+  listSafetyCases,
+  openSafetyCase,
+  type SafetyCase,
+  type SafetyDecision,
   assignVerifier,
   authMe,
   getReviewAccess,
@@ -61,7 +67,7 @@ describe("admin API client", () => {
   });
 
   it("TC-ADM-003-A reads fresh review duties and refuses missing or non-boolean grants", async () => {
-    const access = { badge: false, moderation: false, verification: true, assignment: false };
+    const access = { safety: true, safetyLead: false, badge: false, moderation: false, verification: true, assignment: false };
     const send = vi.fn().mockResolvedValueOnce(jsonResponse(access));
     vi.stubGlobal("fetch", send);
     await expect(getReviewAccess("staff")).resolves.toEqual(access);
@@ -70,10 +76,119 @@ describe("admin API client", () => {
     expect(options.cache).toBe("no-store");
     expect(options.headers.get("Authorization")).toBe("Bearer staff");
     for (const invalid of [null, {}, { ...access, verification: "true" }, { ...access, moderation: 1 },
+      { ...access, safety: undefined }, { ...access, safetyLead: undefined }, { ...access, safety: "true" }, { ...access, safetyLead: 1 },
       { ...access, assignment: undefined }, { ...access, badge: undefined }, { ...access, badge: "true" }]) {
       send.mockResolvedValueOnce(jsonResponse(invalid));
       await expect(getReviewAccess("staff")).rejects.toThrow("Invalid review access");
     }
+  });
+
+  const safetyCase: SafetyCase = {
+    id: "af36ccec-0032-4423-92aa-9afae849a72a", revision: assignmentId, createdAt: verification.createdAt,
+    subjectType: "member", reason: "privacy", status: "in_review", assignee: null
+  };
+
+  it("pages safety metadata by duty and sends only the case revision and selected action", async () => {
+    const assignment = { ...safetyCase, assignee: "other.responder" };
+    const page = { items: [assignment], limit: 20, nextCursor: null };
+    const details = { subjectId: "member-id", details: null };
+    const send = vi.fn().mockResolvedValueOnce(jsonResponse(page))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse({ ...page, items: [safetyCase] }))
+      .mockResolvedValueOnce(jsonResponse(details))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", send);
+    await expect(listSafetyCases("assignment", "lead", "case/+")).resolves.toEqual(page);
+    await assignSafetyCase(assignment, "new.staff", "lead");
+    await expect(listSafetyCases("mine", "staff")).resolves.toEqual({ ...page, items: [safetyCase] });
+    await expect(openSafetyCase(safetyCase, "staff")).resolves.toEqual(details);
+    await decideSafetyCase(safetyCase, "escalate", "staff");
+    const path = "http://localhost:4000/api/admin/oversight/safety";
+    const id = safetyCase.id;
+    expect(send.mock.calls.map(([url, options]) => [
+      url, options.method ?? "GET", options.headers.get("Authorization"), options.cache, options.body && JSON.parse(options.body)
+    ])).toEqual([
+      [path + "?queue=assignment&limit=20&cursor=case%2F%2B", "GET", "Bearer lead", "no-store", undefined],
+      [path + "/" + id + "/assign", "POST", "Bearer lead", "no-store", { revision: assignmentId, responder: "new.staff" }],
+      [path + "?queue=mine&limit=20", "GET", "Bearer staff", "no-store", undefined],
+      [path + "/" + id + "/open", "POST", "Bearer staff", "no-store", { revision: assignmentId }],
+      [path + "/" + id + "/decide", "POST", "Bearer staff", "no-store", { revision: assignmentId, decision: "escalate" }]
+    ]);
+  });
+
+  it("rejects excess safety data, unknown values, malformed pages and other staff names in my queue", async () => {
+    const send = vi.fn();
+    vi.stubGlobal("fetch", send);
+    const page = { items: [safetyCase], limit: 20, nextCursor: null };
+    for (const invalid of [
+      { details: "private" }, { subjectId: "member" }, { assignee: "staff" }, { assignee: undefined },
+      { status: "closed" }, { reason: "private" }, { subjectType: "other" }, { revision: "" },
+      { id: "test" }, { createdAt: "invalid" }
+    ]) {
+      send.mockResolvedValueOnce(jsonResponse({ ...page, items: [{ ...safetyCase, ...invalid }] }));
+      await expect(listSafetyCases("mine", "staff")).rejects.toThrow("Invalid safety queue");
+    }
+    for (const invalid of [
+      { items: [safetyCase, safetyCase] }, { reporter: "member" }, { limit: 0 }, { limit: 21 },
+      { nextCursor: "" }, { nextCursor: "same" }, { nextCursor: "a".repeat(257) },
+      { nextCursor: "private+data" }, { nextCursor: 123 }
+    ]) {
+      send.mockResolvedValueOnce(jsonResponse({ ...page, ...invalid }));
+      await expect(listSafetyCases("assignment", "lead", "same")).rejects.toThrow("Invalid safety queue");
+    }
+    const details = { subjectId: "member", details: "x".repeat(500) };
+    send.mockResolvedValueOnce(jsonResponse(details));
+    await expect(openSafetyCase(safetyCase, "staff")).resolves.toEqual(details);
+    for (const invalid of [
+      { reporter: "member" }, { subjectId: "" }, { subjectId: "member/other" }, { details: undefined },
+      { details: "x".repeat(501) }, { details: " ".repeat(501) }, { details: 17 }
+    ]) {
+      send.mockResolvedValueOnce(jsonResponse({ ...details, ...invalid }));
+      await expect(openSafetyCase(safetyCase, "staff")).rejects.toThrow("Invalid safety details");
+    }
+    send.mockResolvedValueOnce(jsonResponse(details));
+    await expect(openSafetyCase({ ...safetyCase, subjectType: "media" }, "staff")).rejects.toThrow("Invalid safety details");
+  });
+
+  it("treats blank private report text as absent and preserves nonblank text verbatim", async () => {
+    const send = vi.fn();
+    vi.stubGlobal("fetch", send);
+    for (const details of [null, "", " \n\t", "\u00a0", "\ufeff", "\u00a0\ufeff "]) {
+      send.mockResolvedValueOnce(jsonResponse({ subjectId: "member", details }));
+      await expect(openSafetyCase(safetyCase, "staff")).resolves.toEqual({ subjectId: "member", details: null });
+    }
+    const original = { subjectId: "member", details: "  report\n " };
+    send.mockResolvedValueOnce(jsonResponse(original));
+    await expect(openSafetyCase(safetyCase, "staff")).resolves.toEqual(original);
+  });
+
+  it("preserves an opaque safety cursor across a page with no eligible reports", async () => {
+    const nextCursor = "A-_0".repeat(43);
+    const empty = { items: [], nextCursor, limit: 20 };
+    const send = vi.fn().mockResolvedValueOnce(jsonResponse(empty))
+      .mockResolvedValueOnce(jsonResponse({ items: [safetyCase], nextCursor: null, limit: 20 }));
+    vi.stubGlobal("fetch", send);
+    const first = await listSafetyCases("assignment", "lead");
+    expect(first).toEqual(empty);
+    const next = await listSafetyCases("assignment", "lead", first.nextCursor!);
+    expect(send.mock.calls[1][0]).toContain("&cursor=" + nextCursor);
+    expect(next.items).toEqual([safetyCase]);
+  });
+
+  it("refuses invalid staff commands, unexpected mutation receipts and denied report access", async () => {
+    const send = vi.fn();
+    vi.stubGlobal("fetch", send);
+    await expect(openSafetyCase({ ...safetyCase, id: "../path" }, "staff")).rejects.toThrow("Invalid safety case");
+    await expect(decideSafetyCase({ ...safetyCase, revision: "" }, "duplicate", "staff")).rejects.toThrow("Invalid safety case");
+    await expect(decideSafetyCase(safetyCase, "other" as SafetyDecision, "staff")).rejects.toThrow("Invalid safety decision");
+    for (const name of [" ", "a\nb", "x".repeat(121), " name"]) {
+      await expect(assignSafetyCase(safetyCase, name, "lead")).rejects.toThrow("Invalid responder");
+    }
+    expect(send).not.toHaveBeenCalled();
+    send.mockResolvedValueOnce(jsonResponse({})).mockResolvedValueOnce(jsonResponse({})).mockResolvedValueOnce(jsonResponse({}, 403));
+    await expect(assignSafetyCase(safetyCase, "staff", "lead")).rejects.toThrow("Unconfirmed assignment");
+    await expect(decideSafetyCase(safetyCase, "resolved", "staff")).rejects.toThrow("Unconfirmed decision");
+    await expect(openSafetyCase(safetyCase, "staff")).rejects.toMatchObject({ statusCode: 403 });
   });
 
   it("TC-VER-004-A sends the assignment revision and verifies a new receipt for the same case and verifier", async () => {

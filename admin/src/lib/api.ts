@@ -1,5 +1,8 @@
 import { staffTools, staffLocale } from "@illamhelp/shared-types/messages/staffTools";
-import { createSessionExpiry, safeResponseMessage } from "@illamhelp/shared-types";
+import {
+  createSessionExpiry, isSafetyReportTime, safeResponseMessage, SAFETY_REASONS, SAFETY_SUBJECTS, safetySubjectError,
+  type SafetyReportReason, type SafetySubjectType
+} from "@illamhelp/shared-types";
 import { createMediaClient, type ModerationDetails, type ModerationProcessResult, type ModerationQueuePage } from "@illamhelp/media-client";
 
 export type AppRole = "both" | "seeker" | "provider" | "admin" | "support";
@@ -198,16 +201,19 @@ export interface ReviewAccess {
   verification: boolean;
   assignment: boolean;
   badge: boolean;
+  safetyLead: boolean;
+  safety: boolean;
 }
 
 export async function getReviewAccess(accessToken: string): Promise<ReviewAccess> {
   const access = await apiRequest<ReviewAccess>("/admin/oversight/review-access", { cache: "no-store" }, accessToken);
   if (typeof access?.moderation !== "boolean" || typeof access.verification !== "boolean" ||
-      typeof access.assignment !== "boolean" || typeof access.badge !== "boolean") {
+      typeof access.assignment !== "boolean" || typeof access.badge !== "boolean" ||
+      typeof access.safetyLead !== "boolean" || typeof access.safety !== "boolean") {
     throw new Error("Invalid review access");
   }
-  const { moderation, verification, assignment, badge } = access;
-  return { moderation, verification, assignment, badge };
+  const { moderation, verification, assignment, badge, safetyLead, safety } = access;
+  return { moderation, verification, assignment, badge, safetyLead, safety };
 }
 
 export function listModerationQueue(
@@ -434,4 +440,82 @@ export async function reviewVerification(
     }
     return record;
   });
+}
+
+// --- Safety reports ---
+
+export type SafetyQueue = "assignment" | "mine";
+export interface SafetyCase {
+  id: string;
+  createdAt: string;
+  revision: string;
+  subjectType: SafetySubjectType;
+  reason: SafetyReportReason;
+  status: "received" | "in_review" | "escalated";
+  assignee: string | null;
+}
+export interface SafetyDetails {
+  subjectId: string;
+  details: string | null;
+}
+export const safetyDecisions = ["escalate", "resolved", "referred", "duplicate", "insufficient_information"] as const;
+export type SafetyDecision = typeof safetyDecisions[number];
+
+export function validResponder(name: unknown): name is string {
+  return nonBlankText(name) && name === name.trim() && name.length <= 120 && !/[\p{Cs}\p{Cc}]/u.test(name);
+}
+
+function validSafetyCase(row: SafetyCase, queue: SafetyQueue) {
+  return validId(row?.id) && validId(row.revision) && Object.keys(row).length === 7 &&
+    isSafetyReportTime(row.createdAt) &&
+    SAFETY_SUBJECTS.some(({ value }) => value === row.subjectType) &&
+    SAFETY_REASONS.some(({ value }) => value === row.reason) &&
+    ["received", "in_review", "escalated"].includes(row.status) &&
+    (row.assignee === null || (queue === "assignment" && validResponder(row.assignee)));
+}
+
+export async function listSafetyCases(queue: SafetyQueue, accessToken: string, cursor?: string) {
+  const params = new URLSearchParams({ queue, limit: "20" });
+  if (cursor) params.set("cursor", cursor);
+  const page = await apiRequest<Omit<CursorPageResponse<SafetyCase>, "total">>(
+    `/admin/oversight/safety?${params}`, { cache: "no-store" }, accessToken);
+  if (!Array.isArray(page?.items) || Object.keys(page).length !== 3 || !Number.isInteger(page.limit) ||
+      page.limit < 1 || page.limit > 20 || page.items.length > page.limit ||
+      !page.items.every(row => validSafetyCase(row, queue)) ||
+      new Set(page.items.map(row => row.id)).size !== page.items.length ||
+      (page.nextCursor !== null && (typeof page.nextCursor !== "string" ||
+        !/^[a-zA-Z0-9_-]{1,256}$/.test(page.nextCursor) || page.nextCursor === cursor))) {
+    throw new Error("Invalid safety queue");
+  }
+  return page;
+}
+
+function safetyPost<T>(item: SafetyCase, action: "assign" | "open" | "decide",
+  accessToken: string, payload: { responder: string } | { decision: SafetyDecision } | null = null) {
+  if (!validId(item.id) || !validId(item.revision)) throw new Error("Invalid safety case");
+  return apiRequest<T>(`/admin/oversight/safety/${item.id}/${action}`, {
+    method: "POST", cache: "no-store", body: JSON.stringify({ revision: item.revision, ...payload })
+  }, accessToken);
+}
+
+export async function assignSafetyCase(item: SafetyCase, responder: string, accessToken: string) {
+  if (!validResponder(responder)) throw new Error("Invalid responder");
+  const result = await safetyPost(item, "assign", accessToken, { responder });
+  if (result !== undefined) throw new Error("Unconfirmed assignment");
+}
+
+export async function openSafetyCase(item: SafetyCase, accessToken: string): Promise<SafetyDetails> {
+  const result = await safetyPost<SafetyDetails>(item, "open", accessToken);
+  if (!nonBlankText(result?.subjectId) || result.subjectId !== result.subjectId.trim() ||
+      safetySubjectError(item.subjectType, result.subjectId) || Object.keys(result).length !== 2 ||
+      (result.details !== null && (typeof result.details !== "string" || result.details.length > 500))) {
+    throw new Error("Invalid safety details");
+  }
+  return { subjectId: result.subjectId, details: result.details?.trim() ? result.details : null };
+}
+
+export async function decideSafetyCase(item: SafetyCase, decision: SafetyDecision, accessToken: string) {
+  if (!safetyDecisions.includes(decision)) throw new Error("Invalid safety decision");
+  const result = await safetyPost(item, "decide", accessToken, { decision });
+  if (result !== undefined) throw new Error("Unconfirmed decision");
 }

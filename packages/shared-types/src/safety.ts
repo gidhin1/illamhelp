@@ -36,9 +36,11 @@ export interface SafetyReportInput {
   details?: string;
 }
 
+export type SafetyReportStatus = keyof typeof SAFETY_COPY.status;
+
 export interface SafetyReportReceipt {
   id: string;
-  status: "received";
+  status: SafetyReportStatus;
   createdAt: string;
 }
 
@@ -47,29 +49,48 @@ export interface SafetyReportPage {
   nextCursor: string | null;
 }
 
-// Validate inside the command journal so an interrupted response can be retried.
-export function checkedSafetyReport(value: unknown): SafetyReportReceipt {
-  const receipt = value as Partial<SafetyReportReceipt> | null;
-  if (receipt?.status !== "received" ||
-      typeof receipt.id !== "string" ||
-      !referenceId.test(receipt.id) ||
-      typeof receipt.createdAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(receipt.createdAt) ||
-      !Number.isFinite(Date.parse(receipt.createdAt))) {
-    throw new Error("We couldn’t confirm your report. Try again.");
-  }
-  return { id: receipt.id, status: receipt.status, createdAt: receipt.createdAt };
+function hasExactFields<K extends string>(value: unknown, ...keys: K[]): value is Record<K, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).length === keys.length && keys.every(key => Object.prototype.hasOwnProperty.call(value, key));
 }
 
-export function checkedSafetyReportPage(value: unknown): SafetyReportPage {
-  const page = value as Partial<SafetyReportPage> | null;
+export function isSafetyReportTime(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(value)) return false;
+  // Reject dates normalized into another day without rounding a sub-millisecond timestamp.
+  const seconds = value.slice(0, 19);
+  const date = new Date(seconds + "Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(seconds);
+}
+
+function readSafetyReport(value: unknown): SafetyReportReceipt | null {
+  if (!hasExactFields(value, "id", "status", "createdAt")) return null;
+  const { id, status, createdAt } = value;
+  if (typeof id !== "string" || !referenceId.test(id) || !isSafetyReportTime(createdAt) ||
+      typeof status !== "string" || !Object.prototype.hasOwnProperty.call(SAFETY_COPY.status, status)) return null;
+  return { id, status: status as SafetyReportStatus, createdAt };
+}
+
+// Validate inside the command journal so an interrupted response can be retried.
+export function checkedSafetyReport(value: unknown): SafetyReportReceipt {
+  const receipt = readSafetyReport(value);
+  if (!receipt) throw new Error("We couldn’t confirm your report. Try again.");
+  return receipt;
+}
+
+export function checkedSafetyReportPage(page: unknown): SafetyReportPage {
   const invalid = () => new Error("We couldn’t load your reports. Try again.");
-  if (!Array.isArray(page?.items) || page.items.length > 5 ||
+  if (!hasExactFields(page, "items", "nextCursor") || !Array.isArray(page.items) || page.items.length > 5 ||
       (page.nextCursor !== null && (typeof page.nextCursor !== "string" ||
         !/^[A-Za-z0-9_-]{1,256}$/.test(page.nextCursor) || page.items.length === 0))) {
     throw invalid();
   }
-  const items = page.items.map(checkedSafetyReport);
-  if (new Set(items.map(item => item.id)).size !== items.length) throw invalid();
+  const items: SafetyReportReceipt[] = [];
+  for (const row of page.items) {
+    const item = readSafetyReport(row);
+    if (!item) throw invalid();
+    items.push(item);
+  }
+  if (new Set(items.map(item => item.id.toLowerCase())).size !== items.length) throw invalid();
   return { items, nextCursor: page.nextCursor };
 }
 
@@ -81,8 +102,15 @@ export function checkedMemberBlock(value: unknown): { status: "blocked" } {
 }
 
 export const SAFETY_COPY = {
-  received: "Find your case reference in Help under My reports.",
-  historyHint: "Only you can see these receipts. They confirm we received your reports.",
+  received: "Find your case reference and status in Help under My reports.",
+  historyHint: "Other members can’t see this list. Reopen My reports to check for updates.",
+  submitted: "Submitted",
+  status: {
+    received: "Received",
+    in_review: "Review in progress",
+    escalated: "Escalated",
+    closed: "Closed",
+  },
   urgent: "If you’re in immediate danger, move to safety and contact local emergency services.",
   privacy: "We won’t share your identity with this member. Reporting doesn’t block them.",
   block: "This ends any connection and contact sharing. You won’t see each other’s public jobs. Assigned jobs stay available.",
@@ -91,3 +119,8 @@ export const SAFETY_COPY = {
   blockAdvice: "Blocking won’t send a report. Send your report first if you want to do both.",
   blockError: "We couldn’t confirm the block. Check your connection and try again.",
 } as const;
+
+// A retry can return a report that has already moved beyond intake.
+export function safetyReportConfirmation(status: SafetyReportStatus): string {
+  return status === "received" ? "Report received" : SAFETY_COPY.status[status];
+}

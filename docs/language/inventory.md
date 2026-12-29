@@ -37,6 +37,10 @@ Follow each job message to its listed screens. The inventory checks every job ke
 * Check the quick web application (SCR-014 and SCR-074), the application on job details (SCR-019 and SCR-061) and each personal list. Verify that a private shortlist stays visible only to the owner. Check applicant and shortlist totals separately on SCR-020 and SCR-062. Compare withdrawn, rejected and cancelled outcomes as the worker.
 * Check posting and recovered confirmations (SCR-016 and SCR-058), each role’s booking controls (SCR-021, SCR-061 and SCR-062), and both payment acknowledgements. Verify owner upload guidance and the permitted viewer’s empty gallery separately, including the shared controls on SCR-071 and SCR-072. Check `jobRecovery` with a draft open. Retrying must never submit the draft.
 
+## Safety and support
+
+Review the [safety queue](../../admin/src/app/safety/page.tsx) and its decision dialog under SCR-075. Check the separate lead and responder wording. A member status describes progress only. Compare the four stages in web and native Help. Staff dispositions and confidential report text must stay out of translations of member receipts.
+
 ## Sign-in review
 
 Check each shared key against its actual screens. Separate queue actions, detail instructions, confirmation receipts and private previews. A dashboard label must not be attributed to the evidence viewer simply because both use a media ID. Preserve literal member data, event identifiers and detector names outside the catalogue. Staff and members share field names, but an authenticator prompt belongs only on staff sign-in. A member credential refusal must never mention staff codes. Check provider labels on both registration and sign-in, including Android. Check hosted sign-in, reset and new-password messages on the running issuer. Assign hosted recovery to member web and configured Android. Staff sign-in uses a separate form. Test missing wording independently on each client, including recovery after a delayed reply.

@@ -30,11 +30,11 @@ export async function checkPausedWorker(page: Page) {
   await page.getByRole("button", { name: "Keep booking" }).click();
 }
 
-async function openStaffPortal(page: Page, actor: "admin" | "supervisor") {
+export async function openStaffPortal(page: Page, actor: "admin" | "supervisor", duty: "verification" | "safety" = "verification") {
   requireLocalServices();
   const username = (actor === "admin" ? process.env.E2E_ADMIN_USERNAME : process.env.E2E_SUPERVISOR_USERNAME)?.trim();
   const password = (actor === "admin" ? process.env.E2E_ADMIN_PASSWORD : process.env.E2E_SUPERVISOR_PASSWORD)?.trim();
-  if (!username || !password) throw new Error("Use the temporary E2E staff fixture for verification review.");
+  if (!username || !password) throw new Error("Use the temporary E2E staff fixture for review.");
 
   const origin = localOrigin(process.env.PW_ADMIN_BASE_URL!);
   await page.goto(origin);
@@ -50,9 +50,15 @@ async function openStaffPortal(page: Page, actor: "admin" | "supervisor") {
   ]);
   expect(access.status()).toBe(200);
   const reviewer = actor === "admin";
-  expect(await access.json()).toEqual({
-    moderation: reviewer, verification: reviewer, assignment: !reviewer, badge: reviewer
-  });
+  const grants = await access.json();
+  if (duty === "safety") {
+    expect(grants).toMatchObject({ safetyLead: !reviewer, safety: reviewer });
+  } else {
+    expect(grants).toEqual({
+      moderation: reviewer, verification: reviewer, assignment: !reviewer, badge: reviewer,
+      safetyLead: false, safety: false
+    });
+  }
   await expect(page.getByRole("heading", { name: "Review work", exact: true })).toBeVisible();
   requireLocalPage(page, origin);
 }

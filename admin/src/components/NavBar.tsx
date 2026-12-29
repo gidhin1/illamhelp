@@ -12,6 +12,7 @@ import {
   FileSearch,
   LayoutDashboard,
   LogOut,
+  Flag,
   ShieldAlert,
   User
 } from "lucide-react";
@@ -34,6 +35,9 @@ export function NavBar(): React.JSX.Element | null {
       label: staffNavigation.verifications,
       shortLabel: staffNavigation.verificationShort,
       Icon: BadgeCheck
+    }] : []),
+    ...(reviewAccess?.safetyLead || reviewAccess?.safety ? [{
+      href: "/safety", label: staffNavigation.safety, shortLabel: staffNavigation.safetyShort, Icon: Flag
     }] : []),
     { href: "/audit", label: staffNavigation.audit, shortLabel: staffNavigation.auditShort, Icon: FileSearch }
   ];

@@ -47,9 +47,16 @@ class CardQueryBudgetHttpTest extends MemberHttpContract {
     try (var stream = getClass().getResourceAsStream("/card-growth.sql")) {
       seed = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
     }
+    // Keep fixture writes within the normal socket deadline even on a busy runner.
+    // The seed commits each range before gathering statistics for the complete cohort.
+    int next = 1;
     for (int size : List.of(100, 1000)) {
-      database.execute(seed.replace(":'cohort'", "'" + cohort + "'")
-          .replace(":start_at", size == 100 ? "1" : "101").replace(":total", Integer.toString(size)));
+      while (next <= size) {
+        int end = Math.min(size, next + 99);
+        database.execute(seed.replace(":'cohort'", "'" + cohort + "'")
+            .replace(":start_at", Integer.toString(next)).replace(":total", Integer.toString(end)));
+        next = end + 1;
+      }
       assertThat(database.queryForObject("""
           SELECT count(DISTINCT p.user_id)=? AND count(j.id)=?
             AND count(DISTINCT p.user_id) FILTER (WHERE p.city='Pune')=36

@@ -132,7 +132,7 @@ class StaffReviewAssignmentHttpTest extends MemberHttpContract {
   @Test void staffRolesAloneGrantNoDutiesAndSupervisorReceivesOnlyRoutingFields() throws Exception {
     for (String token : List.of("lead", "first")) {
       assertThat(read(token, ACCESS)).isEqualTo(json.readTree("""
-          {"moderation":false,"verification":false,"assignment":false,"badge":false}
+          {"moderation":false,"verification":false,"assignment":false,"badge":false,"safetyLead":false,"safety":false}
           """));
       assertThat(get(token, ASSIGN).statusCode()).isEqualTo(403);
       assertThat(get(token, QUEUE).statusCode()).isEqualTo(403);
@@ -151,7 +151,7 @@ class StaffReviewAssignmentHttpTest extends MemberHttpContract {
     assertThat(assign("lead", revision()).statusCode()).isEqualTo(409);
     grant(first, "verification");
     assertThat(read("first", ACCESS)).isEqualTo(json.readTree("""
-        {"moderation":true,"verification":true,"assignment":false,"badge":false}
+        {"moderation":true,"verification":true,"assignment":false,"badge":false,"safetyLead":false,"safety":false}
         """));
     assertThat(get("lead", ASSIGN + "?limit=101").statusCode()).isEqualTo(400);
     assertThat(send("lead", ASSIGN + "/" + request, "{\"verifier\":\"name\",\"revision\":\"bad\"}").statusCode())
