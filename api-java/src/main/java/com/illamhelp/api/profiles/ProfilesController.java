@@ -88,7 +88,7 @@ public class ProfilesController {
 
   public record SubmitVerificationRequest(
       @NotBlank @Size(max = 50) String documentType,
-      @NotNull @Size(min = 1) List<@NotBlank @Pattern(regexp = "(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$") String> documentMediaIds,
+      @NotNull @Size(min = 1, max = VerificationService.MAX_DOCUMENTS) List<@NotBlank @Pattern(regexp = "(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$") String> documentMediaIds,
       @Size(max = 500) String notes) {
   }
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMediaUpload } from "@/lib/use-media-upload";
+import { JobAddressPanel } from "./JobAddressPanel";
 import { useRevokeWindow } from "@/lib/use-revoke-window";
 import { refreshAlertCount } from "@/lib/use-alerts";
 import { backToList } from "@/lib/list-return";
@@ -625,7 +626,9 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
               <StatusLabel tone="info">{jobStatusLabel(job.status)}</StatusLabel>
               <h2>{isOwner ? <bdi>{safeJobText(job.title, copy.title)}</bdi> : copy.about}</h2>
               <div className="data-meta">
-                <bdi>{job.category}</bdi> · <bdi>{job.locationText}</bdi>
+                <bdi>{job.category}</bdi>
+                {job.locationText && !(isOwner && job.acceptedApplicationId && (job.status === "accepted" || job.status === "in_progress"))
+                  ? <> · <bdi>{job.locationText}</bdi></> : null}
               </div>
               <div className="data-meta">
                 {jobCommon.visibility({ visibility: jobVisibilityLabel(job.visibility) })}
@@ -887,6 +890,14 @@ function JobDetail({ jobId }: { jobId: string }): JSX.Element {
                   </div>
                   {bookingError ? <Banner tone="error">{bookingError}</Banner> : null}
                   {bookingSuccess ? <Banner tone="success">{bookingSuccess}</Banner> : null}
+                  {!activeBookingDecision && !actionLoading && accessToken && user && (
+                    <JobAddressPanel job={job} viewer={user.publicUserId} accessToken={accessToken}
+                      onChanged={() => {
+                        setBookingError(copy.addressChanged);
+                        setBookingSuccess(null);
+                        void loadJobContext();
+                      }} />
+                  )}
                   {activeBookingDecision ? (
                     <form className="stack job-decision" onSubmit={(event) => {
                       event.preventDefault();

@@ -1,4 +1,5 @@
 import { freshStaffCode } from "../utils/staff-code";
+import { confirmVerificationPhoto } from "../utils/worker-verification";
 import { expect, Locator, Page, test } from "@playwright/test";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
@@ -37,7 +38,10 @@ async function gotoAdminHome(page: Page): Promise<void> {
 async function signOutIfVisible(page: Page): Promise<void> {
   const signOut = page.getByRole("button", { name: "Sign out" }).first();
   if (await signOut.isVisible()) {
-    await signOut.click();
+    await expect(signOut).toBeEnabled();
+    // The development overlay can intercept pointer events in the member sidebar.
+    await signOut.press("Enter");
+    await expect(page.getByRole("link", { name: "Sign in", exact: true }).first()).toBeVisible();
   }
 }
 
@@ -368,8 +372,9 @@ for (const outcome of verificationOutcomes) {
         .getByLabel("Choose private verification document")
         .setInputFiles("tests/playwright/fixtures/verification-document.png");
       await memberPage.getByRole("button", { name: "Upload private document" }).click();
-      await expect(memberPage.getByText("1 private document ready to submit.")).toBeVisible();
+      await expect(memberPage.getByRole("checkbox", { name: /Latest upload/ })).toBeVisible();
       await memberPage.getByLabel("Notes for the reviewer (optional)").fill(submissionNote);
+      await confirmVerificationPhoto(memberPage);
       await memberPage.getByRole("button", { name: "Submit verification request" }).click();
       await expect(
         memberPage.getByRole("status").filter({ hasText: "Request sent. Check this page for the review result." })
@@ -462,11 +467,13 @@ for (const outcome of verificationOutcomes) {
       await expect(memberPage.getByRole("heading", { name: `Current status ${outcome.memberStatus}` })).toBeVisible();
       await expect(memberPage.getByText(reviewNote).first()).toBeVisible();
       if (outcome.decision === "rejected") {
-        const reuse = memberPage.getByRole("checkbox", { name: "Include documents from the last request" });
+        const reuse = memberPage.getByRole("checkbox", { name: /^Photo 1 · .*Last request/ });
         const submit = memberPage.getByRole("button", { name: "Submit verification request" });
         await expect(reuse).not.toBeChecked();
         await expect(submit).toBeDisabled();
         await reuse.check();
+        await expect(submit).toBeDisabled();
+        await memberPage.getByRole("checkbox", { name: /I’ve reviewed these documents/ }).check();
         await expect(submit).toBeEnabled();
         await memberPage.getByRole("button", { name: "Refresh verification" }).click();
         await expect(reuse).not.toBeChecked();

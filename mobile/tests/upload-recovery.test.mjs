@@ -25,7 +25,11 @@ vi.mock("react-native", () => ({
   FlatList: ({ ListFooterComponent }) => ListFooterComponent
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: ({ children }) => children }));
-vi.mock("react-native-paper", () => ({ Checkbox: { Item: () => null }, SegmentedButtons: () => null }));
+vi.mock("react-native-paper", () => ({
+  Checkbox: { Item: ({ label, status, disabled, onPress, testID }) =>
+    h("button", { role: "checkbox", disabled, "aria-checked": status === "checked", onClick: onPress, "data-testid": testID }, label) },
+  SegmentedButtons: () => null
+}));
 vi.mock("expo-document-picker", () => ({ getDocumentAsync: vi.fn() }));
 vi.mock("expo-image-picker", () => ({ MediaTypeOptions: { Images: "images" }, launchImageLibraryAsync: vi.fn() }));
 vi.mock("../src/media-checksum", () => ({ mediaChecksum: async uri => "digest-" + uri }));
@@ -54,7 +58,7 @@ const photo = name => ({ name, uri: "file:///" + name, mimeType: "image/jpeg", s
 const ticket = mediaId => ({ mediaId, uploadUrl: "https://storage.test/" + mediaId, requiredHeaders: { "Content-Type": "image/jpeg" } });
 const asset = (id, purpose = "profile") => ({
   id, purpose, jobId: purpose === "job" ? "job" : null, kind: "image", state: "scanning", objectKey: "owner/" + id,
-  createdAt: "2026-12-18T00:00:00Z"
+  fileSizeBytes: 128, createdAt: "2026-12-18T00:00:00Z"
 });
 const control = id => globalThis.document.querySelector('[data-testid="' + id + '"]');
 const press = id => act(async () => control(id).click());
@@ -120,11 +124,96 @@ it("TC-APP-008-A renews an approval with a new Government ID without reusing pre
   expect(control("verification-submit").disabled).toBe(true);
   await press("verification-document-upload-pick");
   await press("verification-document-upload-upload");
-  expect(control("verification-document-count").textContent).toBe("1 private document ready to submit.");
+  expect(control("verification-document-1").getAttribute("aria-checked")).toBe("false");
+  expect(control("verification-submit").disabled).toBe(true);
+  await press("verification-document-1");
+  expect(control("verification-document-count").textContent).toBe("1 document selected · 128 bytes");
+  expect(control("verification-submit").disabled).toBe(true);
+  await press("verification-confirm");
   await press("verification-submit");
   expect(submitVerification).toHaveBeenCalledWith({ documentType: "government_id", documentMediaIds: ["first"] }, "access");
   expect(globalThis.document.body.textContent).toContain("Pending review");
   expect(control("verification-submit")).toBeNull();
+});
+
+it("TC-VER-010-A pages through older files, deselects recent uploads and sends only a confirmed set", async () => {
+  const items = Array.from({ length: 50 }, (_, i) => asset("private-" + i, "verification_document"));
+  const older = { ...items[0], id: "earlier.jpg", createdAt: "2026-11-18T00:00:00Z" };
+  listVerificationDocumentsPage.mockResolvedValueOnce({ items, nextCursor: "older" })
+    .mockRejectedValueOnce(new GrpcWebError(14))
+    .mockResolvedValueOnce({ items: [items[49], older], nextCursor: null });
+  submitVerification.mockResolvedValue({ status: "pending", bookingEligible: false, createdAt: items[0].createdAt,
+    documentType: "government_id", documentMediaIds: [older.id] });
+  await show(VerificationScreen);
+  expect(control("verification-document-count").textContent).toBe("0 documents selected · 0 bytes");
+  await press("verification-document-1");
+  await press("verification-confirm");
+  await press("verification-load-more");
+  expect(control("verification-page-error").textContent).toContain("Try again");
+  expect(control("verification-submit").disabled).toBe(true);
+  await press("verification-load-more");
+  expect(listVerificationDocumentsPage).toHaveBeenLastCalledWith("access", "older");
+  expect(control("verification-document-52")).toBeNull();
+  expect(control("verification-document-51").getAttribute("aria-checked")).toBe("false");
+  expect(globalThis.document.body.textContent).not.toMatch(/private-0|earlier\.jpg/);
+  await press("verification-document-51");
+  await press("verification-selected-only");
+  expect(control("verification-document-2")).toBeNull();
+  expect(control("verification-document-count").textContent).toBe("2 documents selected · 256 bytes");
+  await press("verification-confirm");
+  await press("verification-document-1");
+  expect(control("verification-submit").disabled).toBe(true);
+  expect(control("verification-document-count").textContent).toBe("1 document selected · 128 bytes");
+  await press("verification-confirm");
+  await press("verification-submit");
+  expect(submitVerification).toHaveBeenCalledExactlyOnceWith({
+    documentType: "government_id", documentMediaIds: [older.id]
+  }, "access");
+  expect(globalThis.document.body.textContent).toContain("Pending review");
+});
+
+it("TC-VER-010-A clears choices on stale cursors and ignores an older account’s delayed page", async () => {
+  const file = asset("abandoned", "verification_document");
+  listVerificationDocumentsPage.mockResolvedValue({ items: [file], nextCursor: "again" });
+  await show(VerificationScreen);
+  await press("verification-document-1");
+  await press("verification-confirm");
+  await press("verification-load-more");
+  expect(control("verification-load-error").textContent).toContain("Refresh verification");
+  expect(control("verification-submit")).toBeNull();
+  await press("verification-refresh");
+  expect(control("verification-document-1").getAttribute("aria-checked")).toBe("false");
+  let resolvePage;
+  listVerificationDocumentsPage.mockReturnValueOnce(new Promise(resolve => { resolvePage = resolve; }))
+    .mockResolvedValueOnce({ items: [], nextCursor: null });
+  await press("verification-document-1");
+  await press("verification-load-more");
+  await show(VerificationScreen, "new-token", "other");
+  await act(async () => resolvePage({ items: [{ ...file, id: "late" }], nextCursor: null }));
+  expect(control("verification-document-1")).toBeNull();
+  expect(control("verification-confirm")).toBeNull();
+  expect(control("verification-submit").disabled).toBe(true);
+});
+
+it("TC-VER-010-A blocks excess bytes and recovers from evidence rejected during submission", async () => {
+  const file = asset("one", "verification_document");
+  listVerificationDocumentsPage.mockResolvedValue({ items: [file,
+    { ...file, id: "two", kind: "video", fileSizeBytes: 100 * 1024 * 1024 }], nextCursor: null });
+  submitVerification.mockRejectedValueOnce(Object.assign(new Error(), { status: 400, code: "INVALID_DOCUMENT_SELECTION" }));
+  await show(VerificationScreen);
+  await press("verification-document-1");
+  await press("verification-document-2");
+  expect(control("verification-confirm")).toBeNull();
+  expect(control("verification-limit-error").textContent).toContain("100 MiB");
+  expect(control("verification-submit").disabled).toBe(true);
+  await press("verification-document-1");
+  await press("verification-confirm");
+  await press("verification-submit");
+  expect(control("verification-load-error").textContent).toContain("Refresh verification");
+  expect(control("verification-submit")).toBeNull();
+  await press("verification-refresh");
+  expect(control("verification-confirm")).toBeNull();
+  expect(control("verification-submit").disabled).toBe(true);
 });
 
 it("TC-MOD-011-A shows private video feedback on reopen and clears it after replacement", async () => {
@@ -138,6 +227,9 @@ it("TC-MOD-011-A shows private video feedback on reopen and clears it after repl
   listVerificationDocumentsPage.mockResolvedValue({ items: [replacement, video] });
   await press("verification-refresh");
   expect(control("verification-document-upload-error")).toBeNull();
+  expect(control("verification-submit").disabled).toBe(true);
+  await press("verification-document-1");
+  await press("verification-confirm");
   expect(control("verification-submit").disabled).toBe(false);
 });
 
@@ -227,7 +319,12 @@ it.each([
   ]);
   expect(control(panel + "-error")).toBeNull();
   expect(control(panel + "-success").textContent).toContain("uploaded");
-  if (purpose === "verification_document") expect(control("verification-submit").disabled).toBe(false);
+  if (purpose === "verification_document") {
+    expect(control("verification-submit").disabled).toBe(true);
+    await press("verification-document-1");
+    await press("verification-confirm");
+    expect(control("verification-submit").disabled).toBe(false);
+  }
 });
 
 it("TC-INT-011-R02 checks the private owner list after losing a profile acknowledgement", async () => {

@@ -46,9 +46,10 @@ def pilot_cases(create):
                 "category": category,
                 "title": title,
                 "description": "A member needs help with this household task.",
-                "locationText": city,
-                "locationLatitude": lat,
-                "locationLongitude": lon,
+                "locationText": "Private pilot address",
+                "locationLabel": city,
+                "locationLatitude": lat + 0.1,
+                "locationLongitude": lon + 0.1,
                 "visibility": visibility,
             })
 

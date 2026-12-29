@@ -261,8 +261,9 @@ JOB_SCREEN_GROUPS = {
                    "refreshApplicants retryMore loadMore decisionReason decisionPlaceholder assigned rejectionSuccess "
                    "applicationChanged applicantUnavailable loadMoreError"),
         ((21,), "revokeUntil revokeEnded revokeChanged bookingChanged"),
-        ((21, 61, 62), "booking updating keepBooking reviewCancel"),
-        ((21, 62), "reviewRevoke"),
+        ((21, 61, 62), "booking updating keepBooking reviewCancel addressJob hideAddress addressLoading addressError addressChanged"),
+        ((21, 61), "viewAddress addressDenied"),
+        ((21, 62), "reviewRevoke reviewAddress addressRecipient addressPrivate addressShared addressPaused addressScope shareAddress stopAddress"),
         ((22, 62), "mediaApproved mediaRefreshing refreshMedia mediaLoadError chooseFiles invalidFile uploadError uploaded"),
         ((22, 62, 71), "mediaTitle mediaHint mediaPicker upload mediaReviewSignIn"),
         ((22, 61, 62, 72), "mediaLoading"),

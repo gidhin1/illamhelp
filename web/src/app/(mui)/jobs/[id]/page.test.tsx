@@ -5,7 +5,7 @@ import { jobDetails } from "@illamhelp/shared-types/messages/jobDetails";
 import { jobBooking } from "@illamhelp/shared-types/messages/jobBooking";
 import { ApiRequestError } from "@/lib/api";
 import { jobRecovery } from "@illamhelp/shared-types/messages/jobRecovery";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import JobDetailPage from "./page";
 
@@ -44,7 +44,145 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.resetAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const address = "Flat 71, Example Street";
+const assigned = { ...job, status: "accepted", locationText: "Pune", assignedProviderUserId: worker, acceptedApplicationId: applicant.id };
+const addressState = { id: job.id, applicationId: applicant.id, shared: true, address, canShare: false, revision: "second" };
+const press = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
+
+it("TC-JOB-004-A reads a worker address only on demand and discards late replies after blur", async () => {
+  getJob.mockResolvedValue(assigned);
+  let resolve!: (response: Response) => void;
+  const send = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...addressState, address: null, shared: false }))
+    .mockResolvedValueOnce(Response.json(addressState))
+    .mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
+  vi.stubGlobal("fetch", send);
+  render(<JobDetailPage />);
+  await screen.findByText("Pune");
+  expect(send).not.toHaveBeenCalled();
+  await press(jobDetails.viewAddress);
+  await screen.findByText(jobDetails.addressDenied);
+  expect(send.mock.calls[0][0]).toMatch(/\/jobs\/repair\/address$/);
+  expect(send.mock.calls[0][1].cache).toBe("no-store");
+  await press(jobDetails.viewAddress);
+  await screen.findByText(address);
+  expect(screen.queryByText(jobDetails.stopAddress)).toBeNull();
+  fireEvent(window, new Event("blur"));
+  expect(screen.queryByText(address)).toBeNull();
+  await press(jobDetails.viewAddress);
+  fireEvent(window, new Event("pagehide"));
+  expect(send.mock.calls[2][1].signal.aborted).toBe(true);
+  await act(async () => resolve(Response.json(addressState)));
+  expect(screen.queryByText(address)).toBeNull();
+  expect(screen.queryByText(jobDetails.shareAddress)).toBeNull();
+});
+
+it("TC-JOB-004-A releases a stalled address read at the deadline and allows an explicit retry", async () => {
+  getJob.mockResolvedValue(assigned);
+  const send = vi.fn()
+    .mockImplementationOnce((_path, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("private timeout detail")));
+    }))
+    .mockResolvedValueOnce(Response.json(addressState));
+  vi.stubGlobal("fetch", send);
+  render(<JobDetailPage />);
+  const open = await screen.findByRole("button", { name: jobDetails.viewAddress });
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  fireEvent.click(open);
+  expect(timeout).toHaveBeenCalledWith(30_000);
+  expect(screen.getByRole("button", { name: jobDetails.addressLoading }).hasAttribute("disabled")).toBe(true);
+  await act(async () => deadline.abort());
+  await screen.findByText(jobDetails.addressError);
+  expect(screen.queryByText(/private timeout detail/)).toBeNull();
+  expect(screen.queryByText(address)).toBeNull();
+  expect(send).toHaveBeenCalledTimes(1);
+  await press(jobDetails.viewAddress);
+  await screen.findByText(address);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][1].signal.aborted).toBe(false);
+});
+
+it("TC-JOB-004-A shows the job, address and recipient before permission and stops sharing with a fresh revision", async () => {
+  member.publicUserId = owner;
+  getJob.mockResolvedValue({ ...assigned, locationText: address });
+  const privateState = { ...addressState, canShare: true, shared: false, revision: "first" };
+  const send = vi.fn()
+    .mockResolvedValueOnce(Response.json(privateState))
+    .mockResolvedValueOnce(Response.json({ ...addressState, canShare: true }))
+    .mockResolvedValueOnce(Response.json({ ...privateState, revision: "third" }));
+  vi.stubGlobal("fetch", send);
+  render(<JobDetailPage />);
+  await press(jobDetails.reviewAddress);
+  await screen.findByText(address);
+  const panel = screen.getByTestId("job-address");
+  expect(panel.textContent).toContain(worker);
+  expect(panel.textContent).toContain(job.title);
+  expect(send).toHaveBeenCalledTimes(1);
+  await press(jobDetails.shareAddress);
+  await screen.findByText(jobDetails.addressShared);
+  await press(jobDetails.stopAddress);
+  await screen.findByText(jobDetails.addressPrivate);
+  for (const [i, shared, revision] of [[1, true, "first"], [2, false, "second"]] as const) {
+    const options = send.mock.calls[i][1];
+    expect(options.method).toBe("POST");
+    expect(options.headers.get("Idempotency-Key")).toBeTruthy();
+    expect(JSON.parse(options.body)).toEqual({ applicationId: applicant.id, shared, revision });
+  }
+});
+
+it("TC-JOB-004-A permits stopping a paused share and requires a fresh decision after a stale write", async () => {
+  member.publicUserId = owner;
+  getJob.mockResolvedValue({ ...assigned, locationText: address, status: "in_progress", bookingPaused: true });
+  const send = vi.fn()
+    .mockResolvedValueOnce(Response.json(addressState))
+    .mockResolvedValueOnce(Response.json({ message: "private marker" }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...addressState, shared: false }));
+  vi.stubGlobal("fetch", send);
+  render(<JobDetailPage />);
+  await press(jobDetails.reviewAddress);
+  await screen.findByText(jobDetails.addressPaused);
+  await press(jobDetails.stopAddress);
+  await screen.findByText(jobDetails.addressChanged);
+  expect(getJob).toHaveBeenCalledTimes(2);
+  expect(document.body.textContent).not.toContain("private marker");
+  expect(screen.queryByText(address)).toBeNull();
+  await press(jobDetails.reviewAddress);
+  await screen.findByText(jobDetails.addressPrivate);
+  expect(screen.queryByText(jobDetails.shareAddress)).toBeNull();
+  expect(screen.queryByText(jobDetails.stopAddress)).toBeNull();
+});
+
+it("TC-JOB-004-A waits for a pending grant across unmount before reading the actual permission again", async () => {
+  member.publicUserId = owner;
+  getJob.mockResolvedValue({ ...assigned, locationText: address });
+  let finish!: (response: Response) => void;
+  const send = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...addressState, canShare: true, shared: false, revision: "first" }))
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(Response.json({ ...addressState, canShare: true }));
+  vi.stubGlobal("fetch", send);
+  const page = render(<JobDetailPage />);
+  await press(jobDetails.reviewAddress);
+  await press(jobDetails.shareAddress);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  page.unmount();
+  render(<JobDetailPage />);
+  await press(jobDetails.reviewAddress);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(address)).toBeNull();
+  expect(screen.queryByText(jobDetails.addressPrivate)).toBeNull();
+  expect(screen.queryByText(jobDetails.shareAddress)).toBeNull();
+  await act(async () => finish(Response.json({ ...addressState, canShare: true })));
+  await screen.findByText(jobDetails.addressShared);
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(send.mock.calls[2][1].method ?? "GET").toBe("GET");
+  expect(screen.getByRole("button", { name: jobDetails.stopAddress })).toBeTruthy();
 });
 
 it("TC-APP-008-A explains private verification without blocking an application", async () => {

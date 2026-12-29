@@ -57,7 +57,7 @@ test("mobile full flow covers primary functional routes from authenticated shell
   await expect(page.getByText("Discover work")).toBeVisible();
 });
 
-async function jobWithApplicant(owner: Page, worker: Page) {
+async function jobWithApplicant(owner: Page, worker: Page, address = "Pune") {
   const title = `Repair sink ${Date.now().toString(36)}`;
   const member = makeUser("both");
   const ownerId = await registerAccount(owner, member);
@@ -66,7 +66,8 @@ async function jobWithApplicant(owner: Page, worker: Page) {
   await owner.getByLabel("Category").fill("plumber");
   await owner.getByLabel("Title").fill(title);
   await owner.getByLabel("Description").fill("Repair a leaking kitchen sink.");
-  await owner.getByLabel("Location", { exact: true }).fill("Pune");
+  await owner.getByLabel("Location", { exact: true }).fill(address);
+  await owner.getByLabel("Public city or district (optional)", { exact: true }).fill("Pune");
   await owner.getByRole("button", { name: "Post job" }).click();
   await expect(owner.getByText("Job posted.")).toBeVisible();
 
@@ -134,14 +135,34 @@ test("TC-APP-007-A mobile cancellation resolves shortlisted applications and ale
   }
 });
 
-test("TC-BKG-008-A TC-APP-008-A mobile revocation reopens the job for fresh applications only", async ({ page: owner, browser, baseURL }) => {
+test("TC-BKG-008-A TC-APP-008-A TC-JOB-004-A mobile revocation reopens the job for fresh applications only", async ({ page: owner, browser, baseURL }) => {
   test.setTimeout(90_000);
   const worker = await browser.newPage({ baseURL });
   try {
-    const { applicant } = await jobWithApplicant(owner, worker);
+    const address = "Flat 17, Example Street, Pune";
+    const { applicant, title } = await jobWithApplicant(owner, worker, address);
+    await expect(worker.getByText(address)).toHaveCount(0);
     await expectAssignmentRefused(owner);
     await approveBookingWorker(browser, applicant);
     await assignApplicant(owner);
+    await worker.getByRole("button", { name: "Refresh job details" }).click();
+    await worker.getByTestId("job-address-open").click();
+    await expect(worker.getByTestId("job-address")).toContainText("isn’t shared with you");
+    await expect(worker.getByText(address)).toHaveCount(0);
+    await owner.getByTestId("job-address-open").click();
+    await expect(owner.getByTestId("job-address")).toContainText(title);
+    await expect(owner.getByTestId("job-address-value")).toHaveText(address);
+    await owner.getByRole("button", { name: "Share job address", exact: true }).click();
+    await expect(owner.getByRole("button", { name: "Stop sharing job address" })).toBeVisible();
+    await worker.getByTestId("job-address-open").click();
+    await expect(worker.getByTestId("job-address-value")).toHaveText(address);
+    await worker.getByTestId("job-address-hide").click();
+    await expect(worker.getByText(address)).toHaveCount(0);
+    await owner.getByRole("button", { name: "Stop sharing job address" }).click();
+    await expect(owner.getByRole("button", { name: "Share job address", exact: true })).toBeVisible();
+    await worker.getByTestId("job-address-open").click();
+    await expect(worker.getByTestId("job-address")).toContainText("isn’t shared with you");
+    await expect(worker.getByText(address)).toHaveCount(0);
     await owner.getByRole("button", { name: "Review revocation" }).click();
     await expect(owner.getByText(/need new applicants/)).toBeVisible();
     await owner.getByRole("button", { name: "Revoke assignment", exact: true }).click();
@@ -455,7 +476,8 @@ test("TC-CON-003-A both members see a final contact decision and cannot approve 
       await owner.getByRole("button", { name: /^Review request from / }).click();
       await expect(owner.getByRole("checkbox", { name: "Share Phone number" })).toBeChecked();
       await expect(owner.getByRole("checkbox", { name: "Share Email address" })).toHaveCount(0);
-      await owner.getByLabel("Why are you sharing?", { exact: true }).fill(purpose);
+      await expect(owner.getByText(purpose, { exact: true })).toBeVisible();
+      await expect(owner.getByTestId("consent-grant-purpose")).toHaveCount(0);
       const resolve = actor.getByRole("button", { name: withdrawing ? /^Withdraw request to / : /^Decline request from / });
       await resolve.click();
       await actor.getByTestId(`consent-${decision}-cancel`).click();
@@ -546,7 +568,9 @@ test("TC-CON-006-A TC-PRF-006-A TC-CON-009-A TC-PRF-009-A mobile reviews shared 
     await owner.getByRole("button", { name: /^Review request from / }).click();
     await owner.getByRole("checkbox", { name: "Share Phone number" }).click();
     await expect(owner.getByRole("checkbox", { name: "Share Alternate phone" })).toBeChecked();
-    await owner.getByLabel("Why are you sharing?", { exact: true }).fill("Use only my spare phone");
+    await expect(owner.getByText("Arrange a visit", { exact: true })).toBeVisible();
+    await expect(owner.getByText(/ask them to send a new request/)).toBeVisible();
+    await expect(owner.getByRole("textbox")).toHaveCount(1);
     await owner.getByLabel("End date and time (optional)", { exact: true }).fill("2090-05-01 18:31");
     await owner.getByTestId("consent-grant-submit").click();
     await expect(owner.getByTestId("consent-success-banner")).toHaveText("Contact details shared.");
@@ -602,7 +626,7 @@ test("TC-CON-006-A TC-PRF-006-A TC-CON-009-A TC-PRF-009-A mobile reviews shared 
     };
     await checkAlternate();
     await expect(requester.getByTestId("consent-can-view-allowed-banner")).toContainText(/Shared when checked · .*\d{1,2}:\d{2}/);
-    for (const value of [handle, "Use only my spare phone", "Alternate phone", /Ends 2 May 2090.*12:01\s*am/i]) {
+    for (const value of [handle, "Arrange a visit", "Alternate phone", /Ends 2 May 2090.*12:01\s*am/i]) {
       await expect(grant).toContainText(value);
     }
     expect(await grant.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth)).toBe(true);

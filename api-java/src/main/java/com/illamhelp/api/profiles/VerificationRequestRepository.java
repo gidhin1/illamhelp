@@ -17,17 +17,16 @@ public interface VerificationRequestRepository extends JpaRepository<Verificatio
   // Count each eligible document once and keep its state stable until submission commits.
   // A repeated ID, including a case variant, leaves the requested count unmatched.
   @Query(value = """
-      SELECT cardinality(cast(:mediaIds as uuid[])) - count(*) FROM (
-        SELECT ma.id FROM media_assets ma
-        WHERE ma.id = ANY(cast(:mediaIds as uuid[]))
-          AND ma.owner_user_id = cast(:userId as uuid)
-          AND ma.profile_user_id = cast(:userId as uuid)
-          AND ma.purpose = 'verification_document'::media_purpose
-          AND ma.state NOT IN ('uploaded'::media_state, 'rejected'::media_state)
-        ORDER BY ma.id FOR SHARE
-      ) eligible
+      SELECT ma.file_size_bytes FROM media_assets ma
+      WHERE ma.id = ANY(cast(:mediaIds as uuid[]))
+        AND ma.owner_user_id = cast(:userId as uuid)
+        AND ma.profile_user_id = cast(:userId as uuid)
+        AND ma.purpose = 'verification_document'::media_purpose
+        AND ma.state NOT IN ('uploaded'::media_state, 'rejected'::media_state)
+        AND ma.file_size_bytes > 0
+      ORDER BY ma.id FOR SHARE
       """, nativeQuery = true)
-  long countInvalidVerificationDocumentMedia(@Param("userId") String userId, @Param("mediaIds") String[] mediaIds);
+  List<Long> lockVerificationDocumentSizes(@Param("userId") String userId, @Param("mediaIds") String[] mediaIds);
 
   @Query(value = """
       WITH created AS (

@@ -6,9 +6,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 // Keep the screens, safety controls, pagers, REST and gRPC clients real. These
 // host controls exercise callbacks, not device layout or render performance.
 const platform = vi.hoisted(() => ({ OS: "ios" }));
+const appEvents = vi.hoisted(() => ({ change: new Set(), blur: new Set() }));
 vi.mock("react-native", () => ({
   Platform: platform, Keyboard: { dismiss() {} },
-  AppState: { addEventListener: () => ({ remove() {} }) },
+  AppState: { addEventListener: (event, listener) => {
+    appEvents[event].add(listener);
+    return { remove: () => appEvents[event].delete(listener) };
+  } },
   View: ({ children }) => h("div", null, children),
   Text: ({ children }) => h("span", null, children),
   ScrollView: ({ children }) => children
@@ -65,7 +69,7 @@ afterEach(async () => {
 });
 
 describe.each([["ios", "localhost"], ["android", "10.0.2.2"]])("Native card growth on %s", (os, host) => {
-  let JobsScreen, ConnectionsScreen;
+  let JobsScreen, ConnectionsScreen, JobAddressPanel;
   beforeAll(async () => {
     // Both clients choose their platform endpoints at module initialisation.
     vi.stubEnv("EXPO_PUBLIC_API_BASE_URL", undefined);
@@ -73,6 +77,7 @@ describe.each([["ios", "localhost"], ["android", "10.0.2.2"]])("Native card grow
     platform.OS = os;
     vi.resetModules();
     ({ JobsScreen } = await import("../src/screens/JobsScreen"));
+    ({ JobAddressPanel } = await import("../src/JobAddressPanel"));
     ({ ConnectionsScreen } = await import("../src/screens/ConnectionsScreen"));
   });
   afterAll(() => { vi.unstubAllEnvs(); });
@@ -177,6 +182,70 @@ describe.each([["ios", "localhost"], ["android", "10.0.2.2"]])("Native card grow
       }
     });
   }
+
+  const address = "Flat 99, Example Road";
+  const assigned = {
+    id: "repair", seekerUserId: "owner", title: "Tap repair", category: "Plumbing",
+    locationText: "Pune", description: "Fix a kitchen tap", visibility: "public", status: "accepted",
+    assignedProviderUserId: "viewer", acceptedApplicationId: "app"
+  };
+  const record = { id: "repair", applicationId: "app", address, shared: true, canShare: false, revision: "second" };
+
+  it("TC-JOB-004-A shows the address only on an approved read, clears on blur and reloads after a conflict", async () => {
+    let reads = 0;
+    send.mockImplementation(async url => {
+      switch (new URL(url).pathname) {
+        case "/api/jobs/repair": return Response.json(assigned);
+        case "/api/jobs/repair/address":
+          if (++reads === 1) return Response.json({ ...record, address: null, shared: false });
+          if (reads === 2) return Response.json(record);
+          return Response.json({ message: "private marker" }, { status: 409 });
+        default: throw new Error("private marker");
+      }
+    });
+    await render(JobsScreen, { focusedJobId: "repair" });
+    expect(reads).toBe(0);
+    await press("View job address");
+    expect(globalThis.document.body.textContent).toContain("isn’t shared with you");
+    expect(globalThis.document.body.textContent).not.toContain(address);
+    await press("View job address");
+    expect(globalThis.document.body.textContent).toContain(address);
+    expect(button("Stop sharing job address")).toBeUndefined();
+    const options = send.mock.calls.find(([url]) => url.endsWith("/address"))[1];
+    expect(options.headers.get("Cache-Control")).toBe("no-store");
+    expect(options.cache).toBe("no-store");
+    await act(async () => {
+      for (const notify of appEvents[os === "android" ? "blur" : "change"]) notify("inactive");
+    });
+    expect(globalThis.document.body.textContent).not.toContain(address);
+    await press("View job address");
+    expect(globalThis.document.body.textContent).toContain("Address access may have changed");
+    expect(globalThis.document.body.textContent).not.toContain("private marker");
+    expect(send.mock.calls.filter(([url]) => url.endsWith("/jobs/repair"))).toHaveLength(2);
+  });
+
+  it("TC-JOB-004-A requires the owner to review the recipient, address and job before a revision-bound change", async () => {
+    const privateState = { ...record, canShare: true, shared: false, revision: "first" };
+    send.mockResolvedValueOnce(Response.json(privateState))
+      .mockResolvedValueOnce(Response.json({ ...record, canShare: true }))
+      .mockResolvedValueOnce(Response.json({ ...privateState, revision: "third" }));
+    await render(JobAddressPanel, { job: { ...assigned, locationText: address }, viewer: "owner" });
+    expect(send).not.toHaveBeenCalled();
+    await press("Review job address");
+    for (const value of [address, assigned.title, assigned.assignedProviderUserId]) {
+      expect(globalThis.document.body.textContent).toContain(value);
+    }
+    await press("Share job address");
+    await press("Stop sharing job address");
+    expect(button("Share job address")).toBeTruthy();
+    for (const [index, shared, revision] of [[1, true, "first"], [2, false, "second"]]) {
+      const [url, request] = send.mock.calls[index];
+      expect(url).toMatch(/\/jobs\/repair\/address$/);
+      expect(request.method).toBe("POST");
+      expect(request.headers.get("Idempotency-Key")).toBeTruthy();
+      expect(JSON.parse(request.body)).toEqual({ applicationId: "app", shared, revision });
+    }
+  });
 
   it("TC-APP-008-A refreshes a denied start and restores the control only after re-verification", async () => {
     let paused = false;

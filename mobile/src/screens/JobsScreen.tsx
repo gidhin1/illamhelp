@@ -8,6 +8,7 @@ import { jobLists } from "@illamhelp/shared-types/messages/jobLists";
 import { jobNative } from "@illamhelp/shared-types/messages/jobNative";
 import { navigation } from "@illamhelp/shared-types/messages/navigation";
 import { RequireJobMessages } from "../RequireJobMessages";
+import { JobAddressPanel } from "../JobAddressPanel";
 import { useMediaUploader } from "../media-upload";
 import { applicantPreview } from "../member-details";
 import type { JSX } from "react";
@@ -769,6 +770,13 @@ function JobsContent({
           </Text>
         ) : null}
         {notice ? <Banner tone={notice.tone} message={notice.message} /> : null}
+        {active && !busy && !decision && (
+          <JobAddressPanel job={job} viewer={currentUserId} accessToken={accessToken} onSessionInvalid={onSessionInvalid}
+            onChanged={() => {
+              setBookingNotice({ jobId: job.id, tone: "error", message: jobDetails.addressChanged });
+              void load();
+            }} />
+        )}
         {decision ? (
           <>
             <Text style={styles.dataTitle}>{bookingConfirmation[decision].prompt}</Text>
@@ -947,7 +955,7 @@ function JobsContent({
       <CardSurface key={job.id} variant="record">
         <Text style={styles.dataTitle}>{job.title}</Text>
         <Text style={styles.dataMeta}>
-          {job.category} · {job.locationText}
+          {[job.category, job.locationText].filter(Boolean).join(" · ")}
         </Text>
         <Text style={styles.dataMeta}>
           {jobCommon.visibility({ visibility: jobVisibilityLabel(job.visibility) })}

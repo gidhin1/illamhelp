@@ -1,6 +1,7 @@
 import { navigation } from "./messages/navigation";
 
 export * from "./job-inventory";
+export * from "./job-address";
 export * from "./legal-ui";
 export * from "./member-session";
 
@@ -296,7 +297,10 @@ export const DRAWER_NAV = MOBILE_NAVIGATION.filter((item) => item.placement === 
 
 export { applicationMessageHint, validateApplicationMessage } from "./job-application";
 
-export { contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, formatShareEnd, validateStopSharingReason } from "./contact-sharing";
+export {
+  contactApprovalPurpose, contactChangeMessage, contactPurposeHint, contactRequestStatusLabel, contactShareStatus,
+  formatContactDecisionTime, formatShareEnd, validateStopSharingReason
+} from "./contact-sharing";
 
 export { mediaAppealError, mediaAppealReceipt, pendingMediaReviewLabel } from "./media-review";
 export * from "./people";

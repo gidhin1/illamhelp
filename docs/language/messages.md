@@ -86,7 +86,7 @@ The [shared labels](../../packages/shared-types/src/job-copy.ts) keep the shortl
 
 [Web](../../web/src/components/session/RequireJobMessages.tsx) checks four shared job groups. [Phones](../../mobile/src/RequireJobMessages.tsx) also check mobile actions. A missing key or changed formatter blocks job controls. Check again before dispatching a job command or requesting a job upload ticket. Show independent recovery wording, discard stale forms and require fresh input. A reload must never submit a saved decision. For a command that already reached the service, keep the existing receipt and refresh checks.
 
-Use the same field limits on web and phones. Keep the private location distinct from the optional public area. Retain invalid drafts for correction. Generic safety dialogs, shared media players and reusable profile components still require their own checks.
+Use the same field limits on web and phones. Keep the private location distinct from the optional public area. Address prompts distinguish a job-specific grant from profile contact sharing. Preserve the worker, job and withdrawal conditions. Never include a private address in a translated message template. Retain invalid drafts for correction. Generic safety dialogs, shared media players and reusable profile components still require their own checks.
 
 ## Form layout checks
 

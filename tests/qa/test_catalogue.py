@@ -96,6 +96,11 @@ class DesignTest(unittest.TestCase):
             self.assertIn(source + "#L", named["TC-IDN-007-A"])
         self.assertIn("RegistrationRecoveryHttpTest.java#L", named["TC-INT-001-H70"])
         self.assertIn("member_verification.mjs#L", named["TC-IDN-007-B"])
+        for case in ("TC-JOB-004-A", "TC-JOB-004-B"):
+            self.assertIn("BookingVerificationHttpTest.java#L", named[case])
+        for case in ("TC-CON-002-A", "TC-CON-002-B"):
+            self.assertIn("ConsentCommandHttpTest.java#L", named[case])
+        self.assertIn("MemberMutationContractHttpTest.java#L", named["TC-VER-010-A"])
         for case in ("TC-APP-008-A", "TC-APP-008-B", "TC-VER-008-A"):
             self.assertIn("BookingVerificationHttpTest.java#L", named[case])
         self.assertIn("test_member_return.py#L", named["TC-IDN-007-B"])

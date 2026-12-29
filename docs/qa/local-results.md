@@ -1,5 +1,25 @@
 # Local verification record
 
+## Job addresses, sharing purpose and verification attachments
+
+**29 December 2026** · [Privacy rules](../PII_CONSENT_POLICY.md) · [Reproduction](automation.md#job-addresses-purpose-and-verification-uploads)
+
+| Check | Local observation |
+|---|---|
+| TC-CON-002-A and B | Before the fix a changed purpose created a grant with HTTP 201. PostgreSQL now rejects that request with 409, leaves it pending and produces no grant, notice, successful receipt or approval audit. Concurrent approval and matching retries preserve the original purpose. |
+| TC-VER-010-A | The initial six-file request succeeded unexpectedly. The fixed API accepted exactly five files and 100 MiB, rejected six or one extra byte and retained the selected IDs in order. An omitted upload remained outside the request. The client starts unchecked, supports earlier pages and requires confirmation. |
+| TC-JOB-004-A and B | Both search paths ignore private address fields. Unrelated viewers cannot fetch an address. The current assigned worker needs a live permission. Races between grants and an intervening block, stale decisions, failed verification, changed address, assignment withdrawal, cancellation and completion were exercised on fresh services. The worker never received coordinates. |
+| Recovery and quotas | Both API replicas enforced the separate job address read limit. A delayed grant followed by an immediate return could display stale access. The new client waits for the outstanding write and reads fresh state. Verified timeout, retry and change of account with controlled transport. |
+| Search | The 26 PostgreSQL search checks and the People contract passed. The [synthetic ranking pilot](../SCALING.md) assigns equal relevance to the two Pune postings because both share a public centre. No independent reviewer grades were added. |
+| Clients | A frozen offline install, lint, type checks, member and staff production builds and 1,112 client tests passed. |
+| Full API and package | With local workloads separated, all 619 tests passed with no skips. Coverage met the configured thresholds. The clean offline rebuild matched the tested JAR and dependency manifest byte for byte. Earlier attempts exposed an outdated document-size mock and timeouts while multiple test stacks were active. The corrected fixture and isolated rerun used the existing limits. |
+| Packaged API | All 42 Bruno requests and 84 assertions passed against the verified package. The database check confirmed the worker proof and booking audit order. Filtering by the public city returned the job without the worker seeing its private street or coordinates. |
+| Browser workflows | Five desktop member, five Expo Web and two admin journeys passed in Chromium against disposable services. One desktop rerun checked that the approval purpose is static while expiry stays editable. Both admin reruns used keyboard activation inside the test browser after the development overlay intercepted Sign out. Approval and rejection reached the intended member. |
+| Native screens | A visible Pixel 10 emulator and iPhone 16e simulator exercised consent, document selection and address sharing in English in both themes with synthetic responses. After the pending-write fix, the Pixel passed both themes and the iPhone passed both address roles in light mode. The earlier iPhone dark-mode checks passed before that fix. Host memory pressure interrupted the rerun for the owner and worker. The Android harness omitted normal status bar styling. Live upload, release builds and physical devices remain separate checks. |
+| Traceability | The catalogue covers 705 test designs for 453 BRD IDs and 26 controls, with 72 HTTP operations, 11 RPCs and four browser handlers. The register checks counted 765 fields and 118 copies. The 230 QA tests, five media checks and four capacity checks passed. |
+
+The independent source review covered the changed API, database, permission races and client recovery. The reviewer rechecked the fixes. Public area accuracy and coverage, broader profile disclosure, evidence retention and the remaining launch gates still need sign-off.
+
 ## Worker verification and booking holds
 
 **29 December 2026** · [Worker eligibility](../brd/marketplace.md) · [Evidence and badges](../brd/trust-operations.md) · [Reproduction](automation.md#applicant-and-telemetry-fixtures)

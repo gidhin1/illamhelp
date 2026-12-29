@@ -110,13 +110,13 @@ public interface ConsentRepository extends JpaRepository<ConsentGrantEntity, UUI
       WITH approved AS (
         UPDATE pii_access_requests SET status = 'approved', resolved_at = clock_timestamp()
         WHERE id = cast(:requestId as uuid) AND owner_user_id = cast(:ownerUserId as uuid)
-          AND status = 'pending'
-        RETURNING requester_user_id, owner_user_id, connection_id, resolved_at
+          AND status = 'pending' AND purpose = :expectedPurpose
+        RETURNING requester_user_id, owner_user_id, connection_id, purpose, resolved_at
       ), created AS (
         INSERT INTO pii_consent_grants (access_request_id, owner_user_id, grantee_user_id, connection_id,
                                          granted_fields, purpose, granted_at, expires_at)
         SELECT cast(:requestId as uuid), owner_user_id, requester_user_id, connection_id,
-               cast(:grantedFields as text[]), :purpose, resolved_at, cast(:expiresAt as timestamptz)
+               cast(:grantedFields as text[]), purpose, resolved_at, cast(:expiresAt as timestamptz)
         FROM approved
         WHERE cast(:expiresAt as timestamptz) IS NULL OR cast(:expiresAt as timestamptz) > resolved_at
         ON CONFLICT (owner_user_id, grantee_user_id, connection_id)
@@ -130,7 +130,7 @@ public interface ConsentRepository extends JpaRepository<ConsentGrantEntity, UUI
       FROM created
       """, nativeQuery = true)
   GrantRow grantPendingRequest(@Param("requestId") String requestId, @Param("ownerUserId") String ownerUserId,
-      @Param("grantedFields") String[] grantedFields, @Param("purpose") Object purpose, @Param("expiresAt") String expiresAt);
+      @Param("grantedFields") String[] grantedFields, @Param("expectedPurpose") String expectedPurpose, @Param("expiresAt") String expiresAt);
 
   @Query(value = """
       WITH changed AS (

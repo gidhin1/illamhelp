@@ -241,6 +241,45 @@ class ConsentCommandHttpTest extends MemberHttpContract {
     else oneEffect(requester, owner, "pii_access_withdrawn", "consent_request_withdrawn", id);
   }
 
+  @Test
+  @DisplayName("TC-CON-002-A A grant cannot substitute a different purpose or consume the pending request")
+  void approvalBindsTheOriginalPurpose() throws Exception {
+    String path = "/consent/" + requestId() + "/grant";
+    String key = newCommandKey();
+    for (String changed : List.of("Arrange  fixture visit", "arrange fixture visit", "Other use", "Arrange fixture visit!")) {
+      String body = APPROVE.replace("Arrange fixture visit", changed);
+      var refusal = result(send(OWNER, path, body, key), 409);
+      assertThat(refusal.path("code").asText()).isEqualTo("CONSENT_PURPOSE_MISMATCH");
+      assertThat(refusal.toString()).doesNotContain(changed, "Arrange fixture visit");
+      assertThat(count("SELECT count(*) FROM command_receipts WHERE command_key=?", key)).isZero();
+      assertNoApproval();
+    }
+    var pending = result(get(OWNER, "/consent/requests"), 200).at("/items/0");
+    assertThat(pending.path("status").asText()).isEqualTo("pending");
+    assertThat(pending.get("resolvedAt").isNull()).isTrue();
+    String padded = APPROVE.replace("Arrange fixture visit", "\uFEFFArrange fixture visit\u00a0");
+    var grant = result(send(OWNER, path, padded, key), 201);
+    assertThat(grant.path("purpose").asText()).isEqualTo("Arrange fixture visit");
+    assertThat(result(send(OWNER, path, APPROVE, key), 201)).isEqualTo(grant);
+    result(send(OWNER, path, APPROVE.replace("Arrange fixture visit", "Different use"), key), 409);
+    oneEffect(owner, requester, "pii_access_granted", "consent_grant_received", grant.path("id").asText());
+    assertThat(database.queryForObject("""
+        SELECT purpose FROM audit_events WHERE actor_user_id=? AND event_type='pii_access_granted'
+        """, String.class, owner)).isEqualTo("Arrange fixture visit");
+  }
+
+  @Test
+  @DisplayName("TC-CON-002-B Concurrent approval with a changed purpose never wins")
+  void onlyTheMatchingPurposeCanWin() throws Exception {
+    String path = "/consent/" + requestId() + "/grant";
+    var replies = race(() -> send(OWNER, path, APPROVE.replace("Arrange fixture visit", "Different use")),
+        () -> send(OWNER, path, APPROVE));
+    result(replies.getFirst(), 409);
+    var grant = result(replies.getLast(), 201);
+    assertThat(grant.path("purpose").asText()).isEqualTo("Arrange fixture visit");
+    oneEffect(owner, requester, "pii_access_granted", "consent_grant_received", grant.path("id").asText());
+  }
+
   @Test void withdrawalAndApprovalCommitOnlyOneDecision() throws Exception {
     String path = "/consent/" + requestId();
     var replies = race(() -> send(OWNER, path + "/grant", APPROVE),

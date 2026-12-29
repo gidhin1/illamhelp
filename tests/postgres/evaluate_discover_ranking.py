@@ -22,7 +22,7 @@ from scripts import fixture_provenance as fixtures
 
 SYSTEMS = ("recommended", "newest", "text")
 # DiscoverRankingHttpTest inputs and authored grades. API orders vary per build.
-PILOT = "23cc1dfa1dc3a6a51b39be5c09d0c9ecae223ba6dc1bb3d090d63aac0698e815"
+PILOT = "fa1ea1e43fe5d26a9de5527cb115bc603e8091f2795b5dbd801cce86a2117573"
 
 
 def review_id(case, job):

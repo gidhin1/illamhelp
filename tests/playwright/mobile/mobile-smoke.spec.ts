@@ -92,7 +92,8 @@ test("mobile verification requires an uploaded private document before submissio
 
   await expect(page.getByRole("heading", { name: "Verify your profile" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Add private document" })).toBeEnabled();
-  await expect(page.getByText("Upload a private document to enable submission.")).toBeVisible();
+  await expect(page.getByText("No available documents here. Upload a private document to continue.")).toBeVisible();
+  await expect(page.getByTestId("verification-document-count")).toHaveText("0 documents selected · 0 bytes");
   await expect(page.getByRole("button", { name: "Submit verification request" })).toBeDisabled();
 });
 

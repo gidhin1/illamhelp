@@ -1,4 +1,4 @@
-import { approveBookingWorker, expectAssignmentRefused, openVerificationQueue, reviewVerificationByUi, submitGovernmentId } from "../utils/worker-verification";
+import { approveBookingWorker, confirmVerificationPhoto, expectAssignmentRefused, openVerificationQueue, reviewVerificationByUi, submitGovernmentId } from "../utils/worker-verification";
 import { type Browser, expect, Locator, Page, test } from "@playwright/test";
 
 import {
@@ -196,9 +196,12 @@ async function grantConsentByUi(
   await clickMainNav(page, "Privacy");
   await page.getByRole("button", { name: /Requests/i }).click();
   const grantPanel = await cardByHeading(page, "Requests to see your details");
-  await grantPanel.getByRole("article").filter({ hasText: requesterUserId })
-    .getByRole("button", { name: "Review details" }).click();
-  await grantPanel.getByLabel("Why are you sharing?").fill(purpose);
+  const review = grantPanel.getByRole("article").filter({ hasText: requesterUserId });
+  await review.getByRole("button", { name: "Review details" }).click();
+  await expect(review.getByText(purpose, { exact: true })).toBeVisible();
+  await expect(review.getByText(/ask them to send a new request/)).toBeVisible();
+  await expect(review.getByText(purpose, { exact: true })).toHaveJSProperty("isContentEditable", false);
+  await expect(review.locator('input:not([type="checkbox"]):not([type="datetime-local"]), textarea, [contenteditable="true"]')).toHaveCount(0);
   const endsTomorrow = await page.evaluate(() => {
     const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
     return new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60 * 1000).toISOString().slice(0, 16);
@@ -367,7 +370,6 @@ pairTest("web UI full flow: auth -> jobs -> connections -> consent TC-CON-006-A 
   const shortId = Date.now().toString(36).slice(-4);
   const jobTitle = `E2E job ${shortId}`;
   const requestPurpose = `E2E req ${shortId}`;
-  const grantPurpose = `E2E grant ${shortId}`;
 
   const { seekerUserId, providerUserId } = await test.step("Assign a job and verify recent jobs", async () => {
     await registerByUi(seekerPage, seeker);
@@ -434,11 +436,11 @@ pairTest("web UI full flow: auth -> jobs -> connections -> consent TC-CON-006-A 
 
   await test.step("Review recipients, change a shared phone and stop sharing", async () => {
     await requestConsentAccessByUi(providerPage, seekerUserId, requestPurpose, true);
-    await grantConsentByUi(seekerPage, providerUserId, grantPurpose);
+    await grantConsentByUi(seekerPage, providerUserId, requestPurpose);
     await providerPage.getByRole("button", { name: "Refresh", exact: true }).click();
     await assertConsentVisibility(providerPage, seekerUserId, "allowed");
     await providerPage.getByRole("button", { name: /^Request details/ }).click();
-    const shared = providerPage.getByRole("article").filter({ hasText: grantPurpose });
+    const shared = providerPage.getByRole("article").filter({ hasText: requestPurpose });
     await expect(shared).toContainText("Alternate phone");
     await expect(shared).toContainText("Ends ");
     await shared.getByRole("link", { name: "View shared details" }).click();
@@ -801,7 +803,7 @@ test("web E2E jobs visibility: connections_only blocks non-connections", async (
   }
 });
 
-test("web E2E booking lifecycle: apply -> accept -> in_progress -> completed -> payment -> closed", async ({
+test("web E2E booking lifecycle: apply -> accept -> in_progress -> completed -> payment -> closed TC-JOB-004-A", async ({
   page, browser
 }) => {
   test.setTimeout(90_000);
@@ -809,6 +811,7 @@ test("web E2E booking lifecycle: apply -> accept -> in_progress -> completed -> 
   const provider = makeUser("provider");
   const shortId = Date.now().toString(36).slice(-4);
   const jobTitle = `Booking E2E ${shortId}`;
+  const address = "Flat 17, Example Street, Kochi";
 
   await registerByUi(page, seeker);
   await page.goto("/");
@@ -817,7 +820,8 @@ test("web E2E booking lifecycle: apply -> accept -> in_progress -> completed -> 
   await expect(page.getByRole("heading", { name: "Post a new job" })).toBeInViewport();
   await createJobByUi(page, {
     category: "electrician",
-    locationText: "Kakkanad, Kochi",
+    locationText: address,
+    locationLabel: "Kochi",
     title: jobTitle,
     description: "Need an electrician to inspect repeated power trip in kitchen.",
     visibility: "public"
@@ -828,6 +832,8 @@ test("web E2E booking lifecycle: apply -> accept -> in_progress -> completed -> 
   await openJobsSection(page, "discover");
   const publicJobCard = jobCard(page, jobTitle);
   await expect(publicJobCard).toBeVisible();
+  await expect(publicJobCard).toContainText("Kochi");
+  await expect(publicJobCard).not.toContainText(address);
   await publicJobCard.getByRole("button", { name: "Apply for job" }).click();
   await page.getByLabel("Message to the job poster").fill("I can inspect and resolve this issue safely and promptly.");
   await page.getByRole("button", { name: "Submit application" }).click();
@@ -840,18 +846,33 @@ test("web E2E booking lifecycle: apply -> accept -> in_progress -> completed -> 
   await page.getByRole("button", { name: "Review assignment", exact: true }).first().click();
   await page.getByRole("button", { name: "Assign job", exact: true }).click();
   await waitForSuccessMessage(page, "Job assigned.");
+  await page.getByRole("button", { name: "Review job address" }).click();
+  const review = page.getByTestId("job-address");
+  await expect(review).toContainText(jobTitle);
+  await expect(review).toContainText(provider.username);
+  await expect(review.getByTestId("job-address-value")).toHaveText(address);
+  await review.getByRole("button", { name: "Share job address", exact: true }).click();
+  await expect(review.getByRole("button", { name: "Stop sharing job address" })).toBeVisible();
 
   await signOutMember(page);
   await loginByUi(page, provider);
   await openAssignedJobDetail(page, jobTitle);
+  await expect(page.getByText(address)).toHaveCount(0);
+  await page.getByRole("button", { name: "View job address" }).click();
+  await expect(page.getByTestId("job-address-value")).toHaveText(address);
   await page.getByRole("button", { name: "Start job" }).click();
   await waitForSuccessMessage(page, "Job started.");
+  await expect(page.getByText(address)).toHaveCount(0);
 
   await signOutMember(page);
   await loginByUi(page, seeker);
   await openPostedJobDetail(page, jobTitle);
+  await page.getByRole("button", { name: "Review job address" }).click();
+  await page.getByRole("button", { name: "Stop sharing job address" }).click();
+  await expect(review.getByRole("button", { name: "Share job address", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Mark work complete" }).click();
   await waitForSuccessMessage(page, "Work marked complete.");
+  await expect(review).toHaveCount(0);
   await page.getByRole("button", { name: "Mark as paid" }).click();
   await waitForSuccessMessage(page, "Payment marked as paid.");
 
@@ -920,13 +941,13 @@ test("web E2E verification lifecycle: submit -> admin review -> user notificatio
       .getByLabel("Choose private verification document")
       .setInputFiles("tests/playwright/fixtures/verification-document.png");
     await memberPage.getByRole("button", { name: "Upload private document" }).click();
-    await expect(memberPage.getByText("1 private document ready to submit.", { exact: true })).toBeVisible();
+    await confirmVerificationPhoto(memberPage);
     await memberPage.reload();
-    await expect(memberPage.getByText("1 private document ready to submit.", { exact: true })).toBeVisible();
-    await expect(submitVerification).toBeEnabled();
+    await expect(submitVerification).toBeDisabled();
     await memberPage
       .getByLabel("Notes for the reviewer (optional)")
       .fill(submissionNote);
+    await confirmVerificationPhoto(memberPage);
     // A disconnection before sending must lead to a status read before resubmission.
     await memberPage.context().setOffline(true);
     try {
@@ -941,7 +962,7 @@ test("web E2E verification lifecycle: submit -> admin review -> user notificatio
     }
     await memberPage.getByRole("button", { name: "Refresh verification" }).click();
     await expect(memberPage.getByLabel("Notes for the reviewer (optional)")).toHaveValue(submissionNote);
-    await expect(memberPage.getByText("1 private document ready to submit.", { exact: true })).toBeVisible();
+    await confirmVerificationPhoto(memberPage);
     const requestId = await submitGovernmentId(memberPage, memberUserId);
     await waitForSuccessMessage(
       memberPage,
@@ -1022,6 +1043,8 @@ test("web E2E application lifecycle: withdrawal is final for an open job", async
 
   await targetJobCard.getByRole("link", { name: "View details", exact: true }).click();
   await expect(page.getByRole("heading", { name: jobTitle, level: 1 })).toBeVisible();
+  await expect(page.getByText("12 Private Example Street")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "View job address" })).toHaveCount(0);
   const detailPath = new URL(page.url()).pathname;
   const message = page.getByLabel("Message to the job poster (optional)", { exact: true });
   await message.fill("abc");

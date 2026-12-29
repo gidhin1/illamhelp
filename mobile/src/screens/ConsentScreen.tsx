@@ -1,5 +1,6 @@
 import type { JSX } from "react";
 import {
+  contactApprovalPurpose, contactChangeMessage, contactPurposeHint,
   PeoplePager, contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, formatShareEnd, validateStopSharingReason
 } from "@illamhelp/shared-types";
 
@@ -58,7 +59,6 @@ export function ConsentScreen({
   const [requestFields, setRequestFields] = useState<ConsentField[]>(["phone"]);
 
   const [review, setReview] = useState<Review | null>(null);
-  const [grantPurpose, setGrantPurpose] = useState("");
   const [grantExpiresAt, setGrantExpiresAt] = useState("");
   const [grantFields, setGrantFields] = useState<ConsentField[]>([]);
 
@@ -209,7 +209,6 @@ export function ConsentScreen({
   const chooseReview = (next: Review | null, fields: ConsentField[] = []) => {
     setReview(next);
     setGrantFields(fields);
-    setGrantPurpose("");
     setGrantExpiresAt("");
   };
 
@@ -235,7 +234,7 @@ export function ConsentScreen({
         // if the token rotated while the original request was in progress.
         writing.current = false;
         await currentLoad.current?.();
-        setError(error => error ?? "This request has changed. Check your history for the latest status.");
+        setError(error => error ?? contactChangeMessage(requestError));
         return;
       }
       const message = asError(requestError, "We couldn’t confirm this action. Check History or try again with the same details.");
@@ -285,6 +284,8 @@ export function ConsentScreen({
   };
 
   const onGrant = async (request: AccessRequestRecord): Promise<void> => {
+    const purpose = contactApprovalPurpose(request.purpose);
+    if (review?.action !== "grant" || review.id !== request.id || !purpose || !grantFields.length) return;
     await runAction("review", async () => {
       const payload: {
         grantedFields: ConsentField[];
@@ -292,7 +293,7 @@ export function ConsentScreen({
         expiresAt?: string;
       } = {
         grantedFields: grantFields,
-        purpose: grantPurpose.trim()
+        purpose
       };
       if (grantExpiresAt.trim()) {
         const expiry = localShareExpiry(grantExpiresAt);
@@ -409,11 +410,13 @@ export function ConsentScreen({
     const active = review?.id === request.id ? review.action : null;
     const confirming = active === decision;
     const sharing = active === "grant";
+    const purpose = contactApprovalPurpose(request.purpose);
     return (
       <CardSurface key={request.id} variant="review" style={active ? styles.reviewCardSelected : undefined}>
         <Text style={styles.dataTitle}>{other}</Text>
         <Text style={styles.cardBody}>{fieldsText(request.requestedFields)}</Text>
-        <Text style={styles.cardBodyMuted}>{request.purpose}</Text>
+        {sharing && <Text style={styles.fieldLabel}>Why they need these details</Text>}
+        <Text style={styles.cardBodyMuted}>{purpose ?? "Purpose unavailable."}</Text>
         <Text style={styles.dataMeta}>{incoming ? "Received" : "Sent"} {formatContactDecisionTime(request.createdAt)}</Text>
         {confirming ? (
           <>
@@ -439,6 +442,7 @@ export function ConsentScreen({
             )}
             {sharing && (
               <>
+                <Text style={styles.cardBodyMuted}>{contactPurposeHint}</Text>
                 <Text style={styles.fieldLabel}>Choose what to share</Text>
                 <View style={styles.roleRow}>
                   {request.requestedFields.map((field) => (
@@ -457,15 +461,13 @@ export function ConsentScreen({
                     </Pressable>
                   ))}
                 </View>
-                <InputField label="Why are you sharing?" value={grantPurpose} onChangeText={setGrantPurpose}
-                  maxLength={200} placeholder="Arrange a visit" testID="consent-grant-purpose" />
                 <InputField label="End date and time (optional)" value={grantExpiresAt}
                   onChangeText={setGrantExpiresAt} placeholder="YYYY-MM-DD HH:mm" testID="consent-grant-expires-at" />
                 <Text style={styles.cardBodyMuted}>
                   Use your local time. Leave blank to share until you stop. If you edit these details, this person can see the changes.
                 </Text>
                 <AppButton label={action === "review" ? "Sharing details…" : "Share selected details"}
-                  onPress={() => void onGrant(request)} disabled={busy || !grantFields.length || grantPurpose.trim().length < 3}
+                  onPress={() => void onGrant(request)} disabled={busy || !grantFields.length || !purpose}
                   testID="consent-grant-submit" />
               </>
             )}

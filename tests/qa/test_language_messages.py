@@ -53,6 +53,8 @@ class MessageBuildTest(unittest.TestCase):
                  "web/src/app/(mui)/notifications/page.tsx", "web/src/lib/use-alerts.ts",
                  "web/src/lib/use-alerts-inbox.ts", "packages/shared-types/src/unread-count.ts"]
         paths += ["web/src/app/(mui)/jobs/JobsWorkspace.tsx", "web/src/app/(mui)/jobs/[id]/page.tsx",
+                  "web/src/app/(mui)/jobs/[id]/JobAddressPanel.tsx", "mobile/src/JobAddressPanel.tsx",
+                  "packages/shared-types/src/job-address.ts",
                   "mobile/src/screens/JobsScreen.tsx", "web/src/components/session/RequireJobMessages.tsx",
                   "mobile/src/RequireJobMessages.tsx", "packages/shared-types/src/job-copy.ts",
                   "packages/shared-types/src/job-wording.ts", "packages/shared-types/src/booking-ui.ts",

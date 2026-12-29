@@ -317,4 +317,118 @@ class BookingVerificationHttpTest extends MemberHttpContract {
       assertThat(send(actor, booking + step, "{}", key).statusCode()).isEqualTo(201);
     }
   }
+
+  private String addressPath() { return "/jobs/" + job + "/address"; }
+
+  private String permission(JsonNode current, boolean share) throws Exception {
+    return json.writeValueAsString(Map.of("applicationId", application, "shared", share,
+        "revision", current.path("revision").asText()));
+  }
+
+  @Test
+  @DisplayName("TC-JOB-004-A Search and booking responses never carry another member's address")
+  void privateAddress() throws Exception {
+    String marker = "PrivateMarker890";
+    database.update("UPDATE jobs SET location_text=?, location_label='Pune', location_latitude=11.123456, location_longitude=77.987654 WHERE id=?::uuid", marker, job);
+    String path = "/jobs/" + job;
+    assertThat(read(OWNER, path).path("locationText").asText()).isEqualTo(marker);
+    assertThat(read(OTHER, path).path("locationText").asText()).isEqualTo("Pune");
+    assertThat(read(WORKER, path).toString()).doesNotContain(marker, "11.123456", "77.987654");
+    assertThat(read(WORKER, "/jobs/search?q=meal").toString()).contains(job).doesNotContain(marker, "11.123456");
+    assertThat(read(WORKER, "/jobs/search?locationText=" + marker).toString()).doesNotContain(job);
+    assertThat(read(WORKER, "/jobs/search?q=" + marker).toString()).doesNotContain(job);
+    assertThat(read(WORKER, "/jobs/search?latitude=11.123456&longitude=77.987654&radiusKm=1").toString()).doesNotContain(job);
+    assertThat(get(WORKER, addressPath()).statusCode()).isEqualTo(404);
+    approveWorker(worker);
+    created(OWNER, accept, "{}");
+    assertThat(get(OTHER, addressPath()).statusCode()).isEqualTo(404);
+    assertThat(read(WORKER, addressPath()).path("address").isNull()).isTrue();
+    var request = permission(read(OWNER, addressPath()), true);
+    assertThat(send(WORKER, addressPath(), request).statusCode()).isEqualTo(404);
+    assertThat(send(OWNER, addressPath(), request.replace(application, UUID.randomUUID().toString())).statusCode()).isEqualTo(409);
+    for (String bad : List.of("1", "null", "\"true\"", "[]")) {
+      assertThat(send(OWNER, addressPath(), request.replace("true", bad)).statusCode()).as(bad).isEqualTo(400);
+    }
+    String grantKey = newCommandKey();
+    assertThat(send(OWNER, addressPath(), request, grantKey).statusCode()).isEqualTo(200);
+    assertThat(send(OWNER, addressPath(), request, grantKey).statusCode()).isEqualTo(200);
+    var exact = get(WORKER, addressPath());
+    assertThat(exact.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+    assertThat(exact.body()).contains(marker).doesNotContain("11.123456", "77.987654");
+    assertThat(read(WORKER, path).toString()).doesNotContain(marker);
+    assertThat(created(WORKER, booking + "start", "{}").toString()).doesNotContain(marker);
+    assertThat(read(WORKER, addressPath()).path("address").asText()).isEqualTo(marker);
+    var revoke = permission(read(OWNER, addressPath()), false);
+    assertThat(send(OWNER, addressPath(), revoke).statusCode()).isEqualTo(200);
+    assertThat(send(OWNER, addressPath(), request, grantKey).statusCode()).isEqualTo(409);
+    assertThat(send(OWNER, addressPath(), request).statusCode()).isEqualTo(409);
+    assertThat(read(WORKER, addressPath()).path("address").isNull()).isTrue();
+    assertThat(database.queryForObject("SELECT count(*) FROM audit_events WHERE metadata->>'jobId'=? AND event_type='job_address_shared'", Integer.class, job)).isOne();
+    assertThat(database.queryForList("SELECT metadata FROM audit_events WHERE metadata->>'jobId'=?", job).toString()).doesNotContain(marker);
+    assertThat(database.queryForList("SELECT * FROM notifications WHERE user_id=?", worker).toString()).doesNotContain(marker);
+    assertThat(send(OWNER, addressPath(), permission(read(OWNER, addressPath()), true)).statusCode()).isEqualTo(200);
+    created(OWNER, booking + "complete", "{}");
+    assertThat(get(WORKER, addressPath()).statusCode()).isEqualTo(404);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"block", "pause", "revoke", "cancel", "change"})
+  @DisplayName("TC-JOB-004-B Address grants stop at every change of authority")
+  void addressWithdrawal(String cause) throws Exception {
+    approveWorker(worker);
+    created(OWNER, accept, "{}");
+    var before = read(OWNER, addressPath());
+    var request = permission(before, true);
+    try (var pool = Executors.newFixedThreadPool(2)) {
+      var first = pool.submit(() -> send(OWNER, addressPath(), request));
+      var second = pool.submit(() -> send(OWNER, addressPath(), request));
+      assertThat(List.of(first.get(10, TimeUnit.SECONDS).statusCode(), second.get(10, TimeUnit.SECONDS).statusCode()))
+          .containsExactlyInAnyOrder(200, 409);
+    }
+    assertThat(read(WORKER, addressPath()).path("shared").asBoolean()).isTrue();
+    String input = json.writeValueAsString(Map.of("applicationId", application));
+    switch (cause) {
+      case "block" -> database.update("""
+          INSERT INTO connections(user_a_id,user_b_id,requested_by_user_id,status,blocked_by_user_id,decided_at)
+          VALUES(?,?,?,'blocked',?,now())
+          """, worker, owner, worker, worker);
+      case "pause" -> profiles.setVerified(worker.toString(), false);
+      case "revoke" -> created(OWNER, booking + "revoke-assignment", input);
+      case "cancel" -> created(WORKER, booking + "cancel", input);
+      case "change" -> database.update("UPDATE jobs SET location_text='Changed exact location' WHERE id=?::uuid", job);
+    }
+    if (List.of("cancel", "revoke").contains(cause)) {
+      assertThat(get(WORKER, addressPath()).statusCode()).isEqualTo(404);
+    } else {
+      assertThat(read(WORKER, addressPath()).path("address").isNull()).isTrue();
+      if (!"change".equals(cause)) {
+        var current = read(OWNER, addressPath());
+        assertThat(current.path("canShare").asBoolean(true)).isFalse();
+        assertThat(send(OWNER, addressPath(), permission(current, true)).statusCode()).isEqualTo(409);
+      }
+    }
+    assertThat(database.queryForObject("SELECT address_shared FROM jobs WHERE id=?::uuid", Boolean.class, job)).isFalse();
+  }
+
+  @Test
+  @DisplayName("TC-JOB-004-B A block while approval waits leaves no grant or successful receipt")
+  void blockWinsAddressRace() throws Exception {
+    approveWorker(worker);
+    created(OWNER, accept, "{}");
+    var request = permission(read(OWNER, addressPath()), true);
+    String key = newCommandKey();
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      var waiting = tx.execute(status -> {
+        database.update("""
+            INSERT INTO connections(user_a_id,user_b_id,requested_by_user_id,status,blocked_by_user_id,decided_at)
+            VALUES(?,?,?,'blocked',?,now())
+            """, owner, worker, owner, owner);
+        var pending = pool.submit(() -> send(OWNER, addressPath(), request, key));
+        awaitBlocked();
+        return pending;
+      });
+      denied(waiting.get(10, TimeUnit.SECONDS), "COMMAND_SUPERSEDED", key);
+    }
+    assertThat(read(WORKER, addressPath()).path("address").isNull()).isTrue();
+  }
 }

@@ -4,7 +4,7 @@
 
 A timeout leaves the outcome unknown. Stop repeat taps, keep the initiating account and intended target separate from other sessions, and resolve the outcome with current credentials. After sign-out, a block or loss of staff access, clear private state and deny any stale reply. A missing or forbidden record alone cannot prove that a write failed. Never turn an uncertain write into an automatic new command.
 
-This inventory covers 39 active HTTP operations, including a permission check, and five mutating media RPCs. The middle column describes implemented server controls. The last column gives the recovery procedure and remaining limits. Release qualification requires the separate evidence listed below.
+This inventory covers 40 active HTTP operations, including a permission check, and five mutating media RPCs. The middle column describes implemented server controls. The last column gives the recovery procedure and remaining limits. Release qualification requires the separate evidence listed below.
 
 ## Receipt rules and browser sessions
 
@@ -33,6 +33,7 @@ This inventory covers 39 active HTTP operations, including a permission check, a
 | Operation | Server control | Recovery and remaining risk |
 |---|---|---|
 | `POST /api/jobs` | Keyed creation. One receipt binds the submitted job to the poster. | Check Posted by me and open the exact job. If still unresolved, retry the unchanged draft with the same key. A 204, null, invalid job ID, missing poster, unknown state or mismatched submitted fields must leave the draft unconfirmed. An accepted recovery can show a later booking status. A new key can create another post. Matching titles alone are ambiguous. |
+| `POST /api/jobs/{id}/address` | Owner command key binds the job, application, explicit sharing choice and reviewed revision. Save only the new revision in the receipt. | Clear private details on blur. Wait for an outstanding change and check the current permission before another decision. Deny superseded replays, including after a change of assignee. |
 | `POST /api/jobs/{id}/apply` | Keyed by worker, job and message. One application per worker and job. | Check My applications. A cancelled, rejected or withdrawn result is final. A superseded replay must never reopen an application. |
 | `POST /api/jobs/applications/{applicationId}/shortlist` | Keyed owner change on an eligible application to an open job. Private mark only. | Reload the owner's applicant list and restart filtered paging. A later removal or disposition supersedes the mark. Do not notify the worker. |
 | `POST /api/jobs/applications/{applicationId}/unshortlist` | Keyed removal of a current private mark, including after audience loss. | Read current owner state. Do not replay removal against a new decision or disclose a hidden applicant to another viewer. |
@@ -65,7 +66,7 @@ This inventory covers 39 active HTTP operations, including a permission check, a
 | `POST /api/consent/request-access` | Keyed accepted pair, requested fields and purpose. Connection change can prevent the write. | Read sent requests or replay unchanged with the same key. A different key can produce a second request and notice. |
 | `POST /api/consent/{requestId}/decline` | Keyed owner decision on a pending request. | Read incoming history for the actual outcome. Approval or withdrawal may have won. Suppress duplicate notices. |
 | `POST /api/consent/{requestId}/withdraw` | Keyed requester decision on a pending request. | Read sent history. An already granted permission requires its own disposition. Withdrawal cannot be treated as revocation. |
-| `POST /api/consent/{requestId}/grant` | Keyed owner choice of requested fields with purpose, valid expiry and current relationship. | Refresh requests and grants, including effective expiry. Never assume a successful historical receipt permits access now. |
+| `POST /api/consent/{requestId}/grant` | Keyed owner choice of requested fields with the original purpose, valid expiry and current relationship. | Refresh requests and grants, including effective expiry. Never assume a successful historical receipt permits access now. |
 | `POST /api/consent/{grantId}/revoke` | Keyed owner action on one grant. The first stop reason and time must survive. | Refresh the grant and recheck field access. A later grant is a separate choice. Do not expose the private reason to the recipient. |
 | `POST /api/consent/can-view` | Read-like policy evaluation without a command key. It returns a decision and can create an audit entry. | Re-evaluate on a fresh read. Additional checks can add audit records. Deny disclosure on uncertainty and never reuse a stale positive result. |
 

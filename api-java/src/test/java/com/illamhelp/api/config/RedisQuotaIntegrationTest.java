@@ -102,7 +102,9 @@ class RedisQuotaIntegrationTest {
   @DisplayName("TC-REL-011-A Jobs, relationships, consent and searches follow each member across guards and clients")
   void accountBudgetsAreSeparateBehindOneProxy() throws Exception {
     for (String member : List.of(UUID.randomUUID().toString(), UUID.randomUUID().toString())) {
-      checkGroup(member, "jobs-write", "POST", 30, "/api/jobs", "/api/jobs/one/apply");
+      checkGroup(member, "jobs-write", "POST", 30, "/api/jobs", "/api/jobs/one/apply", "/api/jobs/one/address");
+      checkGroup(member, "address-read", "GET", 120, "/api/jobs/one/address", "/api/jobs/two/address");
+      send(second, "HEAD", "/api/jobs/one/address", member, PROXY, OTHER, 429);
       checkGroup(member, "connections-write", "POST", 30, "/api/connections/request", "/api/connections/one/accept");
       checkGroup(member, "consent-write", "POST", 30, "/api/consent/request-access", "/api/consent/one/grant");
       checkGroup(member, "search-read", "GET", 120, "/api/jobs/discover", "/api/jobs/search",

@@ -37,7 +37,7 @@ class VerificationServiceTest {
 
   @Test
   void rejectsMediaThatIsNotAnEligibleDocumentForTheApplicant() {
-    when(repository.countInvalidVerificationDocumentMedia(eq("applicant"), any(String[].class))).thenReturn(1L);
+    when(repository.lockVerificationDocumentSizes(eq("applicant"), any(String[].class))).thenReturn(List.of());
 
     assertThatExceptionOfType(ApiException.class).isThrownBy(() ->
         service.submit("applicant", new VerificationService.SubmitVerificationInput("identity", List.of("other-media"), null)))

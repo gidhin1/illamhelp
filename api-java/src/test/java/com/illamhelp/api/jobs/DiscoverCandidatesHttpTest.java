@@ -83,9 +83,9 @@ class DiscoverCandidatesHttpTest extends MemberHttpContract {
     market();
     // Plan the recall queries against the freshly loaded market.
     database.execute("ANALYZE jobs, job_discover_postings, connections, job_applications");
-    recall("dense named area",filter(null,null,"पुणे"),"j.location_label='Poona'");
-    recall("transliterated trade",filter(null,"plambar","Pune"),"j.category='plumber' AND j.location_label='Poona'");
-    recall("Malayalam sparse area",filter(null,null,"കൊച്ചി"),"j.location_label='Cochin'");
+    recall("dense named area",filter(null,null,"पुणे"),"j.location_label='Pune'");
+    recall("transliterated trade",filter(null,"plambar","Pune"),"j.category='plumber' AND j.location_label='Pune'");
+    recall("Malayalam sparse area",filter(null,null,"കൊച്ചി"),"j.location_label='Kochi'");
     var common = filter("valve repair",null,null);
     recall("national multi-word",common,"j.title='Valve repair'");
     checkCommonTermPlan(common);
@@ -147,30 +147,38 @@ class DiscoverCandidatesHttpTest extends MemberHttpContract {
     assertThat(candidates.retrieve(viewer,filter(null,"plumber",null),null,26).cards()).isEmpty();
   }
 
-  @Test void exactRadiusCrossesDistrictLabelsAndNeverIncludesUnknownCoordinates() {
+  @Test void publicRadiusCrossesDistrictsAndIgnoresPrivateLocations() {
     database.update("""
         INSERT INTO jobs(seeker_user_id,title,category,description,location_text,location_label,
           location_latitude,location_longitude)
-        VALUES (?,'Nearby in A','plumber','repair','private','District A',0,0.01),
-               (?,'Nearby in B','plumber','repair','private','District B',0,0.02),
-               (?,'Far in B','plumber','repair','private','District B',0,1),
-               (?,'Unknown in B','plumber','repair','private','District B',NULL,NULL)
+        VALUES (?,'Nearby in A','plumber','repair','private','Kochi',0,0),
+               (?,'Nearby in B','plumber','repair','private','Kottayam',NULL,NULL),
+               (?,'Far in C','plumber','repair','private','Pune',9.93,76.27),
+               (?,'Unknown','plumber','repair','Kochi','Kochi, 12 Private Lane',9.93,76.27)
         """,poster,poster,poster,poster);
-    var around = new JobLists.Filters(null,"plumber",null,0d,0d,10d);
+    var around = new JobLists.Filters(null,"plumber",null,9.93,76.27,60d);
     assertThat(candidates.retrieve(viewer,around,null,26).cards()).extracting(JobLists.Card::title)
         .containsExactlyInAnyOrder("Nearby in A","Nearby in B");
-    assertThat(candidates.retrieve(viewer,filter(null,"plumber","District B"),null,26).cards())
-        .extracting(JobLists.Card::title).containsExactlyInAnyOrder("Nearby in B","Far in B","Unknown in B");
+    assertThat(candidates.retrieve(viewer,filter(null,"plumber","Kottayam"),null,26).cards())
+        .extracting(JobLists.Card::title).containsExactly("Nearby in B");
+    assertThat(candidates.retrieve(viewer,filter("lane",null,null),null,26).cards()).isEmpty();
+    assertThat(candidates.retrieve(viewer,filter(null,"plumber",null),null,26).cards()).hasSize(4);
   }
 
+  @Transactional
   @Test void radiusTradeSourceKeepsFiftyPerBandIncludingTheOuterBoundary() {
     database.update("""
-        INSERT INTO jobs(seeker_user_id,title,category,description,location_text,location_label,
-          location_latitude,location_longitude)
-        SELECT ?, band, 'plumber', 'repair', 'private', 'Pune',
-          18.52 + degrees(km / 6371.0), 73.86
-        FROM (VALUES ('Near', 0.1), ('Middle', 0.5), ('At limit', 1.0)) AS positions(band,km)
-        CROSS JOIN generate_series(1,51)
+        WITH areas AS (
+          INSERT INTO public_areas(canonical,label,latitude,longitude)
+          SELECT lower(band), band, 18.52 + degrees(km / 6371.0), 73.86
+          FROM (VALUES ('Near', 0.1), ('Middle', 0.5), ('At limit', 1.0)) AS positions(band,km)
+          RETURNING canonical
+        ) INSERT INTO discover_aliases SELECT 'area', canonical, canonical FROM areas
+        """);
+    database.update("""
+        INSERT INTO jobs(seeker_user_id,title,category,description,location_text,location_label)
+        SELECT ?, label, 'plumber', 'repair', 'private', label
+        FROM public_areas CROSS JOIN generate_series(1,51) WHERE label IN ('Near','Middle','At limit')
         """, poster);
     var filters = new JobLists.Filters(null, "plumber", null, 18.52, 73.86, 1d);
     var intent = candidates.resolve(viewer, filters);

@@ -46,7 +46,7 @@ export const jobNative = {
   phone: (args: { phone: string }) => interpolate("en-IN", "Phone: {phone}", args),
   categoryExample: "plumber",
   titleExample: "Kitchen sink leakage repair",
-  locationHint: "Area and city, town or village",
+  locationHint: "Enter the job address here. It stays private until you choose to share it with the assigned worker.",
   publicOption: "Make job visible to everyone",
   connectionsOption: "Make job visible to connections only",
   publicHint: "Members can find this job.",

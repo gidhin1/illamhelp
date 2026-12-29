@@ -83,7 +83,8 @@ class DiscoverCandidatesTest {
   @Test void scopedStatementsKeepTheRadiusTheInputTermsAndThePerSourceContinuation() {
     for(var source:DiscoverCandidates.Source.values()) {
       var query=service.statement(source,actor,filters,intent,hit(4),null,null,source.cap);
-      assertThat(query.sql()).contains("location_latitude BETWEEN","discover_words @>","discover_area=:area",
+      assertThat(query.sql()).doesNotContain("location_latitude", "location_longitude")
+          .contains("JOIN public_areas", "area.latitude BETWEEN","discover_words @>","discover_area=:area",
           "discover_trade=:trade","job_audience_allows","< (:afterTime,:afterId)");
       assertThat(query.params()).containsEntry("afterId",hit(4).id()).containsEntry("take",source.cap);
     }

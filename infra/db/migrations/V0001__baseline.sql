@@ -130,13 +130,13 @@ CREATE TABLE jobs (
   title TEXT NOT NULL,
   description TEXT NOT NULL,
   location_text TEXT NOT NULL,
+  location_label VARCHAR(160),
   search_vector tsvector GENERATED ALWAYS AS (
   setweight(to_tsvector('simple', title), 'A') ||
   setweight(to_tsvector('simple', category), 'A') ||
-  setweight(to_tsvector('simple', location_text), 'B') ||
+  setweight(to_tsvector('simple', coalesce(location_label, '')), 'B') ||
   setweight(to_tsvector('simple', description), 'C')
 ) STORED,
-  location_label VARCHAR(160),
   location_latitude DOUBLE PRECISION,
   location_longitude DOUBLE PRECISION,
   budget_min NUMERIC(10, 2),
@@ -145,6 +145,10 @@ CREATE TABLE jobs (
   visibility job_visibility NOT NULL DEFAULT 'public',
   assigned_provider_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   accepted_application_id UUID,
+  address_shared BOOLEAN NOT NULL DEFAULT FALSE,
+  address_revision UUID NOT NULL DEFAULT gen_random_uuid(),
+  CONSTRAINT jobs_address_active CHECK (NOT address_shared OR
+    (status IN ('accepted', 'in_progress') AND assigned_provider_user_id IS NOT NULL AND accepted_application_id IS NOT NULL)),
   shortlist_changed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -223,6 +227,43 @@ CREATE TABLE connections (
     ),
   UNIQUE (user_a_id, user_b_id)
 );
+
+-- Permission belongs to one accepted application and one exact address.
+CREATE FUNCTION expire_job_address() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.status NOT IN ('accepted','in_progress') OR
+     (NEW.accepted_application_id, NEW.assigned_provider_user_id, NEW.seeker_user_id, NEW.location_text)
+       IS DISTINCT FROM
+     (OLD.accepted_application_id, OLD.assigned_provider_user_id, OLD.seeker_user_id, OLD.location_text) THEN
+    NEW.address_shared := false;
+    NEW.address_revision := gen_random_uuid();
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER expire_job_address BEFORE UPDATE OF status, accepted_application_id, assigned_provider_user_id,
+    seeker_user_id, location_text ON jobs FOR EACH ROW EXECUTE FUNCTION expire_job_address();
+
+-- Both ways of blocking must serialize with address approval, including a pair with no connection yet.
+CREATE FUNCTION lock_job_address_pair(a uuid, b uuid) RETURNS void LANGUAGE sql VOLATILE STRICT AS $$
+  SELECT pg_advisory_xact_lock(hashtextextended(least(a,b)::text || greatest(a,b)::text, 4104))
+$$;
+CREATE INDEX idx_jobs_shared_address ON jobs(assigned_provider_user_id, seeker_user_id) WHERE address_shared;
+CREATE FUNCTION stop_sharing_job_addresses() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_TABLE_NAME = 'connections' THEN
+    PERFORM lock_job_address_pair(NEW.user_a_id, NEW.user_b_id);
+    UPDATE jobs SET address_shared=false, address_revision=gen_random_uuid() WHERE address_shared
+      AND (seeker_user_id,assigned_provider_user_id) IN ((NEW.user_a_id, NEW.user_b_id), (NEW.user_b_id, NEW.user_a_id));
+  ELSE
+    UPDATE jobs SET address_shared=false, address_revision=gen_random_uuid()
+      WHERE assigned_provider_user_id=NEW.id AND address_shared;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER stop_addresses_on_block AFTER INSERT OR UPDATE OF status ON connections
+  FOR EACH ROW WHEN (NEW.status='blocked') EXECUTE FUNCTION stop_sharing_job_addresses();
+CREATE TRIGGER stop_addresses_on_withdrawal AFTER UPDATE OF verified ON users
+  FOR EACH ROW WHEN (OLD.verified AND NOT NEW.verified) EXECUTE FUNCTION stop_sharing_job_addresses();
 
 -- Reporter-supplied references are unverified. No foreign key or join to a reported person.
 CREATE TABLE safety_reports (
@@ -565,6 +606,28 @@ CREATE UNIQUE INDEX users_username_unique_idx ON users (LOWER(username));
 CREATE INDEX idx_users_verified ON users (verified) WHERE verified = TRUE;
 CREATE INDEX idx_policy_acceptances_user_accepted_at_desc ON policy_acceptances (user_id, accepted_at DESC);
 CREATE INDEX idx_jobs_search_vector ON jobs USING GIN (search_vector);
+-- Pre-launch demo grid. Pilot coordinates come from tests/postgres/seed_search_pilot.py
+-- and DiscoverRankingHttpTest. Additional points are illustrative regional anchors
+-- for catalogue and fixture cities. Validate the coverage and centres before launch.
+-- Every job in an area uses the same point, independent of private job data.
+CREATE TABLE public_areas (
+  canonical text PRIMARY KEY,
+  label text NOT NULL UNIQUE,
+  latitude float8 NOT NULL CHECK (latitude BETWEEN -90 AND 90),
+  longitude float8 NOT NULL CHECK (longitude BETWEEN -180 AND 180)
+);
+INSERT INTO public_areas(canonical, label, latitude, longitude)
+SELECT lower(label), label, lat, lon FROM (VALUES
+  ('Pune', 18.52, 73.86), ('Kochi', 9.93, 76.27), ('Bengaluru', 12.97, 77.59),
+  ('Chennai', 13.08, 80.27), ('Thrissur', 10.52, 76.21), ('Kozhikode', 11.25, 75.78),
+  ('Kannur', 11.87, 75.37), ('Palakkad', 10.79, 76.65), ('Alappuzha', 9.49, 76.33),
+  ('Kollam', 8.89, 76.60), ('Kottayam', 9.59, 76.52), ('Manjeri', 11.12, 76.12),
+  ('Kasargod', 12.50, 74.99), ('Wayanad', 11.61, 76.08), ('Delhi', 28.6, 77.2),
+  ('Mumbai', 19.1, 72.9), ('Kolkata', 22.6, 88.4), ('Jaipur', 26.9, 75.8),
+  ('Aurangabad, Bihar', 24.8, 84.4), ('Chhatrapati Sambhajinagar', 19.9, 75.3),
+  ('Hyderabad', 17.4, 78.5), ('Ahmedabad', 23.0, 72.6), ('Guwahati', 26.2, 91.7)
+) areas(label, lat, lon);
+
 -- The same catalog resolves member input and public job labels. Qualified entries
 -- may share an alias. An ambiguous bare place never acquires a state's identity.
 CREATE TABLE discover_aliases (
@@ -574,15 +637,17 @@ CREATE TABLE discover_aliases (
   PRIMARY KEY (kind, alias, canonical)
 );
 INSERT INTO discover_aliases(kind,alias,canonical)
+SELECT 'area', canonical, canonical FROM public_areas;
+INSERT INTO discover_aliases(kind,alias,canonical)
 SELECT kind, unnest(aliases), canonical FROM (VALUES
-  ('area','pune',ARRAY['pune','poona','पुणे','പുണെ']),
-  ('area','kochi',ARRAY['kochi','cochin','കൊച്ചി']),
-  ('area','bengaluru',ARRAY['bengaluru','bangalore','ಬೆಂಗಳೂರು']),
-  ('area','mumbai',ARRAY['mumbai','bombay','मुंबई']),
-  ('area','chennai',ARRAY['chennai','madras','சென்னை']),
-  ('area','kolkata',ARRAY['kolkata','calcutta','কলকাতা']),
-  ('area','aurangabad, bihar',ARRAY['aurangabad','aurangabad, bihar']),
-  ('area','chhatrapati sambhajinagar',ARRAY['aurangabad','aurangabad, maharashtra','chhatrapati sambhajinagar']),
+  ('area','pune',ARRAY['poona','पुणे','പുണെ']),
+  ('area','kochi',ARRAY['cochin','കൊച്ചി']),
+  ('area','bengaluru',ARRAY['bangalore','ಬೆಂಗಳೂರು']),
+  ('area','mumbai',ARRAY['bombay','मुंबई']),
+  ('area','chennai',ARRAY['madras','சென்னை']),
+  ('area','kolkata',ARRAY['calcutta','কলকাতা']),
+  ('area','aurangabad, bihar',ARRAY['aurangabad']),
+  ('area','chhatrapati sambhajinagar',ARRAY['aurangabad','aurangabad, maharashtra']),
   ('trade','plumbing',ARRAY['plumbing','plumber','plambar','प्लंबर','പ്ലംബർ']),
   ('trade','electrical',ARRAY['electrical','electrician','इलेक्ट्रीशियन','ഇലക്ട്രീഷ്യൻ']),
   ('trade','carpentry',ARRAY['carpentry','carpenter','बढ़ई','തച്ചൻ']),
@@ -592,6 +657,14 @@ SELECT kind, unnest(aliases), canonical FROM (VALUES
 CREATE FUNCTION discover_normalize(value text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
   SELECT lower(btrim(regexp_replace(normalize(value, NFKC), '[[:space:]]+', ' ', 'g')))
+$$;
+
+-- Publishing requires a unique, whole-input alias. Search spelling corrections
+-- and the private location_text field never decide which area to publish.
+CREATE FUNCTION public_area_key(input text) RETURNS text
+LANGUAGE sql STABLE STRICT PARALLEL SAFE AS $$
+  SELECT min(canonical) FROM discover_aliases
+  WHERE kind='area' AND alias=discover_normalize(input) HAVING count(*)=1
 $$;
 
 -- Only expand a typo when the best alias is sufficiently similar and has a
@@ -636,10 +709,10 @@ ALTER TABLE jobs ADD COLUMN discover_trade text, ADD COLUMN discover_area text,
 CREATE FUNCTION set_discover_fields() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   trade text[] := discover_matches('trade', discover_normalize(NEW.category), false);
-  area text[] := discover_matches('area', discover_normalize(NEW.location_label), false);
 BEGIN
   NEW.discover_trade := CASE WHEN cardinality(trade)=1 THEN trade[1] ELSE discover_normalize(NEW.category) END;
-  NEW.discover_area := CASE WHEN cardinality(area)=1 THEN area[1] ELSE discover_normalize(NEW.location_label) END;
+  SELECT canonical, label INTO NEW.discover_area, NEW.location_label
+  FROM public_areas WHERE canonical=public_area_key(NEW.location_label);
   -- A title can name a trade even when its category is different. Keep the literal
   -- public words alongside their unambiguous catalog forms for cross-script lookup.
   WITH document AS (
@@ -700,12 +773,10 @@ CREATE INDEX idx_jobs_assigned_provider_created_at_desc ON jobs (assigned_provid
   WHERE assigned_provider_user_id IS NOT NULL;
 CREATE INDEX idx_jobs_status_updated_at_desc ON jobs (status, updated_at DESC);
 CREATE INDEX idx_jobs_visibility_status_created_at_desc ON jobs (visibility, status, created_at DESC, id DESC);
-CREATE INDEX idx_jobs_location_lat_lon ON jobs (location_latitude, location_longitude)
-  WHERE location_latitude IS NOT NULL AND location_longitude IS NOT NULL;
 CREATE INDEX idx_jobs_title_trgm ON jobs USING GIN (lower(title) gin_trgm_ops);
 CREATE INDEX idx_jobs_description_trgm ON jobs USING GIN (lower(description) gin_trgm_ops);
 CREATE INDEX idx_jobs_category_trgm ON jobs USING GIN (lower(category) gin_trgm_ops);
-CREATE INDEX idx_jobs_location_text_trgm ON jobs USING GIN (lower(location_text) gin_trgm_ops);
+CREATE INDEX idx_jobs_location_label_trgm ON jobs USING GIN (lower(location_label) gin_trgm_ops);
 CREATE INDEX idx_job_applications_job_newest ON job_applications (job_id, created_at DESC, id DESC);
 CREATE INDEX idx_job_applications_job_intake ON job_applications (job_id, intake_order DESC);
 CREATE INDEX idx_job_applications_job_status_created_at_desc ON job_applications (job_id, status, created_at DESC, id DESC);
