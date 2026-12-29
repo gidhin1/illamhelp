@@ -241,4 +241,5 @@ message ReviewMediaRequest {
   string reason_code = 3;
   string notes = 4;
   string reviewed_sha256 = 5;
+  bool playback_confirmed = 6;
 }

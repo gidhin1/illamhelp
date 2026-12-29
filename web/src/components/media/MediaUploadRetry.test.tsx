@@ -12,8 +12,8 @@ vi.mock("next/navigation", () => ({ useParams: () => ({ id: "job-id", userId: "I
 
 const badge = vi.hoisted(() => ({ verified: false }));
 const member = { publicUserId: "IH-5000", userId: "owner" };
-const { ticket, complete, list, listJob, listDocuments, verification, submit } = vi.hoisted(() => ({
-  ticket: vi.fn(), complete: vi.fn(), list: vi.fn(), listJob: vi.fn(), listDocuments: vi.fn(), verification: vi.fn(), submit: vi.fn()
+const { ticket, complete, list, listJob, listDocuments, verification, submit, appeal } = vi.hoisted(() => ({
+  ticket: vi.fn(), complete: vi.fn(), list: vi.fn(), listJob: vi.fn(), listDocuments: vi.fn(), verification: vi.fn(), submit: vi.fn(), appeal: vi.fn()
 }));
 vi.mock("@/components/PageShell", () => ({ PageShell: ({ children }: { children: ReactNode }) => children }));
 vi.mock("@/components/session/SessionProvider", () => ({
@@ -23,6 +23,7 @@ vi.mock("@/lib/api", async original => ({
   ...await original<typeof import("@/lib/api")>(),
   createMediaUploadTicket: ticket,
   completeMediaUpload: complete,
+  requestMediaReview: appeal,
   listMyMediaPage: list,
   getMyDashboard: async () => ({
     profile: { userId: member.publicUserId, displayName: "Anita", serviceCategories: [], verified: badge.verified }, recentJobs: []
@@ -85,6 +86,24 @@ it.each([false, true])("TC-VER-008-B self and public pages use the current badge
     expect(verification).not.toHaveBeenCalled();
     unmount();
   }
+});
+
+it.each(["profile", "job"])("TC-MED-006-B handles the last public slot being taken during a %s appeal", async purpose => {
+  const item = { ...receipt("file.jpeg"), purpose, jobId: purpose === "job" ? "job-id" : null,
+    state: "rejected", appealEligible: true, rejectionMessage: "The photo format did not match." };
+  list.mockResolvedValue({ items: [item], nextCursor: null });
+  listJob.mockResolvedValue([item]);
+  appeal.mockRejectedValueOnce(quota).mockResolvedValueOnce({ ...item, state: "appeal_pending", appealEligible: false });
+  render(purpose === "profile" ? <ProfilePage /> : <JobDetailPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "Request review" }));
+  await screen.findByText("We couldn’t queue your review. Wait for a review to finish or try again later.");
+  expect(document.body.textContent).not.toContain("private error");
+  expect(screen.getByText(item.rejectionMessage)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Request review" }));
+  await screen.findByText(/Review requested\./);
+  expect(appeal.mock.calls).toEqual([[item.id, "fixture"], [item.id, "fixture"]]);
+  expect(screen.queryByRole("button", { name: "Request review" })).toBeNull();
+  expect(document.body.textContent).not.toContain("We couldn’t queue");
 });
 
 it.each(["profile", "job"])("TC-MOD-011-A shows the trim instruction without an appeal when reopening a %s video", async purpose => {

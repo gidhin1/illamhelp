@@ -1,7 +1,5 @@
 package com.illamhelp.api.audit;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.illamhelp.api.auth.StaffDecisionGuard;
 import com.illamhelp.api.common.ApiException;
 import com.illamhelp.api.common.CommandReceipts;
@@ -12,6 +10,7 @@ import com.illamhelp.api.common.StaffWindow;
 import com.illamhelp.api.config.AppProperties;
 import com.illamhelp.api.profiles.ProfilesService;
 import com.illamhelp.api.profiles.VerificationService;
+import com.illamhelp.api.profiles.VerificationService.ReviewedVideo;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -19,7 +18,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -47,7 +45,6 @@ public class AdminOversightController {
   private final AuditEventRepository auditEventRepository;
   private final ProfilesService profilesService;
   private final VerificationService verificationService;
-  private final ObjectMapper objectMapper;
   private final AuditService audit;
   private final String apiClientId;
   private final ScopedListCursor cursors;
@@ -55,12 +52,11 @@ public class AdminOversightController {
   private final CommandReceipts commands;
 
   public AdminOversightController(AuditEventRepository auditEventRepository, ProfilesService profilesService,
-      VerificationService verificationService, ObjectMapper objectMapper, AuditService audit, ScopedListCursor cursors,
+      VerificationService verificationService, AuditService audit, ScopedListCursor cursors,
       StaffDecisionGuard staff, CommandReceipts commands, AppProperties properties) {
     this.auditEventRepository = auditEventRepository;
     this.profilesService = profilesService;
     this.verificationService = verificationService;
-    this.objectMapper = objectMapper;
     this.audit = audit;
     this.apiClientId = properties.keycloakClientId();
     this.cursors = cursors;
@@ -90,14 +86,14 @@ public class AdminOversightController {
       var requests = timelinePage(request, scope, "accessRequests", limit,
           w -> auditEventRepository.accessRequests(userId, w.afterTime(), w.afterId(), limit + 1).stream()
               .map(AdminOversightController::accessRequestRecord).toList(),
-          AccessRequestRecord::createdAt, AccessRequestRecord::id);
+          TimelineAccessRequest::createdAt, TimelineAccessRequest::id);
       var grants = timelinePage(request, scope, "consentGrants", limit,
           w -> auditEventRepository.consentGrants(userId, w.afterTime(), w.afterId(), limit + 1).stream()
               .map(AdminOversightController::consentGrantRecord).toList(),
           ConsentGrantRecord::grantedAt, ConsentGrantRecord::id);
       var events = timelinePage(request, scope, "auditEvents", limit,
           w -> auditEventRepository.timelineEvents(userId, w.afterTime(), w.afterId(), limit + 1).stream()
-              .map(this::normalizeMetadata).map(AdminOversightController::auditTimelineEvent).toList(),
+              .map(AdminOversightController::auditTimelineEvent).toList(),
           AuditTimelineEvent::createdAt, AuditTimelineEvent::id);
       audit.logEvent(actor, userId, "member_timeline_viewed", null, Map.of());
       return new TimelineResponse(memberRecord(member), requests.items(), grants.items(), events.items(),
@@ -120,7 +116,7 @@ public class AdminOversightController {
   public BadgeReceipt verifyMember(@PathVariable String userId, @Valid @RequestBody VerifyMemberRequest request,
       @RequestHeader("Idempotency-Key") String key, @AuthenticationPrincipal Jwt jwt) {
     var actor = CurrentUser.fromJwt(jwt, apiClientId);
-    staff.requireCurrent(actor);
+    staff.requireDuty(actor, "badge");
     var member = auditEventRepository.lockBadgeTarget(userId);
     if (member == null || member.get("userId") == null) {
       throw new ApiException(HttpStatus.NOT_FOUND, "Member not found. Check the member ID and try again.");
@@ -144,10 +140,10 @@ public class AdminOversightController {
 
   @GetMapping("/admin/oversight/verifications")
   public VerificationService.VerificationPage verifications(@Valid @ModelAttribute VerificationListRequest request, @AuthenticationPrincipal Jwt jwt) {
-    String actor = CurrentUser.fromJwt(jwt, apiClientId).userId();
+    var actor = CurrentUser.fromJwt(jwt, apiClientId);
     var page = verificationService.listForAdmin(actor, request.status(), request.limit(), request.cursor(), request.query(),
         !Boolean.FALSE.equals(request.newestFirst()));
-    audit.logEvent(actor, null, "verification_queue_viewed", null, Map.of("count", page.items().size()));
+    audit.logEvent(actor.userId(), null, "verification_queue_viewed", null, Map.of("count", page.items().size()));
     return page;
   }
 
@@ -158,14 +154,15 @@ public class AdminOversightController {
       @Valid @RequestBody VerificationReviewRequest request,
       @AuthenticationPrincipal Jwt jwt) {
     return verificationService.review(id, CurrentUser.fromJwt(jwt, apiClientId),
-        new VerificationService.ReviewVerificationInput(request.decision(), request.notes()));
+        new VerificationService.ReviewVerificationInput(request.decision(), request.notes(), request.assignmentId(),
+            request.reviewedVideos()));
   }
 
   public record TimelineRequest(@NotBlank String memberId, @Min(1) @Max(200) Integer limit,
       @Pattern(regexp = "accessRequests|consentGrants|auditEvents") String section, String cursor) {
   }
 
-  public record TimelineResponse(MemberRecord member, List<AccessRequestRecord> accessRequests,
+  public record TimelineResponse(MemberRecord member, List<TimelineAccessRequest> accessRequests,
       List<ConsentGrantRecord> consentGrants, List<AuditTimelineEvent> auditEvents, int limit,
       String nextAccessRequestsCursor, String nextConsentGrantsCursor, String nextAuditEventsCursor) {
   }
@@ -173,15 +170,15 @@ public class AdminOversightController {
   public record MemberRecord(String userId, String publicUserId, String role, String createdAt, String updatedAt) {
   }
 
-  public record AccessRequestRecord(String id, String requesterUserId, String ownerUserId, Object requestedFields,
-      String purpose, String status, String createdAt, String resolvedAt) {
+  public record TimelineAccessRequest(String id, String requesterUserId, String ownerUserId, Object requestedFields,
+      String status, String createdAt, String resolvedAt) {
   }
 
   public record ConsentGrantRecord(String id, String ownerUserId, String granteeUserId, Object grantedFields,
-      String purpose, String status, String grantedAt, String expiresAt, String revokedAt, String revokeReason) {
+      String status, String grantedAt, String expiresAt, String revokedAt) {
   }
 
-  public record AuditTimelineEvent(String id, String eventType, String purpose, String actorUserId,
+  public record AuditTimelineEvent(String id, String eventType, String actorUserId,
       String targetUserId, Object metadata, String createdAt) {
   }
 
@@ -201,20 +198,9 @@ public class AdminOversightController {
 
   public record VerificationReviewRequest(
       @NotBlank @Pattern(regexp = "approved|rejected") String decision,
-      @Size(max = 1000) @Pattern(regexp = "[^\\p{Cs}\\x00]*") String notes) {
-  }
-
-  private Map<String, Object> normalizeMetadata(Map<String, Object> row) {
-    if (row.get("metadata") == null || row.get("metadata") instanceof Map<?, ?>) {
-      return row;
-    }
-    Map<String, Object> normalized = new LinkedHashMap<>(row);
-    try {
-      normalized.put("metadata", objectMapper.readValue(String.valueOf(row.get("metadata")), Map.class));
-    } catch (JsonProcessingException exception) {
-      normalized.put("metadata", Map.of());
-    }
-    return normalized;
+      @Size(max = 1000) @Pattern(regexp = "[^\\p{Cs}\\x00]*") String notes,
+      @NotBlank @Pattern(regexp = UUID_PATTERN) String assignmentId,
+      @Size(max = 5) List<@NotNull @Valid ReviewedVideo> reviewedVideos) {
   }
 
   private static MemberRecord memberRecord(Map<String, Object> row) {
@@ -222,21 +208,24 @@ public class AdminOversightController {
         JsonMaps.instant(row, "createdAt"), JsonMaps.instant(row, "updatedAt"));
   }
 
-  private static AccessRequestRecord accessRequestRecord(Map<String, Object> row) {
-    return new AccessRequestRecord(string(row, "id"), string(row, "requesterUserId"), string(row, "ownerUserId"),
-        row.get("requestedFields"), string(row, "purpose"), string(row, "status"), JsonMaps.instant(row, "createdAt"),
+  private static TimelineAccessRequest accessRequestRecord(Map<String, Object> row) {
+    return new TimelineAccessRequest(string(row, "id"), string(row, "requesterUserId"), string(row, "ownerUserId"),
+        row.get("requestedFields"), string(row, "status"), JsonMaps.instant(row, "createdAt"),
         JsonMaps.instant(row, "resolvedAt"));
   }
 
   private static ConsentGrantRecord consentGrantRecord(Map<String, Object> row) {
     return new ConsentGrantRecord(string(row, "id"), string(row, "ownerUserId"), string(row, "granteeUserId"),
-        row.get("grantedFields"), string(row, "purpose"), string(row, "status"), JsonMaps.instant(row, "grantedAt"),
-        JsonMaps.instant(row, "expiresAt"), JsonMaps.instant(row, "revokedAt"), string(row, "revokeReason"));
+        row.get("grantedFields"), string(row, "status"), JsonMaps.instant(row, "grantedAt"),
+        JsonMaps.instant(row, "expiresAt"), JsonMaps.instant(row, "revokedAt"));
   }
 
   private static AuditTimelineEvent auditTimelineEvent(Map<String, Object> row) {
-    return new AuditTimelineEvent(string(row, "id"), string(row, "eventType"), string(row, "purpose"),
-        string(row, "actorUserId"), string(row, "targetUserId"), row.get("metadata"), JsonMaps.instant(row, "createdAt"));
+    // Never include free text, private object IDs or arbitrary event payloads on the staff timeline.
+    var details = "member_verification_changed".equals(row.get("eventType")) && row.get("verified") instanceof Boolean flag
+        ? Map.of("verified", flag) : Map.of();
+    return new AuditTimelineEvent(string(row, "id"), string(row, "eventType"),
+        string(row, "actorUserId"), string(row, "targetUserId"), details, JsonMaps.instant(row, "createdAt"));
   }
 
   private static String string(Map<String, Object> row, String key) {

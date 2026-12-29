@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { staffCode } from "../../scripts/e2e-staff-otp.cjs";
+import { staffCode, supervisorCode } from "../../scripts/e2e-staff-otp.cjs";
 
 const env = process.env;
 const container = env.KEYCLOAK_CONTAINER_NAME;
@@ -42,13 +42,26 @@ function checkFixture() {
   requireCheck(docker("inspect", "--type", "container", "--format", format, container)
     === container + " true true staff-renewal");
   requireCheck("http://" + docker("port", container, "8080/tcp") === env.KEYCLOAK_URL);
-  requireCheck(/^ops_admin_\d{10}$/.test(username) && /^Adm!\d{8}aZ$/.test(env.E2E_ADMIN_PASSWORD));
+  requireCheck(/^ops_admin_[a-f0-9]{16}$/.test(username) && /^Adm![a-f0-9]{36}9aZ$/.test(env.E2E_ADMIN_PASSWORD));
+  requireCheck(/^ops_supervisor_[a-f0-9]{16}$/.test(env.E2E_SUPERVISOR_USERNAME));
+  requireCheck(/^Sup![a-f0-9]{36}9aZ$/.test(env.E2E_SUPERVISOR_PASSWORD));
+  requireCheck(/^[a-f0-9]{48}$/.test(env.E2E_SUPERVISOR_OTP_SECRET));
+  requireCheck(env.E2E_SUPERVISOR_OTP_SECRET !== env.E2E_ADMIN_OTP_SECRET);
+  requireCheck(uuid.test(env.E2E_ADMIN_USER_ID) && uuid.test(env.E2E_SUPERVISOR_USER_ID) &&
+    env.E2E_ADMIN_USER_ID !== env.E2E_SUPERVISOR_USER_ID);
   requireCheck(/^[a-f0-9]{48}$/.test(env.E2E_ADMIN_OTP_SECRET));
   const state = resolve(env.E2E_ADMIN_STATE_FILE ?? ".cache/e2e-admin-state.env");
   requireCheck(!env.KEYCLOAK_SERVICE_SECRET && !existsSync(resolve(state, "../../.env")));
   requireCheck(state.endsWith("/.cache/e2e-admin-state.env") && lstatSync(state).isFile());
-  requireCheck(readFileSync(state, "utf8") ===
-    `E2E_ADMIN_CREATED_USERNAME=${username}\nE2E_ADMIN_CREATED_REALM=${realm}\n`);
+  const receipt = readFileSync(state, "utf8");
+  const tag = receipt.match(/^CREATION_TAG=([a-f0-9]{24})$/m)?.[1];
+  requireCheck(Boolean(tag));
+  requireCheck(receipt ===
+    `ISSUER=${container}\nDATABASE=${env.STAFF_POSTGRES_ID}\nDB_NAME=postgres\nREALM=${realm}\n` +
+    `CREATION_TAG=${tag}\nADMIN_USERNAME=${username}\nADMIN_ID=${env.E2E_ADMIN_USER_ID}\n` +
+    `SUPERVISOR_USERNAME=${env.E2E_SUPERVISOR_USERNAME}\nSUPERVISOR_ID=${env.E2E_SUPERVISOR_USER_ID}\n` +
+    "GRANT_STARTED=yes\nGRANTED=yes\n");
+  return tag;
 }
 
 // Synchronous container checks can outlast the API's idle HTTP timeout. Keep
@@ -65,7 +78,7 @@ async function auth(path, payload, expected) {
   const body = await response.json();
   if (expected === 201) {
     stage += " response fields";
-    requireCheck(body.username === username && body.roles.includes("admin"));
+    requireCheck(body.username === (payload.username || username) && body.roles.includes("admin"));
     requireCheck(body.accessToken && body.refreshToken);
   } else {
     requireCheck(!("accessToken" in body) && !("refreshToken" in body));
@@ -125,7 +138,30 @@ async function revokeApplicationRole(active) {
   ], { encoding: "utf8", timeout: 15_000, input }).trim();
   const queue = "/admin/oversight/verifications";
   const decision = { decision: "rejected", notes: "Synthetic rejection" };
-  const review = (id, status) => staffRequest(active.accessToken, queue + "/" + id + "/review", [status], decision);
+  stage = "supervisor login";
+  const supervisor = await auth("login", {
+    username: env.E2E_SUPERVISOR_USERNAME, password: env.E2E_SUPERVISOR_PASSWORD, otp: supervisorCode()
+  }, 201);
+  requireCheck(supervisor.userId === env.E2E_SUPERVISOR_USER_ID && supervisor.userId !== active.userId);
+  const assignments = "/admin/oversight/assignments";
+  const read = (id, status) => staffRequest(active.accessToken, queue + "?query=" + id, [status]);
+  const assign = async id => {
+    const before = JSON.parse((await read(id, 200)).body);
+    requireCheck(before.items.length === 0);
+    const page = JSON.parse((await staffRequest(supervisor.accessToken, assignments + "?limit=100", [200])).body);
+    const row = page.items.find(item => item.id === id);
+    requireCheck(row && row.assignedVerifier === null && uuid.test(row.revision));
+    const updated = JSON.parse((await staffRequest(supervisor.accessToken, assignments + "/" + id,
+      [200], { verifier: username, revision: row.revision })).body);
+    requireCheck(updated.id === id && updated.assignedVerifier === username && updated.revision !== row.revision);
+    const assigned = JSON.parse((await read(id, 200)).body);
+    const [item] = assigned.items;
+    requireCheck(assigned.items.length === 1 && item.id === id && item.status === "pending" &&
+      uuid.test(item.assignmentId) && item.assignmentId === updated.revision);
+    return item;
+  };
+  const review = (item, status) => staffRequest(active.accessToken, queue + "/" + item.id + "/review", [status],
+    { ...decision, assignmentId: item.assignmentId });
   // Ensure the same request shape succeeds for this reviewer before withdrawal.
   stage = "positive verification decision";
   const control = sql(`
@@ -136,7 +172,7 @@ async function revokeApplicationRole(active) {
     INSERT INTO verification_requests(user_id, document_type) SELECT id, 'identity' FROM member RETURNING id;
   `);
   requireCheck(uuid.test(control));
-  const completed = JSON.parse((await review(control, 201)).body);
+  const completed = JSON.parse((await review(await assign(control), 201)).body);
   requireCheck(completed.id === control && completed.reviewerUserId === active.userId && completed.status === "rejected");
   stage = "pending verification";
   sql(`
@@ -144,18 +180,16 @@ async function revokeApplicationRole(active) {
     INSERT INTO profiles(user_id, first_name) VALUES (:'owner', 'Fixture');
     INSERT INTO verification_requests(id, user_id, document_type) VALUES (:'request', :'owner', 'identity');
   `);
-  const read = (status) => staffRequest(active.accessToken, queue + "?query=" + request, [status]);
-  const page = JSON.parse((await read(200)).body);
-  const [item] = page.items;
-  requireCheck(page.items.length === 1 && item.id === request && item.userId === owner && item.status === "pending");
+  const item = await assign(request);
+  requireCheck(item.userId === owner);
   stage = "withdraw application role";
   requireCheck(sql(`
-    UPDATE users SET role='both' WHERE id=:'staff' AND username=:'username' AND role='admin' RETURNING id;
+    UPDATE users SET role='pending_email' WHERE id=:'staff' AND username=:'username' AND role='admin' RETURNING id;
   `) === active.userId);
   stage = "denied verification decision";
-  const denied = await review(request, 403);
+  const denied = await review(item, 403);
   stage = "denied verification read";
-  for (const response of [denied, await read(403)]) {
+  for (const response of [denied, await read(request, 403)]) {
     requireCheck(!response.body.includes(owner) && !response.body.includes(decision.notes));
   }
   return () => {
@@ -164,7 +198,8 @@ async function revokeApplicationRole(active) {
       SELECT count(*) FROM verification_requests r JOIN users u ON u.id=r.user_id
       WHERE r.id=:'request' AND u.id=:'owner' AND NOT u.verified AND r.status='pending'
         AND r.reviewer_user_id IS NULL AND r.reviewed_at IS NULL AND r.reviewer_notes IS NULL
-        AND EXISTS (SELECT FROM users WHERE id=:'staff' AND role='both')
+        AND r.assigned_verifier_user_id IS NULL AND NOT EXISTS (SELECT FROM staff_review_grants WHERE user_id=:'staff')
+        AND EXISTS (SELECT FROM users WHERE id=:'staff' AND role='pending_email')
         AND NOT EXISTS (SELECT FROM notifications WHERE user_id=:'owner')
         AND NOT EXISTS (SELECT FROM audit_events WHERE actor_user_id=:'staff' AND target_user_id=:'owner'
                         AND event_type IN ('verification_request_approved', 'verification_request_rejected'));
@@ -173,13 +208,13 @@ async function revokeApplicationRole(active) {
 }
 
 async function checkStaffRenewal() { // TC-SES-002-B TC-REL-004-A
-  checkFixture();
+  const tag = checkFixture();
   stage = "generated staff identity";
   const users = JSON.parse(kc("get", "users", "-q", "username=" + username, "-q", "exact=true"));
   requireCheck(users.length === 1);
   const [user] = users;
   requireCheck(uuid.test(user.id) && user.username === username && user.enabled &&
-    user.email === username + "@illamhelp-e2e.local" && user.firstName === "E2E" && user.lastName === "Admin");
+    user.email === username + "+" + tag + "@illamhelp-e2e.local" && user.firstName === "E2E" && user.lastName === "Admin");
   const clients = JSON.parse(kc("get", "clients", "-q", "clientId=" + client, "--fields", "id,clientId"));
   requireCheck(clients.length === 1 && clients[0].clientId === client && uuid.test(clients[0].id));
   const clientId = clients[0].id;
@@ -193,7 +228,7 @@ async function checkStaffRenewal() { // TC-SES-002-B TC-REL-004-A
   const signIn = (status) => auth("login", { username, password: env.E2E_ADMIN_PASSWORD, otp: staffCode() }, status);
   const nextCode = (Math.floor(Date.now() / 30_000) + 1) * 30_000;
   const login = await signIn(201);
-  requireCheck(login.userId === user.id);
+  requireCheck(login.userId === user.id && user.id === env.E2E_ADMIN_USER_ID);
   stage = "positive staff renewal";
   const renew = (refreshToken, status) => auth("refresh", { refreshToken, staff: true }, status);
   const active = await renew(login.refreshToken, 201);

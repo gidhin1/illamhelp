@@ -96,8 +96,8 @@ export function MediaUploadPanel({
     try {
       await onRequestReview(mediaId);
       setReviewReceipt(true);
-    } catch {
-      setReviewError(mediaAppealError);
+    } catch (error) {
+      setReviewError(mediaAppealError(error));
     } finally {
       setReviewing(null);
     }

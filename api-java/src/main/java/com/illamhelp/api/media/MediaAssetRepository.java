@@ -130,6 +130,9 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
   @Query(value = "SELECT id::text FROM users WHERE id=cast(:userId as uuid) FOR UPDATE", nativeQuery = true)
   String lockUploadOwner(@Param("userId") String userId);
 
+  @Query(value = "SELECT id::text FROM users WHERE id=cast(:userId as uuid) FOR KEY SHARE", nativeQuery = true)
+  String lockReviewOwner(@Param("userId") String userId);
+
   @Query(value = """
       SELECT EXISTS (SELECT 1 FROM media_assets WHERE owner_user_id=cast(:userId as uuid)
         AND state='uploaded' OFFSET 15 LIMIT 1)
@@ -257,7 +260,7 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
              contact_second AS "contactSecond",
              CASE WHEN state='rejected' THEN moderation_reason_codes[array_upper(moderation_reason_codes, 1)] END AS "rejectionReasonCode",
              created_at AS "createdAt", updated_at AS "updatedAt"
-      FROM media_assets ma WHERE id = cast(:mediaId as uuid)
+      FROM media_assets ma WHERE id = cast(:mediaId as uuid) FOR SHARE OF ma
       """, nativeQuery = true)
   Map<String, Object> findModerationMedia(@Param("mediaId") String mediaId);
 
@@ -482,9 +485,12 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
   void holdScreening(@Param("id") String id);
 
   @Query(value = """
-      SELECT EXISTS(SELECT 1 FROM verification_requests vr JOIN media_assets ma ON ma.owner_user_id=vr.user_id
+      SELECT vr.assignment_id::text FROM verification_requests vr JOIN media_assets ma ON ma.owner_user_id=vr.user_id
         WHERE vr.id=cast(:requestId as uuid) AND vr.status IN ('pending','under_review')
-        AND ma.id=cast(:mediaId as uuid) AND ma.id=ANY(vr.document_media_ids) AND ma.purpose='verification_document')
+        AND vr.assigned_verifier_user_id=cast(:actorUserId as uuid) AND vr.user_id<>cast(:actorUserId as uuid)
+        AND ma.id=cast(:mediaId as uuid) AND ma.id=ANY(vr.document_media_ids) AND ma.purpose='verification_document'
+        AND ma.profile_user_id=vr.user_id FOR SHARE OF vr
       """, nativeQuery = true)
-  boolean activeVerificationDocument(@Param("requestId") String requestId, @Param("mediaId") String mediaId);
+  String verificationAssignment(@Param("requestId") String requestId, @Param("mediaId") String mediaId,
+      @Param("actorUserId") String actorUserId);
 }

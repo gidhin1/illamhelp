@@ -56,6 +56,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -138,6 +140,7 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
 
   private void staffIdentity(UUID id, String token) {
     database.update("UPDATE users SET role='support' WHERE id=?", id);
+    grantReview(id, "moderation");
     when(decoder.decode(token)).thenReturn(Jwt.withTokenValue(token).header("alg", "test").subject(id.toString())
         .claim("email", "verified@example.test").claim("email_verified", true)
         .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of(API_CLIENT))
@@ -218,22 +221,32 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
   // Hold the write target until both RPCs reach PostgreSQL. A second writer can
   // queue behind the first writer's tuple lock, so follow the whole wait chain.
   private List<Status.Code> overlap(String lock, String id, Runnable first, Runnable second) throws Exception {
+    return overlap(lock, id, first, second, false);
+  }
+
+  private List<Status.Code> overlap(String lock, String id, Runnable first, Runnable second, boolean ordered) throws Exception {
     try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
       var calls = new TransactionTemplate(transactions).execute(tx -> {
         int blocker = database.queryForObject(lock, Integer.class, id);
-        var pending = List.of(pool.submit(() -> droppedOutcome(first)), pool.submit(() -> droppedOutcome(second)));
-        await().pollInSameThread().pollInterval(Duration.ofMillis(20)).atMost(Duration.ofSeconds(5)).until(() ->
-            count("""
-                WITH RECURSIVE blocked(pid) AS (
-                  SELECT ?::integer UNION
-                  SELECT l.pid FROM pg_locks l JOIN blocked b ON b.pid=ANY(pg_blocking_pids(l.pid))
-                  WHERE NOT l.granted
-                ) SELECT count(*) FROM blocked
-                """, blocker) == 3);
-        return pending;
+        var firstCall = pool.submit(() -> droppedOutcome(first));
+        if (ordered) awaitWaiters(blocker, 1);
+        var secondCall = pool.submit(() -> droppedOutcome(second));
+        awaitWaiters(blocker, 2);
+        return List.of(firstCall, secondCall);
       });
       return List.of(calls.getFirst().get(10, TimeUnit.SECONDS), calls.getLast().get(10, TimeUnit.SECONDS));
     }
+  }
+
+  private void awaitWaiters(int blocker, int writers) {
+    await().pollInSameThread().pollInterval(Duration.ofMillis(20)).atMost(Duration.ofSeconds(5)).until(() ->
+        count("""
+            WITH RECURSIVE blocked(pid) AS (
+              SELECT ?::integer UNION
+              SELECT l.pid FROM pg_locks l JOIN blocked b ON b.pid=ANY(pg_blocking_pids(l.pid))
+              WHERE NOT l.granted
+            ) SELECT count(*) FROM blocked
+            """, blocker) == writers + 1);
   }
 
   private MediaAsset reload() {
@@ -295,13 +308,7 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
         """, owner)).isOne();
   }
 
-  @DisplayName("TC-MED-006-B Job and profile reservations compete separately from verification documents")
-  @Test void concurrentReservationAtReviewLimit() throws Exception {
-    UUID jobId = UUID.randomUUID();
-    database.update("""
-        INSERT INTO jobs(id,seeker_user_id,title,category,description,location_text,visibility)
-        VALUES (?,?,'Repair','Plumbing','Fixture','Pune','public')
-        """, jobId, owner);
+  private void seedReviewBacklogs() {
     // Seed only the pending counts. No corresponding objects are written.
     database.update("""
         INSERT INTO media_assets(owner_user_id,profile_user_id,purpose,kind,bucket_name,object_key,content_type,
@@ -310,6 +317,16 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
           'image/jpeg',3,repeat('a',64),'scanning','fixture'
         FROM generate_series(1,63) n CROSS JOIN (VALUES ('profile'), ('verification_document')) p(purpose)
         """, owner, owner);
+  }
+
+  @DisplayName("TC-MED-006-B Job and profile reservations compete separately from verification documents")
+  @Test void concurrentReservationAtReviewLimit() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    database.update("""
+        INSERT INTO jobs(id,seeker_user_id,title,category,description,location_text,visibility)
+        VALUES (?,?,'Repair','Plumbing','Fixture','Pune','public')
+        """, jobId, owner);
+    seedReviewBacklogs();
     var photo = ticket(new byte[]{1, 2, 3});
     var job = photo.toBuilder().setPurpose(MediaPurpose.MEDIA_PURPOSE_JOB).setJobId(jobId.toString()).build();
     var document = photo.toBuilder().setPurpose(MediaPurpose.MEDIA_PURPOSE_VERIFICATION_DOCUMENT).build();
@@ -323,6 +340,64 @@ class MediaRecoveryGrpcTest extends MemberHttpContract {
     assertThat(count("SELECT count(*) FROM media_assets WHERE owner_user_id=?", owner)).isEqualTo(128);
     database.update("UPDATE media_assets SET state='rejected' WHERE owner_user_id=? AND object_key='quota/profile/1'", owner);
     assertThat(memberRpc(WEB, false).createUploadTicket(job).getMediaId()).isNotBlank();
+    expect(Status.Code.RESOURCE_EXHAUSTED, () -> memberRpc(IOS, false).createUploadTicket(document));
+    database.update("DELETE FROM media_assets WHERE owner_user_id=? AND object_key LIKE 'quota/%'", owner);
+  }
+
+  @DisplayName("TC-MED-006-B An appeal and a ticket compete for the last public review slot")
+  @ParameterizedTest(name = "appeal first = {0}")
+  @ValueSource(booleans = {true, false})
+  void concurrentAppealAndTicketAtReviewLimit(boolean appealFirst) throws Exception {
+    var completion = uploadAppealablePhoto();
+    String id = completion.getMediaId();
+    memberRpc(WEB, false).completeUpload(completion);
+    var batch = ProcessModerationJobsRequest.newBuilder().setLimit(2).build();
+    assertThat(adminRpc(false).processModerationJobs(batch).getProcessed()).isEqualTo(2);
+    assertThat(reload().getAppealEligible()).isTrue();
+    seedReviewBacklogs();
+
+    var appeal = RequestMediaReviewRequest.newBuilder().setMediaId(id).build();
+    var photo = ticket(new byte[]{1, 2, 3});
+    Runnable requestReview = () -> memberRpc(WEB, true).requestMediaReview(appeal);
+    Runnable reserve = () -> memberRpc(IOS, true).createUploadTicket(photo);
+    assertThat(overlap(LOCK_OWNER, owner.toString(), appealFirst ? requestReview : reserve,
+        appealFirst ? reserve : requestReview, true))
+        .containsExactly(Status.Code.UNAVAILABLE, Status.Code.RESOURCE_EXHAUSTED);
+    String backlog = """
+        SELECT count(*) FROM media_assets WHERE owner_user_id=? AND purpose<>'verification_document'
+          AND state IN ('uploaded','scanning','ai_reviewed','human_review_pending','appeal_pending')
+        """;
+    assertThat(count(backlog, owner)).isEqualTo(64);
+    expect(Status.Code.RESOURCE_EXHAUSTED, () -> memberRpc(WEB, false).createUploadTicket(photo));
+    if (appealFirst) {
+      assertThat(memberRpc(IOS, false).requestMediaReview(appeal).getState()).isEqualTo(MediaState.MEDIA_STATE_APPEAL_PENDING);
+    } else {
+      expect(Status.Code.RESOURCE_EXHAUSTED, () -> memberRpc(IOS, false).requestMediaReview(appeal));
+      assertThat(memberRpc(WEB, false).completeUpload(completion).getAppealEligible()).isTrue();
+    }
+    String reviews = "SELECT count(*) FROM moderation_jobs WHERE media_asset_id=?::uuid AND stage='human_review'";
+    String audits = "SELECT count(*) FROM audit_events WHERE actor_user_id=? AND event_type='media_review_requested'";
+    assertThat(count(reviews, id)).isEqualTo(appealFirst ? 1 : 0);
+    assertThat(count(audits, owner)).isEqualTo(appealFirst ? 1 : 0);
+
+    var document = photo.toBuilder().setPurpose(MediaPurpose.MEDIA_PURPOSE_VERIFICATION_DOCUMENT).build();
+    String privateId = memberRpc(WEB, false).createUploadTicket(document).getMediaId();
+    expect(Status.Code.RESOURCE_EXHAUSTED, () -> memberRpc(IOS, false).createUploadTicket(document));
+    expect(Status.Code.NOT_FOUND, () -> memberRpc(OTHER, false).requestMediaReview(appeal));
+    expect(Status.Code.ALREADY_EXISTS, () -> memberRpc(WEB, false).requestMediaReview(appeal.toBuilder().setMediaId(privateId).build()));
+
+    // Only the public queue gains a slot. Retry the loser, then replay at capacity.
+    assertThat(database.update("UPDATE media_assets SET state='rejected' WHERE owner_user_id=? AND object_key='quota/profile/1'",
+        owner)).isOne();
+    if (appealFirst) {
+      assertThat(memberRpc(IOS, false).createUploadTicket(photo).getMediaId()).isNotBlank();
+    } else {
+      assertThat(memberRpc(IOS, false).requestMediaReview(appeal).getState()).isEqualTo(MediaState.MEDIA_STATE_APPEAL_PENDING);
+    }
+    assertThat(memberRpc(WEB, false).requestMediaReview(appeal).getState()).isEqualTo(MediaState.MEDIA_STATE_APPEAL_PENDING);
+    assertThat(count(backlog, owner)).isEqualTo(64);
+    assertThat(count(reviews, id)).isOne();
+    assertThat(count(audits, owner)).isOne();
     expect(Status.Code.RESOURCE_EXHAUSTED, () -> memberRpc(IOS, false).createUploadTicket(document));
     database.update("DELETE FROM media_assets WHERE owner_user_id=? AND object_key LIKE 'quota/%'", owner);
   }

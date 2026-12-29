@@ -1,4 +1,4 @@
-import { approveBookingWorker, confirmVerificationPhoto, expectAssignmentRefused, openVerificationQueue, reviewVerificationByUi, submitGovernmentId } from "../utils/worker-verification";
+import { approveBookingWorker, assignVerificationByUi, confirmVerificationPhoto, expectAssignmentRefused, openVerificationQueue, reviewVerificationByUi, submitGovernmentId } from "../utils/worker-verification";
 import { type Browser, expect, Locator, Page, test } from "@playwright/test";
 
 import {
@@ -970,6 +970,7 @@ test("web E2E verification lifecycle: submit -> admin review -> user notificatio
     );
     await expect(memberPage.getByText("Pending review").first()).toBeVisible();
 
+    await assignVerificationByUi(browser, requestId);
     await reviewVerificationByUi(
       adminPage,
       memberUserId,

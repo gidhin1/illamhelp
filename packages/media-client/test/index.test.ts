@@ -76,6 +76,16 @@ describe("gRPC-Web media contract", () => {
     ]);
   });
 
+  it("encodes an explicit playback confirmation alongside the reviewed video digest", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(rpcAsset("approved", "video", "job"));
+    const client = createMediaClient({ baseUrl: "http://media.test", fetchImpl });
+    const reviewedSha256 = "a".repeat(64);
+    await client.reviewMedia("m", { decision: "approved", reviewedSha256, playbackConfirmed: true }, "staff-token");
+    expect([...new Uint8Array(fetchImpl.mock.calls[0][1]?.body as ArrayBuffer).slice(5)]).toEqual([
+      10, 1, 109, 18, 8, ...new TextEncoder().encode("approved"), 42, 64, ...new TextEncoder().encode(reviewedSha256), 48, 1
+    ]);
+  });
+
   it("binds a private preview to its verification request and a decision to the reviewed bytes", async () => {
     const fetchImpl = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(rpcResponse([10, 9, 10, 1, 100, 40, 1, 48, 3, 96, 4]))

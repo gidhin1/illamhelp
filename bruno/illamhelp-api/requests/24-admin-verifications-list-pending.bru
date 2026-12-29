@@ -33,6 +33,7 @@ tests {
     expect(row).to.not.equal(undefined);
     expect(row.status).to.be.oneOf(["pending", "under_review"]);
     expect(row.status).to.equal(bru.getVar("verificationStatus"));
+    expect(row.assignmentId).to.equal(bru.getVar("assignedRevision"));
     expect(row.userId).to.equal(bru.getEnvVar("providerUserId"));
     expect(row.documentType).to.equal("government_id");
     expect(row.documentMediaIds).to.deep.equal([bru.getEnvVar("mediaId")]);
@@ -41,12 +42,14 @@ tests {
 
 script:post-response {
   const row = res.body?.items?.[0];
-  if (!row || row.id !== bru.getVar("verificationRequestId") ||
+  if (res.getStatus() !== 200 || res.body?.items?.length !== 1 || !row || row.id !== bru.getVar("verificationRequestId") ||
+      row.status !== bru.getVar("verificationStatus") || !row.assignmentId || row.assignmentId !== bru.getVar("assignedRevision") ||
       row.userId !== bru.getEnvVar("providerUserId") || row.documentType !== "government_id" ||
       row.documentMediaIds?.length !== 1 || row.documentMediaIds[0] !== bru.getEnvVar("mediaId")) {
     bru.runner.setNextRequest(null);
     throw new Error("Review stopped. Use the provider’s synthetic document or a fresh test provider.");
   }
+  bru.setVar("assignmentId", row.assignmentId);
   bru.runner.setNextRequest("Admin Verification Review (Approve)");
 }
 

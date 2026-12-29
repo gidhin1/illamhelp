@@ -1,7 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createStaffQueue, type QueueLoader, type QueueResult } from "@/lib/staff-queue";
+
+// RequireAdminSession remounts the workspace on login, operator or duty changes.
+// Rotation alone must leave the queue, player and remaining preview lifetime intact.
+export function useStaffReadToken(accessToken: string | null) {
+  const current = useRef(accessToken);
+  useEffect(() => { current.current = accessToken; }, [accessToken]);
+  return useCallback(() => {
+    if (!current.current) throw new Error("Missing staff session");
+    return current.current;
+  }, []);
+}
 
 export function useStaffQueue<T>(load: QueueLoader<T>, search: string, rowKey: (item: T) => string) {
   const queue = useMemo(() => createStaffQueue(rowKey), [rowKey]);

@@ -1063,37 +1063,6 @@ export async function getMyVerification(accessToken: string): Promise<Verificati
   return result === null ? null : checkedVerification(result);
 }
 
-export function listVerifications(
-  params: { status?: string; limit?: number; cursor?: string },
-  accessToken: string
-): Promise<CursorPageResponse<VerificationDetails>> {
-  const qs = new URLSearchParams();
-  if (params.status) qs.set("status", params.status);
-  if (params.limit != null) qs.set("limit", String(params.limit));
-  if (params.cursor) qs.set("cursor", params.cursor);
-  const q = qs.toString();
-  return apiRequest<CursorPageResponse<VerificationDetails>>(
-    q ? `/admin/oversight/verifications?${q}` : "/admin/oversight/verifications",
-    {},
-    accessToken
-  );
-}
-
-export function reviewVerification(
-  requestId: string,
-  payload: { decision: "approved" | "rejected"; notes?: string },
-  accessToken: string
-): Promise<VerificationDetails> {
-  return apiRequest<VerificationDetails>(
-    `/admin/oversight/verifications/${requestId}/review`,
-    {
-      method: "POST",
-      body: JSON.stringify(payload)
-    },
-    accessToken
-  );
-}
-
 // --- Notifications ---
 
 export interface NotificationRecord {

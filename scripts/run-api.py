@@ -9,6 +9,11 @@ root = Path(__file__).resolve().parents[1]
 settings = (root / "api-java/src/main/resources/application.yml").read_text()
 keys = set(re.findall(r"\$\{([A-Z][A-Z0-9_]*)", settings))
 env = os.environ.copy()
+for name in tuple(env):
+    if name.startswith(("E2E_ADMIN_", "E2E_SUPERVISOR_")) or name in (
+        "ADMIN_ACCESS_TOKEN", "SUPERVISOR_ACCESS_TOKEN", "PROVIDER_ACCESS_TOKEN", "SEEKER_ACCESS_TOKEN"
+    ):
+        del env[name]
 for name in ("KEYCLOAK_ADMIN", "KEYCLOAK_ADMIN_PASSWORD", "KC_BOOTSTRAP_ADMIN_USERNAME",
              "KC_BOOTSTRAP_ADMIN_PASSWORD", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"):
     env.pop(name, None)

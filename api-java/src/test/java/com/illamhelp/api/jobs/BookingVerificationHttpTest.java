@@ -273,6 +273,7 @@ class BookingVerificationHttpTest extends MemberHttpContract {
   void staffCanReleaseHoldWithoutAdvancingOrDuplicatingWork() throws Exception {
     member(reviewer, "booking_review", "Staff");
     database.update("UPDATE users SET role='support' WHERE id=?", reviewer);
+    grantReview(reviewer, "verification", "badge");
     when(decoder.decode("staff")).thenReturn(Jwt.withTokenValue("staff").header("alg", "test")
         .subject(reviewer.toString()).claim("typ", "Bearer").claim("email_verified", true)
         .claim("email", "verified@example.test").claim("azp", MemberOnboarding.STAFF_CLIENT)
@@ -294,8 +295,10 @@ class BookingVerificationHttpTest extends MemberHttpContract {
     when(storage.headObject("source", media.toString()))
         .thenReturn(new StorageService.UploadedObject("image/png", 64L, "a".repeat(64), "tag"));
     when(storage.matchesReviewCopy(eq(true), any())).thenReturn(true);
-    created("staff", review, "{\"decision\":\"approved\"}");
-    assertThat(send("staff", review, "{\"decision\":\"approved\"}").statusCode()).isEqualTo(409);
+    String approval = json.writeValueAsString(Map.of("decision","approved","assignmentId",
+        assignReview(UUID.fromString(request.path("id").asText()), reviewer)));
+    created("staff", review, approval);
+    assertThat(send("staff", review, approval).statusCode()).isEqualTo(409);
     var detail = read(OWNER, "/jobs/" + job);
     assertThat(detail.path("status").asText()).isEqualTo("in_progress");
     assertThat(detail.path("bookingPaused").asBoolean(true)).isFalse();

@@ -8,9 +8,11 @@ vars {
   registerPhone: 
   loginUsername: 
   loginPassword: 
-  seekerAccessToken: 
-  providerAccessToken: 
-  adminAccessToken: 
+  seekerAccessToken: {{process.env.SEEKER_ACCESS_TOKEN}}
+  providerAccessToken: {{process.env.PROVIDER_ACCESS_TOKEN}}
+  adminAccessToken: {{process.env.ADMIN_ACCESS_TOKEN}}
+  supervisorAccessToken: {{process.env.SUPERVISOR_ACCESS_TOKEN}}
+  verifierUsername:
   refreshToken: 
   seekerUserId: 
   providerUserId: 

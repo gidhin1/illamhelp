@@ -32,20 +32,25 @@ tests {
     expect(res.body.member.publicUserId).to.equal(bru.getEnvVar("providerPublicUserId"));
   });
 
-  test("admin timeline includes verification audit events for request", function () {
-    const verificationRequestId = bru.getVar("verificationRequestId") || bru.getEnvVar("verificationRequestId");
-    const auditEvents = (res.body && res.body.auditEvents) || [];
-    expect(auditEvents).to.be.an("array");
-    const related = auditEvents.filter(
-      (event) =>
-        event &&
-        event.metadata &&
-        event.metadata.verificationRequestId === verificationRequestId &&
-        ["verification_request_submitted", "verification_request_approved"].includes(event.eventType)
-    );
-    const eventTypes = related.map((event) => event.eventType);
+  test("admin timeline keeps verification outcomes and redacts private review details", function () {
+    const events = res.body.auditEvents;
+    expect(events).to.be.an("array");
+    const eventTypes = events.map(event => event.eventType);
     expect(eventTypes).to.include("verification_request_submitted");
     expect(eventTypes).to.include("verification_request_approved");
+    for (const row of [...res.body.accessRequests, ...res.body.consentGrants, ...events]) {
+      expect("purpose" in row || "revokeReason" in row).to.equal(false);
+    }
+    for (const event of events) {
+      const badge = event.eventType === "member_verification_changed" && typeof event.metadata?.verified === "boolean";
+      const expected = badge ? {verified: event.metadata.verified} : {};
+      expect(JSON.stringify(event.metadata) === JSON.stringify(expected)).to.equal(true);
+    }
+    const timeline = JSON.stringify(res.body);
+    for (const value of [bru.getVar("verificationRequestId"), bru.getVar("assignmentId"),
+      bru.getEnvVar("mediaId"), "Approved by Bruno E2E admin flow"]) {
+      expect(Boolean(value) && !timeline.includes(value)).to.equal(true);
+    }
   });
 }
 

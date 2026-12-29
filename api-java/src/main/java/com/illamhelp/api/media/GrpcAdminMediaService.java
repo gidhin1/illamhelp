@@ -34,7 +34,7 @@ public class GrpcAdminMediaService extends com.illamhelp.api.proto.media.AdminMe
     try {
       AuthenticatedUser user = GrpcAuth.currentUser(onboarding);
       GrpcAuth.requireStaff(user);
-      var page = moderationService.listModerationQueue(user.userId(), blankToNull(request.getStage()), blankToNull(request.getStatus()),
+      var page = moderationService.listModerationQueue(user, blankToNull(request.getStage()), blankToNull(request.getStatus()),
           request.getLimit() == 0 ? 50 : request.getLimit(), request.getQuery(), request.getNewestFirst(),
           blankToNull(request.getCursor()), blankToNull(request.getPurpose()));
       responseObserver.onNext(ModerationQueuePage.newBuilder()
@@ -52,7 +52,7 @@ public class GrpcAdminMediaService extends com.illamhelp.api.proto.media.AdminMe
     try {
       AuthenticatedUser user = GrpcAuth.currentUser(onboarding);
       GrpcAuth.requireStaff(user);
-      MediaModerationService.ModerationDetails details = moderationService.getModerationDetails(user.userId(), request.getMediaId(),
+      MediaModerationService.ModerationDetails details = moderationService.getModerationDetails(user, request.getMediaId(),
           blankToNull(request.getVerificationRequestId()));
       responseObserver.onNext(ModerationDetails.newBuilder()
           .setMedia(moderationMedia(details.media()))
@@ -92,7 +92,7 @@ public class GrpcAdminMediaService extends com.illamhelp.api.proto.media.AdminMe
       GrpcAuth.requireStaff(user);
       responseObserver.onNext(GrpcMediaMappers.mediaAsset(moderationService.reviewMedia(user, request.getMediaId(),
           new MediaModerationService.ReviewMediaInput(request.getDecision(), blankToNull(request.getReasonCode()),
-              blankToNull(request.getNotes()), blankToNull(request.getReviewedSha256())))));
+              blankToNull(request.getNotes()), blankToNull(request.getReviewedSha256()), request.getPlaybackConfirmed()))));
       responseObserver.onCompleted();
     } catch (Throwable throwable) {
       responseObserver.onError(GrpcMediaMappers.status(throwable));

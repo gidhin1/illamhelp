@@ -4,7 +4,10 @@ import { staffTools } from "@illamhelp/shared-types/messages/staffTools";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  assignVerifier,
   authMe,
+  getReviewAccess,
+  listAssignments,
   fetchMemberTimeline,
   formatDate,
   formatUiError,
@@ -29,6 +32,7 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
+const assignmentId = "ee1246a8-2991-4000-8001-b6f878be43fe";
 const verification: VerificationRecord = {
   id: "verification",
   userId: "member",
@@ -54,6 +58,64 @@ const receipt: VerificationRecord = {
 describe("admin API client", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("TC-ADM-003-A reads fresh review duties and refuses missing or non-boolean grants", async () => {
+    const access = { badge: false, moderation: false, verification: true, assignment: false };
+    const send = vi.fn().mockResolvedValueOnce(jsonResponse(access));
+    vi.stubGlobal("fetch", send);
+    await expect(getReviewAccess("staff")).resolves.toEqual(access);
+    const [url, options] = send.mock.calls[0];
+    expect(url).toBe("http://localhost:4000/api/admin/oversight/review-access");
+    expect(options.cache).toBe("no-store");
+    expect(options.headers.get("Authorization")).toBe("Bearer staff");
+    for (const invalid of [null, {}, { ...access, verification: "true" }, { ...access, moderation: 1 },
+      { ...access, assignment: undefined }, { ...access, badge: undefined }, { ...access, badge: "true" }]) {
+      send.mockResolvedValueOnce(jsonResponse(invalid));
+      await expect(getReviewAccess("staff")).rejects.toThrow("Invalid review access");
+    }
+  });
+
+  it("TC-VER-004-A sends the assignment revision and verifies a new receipt for the same case and verifier", async () => {
+    const id = "af36ccec-0032-4423-92aa-9afae849a72a";
+    const row = { id, revision: assignmentId, createdAt: verification.createdAt, assignedVerifier: null };
+    const page = { items: [row], limit: 20, nextCursor: null };
+    const result = { ...row, revision: "02a4af9b-f077-4663-abf2-74765097bff3", assignedVerifier: "reviewer" };
+    const send = vi.fn().mockResolvedValueOnce(jsonResponse(page)).mockResolvedValueOnce(jsonResponse(result));
+    vi.stubGlobal("fetch", send);
+    await expect(listAssignments("token", "last/case")).resolves.toEqual(page);
+    expect(send.mock.calls[0][0]).toContain("/assignments?limit=20&cursor=last%2Fcase");
+    expect(send.mock.calls[0][1].cache).toBe("no-store");
+    await expect(assignVerifier(id, "reviewer", assignmentId, "token")).resolves.toEqual(result);
+    expect(send.mock.calls[1][0]).toContain("/admin/oversight/assignments/" + id);
+    expect(send.mock.calls[1][1]).toMatchObject({
+      method: "POST", body: JSON.stringify({ verifier: "reviewer", revision: assignmentId })
+    });
+    for (const invalid of [{ id: assignmentId }, { revision: assignmentId }, { assignedVerifier: "other" }]) {
+      send.mockResolvedValueOnce(jsonResponse({ ...result, ...invalid }));
+      await expect(assignVerifier(id, "reviewer", assignmentId, "token")).rejects.toThrow("Missing assignment receipt");
+    }
+    for (const invalid of [{ assignedVerifier: 1 }, { revision: "" }, { notes: "private" }, { createdAt: "no" }]) {
+      send.mockResolvedValueOnce(jsonResponse({ ...page, items: [{ ...row, ...invalid }] }));
+      await expect(listAssignments("token")).rejects.toThrow("Invalid assignment queue");
+    }
+  });
+
+  it("TC-VER-007-B withholds incomplete assignments and sends confirmed videos on rejection", async () => {
+    const send = vi.fn().mockResolvedValueOnce(jsonResponse({ items: [verification], total: 1, limit: 1, nextCursor: null }))
+      .mockResolvedValueOnce(jsonResponse(receipt, 201)).mockResolvedValueOnce(rpcAsset("approved", "video", "job"));
+    vi.stubGlobal("fetch", send);
+    await expect(listVerifications({}, "token")).rejects.toThrow("Invalid verification queue");
+    await expect(reviewVerification("verification", { assignmentId: "", decision: "approved" }, "token"))
+      .rejects.toThrow("Missing review assignment");
+    const reviewedSha256 = "f".repeat(64);
+    const payload = { assignmentId, decision: "rejected" as const, notes: "Mismatch",
+      reviewedVideos: [{ mediaId: "doc", reviewedSha256 }] };
+    await expect(reviewVerification("verification", payload, "token")).resolves.toEqual(receipt);
+    expect(JSON.parse(send.mock.calls[1][1].body)).toEqual(payload);
+    await reviewMedia("media-1", { decision: "approved", reviewedSha256, playbackConfirmed: true }, "token");
+    expect([...new Uint8Array(send.mock.calls[2][1].body).slice(-2)]).toEqual([48, 1]);
+    expect(send).toHaveBeenCalledTimes(3);
   });
 
   it("TC-INT-001-H03 keeps the staff client on renewal and logout after MFA", async () => {
@@ -86,8 +148,19 @@ describe("admin API client", () => {
     expect(transport).toHaveBeenCalledTimes(1);
   });
 
+  it("encodes the pending verification cursor and page size without extra filters", async () => {
+    const page = { items: [], limit: 25, nextCursor: null, total: 0 };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(page));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(listVerifications({ status: "pending", limit: 25, cursor: "page/2" }, "token")).resolves.toEqual(page);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      "http://localhost:4000/api/admin/oversight/verifications?status=pending&limit=25&cursor=page%2F2",
+      expect.objectContaining({ cache: "no-store" })
+    );
+  });
+
   it("passes verification cursor filters using bearer authorization", async () => {
-    const page = { items: [verification, { ...verification, id: "no-evidence", documentMediaIds: [] }],
+    const page = { items: [{ ...verification, assignmentId }, { ...verification, assignmentId, id: "no-evidence", documentMediaIds: [] }],
       limit: 100, nextCursor: null, total: 2 };
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(page));
     vi.stubGlobal("fetch", fetchMock);
@@ -109,7 +182,7 @@ describe("admin API client", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await processModerationQueue("token", 3);
-    await expect(reviewVerification("verification", { decision: "rejected", notes: "Mismatch" }, "token"))
+    await expect(reviewVerification("verification", { assignmentId, decision: "rejected", notes: "Mismatch" }, "token"))
       .resolves.toEqual(receipt);
 
     expect(fetchMock.mock.calls[0][1]).toMatchObject({
@@ -117,7 +190,7 @@ describe("admin API client", () => {
     });
     expect(fetchMock.mock.calls[1][1]).toMatchObject({
       method: "POST",
-      body: JSON.stringify({ decision: "rejected", notes: "Mismatch" })
+      body: JSON.stringify({ assignmentId, decision: "rejected", notes: "Mismatch" })
     });
   });
 
@@ -127,7 +200,7 @@ describe("admin API client", () => {
       .mockResolvedValueOnce(new Response("", { status: 422 }))
       .mockResolvedValueOnce(jsonResponse({ message: ["private@example.test"] }, 502));
     vi.stubGlobal("fetch", send);
-    const review = () => reviewVerification("verification", { decision: "approved" }, "token").catch(err => err);
+    const review = () => reviewVerification("verification", { assignmentId, decision: "approved" }, "token").catch(err => err);
     const stale = await review();
     expect(stale).toMatchObject({ statusCode: 409, code: "COMMAND_SUPERSEDED", message: "Request failed with 409" });
     expect(mustRecheckMutation(stale)).toBe(true);
@@ -149,8 +222,8 @@ describe("admin API client", () => {
       .mockResolvedValueOnce(rpcAsset("rejected", "image", "profile"));
     vi.stubGlobal("fetch", send);
     await expect(listVerifications({}, "token")).rejects.toThrow();
-    await expect(reviewVerification("expected", { decision: "approved" }, "token")).rejects.toThrow();
-    await expect(reviewVerification(receipt.id, { decision: "approved" }, "token")).rejects.toThrow();
+    await expect(reviewVerification("expected", { assignmentId, decision: "approved" }, "token")).rejects.toThrow();
+    await expect(reviewVerification(receipt.id, { assignmentId, decision: "approved" }, "token")).rejects.toThrow();
     await expect(reviewMedia("media-1", { decision: "approved", reviewedSha256: "a".repeat(64) }, "token")).rejects.toThrow();
     expect(send).toHaveBeenCalledTimes(4);
   });
@@ -164,11 +237,11 @@ describe("admin API client", () => {
     ]) {
       const row = { ...receipt, ...invalid };
       const send = vi.fn()
-        .mockResolvedValueOnce(jsonResponse({ items: [row], total: 1, limit: 50, nextCursor: null }))
+        .mockResolvedValueOnce(jsonResponse({ items: [{ ...row, assignmentId }], total: 1, limit: 50, nextCursor: null }))
         .mockResolvedValueOnce(jsonResponse(row, 201));
       vi.stubGlobal("fetch", send);
       await expect(listVerifications({}, "token")).rejects.toThrow("Invalid verification queue");
-      const failed = await reviewVerification(receipt.id, { decision: "rejected", notes: "Mismatch" }, "token")
+      const failed = await reviewVerification(receipt.id, { assignmentId, decision: "rejected", notes: "Mismatch" }, "token")
         .catch(error => error);
       expect(failed).toBeInstanceOf(Error);
       expect(mustRecheckMutation(failed)).toBe(true);
@@ -179,13 +252,13 @@ describe("admin API client", () => {
   it("requires a reviewer and decision time in a successful verification receipt", async () => {
     for (const invalid of [{ reviewerUserId: null }, { reviewedAt: null }]) {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ ...receipt, ...invalid }, 201)));
-      await expect(reviewVerification(receipt.id, { decision: "rejected", notes: "Mismatch" }, "token"))
+      await expect(reviewVerification(receipt.id, { assignmentId, decision: "rejected", notes: "Mismatch" }, "token"))
         .rejects.toThrow("Missing verification receipt");
     }
   });
 
   it("rejects verification pages with invalid limits, totals and cursors", async () => {
-    const page = { items: [verification], limit: 50, total: 1, nextCursor: null };
+    const page = { items: [{ ...verification, assignmentId }], limit: 50, total: 1, nextCursor: null };
     for (const invalid of [{ limit: 0 }, { limit: 101 }, { total: 0 }, { nextCursor: [] }]) {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ ...page, ...invalid })));
       await expect(listVerifications({}, "token")).rejects.toThrow("Invalid verification queue");

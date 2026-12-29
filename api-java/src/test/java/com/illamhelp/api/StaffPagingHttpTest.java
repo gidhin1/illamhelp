@@ -57,6 +57,7 @@ class StaffPagingHttpTest extends MemberHttpContract {
   private void staffToken(UUID id, String name) {
     member(id, group + name, "Reviewer");
     database.update("UPDATE users SET role='support' WHERE id=?", id);
+    grantReview(id, "verification", "moderation");
     var jwt = Jwt.withTokenValue(name).header("alg", "test").subject(id.toString())
         .claim("email", "verified@example.test").claim("email_verified", true)
         .claim("typ", "Bearer").claim("azp", MemberOnboarding.STAFF_CLIENT).audience(List.of("illamhelp-api"))
@@ -148,9 +149,9 @@ class StaffPagingHttpTest extends MemberHttpContract {
           INSERT INTO users(username,role)
           SELECT ? || i, 'both' FROM generate_series(1, 101) i RETURNING id
         )
-        INSERT INTO verification_requests(user_id,document_media_ids,document_type,notes)
-        SELECT id, ARRAY[gen_random_uuid()], 'utility_bill', 'hiddenNote' FROM applicants
-        """, group);
+        INSERT INTO verification_requests(user_id,document_media_ids,document_type,notes,assigned_verifier_user_id)
+        SELECT id, ARRAY[gen_random_uuid()], 'utility_bill', 'hiddenNote', ? FROM applicants
+        """, group, staff);
     String path = VERIFICATIONS + "?status=pending&limit=100&query=" + group;
     var first = read(path);
     assertThat(first.path("total").asInt()).isEqualTo(101);
@@ -210,6 +211,11 @@ class StaffPagingHttpTest extends MemberHttpContract {
     assertThat(first.path("accessRequests").get(0).path("requestedFields").get(0).asText()).isEqualTo("phone");
     assertThat(first.path("consentGrants").get(0).path("grantedFields").get(0).asText()).isEqualTo("phone");
     assertThat(first.at("/consentGrants/0/status").asText()).isEqualTo("revoked");
+    assertThat(first.at("/accessRequests/0").has("purpose")).isFalse();
+    assertThat(first.at("/consentGrants/0").has("purpose")).isFalse();
+    assertThat(first.at("/consentGrants/0").has("revokeReason")).isFalse();
+    assertThat(first.at("/auditEvents/0").has("purpose")).isFalse();
+    assertThat(first.at("/auditEvents/0/metadata").isEmpty()).isTrue();
     var sections = List.of("accessRequests", "consentGrants", "auditEvents");
     for (String name : sections) {
       String key = "next" + Character.toUpperCase(name.charAt(0)) + name.substring(1) + "Cursor";
@@ -241,8 +247,8 @@ class StaffPagingHttpTest extends MemberHttpContract {
   @Test void approvalChecksEveryPrivateDocumentAndRechecksTheStoredBindingBeforeCommit() throws Exception {
     var request = UUID.randomUUID();
     String endpoint = VERIFICATIONS + "/" + request + "/review";
-    String approve = "{\"decision\":\"approved\"}";
     database.update("INSERT INTO verification_requests(id,user_id,document_type) VALUES (?,?, 'identity')", request, owner);
+    String approve = json.writeValueAsString(java.util.Map.of("decision","approved","assignmentId",assignReview(request,staff)));
     assertThat(send("first", endpoint, approve).statusCode()).isEqualTo(409);
     var first = document(owner, "verification_document");
     for (var wrong : List.of(document(other, "verification_document"), document(owner, "profile"), UUID.randomUUID())) {
@@ -270,7 +276,8 @@ class StaffPagingHttpTest extends MemberHttpContract {
         .isEqualTo("pending");
     var result = send("first", endpoint, approve);
     assertThat(result.statusCode()).as(result.body()).isEqualTo(201);
-    assertThat(send("second", endpoint, approve).statusCode()).isEqualTo(409);
+    assertThat(send("first", endpoint, approve).statusCode()).isEqualTo(409);
+    assertThat(send("second", endpoint, approve).statusCode()).isEqualTo(404);
     assertThat(database.queryForList("SELECT body FROM notifications WHERE user_id=?", String.class, owner))
         .singleElement().asString().contains("documents stay private");
   }
@@ -287,20 +294,22 @@ class StaffPagingHttpTest extends MemberHttpContract {
         VALUES (?,?,'identity',ARRAY[?],cast(? AS verification_status),'private submission context')
         """, request, owner, document, status);
     String endpoint = VERIFICATIONS + "/" + request + "/review";
-    String body = "{\"decision\":\"%s\",\"notes\":\"private review context\"}";
+    String body = "{\"assignmentId\":\"" + assignReview(request,staff) + "\",\"decision\":\"%s\",\"notes\":\"private review context\"}";
+    assertThat(send("second", endpoint, body.formatted(second)).statusCode()).isEqualTo(404);
+    assertThat(json.readTree(get("second", VERIFICATIONS + "?query=" + request).body()).path("total").asInt()).isZero();
     String decision;
     UUID reviewer;
     var gate = new CyclicBarrier(2);
     try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
       var attempts = List.of("first", "second").stream().map(actor -> pool.submit(() -> {
         gate.await(5, TimeUnit.SECONDS);
-        return send(actor, endpoint, body.formatted(actor.equals("first") ? first : second)).statusCode();
+        return send("first", endpoint, body.formatted(actor.equals("first") ? first : second)).statusCode();
       })).toList();
       var left = attempts.getFirst().get(10, TimeUnit.SECONDS);
       var right = attempts.getLast().get(10, TimeUnit.SECONDS);
       assertThat(List.of(left, right)).containsExactlyInAnyOrder(201, 409);
       decision = left == 201 ? first : second;
-      reviewer = left == 201 ? staff : other;
+      reviewer = staff;
     }
     // Discard both response bodies. Reconcile from the queue before attempting any further action.
     String lookup = VERIFICATIONS + "?query=" + request;

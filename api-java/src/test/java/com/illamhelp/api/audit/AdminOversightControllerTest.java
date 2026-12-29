@@ -8,7 +8,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.illamhelp.api.auth.StaffDecisionGuard;
 import com.illamhelp.api.common.CurrentUser;
 import com.illamhelp.api.profiles.ProfilesService;
@@ -27,7 +26,7 @@ class AdminOversightControllerTest {
     when(repository.timelineEvents("u", null, null, 51)).thenReturn(List.of(Map.of("metadata", "{\"requestId\":\"r\"}")));
     AuditService audit = mock(AuditService.class);
     AdminOversightController controller = new AdminOversightController(repository, mock(ProfilesService.class),
-        mock(VerificationService.class), new ObjectMapper(), audit,
+        mock(VerificationService.class), audit,
         new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()),
         mock(StaffDecisionGuard.class), directCommands(), properties());
 
@@ -35,7 +34,7 @@ class AdminOversightControllerTest {
         controller.timeline(new AdminOversightController.TimelineRequest("public", null, null, null), jwt("staff"));
     verify(audit).logEvent("staff", "u", "member_timeline_viewed", null, Map.of());
     AdminOversightController.AuditTimelineEvent event = response.auditEvents().getFirst();
-    assertThat(((Map<?, ?>) event.metadata()).get("requestId")).isEqualTo("r");
+    assertThat((Map<?, ?>) event.metadata()).isEmpty();
   }
 
   @Test
@@ -47,14 +46,14 @@ class AdminOversightControllerTest {
     VerificationService verification = mock(VerificationService.class);
     AuditService audit = mock(AuditService.class);
     var guard = mock(StaffDecisionGuard.class);
-    AdminOversightController controller = new AdminOversightController(repository, profiles, verification, new ObjectMapper(), audit,
+    AdminOversightController controller = new AdminOversightController(repository, profiles, verification, audit,
         new com.illamhelp.api.common.ScopedListCursor("fixture", java.time.Clock.systemUTC()), guard, directCommands(), properties());
 
     controller.verifyMember("u", new AdminOversightController.VerifyMemberRequest(true), "key", jwt("staff"));
-    verify(guard).requireCurrent(CurrentUser.fromJwt(jwt("staff")));
+    verify(guard).requireDuty(CurrentUser.fromJwt(jwt("staff")), "badge");
     verify(audit).logEvent("staff", "id", "member_verification_changed", null, Map.of("verified", true));
-    controller.reviewVerification("r", new AdminOversightController.VerificationReviewRequest("approved", null), jwt("admin"));
+    controller.reviewVerification("r", new AdminOversightController.VerificationReviewRequest("approved", null, "assignment", null), jwt("admin"));
     verify(profiles).setVerified("id", true);
-    verify(verification).review("r", CurrentUser.fromJwt(jwt("admin")), new VerificationService.ReviewVerificationInput("approved", null));
+    verify(verification).review("r", CurrentUser.fromJwt(jwt("admin")), new VerificationService.ReviewVerificationInput("approved", null, "assignment", null));
   }
 }

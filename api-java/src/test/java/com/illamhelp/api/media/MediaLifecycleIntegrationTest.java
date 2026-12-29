@@ -87,6 +87,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     member(owner,ownerName,"Owner");
     member(staff,reviewer.publicUserId(),"Staff");
     database.update("UPDATE users SET role='support' WHERE id=?",staff);
+    grantReview(staff, "verification", "moderation");
     member(stranger,"other_"+stranger.toString().substring(0,8),"Other");
     identity(owner,web);
     identity(stranger,other);
@@ -144,7 +145,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     return new AuthenticatedUser(id.toString(),"fixture",List.of("both"),"both",id.toString());
   }
 
-  private record JobCopy(String mediaId, String jobId, String digest, byte[] preview, URI original) {}
+  private record JobCopy(boolean video, String mediaId, String jobId, String digest, byte[] preview, URI original) {}
 
   private byte[] download(String signedUrl) throws Exception {
     var request = HttpRequest.newBuilder(URI.create(signedUrl)).GET().build();
@@ -176,18 +177,23 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     }
     assertThat(worker.processNext().technicalApproved()).isOne();
     assertThat(worker.processNext().aiCompleted()).isOne();
-    var preview = reviews.getModerationDetails(staff.toString(), file.mediaId(), null).media();
+    var preview = reviews.getModerationDetails(reviewer, file.mediaId(), null).media();
     byte[] displayed = download(preview.previewUrl());
     String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(displayed));
     assertThat(digest).isNotEqualTo(hash).isEqualTo(preview.checksumSha256());
     assertThat(media.listJobMedia(viewer(stranger), job.toString(), 25, null).items()).isEmpty();
     var original = URI.create(file.uploadUrl().split("[?]")[0]);
     assertOriginalPrivate(original);
-    return new JobCopy(file.mediaId(), job.toString(), digest, displayed, original);
+    return new JobCopy(contentType.startsWith("video/"), file.mediaId(), job.toString(), digest, displayed, original);
   }
 
   private byte[] publishJobCopy(JobCopy copy) throws Exception {
-    var approval = new MediaModerationService.ReviewMediaInput("approved", null, null, copy.digest());
+    var approval = new MediaModerationService.ReviewMediaInput("approved", null, null, copy.digest(), copy.video());
+    if (copy.video()) {
+      var unconfirmed = new MediaModerationService.ReviewMediaInput("approved", null, null, copy.digest(), false);
+      assertThatThrownBy(() -> reviews.reviewMedia(reviewer, copy.mediaId(), unconfirmed))
+          .isInstanceOf(ApiException.class).hasMessageContaining("confirm video playback");
+    }
     reviews.reviewMedia(reviewer, copy.mediaId(), approval);
     var listing = media.listJobMedia(viewer(stranger), copy.jobId(), 25, null).items();
     assertThat(listing).extracting(MediaService.PublicMediaRecord::id).containsExactly(copy.mediaId());
@@ -254,13 +260,13 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     assertThat(java.util.Arrays.stream(pixels.getRGB(0, 0, 320, 90, null, 0, 320))
         .filter(pixel -> (pixel & 0xff) > 220).count()).isGreaterThan(200);
     var rejection = new MediaModerationService.ReviewMediaInput("rejected", "policy_private_information",
-        "reviewer note", copy.digest());
+        "reviewer note", copy.digest(), false);
     var decision = reviews.reviewMedia(reviewer, copy.mediaId(), rejection);
     reviews.reviewMedia(reviewer, copy.mediaId(), rejection);
     singleMediaAlert(copy.mediaId(), "policy_private_information", decision.rejectionMessage());
     assertThat(decision.rejectionMessage()).contains("private information").doesNotContain("SAMPLE LANE", "reviewer note");
     assertThat(media.listJobMedia(viewer(stranger), copy.jobId(), 25, null).items()).isEmpty();
-    assertThat(reviews.getModerationDetails(staff.toString(), copy.mediaId(), null).media().previewUrl()).isEmpty();
+    assertThat(reviews.getModerationDetails(reviewer, copy.mediaId(), null).media().previewUrl()).isEmpty();
     assertOriginalPrivate(copy.original());
   }
 
@@ -311,14 +317,14 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
         .when(scanner).scan(org.mockito.ArgumentMatchers.any());
     assertThat(worker.processNext().technicalApproved()).isOne();
     assertThat(worker.processNext().aiCompleted()).isOne();
-    var preview = reviews.getModerationDetails(staff.toString(),file.mediaId(),null).media();
+    var preview = reviews.getModerationDetails(reviewer,file.mediaId(),null).media();
     assertThat(preview.contentType()).isEqualTo("image/jpeg");
     assertThat(preview.checksumSha256()).isNotEqualTo(hash);
     byte[] displayed = http.send(HttpRequest.newBuilder(URI.create(preview.previewUrl())).GET().build(),
         HttpResponse.BodyHandlers.ofByteArray()).body();
     assertThat(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(displayed))).isEqualTo(preview.checksumSha256());
     assertThat(media.listProfileMedia(viewer(owner),ownerName,25,null).items()).isEmpty();
-    var approval = new MediaModerationService.ReviewMediaInput("approved", null, "reviewer note", preview.checksumSha256());
+    var approval = new MediaModerationService.ReviewMediaInput("approved", null, "reviewer note", preview.checksumSha256(), false);
     try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
       var first = pool.submit(() -> reviews.reviewMedia(reviewer, file.mediaId(), approval));
       var retry = pool.submit(() -> reviews.reviewMedia(reviewer, file.mediaId(), approval));
@@ -377,9 +383,9 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
         """, owner)).isEqualTo(23);
     assertThat(count("SELECT count(*) FROM media_assets WHERE owner_user_id=? AND state='rejected' AND review_key IS NULL", owner)).isEqualTo(23);
     String id=database.queryForObject("SELECT id::text FROM media_assets WHERE owner_user_id=? LIMIT 1",String.class,owner);
-    assertThat(reviews.getModerationDetails(staff.toString(),id,null).media().previewUrl()).isEmpty();
+    assertThat(reviews.getModerationDetails(reviewer,id,null).media().previewUrl()).isEmpty();
     assertThatThrownBy(() -> reviews.reviewMedia(reviewer,id,
-        new MediaModerationService.ReviewMediaInput("approved",null,null,"a".repeat(64)))).isInstanceOf(ApiException.class);
+        new MediaModerationService.ReviewMediaInput("approved",null,null,"a".repeat(64), false))).isInstanceOf(ApiException.class);
   }
 
   private void queueTechnicalCheck(String contentType, long size) {
@@ -465,7 +471,7 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
       assertThat(outcome.aiCompleted()).isOne();
       assertThat(asset.state()).isEqualTo("human_review_pending");
       assertThat(asset.rejectionReasonCode()).isNull();
-      assertThat(reviews.getModerationDetails(staff.toString(), id, null).media().previewUrl()).contains("versionId=");
+      assertThat(reviews.getModerationDetails(reviewer, id, null).media().previewUrl()).contains("versionId=");
       assertThat(count("SELECT count(*) FROM notifications WHERE user_id=?", owner)).isZero();
       return;
     }
@@ -491,9 +497,9 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     if ("verification_document".equals(purpose)) {
       assertThat(media.listVerificationDocuments(owner.toString(), 25, null).items().getFirst().rejectionMessage())
           .isEqualTo(message);
-      assertThatThrownBy(() -> reviews.getModerationDetails(staff.toString(), id, null)).isInstanceOf(ApiException.class);
+      assertThatThrownBy(() -> reviews.getModerationDetails(reviewer, id, null)).isInstanceOf(ApiException.class);
     } else {
-      assertThat(reviews.getModerationDetails(staff.toString(), id, null).media().previewUrl()).isEmpty();
+      assertThat(reviews.getModerationDetails(reviewer, id, null).media().previewUrl()).isEmpty();
     }
     singleMediaAlert(id, reason, message);
   }
@@ -564,9 +570,9 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     }
     assertThat(count("SELECT count(*) FROM moderation_jobs WHERE media_asset_id=?::uuid AND status='error' AND reason_code='scanner_unavailable'",file.mediaId())).isOne();
     assertThat(count("SELECT count(*) FROM notifications WHERE user_id=? AND type='media_rejected'", owner)).isZero();
-    var withheld=reviews.getModerationDetails(staff.toString(),file.mediaId(),null).media();
+    var withheld=reviews.getModerationDetails(reviewer,file.mediaId(),null).media();
     assertThat(withheld.previewUrl()).isEmpty();
-    var override=new MediaModerationService.ReviewMediaInput("approved",null,null,"a".repeat(64));
+    var override=new MediaModerationService.ReviewMediaInput("approved",null,null,"a".repeat(64), false);
     assertThatThrownBy(() -> reviews.reviewMedia(reviewer,file.mediaId(),override)).isInstanceOf(ApiException.class);
     org.mockito.Mockito.doReturn(new ClamAvMediaScanner.Screening(ClamAvMediaScanner.Result.CLEAN,
         java.util.Map.of("videoFrames","contact_candidate","videoFlaggedSeconds","35.20","videoContactSecond","35")))
@@ -581,10 +587,10 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     }).when(encoder).encode(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.eq("video/mp4"));
     database.update("UPDATE moderation_jobs SET screening_available_at=now() WHERE media_asset_id=?::uuid",file.mediaId());
     assertThat(worker.processNext().aiCompleted()).isOne();
-    var preview=reviews.getModerationDetails(staff.toString(),file.mediaId(),null).media();
+    var preview=reviews.getModerationDetails(reviewer,file.mediaId(),null).media();
     assertThat(preview.previewUrl()).contains("versionId=").doesNotContain("quarantine");
     assertThatThrownBy(() -> reviews.reviewMedia(reviewer,file.mediaId(),override)).isInstanceOf(ApiException.class);
-    var reject=new MediaModerationService.ReviewMediaInput("rejected","policy_contact_details","reviewer note",preview.checksumSha256());
+    var reject=new MediaModerationService.ReviewMediaInput("rejected","policy_contact_details","reviewer note",preview.checksumSha256(), true);
     var decision = reviews.reviewMedia(reviewer,file.mediaId(),reject);
     assertThat(reviews.reviewMedia(reviewer,file.mediaId(),reject)).isEqualTo(decision);
     singleMediaAlert(file.mediaId(), "policy_contact_details", "This video shows contact details near 0:35. Cover them and upload it again.");
@@ -598,18 +604,19 @@ class MediaLifecycleIntegrationTest extends MemberHttpContract {
     assertThat(media.listMine(owner.toString(),25,null).items()).filteredOn(asset -> file.mediaId().equals(asset.id()))
         .singleElement().satisfies(record -> assertThat(record.rejectionMessage()).contains("video","0:35").doesNotContain("reviewer note"));
     for(int i=0;i<4;i++) assertThat(worker.processNext().processed()).isOne();
-    var profile=reviews.getModerationDetails(staff.toString(),privateFile.mediaId(),null).media();
+    var profile=reviews.getModerationDetails(reviewer,privateFile.mediaId(),null).media();
     reviews.reviewMedia(reviewer,privateFile.mediaId(),new MediaModerationService.ReviewMediaInput(
-        "approved",null,null,profile.checksumSha256()));
-    assertThatThrownBy(() -> reviews.getModerationDetails(staff.toString(),document.mediaId(),null)).isInstanceOf(ApiException.class);
+        "approved",null,null,profile.checksumSha256(), true));
+    assertThatThrownBy(() -> reviews.getModerationDetails(reviewer,document.mediaId(),null)).isInstanceOf(ApiException.class);
     assertThatThrownBy(() -> reviews.reviewMedia(reviewer,document.mediaId(),override)).isInstanceOf(ApiException.class);
     UUID request=UUID.randomUUID();
     database.update("INSERT INTO verification_requests(id,user_id,document_type,document_media_ids) VALUES (?,?,'identity',ARRAY[?::uuid])",
         request,owner,document.mediaId());
-    assertThat(reviews.getModerationDetails(staff.toString(),document.mediaId(),request.toString()).media().previewUrl())
+    assignReview(request, staff);
+    assertThat(reviews.getModerationDetails(reviewer,document.mediaId(),request.toString()).media().previewUrl())
         .contains("illamhelp-private","versionId=");
     assertThat(count("SELECT count(*) FROM notifications WHERE user_id=? AND data->>'mediaId'=?", owner, document.mediaId())).isZero();
-    assertThatThrownBy(() -> reviews.getModerationDetails(staff.toString(),document.mediaId(),UUID.randomUUID().toString()))
+    assertThatThrownBy(() -> reviews.getModerationDetails(reviewer,document.mediaId(),UUID.randomUUID().toString()))
         .isInstanceOf(ApiException.class);
     var approved=media.listProfileMedia(viewer(owner),ownerName,25,null).items();
     assertThat(approved).extracting(MediaService.PublicMediaRecord::id).containsExactly(privateFile.mediaId());

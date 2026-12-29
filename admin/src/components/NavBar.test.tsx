@@ -13,9 +13,10 @@ const signOut = vi.fn();
 const operator = { publicUserId: "staff-123", roles: ["support"] };
 let user: typeof operator | null;
 let hasAdminAccess: boolean;
+let reviewAccess: { badge: boolean; moderation: boolean; verification: boolean; assignment: boolean };
 let pathname: string;
 vi.mock("next/navigation", () => ({ usePathname: () => pathname }));
-vi.mock("./session/SessionProvider", () => ({ useSession: () => ({ user, hasAdminAccess, signOut }) }));
+vi.mock("./session/SessionProvider", () => ({ useSession: () => ({ user, hasAdminAccess, reviewAccess, signOut }) }));
 
 const original = { ...staffNavigation };
 const signOutText = staff.signOut;
@@ -30,6 +31,7 @@ beforeEach(() => {
   pathname = "/audit";
   user = operator;
   hasAdminAccess = true;
+  reviewAccess = { badge: false, moderation: true, verification: true, assignment: false };
 });
 
 afterEach(() => {
@@ -116,4 +118,19 @@ it.each([
   await render();
   expect(host.querySelector("nav")).toBeNull();
   expect(host.textContent).not.toContain(operator.publicUserId);
+});
+
+it.each([
+  { badge: false, moderation: true, verification: false, assignment: false },
+  { badge: false, moderation: false, verification: true, assignment: false },
+  { badge: false, moderation: false, verification: false, assignment: true },
+  { badge: false, moderation: false, verification: false, assignment: false }
+])("TC-ADM-003-A limits both menus to fresh duties %j", async access => {
+  reviewAccess = access;
+  await render();
+  for (const menu of host.querySelectorAll("nav")) {
+    expect(Boolean(menu.querySelector('a[href="/moderation"]'))).toBe(access.moderation);
+    expect(Boolean(menu.querySelector('a[href="/verifications"]'))).toBe(access.verification || access.assignment);
+    expect(menu.querySelector('a[href="/audit"]')).not.toBeNull();
+  }
 });

@@ -64,6 +64,7 @@ def run(jar, measure_bearer=False, member_return=False, member_recovery=False, s
         # environment of the processes that need them, never in a dotenv file.
         for path in ("scripts/keycloak-dev-bootstrap.sh", "scripts/e2e-admin-setup.sh",
                      "scripts/e2e-admin-cleanup.sh", "scripts/run-with-e2e-admin-env.sh",
+                     "scripts/e2e-staff-fixture.sh",
                      "charts/illamhelp-local-infra/files/configure-staff.sh",
                      "charts/illamhelp-local-infra/files/configure-identity-service.sh"):
             (work / path).parent.mkdir(parents=True, exist_ok=True)
@@ -131,6 +132,7 @@ def run(jar, measure_bearer=False, member_return=False, member_recovery=False, s
             mailbox = capture_mail(cleanup, issuer) if member_recovery else None
             check_member_return(issuer, address, redis_id, redis, port, mailbox=mailbox,
                                 verification=member_verification)
+        env["STAFF_POSTGRES_ID"] = db
         if staff_layouts:
             # The build gets no staff credentials. The existing wrapper supplies
             # a short-lived identity only to the separate UI check for each engine.
@@ -145,9 +147,7 @@ def run(jar, measure_bearer=False, member_return=False, member_recovery=False, s
         # Use a separate disposable MFA identity for each source of revocation.
         for source in ("application", "issuer"):
             fixture = dict(env, STAFF_ROLE_SOURCE=source)
-            if source == "application":
-                fixture["STAFF_POSTGRES_ID"] = db
-            elif measure_bearer:
+            if source == "issuer" and measure_bearer:
                 # The container ID belongs to this run. Never modify a configured external realm.
                 subprocess.run(["docker", "exec", issuer, "/opt/keycloak/bin/kcadm.sh", "update",
                                 "realms/illamhelp", "-s", "accessTokenLifespan=30",

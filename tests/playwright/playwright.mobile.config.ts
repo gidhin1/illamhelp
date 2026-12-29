@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { pickBaseUrl, pickServerTarget } from "./server-targets";
+import { pickBaseUrl, pickServerTarget, serverEnvironment } from "./server-targets";
 
 const apiTarget = pickServerTarget(
   process.env.PW_MOBILE_API_BASE_ORIGIN,
@@ -83,21 +83,21 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `PORT="${apiPort}" NODE_ENV=test AUTH_RATE_LIMIT_MAX="${playwrightAuthRateLimitMax}" CORS_ORIGINS="${corsOrigins}" STRICT_ORIGIN_CHECK=true python3 scripts/run-api.py mvn -f api-java/pom.xml spring-boot:run`,
+      command: `${serverEnvironment} PORT="${apiPort}" NODE_ENV=test AUTH_RATE_LIMIT_MAX="${playwrightAuthRateLimitMax}" CORS_ORIGINS="${corsOrigins}" STRICT_ORIGIN_CHECK=true python3 scripts/run-api.py mvn -f api-java/pom.xml spring-boot:run`,
       url: apiTarget.healthUrl,
       timeout: 240_000,
       cwd: repoRoot,
       reuseExistingServer: reuseExistingServer || apiTarget.reuseExistingServer
     },
     {
-      command: `CI=1 EXPO_PUBLIC_API_BASE_URL="${apiBaseUrl}" corepack pnpm --filter @illamhelp/mobile exec expo start --web --port "${mobilePort}"`,
+      command: `${serverEnvironment} CI=1 EXPO_PUBLIC_API_BASE_URL="${apiBaseUrl}" corepack pnpm --filter @illamhelp/mobile exec expo start --web --port "${mobilePort}"`,
       url: mobileBaseUrl,
       timeout: 240_000,
       cwd: repoRoot,
       reuseExistingServer: reuseExistingServer || mobileTarget.reuseExistingServer
     },
     ...verificationTargets.map(target => ({
-      command: `corepack pnpm --filter @illamhelp/${target.app} dev`,
+      command: `${serverEnvironment} corepack pnpm --filter @illamhelp/${target.app} dev`,
       env: {
         PORT: new URL(target.baseUrl).port,
         NEXT_PUBLIC_API_BASE_URL: apiBaseUrl,

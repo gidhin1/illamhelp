@@ -2,6 +2,12 @@
 
 [Master plan](../../TEST_PLAN.md) · [Fixture guardrails](fixtures.md) · [Execution](execution.md) · [Dated local results](local-results.md)
 
+## Staff assignments, playback and appeal capacity
+
+Run the [full API fixtures](../../scripts/with-workspace-fixtures.sh) against a fresh schema. Include [staff access](../../api-java/src/test/java/com/illamhelp/api/StaffReviewAssignmentHttpTest.java), staff paging, audit, verification, media lifecycle and [appeal recovery](../../api-java/src/test/java/com/illamhelp/api/media/MediaRecoveryGrpcTest.java). Check concurrent assignments and stale revisions, removal and regrant, cross-case preview denial, media replacement, video confirmation, badge restrictions and the last public slot. Verify the [private fields register](../privacy/fields.csv) and generated [interface shapes](interface-shapes.md).
+
+Use the [staff fixture](../../scripts/run-with-e2e-admin-env.sh) with disposable loopback services only. The supervisor assigns a synthetic case before the separate verifier reads it. Exercise both review queues, staff timeline redaction and the loss of a grant. Confirm cleanup after both success and failed setup. Use [Bruno](../../bruno/README.md) to check the packaged API and Playwright for end-to-end review. Test the video player and token rotation with `corepack pnpm --filter @illamhelp/admin test`. A confirmation records the reviewer’s statement. It cannot prove complete viewing.
+
 ## Job addresses, purpose and verification uploads
 
 Use fresh SQL and Redis fixtures for [job authorization](../../api-java/src/test/java/com/illamhelp/api/jobs/BookingVerificationHttpTest.java), [purpose integrity](../../api-java/src/test/java/com/illamhelp/api/ConsentCommandHttpTest.java), [verification limits](../../api-java/src/test/java/com/illamhelp/api/MemberMutationContractHttpTest.java) and [address quotas](../../api-java/src/test/java/com/illamhelp/api/config/RedisQuotaIntegrationTest.java). Test location labels with the [search contract](../../tests/postgres/job_search_contract.py) and run the [ranking comparison](../../tests/postgres/evaluate_discover_ranking.py) on the fresh Discover capture.

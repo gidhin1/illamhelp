@@ -209,13 +209,13 @@ class ProfileTests {
     assertThat(submitted.id()).isEqualTo("r");
 
     VerificationRequestRepository.ReviewTargetRow pendingTarget = reviewTarget("r", "u", "pending");
-    when(repository.findReviewTarget("r")).thenReturn(pendingTarget);
+    when(repository.findReviewTarget("r", "admin", "assignment")).thenReturn(pendingTarget);
     VerificationRequestRepository.VerificationRecordRow approvedRow =
         verificationRecordRow("r", "u", "identity", "approved", "2026-05-26T10:00:00Z");
-    when(repository.reviewUpdate("r", "admin", "approved", null, null))
+    when(repository.reviewUpdate("r", "admin", "approved", null, null, "assignment", "[]"))
         .thenReturn(approvedRow);
     VerificationService.VerificationRecord reviewed =
-        service.review("r", ADMIN, new VerificationService.ReviewVerificationInput("approved", null));
+        service.review("r", ADMIN, new VerificationService.ReviewVerificationInput("approved", null, "assignment", null));
     assertThat(reviewed.status()).isEqualTo("approved");
     verify(profiles).setVerified("u", true);
     verify(notifications).create(org.mockito.ArgumentMatchers.eq("u"), org.mockito.ArgumentMatchers.eq("verification_approved"),
@@ -234,10 +234,10 @@ class ProfileTests {
     VerificationRequestRepository.ReviewTargetRow reviewTarget = reviewTarget("r", "u", "pending");
     VerificationRequestRepository.VerificationRecordRow rejectedRow =
         verificationRecordRow("r", "u", "identity", "rejected", "2026-05-26T10:00:00Z");
-    when(repository.findReviewTarget("r")).thenReturn(reviewTarget);
-    when(repository.reviewUpdate("r", "admin", "rejected", "Resend ID", "[]")).thenReturn(rejectedRow);
+    when(repository.findReviewTarget("r", "admin", "assignment")).thenReturn(reviewTarget);
+    when(repository.reviewUpdate("r", "admin", "rejected", "Resend ID", "[]", "assignment", "[]")).thenReturn(rejectedRow);
 
-    var result = service.review("r", ADMIN, new VerificationService.ReviewVerificationInput("rejected", " Resend ID "));
+    var result = service.review("r", ADMIN, new VerificationService.ReviewVerificationInput("rejected", " Resend ID ", "assignment", null));
     assertThat(result.status()).isEqualTo("rejected");
   }
 
@@ -266,13 +266,13 @@ class ProfileTests {
         verificationRecordRow(java.util.UUID.randomUUID().toString(), "u1", "identity", "pending", "2026-05-26T10:00:00Z");
     VerificationRequestRepository.VerificationRecordRow row2 =
         verificationRecordRow("r2", "u2", "identity", "pending", "2026-05-26T09:00:00Z");
-    when(repository.listForAdmin("pending", "", true, null, null, 2)).thenReturn(List.of(row1, row2));
+    when(repository.listForAdmin("pending", "", true, null, null, 2, "admin")).thenReturn(List.of(row1, row2));
 
-    VerificationService.VerificationPage page = service.listForAdmin("staff", "pending", 1, null, null, true);
+    VerificationService.VerificationPage page = service.listForAdmin(ADMIN, "pending", 1, null, null, true);
 
     assertThat(page.items()).hasSize(1);
     assertThat(page.nextCursor()).isNotNull();
-    verify(repository).listForAdmin("pending", "", true, null, null, 2);
+    verify(repository).listForAdmin("pending", "", true, null, null, 2, "admin");
   }
 
   @Test
@@ -285,18 +285,18 @@ class ProfileTests {
         mock(VerificationEvidence.class), org.springframework.transaction.support.TransactionOperations.withoutTransaction(),
         mock(StaffDecisionGuard.class));
 
-    assertThatThrownBy(() -> service.review("missing", ADMIN, new VerificationService.ReviewVerificationInput("approved", null)))
+    assertThatThrownBy(() -> service.review("missing", ADMIN, new VerificationService.ReviewVerificationInput("approved", null, "assignment", null)))
         .isInstanceOf(ApiException.class).hasMessage("Verification request not found");
 
     var decided = reviewTarget("done", "u", "approved");
-    when(repository.findReviewTarget("done")).thenReturn(decided);
-    assertThatThrownBy(() -> service.review("done", ADMIN, new VerificationService.ReviewVerificationInput("rejected", null)))
+    when(repository.findReviewTarget("done", "admin", "assignment")).thenReturn(decided);
+    assertThatThrownBy(() -> service.review("done", ADMIN, new VerificationService.ReviewVerificationInput("rejected", null, "assignment", null)))
         .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT));
 
     VerificationRequestRepository.ReviewTargetRow pendingTarget = reviewTarget("r", "u", "pending");
-    when(repository.findReviewTarget("r")).thenReturn(pendingTarget);
-    when(repository.reviewUpdate("r", "admin", "approved", null, null)).thenReturn(null);
-    assertThatThrownBy(() -> service.review("r", ADMIN, new VerificationService.ReviewVerificationInput("approved", null)))
+    when(repository.findReviewTarget("r", "admin", "assignment")).thenReturn(pendingTarget);
+    when(repository.reviewUpdate("r", "admin", "approved", null, null, "assignment", "[]")).thenReturn(null);
+    assertThatThrownBy(() -> service.review("r", ADMIN, new VerificationService.ReviewVerificationInput("approved", null, "assignment", null)))
         .isInstanceOf(ApiException.class).hasMessage("This request or its documents changed. Refresh and review again.");
     org.mockito.Mockito.verifyNoInteractions(notifications);
   }

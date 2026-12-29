@@ -22,12 +22,18 @@ Set public values before building. Staff sign in at `/auth/login` with username 
 
 ## Review work
 
-| Route | Scope |
+An active API staff role and MFA open the redacted timeline. A role alone grants no review duty. The service checks the current [staff grants](../infra/db/migrations/V0001__baseline.sql) for every protected operation. Use the existing controlled database provisioning process for approved duties. A reviewer cannot grant permissions from this console.
+
+| Route | Access and work |
 |---|---|
-| `/` | Dashboard counts derive from up to 100 queue items. The preview shows up to five pending uploads. |
-| `/moderation` | Search and filter up to 100 matching uploads, run pending checks in batches of 20 and review evidence, appeals and decisions. |
-| `/verifications` | Load up to 100 requests at a time. Search and sorting operate on loaded results. Private documents stay separate from public media. |
-| `/audit` | Find a public member ID and inspect requests, grants and audit events. The timeline request specifies a limit of 100. |
+| `/` | Shows permitted destinations. Moderators see independent queue totals and the oldest five pending uploads. |
+| `/moderation` | The `moderation` duty permits ordinary media review. Search across matching uploads, page by 100 and run checks in batches of up to 20. |
+| `/verifications` | The `assignment` duty allows a supervisor to select an active case reference and assign it to another verifier by username. The `verification` duty permits searching assigned requests and opening the active case’s cleared evidence. The server filters before paging. |
+| `/audit` | Staff can inspect a redacted timeline with independent pages of 100 per section. A manual badge change through the API requires the separate `badge` duty. |
+
+Grant both review duties only when explicitly approved. Never assign a case to its applicant or to the assigning supervisor. To transfer a case, refresh its current assignment and choose a different verifier. Changing staff role removes grants. Removing verification access clears assignments. New previews and decisions require fresh permission. Direct links already issued expire within 60 seconds.
+
+Open each cleared file in an active case. For video, play the clip and confirm review after playback advances. A load event or seek alone cannot confirm it. Expired or failed previews need a fresh check. A supervisor cannot view private documents through the assignment list.
 
 Treat these bounds as limits on what the screen can show. See [review requirements](../docs/brd/trust-operations.md) and [moderation checks](../docs/SEARCH_MODERATION.md).
 

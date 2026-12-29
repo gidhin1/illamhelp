@@ -1,8 +1,8 @@
 """Provision SCR-042 before launching the app or Playwright.
 
 Run inside scripts/with-media-storage-fixture.sh with STAFF_FIXTURE_DB_CONTAINER
-set to the disposable PostgreSQL container. Start with an empty, provisioned
-staff_review_fixture database. Keep P12_S3 and the media credentials for the API.
+set to the disposable PostgreSQL container. The wrapper must have created only
+the two temporary staff identities and their grants in staff_review_fixture.
 """
 import base64
 import hashlib
@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+from uuid import UUID
 
 
 # Synthetic 96 x 72 solid teal JPEG. Only quarantined uploads have the comment.
@@ -51,13 +52,40 @@ def fixture_id(group, number):
     return f"f0000{group}-0000-4000-8000-{number:012}"
 
 
+def staff_identities():
+    identities = {}
+    for role in ("admin", "supervisor"):
+        prefix = "E2E_" + role.upper()
+        username = os.environ.get(prefix + "_USERNAME", "")
+        user_id = os.environ.get(prefix + "_USER_ID", "")
+        if not re.fullmatch(r"ops_" + role + "_[a-f0-9]{16}", username) or str(UUID(user_id)) != user_id:
+            raise ValueError("Use the generated staff identities from run-with-e2e-admin-env.sh")
+        identities[role + "_name"] = username
+        identities[role + "_id"] = user_id
+    if identities["admin_id"] == identities["supervisor_id"]:
+        raise ValueError("Use two different staff identities")
+    return identities
+
+
+STAFF_CHECK = """
+SELECT (SELECT count(*) FROM users) = 2
+   AND (SELECT count(*) FROM staff_review_grants) = 4
+   AND EXISTS (SELECT FROM users WHERE id=:'admin_id' AND username=:'admin_name' AND role='admin')
+   AND EXISTS (SELECT FROM users WHERE id=:'supervisor_id' AND username=:'supervisor_name' AND role='admin')
+   AND (SELECT count(*) FROM staff_review_grants
+          WHERE user_id=:'admin_id' AND duty IN ('moderation','verification','badge')) = 3
+   AND EXISTS (SELECT FROM staff_review_grants WHERE user_id=:'supervisor_id' AND duty='assignment');
+"""
+
+
 def provision():
     db = os.environ["STAFF_FIXTURE_DB_CONTAINER"]
     store = os.environ["P12_STORE"]
     if not re.fullmatch("[a-f0-9]{64}", store) or os.environ.get("MEDIA_ACCESS_KEY") != "fixture-media":
         raise ValueError("Use scripts/with-media-storage-fixture.sh")
-    if sql(db, "SELECT COUNT(*) FROM users") != "0":
-        raise ValueError("Provision a fresh, empty staff_review_fixture database")
+    identities = staff_identities()
+    if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]*", db) or sql(db, STAFF_CHECK, **identities) != "t":
+        raise ValueError("Expected only the two generated staff accounts and their exact review grants")
     versions = {}
     for group, number, bucket in [(200, 106, "approved"), (500, 1, "private")]:
         key = f"{fixture_id(100, number)}/{fixture_id(group, number)}"
@@ -66,12 +94,16 @@ def provision():
         versions[bucket + "_version"] = copy["versionID"]
         versions[bucket + "_etag"] = source["etag"]
     sql(db, SEED, source_hash=hashlib.sha256(SOURCE).hexdigest(), source_size=len(SOURCE),
-        review_hash=hashlib.sha256(REVIEW).hexdigest(), review_size=len(REVIEW), **versions)
+        review_hash=hashlib.sha256(REVIEW).hexdigest(), review_size=len(REVIEW), **versions, **identities)
     print("Provisioned 108 uploads, 102 verification requests and 101 entries per staffqa000 history.")
 
 
 SEED = """
 BEGIN;
+LOCK TABLE users, staff_review_grants IN SHARE ROW EXCLUSIVE MODE;
+CREATE TEMP TABLE verified_staff (matches boolean NOT NULL CHECK (matches));
+INSERT INTO verified_staff
+""" + STAFF_CHECK + """
 CREATE FUNCTION pg_temp.fixture_id(int, int) RETURNS uuid LANGUAGE sql AS $$
   SELECT ('f0000'||$1||'-0000-4000-8000-'||lpad($2::text,12,'0'))::uuid
 $$;
@@ -126,10 +158,10 @@ FROM (VALUES (pg_temp.fixture_id(200,106), :'approved_etag', 'illamhelp-approved
 INSERT INTO moderation_jobs (id, media_asset_id, stage, status, created_at)
 SELECT pg_temp.fixture_id(300,n), pg_temp.fixture_id(200,n), 'human_review', 'pending', stamp
 FROM members WHERE n>0;
-INSERT INTO verification_requests (id, user_id, document_media_ids, document_type, status, created_at)
+INSERT INTO verification_requests (id, user_id, document_media_ids, document_type, status, created_at, assigned_verifier_user_id)
 SELECT pg_temp.fixture_id(400,n), member, ARRAY[pg_temp.fixture_id(500,n)],
        CASE WHEN n=102 THEN 'utility_bill' ELSE 'passport' END,
-       (CASE WHEN n=102 THEN 'under_review' ELSE 'pending' END)::verification_status, stamp
+       (CASE WHEN n=102 THEN 'under_review' ELSE 'pending' END)::verification_status, stamp, :'admin_id'
 FROM members WHERE n BETWEEN 1 AND 102;
 
 INSERT INTO connections (id,user_a_id,user_b_id,requested_by_user_id,status,decided_at)
@@ -146,9 +178,12 @@ SELECT pg_temp.fixture_id(700,n), pg_temp.fixture_id(600,n), pg_temp.fixture_id(
        pg_temp.fixture_id(901,n), ARRAY['phone'], 'Confirm appointment '||label, stamp,
        CASE WHEN n=1 THEN stamp + interval '15 minutes' END
 FROM members WHERE n BETWEEN 1 AND 101;
-INSERT INTO audit_events (id, actor_user_id, target_user_id, event_type, purpose, created_at)
+UPDATE pii_consent_grants
+SET status = 'revoked', revoked_at = granted_at + interval '1 minute', revoke_reason = 'Private fixture reason'
+WHERE id = pg_temp.fixture_id(700,101);
+INSERT INTO audit_events (id, actor_user_id, target_user_id, event_type, purpose, metadata, created_at)
 SELECT pg_temp.fixture_id(800,n), pg_temp.fixture_id(100,0), member, 'consent_grant_created',
-       'Confirm appointment '||label, stamp
+       'Confirm appointment '||label, jsonb_build_object('note','Private fixture note','verified',true), stamp
 FROM members WHERE n BETWEEN 1 AND 101;
 COMMIT;
 """

@@ -1,6 +1,12 @@
 #!/bin/bash
+set +x
 set -euo pipefail
 umask 077
+
+# Only the selected login helper needs its password and authenticator.
+# The media helper needs one bearer, and Bruno needs the four bearers.
+export -n {ADMIN,SUPERVISOR,SEEKER,PROVIDER}_{ACCESS_TOKEN,TOKEN,PASSWORD} \
+  E2E_{ADMIN,SUPERVISOR}_{PASSWORD,OTP_SECRET} CACHED_{SEEKER,PROVIDER}_PASSWORD
 
 on_error() {
   local exit_code=$?
@@ -24,7 +30,6 @@ if [[ ! "$BASE_URL" =~ ^http://(127\.0\.0\.1|localhost):([1-9][0-9]{0,4})/api$ ]
   echo "ERROR: BRUNO_BASE_URL must be http://localhost:<port>/api or http://127.0.0.1:<port>/api." >&2
   exit 1
 fi
-BRUNO_PRINT_EXPORTS="${BRUNO_PRINT_EXPORTS:-false}"
 BRUNO_LOGIN_ONLY="${BRUNO_LOGIN_ONLY:-false}"
 BRUNO_PREFER_GENERATED_USERS="${BRUNO_PREFER_GENERATED_USERS:-false}"
 BRUNO_USER_CACHE_FILE="${BRUNO_USER_CACHE_FILE:-${ROOT_DIR}/.cache/bruno-e2e-users.env}"
@@ -43,16 +48,33 @@ PROVIDER_EMAIL="${PROVIDER_EMAIL:-}"
 ADMIN_TOKEN="${ADMIN_ACCESS_TOKEN:-}"
 ADMIN_USERNAME="${E2E_ADMIN_USERNAME:-${ADMIN_USERNAME:-}}"
 ADMIN_PASSWORD="${E2E_ADMIN_PASSWORD:-${ADMIN_PASSWORD:-}}"
+SUPERVISOR_TOKEN="${SUPERVISOR_ACCESS_TOKEN:-}"
+SUPERVISOR_USERNAME="${E2E_SUPERVISOR_USERNAME:-}"
+SUPERVISOR_PASSWORD="${E2E_SUPERVISOR_PASSWORD:-}"
 BRUNO_REQUIRE_ADMIN="${BRUNO_REQUIRE_ADMIN:-true}"
+# The wrapper owns both logins. Never combine them with inherited staff bearers.
+if [[ -n "${E2E_SUPERVISOR_USER_ID:-}" ]]; then
+  ADMIN_TOKEN=""
+  SUPERVISOR_TOKEN=""
+fi
 
 json_escape_login_payload() {
   local username="$1"
   local password="$2"
+  case "$3" in
+    ADMIN) export E2E_ADMIN_OTP_SECRET ;;
+    SUPERVISOR) export E2E_SUPERVISOR_OTP_SECRET ;;
+  esac
   LOGIN_PASSWORD="${password}" node -e '
     const username = process.argv[1];
     const password = process.env.LOGIN_PASSWORD;
-    const otp = process.argv[2] === "ADMIN" ? require(process.argv[3]).staffCode() : undefined;
-    process.stdout.write(JSON.stringify({ username, password, otp }));
+    const { staffCode, supervisorCode } = require(process.argv[3]);
+    const code = process.argv[2] === "ADMIN" ? staffCode
+      : process.argv[2] === "SUPERVISOR" ? supervisorCode : undefined;
+    const remaining = 30_000 - Date.now() % 30_000;
+    const write = () => process.stdout.write(JSON.stringify({ username, password, otp: code?.() }));
+    if (code && remaining < 2_000) setTimeout(write, remaining + 100);
+    else write();
   ' "${username}" "${3:-}" "${ROOT_DIR}/scripts/e2e-staff-otp.cjs"
 }
 
@@ -126,9 +148,9 @@ local_api_curl() {
 
 auth_request_with_retry() {
   local endpoint="$1"
-  local payload="$2"
-  local label="$3"
-  local action="$4"
+  local label="$2"
+  local action="$3"
+  local payload="$4"
 
   local attempt
   local raw_response=""
@@ -136,6 +158,9 @@ auth_request_with_retry() {
   local response_body=""
 
   for ((attempt = 1; attempt <= AUTH_MAX_ATTEMPTS; attempt += 1)); do
+    if [[ "$action" == login ]]; then
+      payload="$(json_escape_login_payload "$4" "$5" "$label")" || return 1
+    fi
     raw_response="$(
       printf '%s' "${payload}" | local_api_curl -sS -X POST "${BASE_URL}${endpoint}" \
         -H "Content-Type: application/json" \
@@ -146,18 +171,15 @@ auth_request_with_retry() {
     response_body="${raw_response%$'\n'*}"
     status_code="${raw_response##*$'\n'}"
 
-    if [[ "${status_code}" == "429" && "${attempt}" -lt "${AUTH_MAX_ATTEMPTS}" ]]; then
+    if [[ ( "$status_code" == "429" || "$status_code" == "000" ) && "$attempt" -lt "$AUTH_MAX_ATTEMPTS" ]]; then
       local wait_seconds
       wait_seconds="$(auth_backoff_seconds "${attempt}")"
-      echo "WARN: ${label} ${action} rate-limited (HTTP 429). Retry ${attempt}/${AUTH_MAX_ATTEMPTS} in ${wait_seconds}s." >&2
-      sleep "${wait_seconds}"
-      continue
-    fi
-
-    if [[ "${status_code}" == "000" && "${attempt}" -lt "${AUTH_MAX_ATTEMPTS}" ]]; then
-      local wait_seconds
-      wait_seconds="$(auth_backoff_seconds "${attempt}")"
-      echo "WARN: ${label} ${action} request failed (HTTP 000). Retry ${attempt}/${AUTH_MAX_ATTEMPTS} in ${wait_seconds}s." >&2
+      # A lost login reply may have consumed the authenticator code.
+      if [[ "$label" == ADMIN || "$label" == SUPERVISOR ]]; then
+        local until_next_code=$((31 - $(date +%s) % 30))
+        if ((until_next_code > wait_seconds)); then wait_seconds="$until_next_code"; fi
+      fi
+      echo "WARN: ${label} ${action} failed (HTTP ${status_code}). Retry ${attempt}/${AUTH_MAX_ATTEMPTS} in ${wait_seconds}s." >&2
       sleep "${wait_seconds}"
       continue
     fi
@@ -181,11 +203,8 @@ login_for_token() {
     return 1
   fi
 
-  local payload
-  payload="$(json_escape_login_payload "${username}" "${password}" "${label}")"
-
   local raw_response
-  raw_response="$(auth_request_with_retry "/auth/login" "${payload}" "${label}" "login")"
+  raw_response="$(auth_request_with_retry "/auth/login" "$label" login "$username" "$password")" || return 1
 
   local response_body="${raw_response%$'\n'*}"
   local status_code="${raw_response##*$'\n'}"
@@ -221,7 +240,7 @@ register_for_token() {
   payload="$(json_escape_register_payload "${username}" "${email}" "${password}")"
 
   local raw_response
-  raw_response="$(auth_request_with_retry "/auth/register" "${payload}" "${label}" "register")"
+  raw_response="$(auth_request_with_retry "/auth/register" "$label" register "$payload")"
 
   local response_body="${raw_response%$'\n'*}"
   local status_code="${raw_response##*$'\n'}"
@@ -270,12 +289,12 @@ fi
 
 is_jwt_like() {
   local token="$1"
-  if [[ ! "${token}" =~ ^[^.]+\.[^.]+\.[^.]+$ ]]; then
+  if [[ ! "${token}" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]]; then
     return 1
   fi
 
   node -e '
-    const token = process.argv[1];
+    const token = require("node:fs").readFileSync(0, "utf8");
     const [header, payload, signature] = token.split(".");
     if (!header || !payload || signature === undefined) process.exit(1);
     try {
@@ -285,7 +304,7 @@ is_jwt_like() {
     } catch {
       process.exit(1);
     }
-  ' "${token}" >/dev/null 2>&1
+  ' <<<"${token}" >/dev/null 2>&1
 }
 
 load_cached_generated_users() {
@@ -318,56 +337,28 @@ if [[ "${BRUNO_PREFER_GENERATED_USERS}" == "true" ]]; then
   fi
 fi
 
-if [[ -n "${SEEKER_TOKEN}" ]] && ! is_jwt_like "${SEEKER_TOKEN}"; then
-  echo "WARN: existing SEEKER_ACCESS_TOKEN is invalid format; acquiring fresh token."
-  SEEKER_TOKEN=""
-fi
-
-if [[ -n "${PROVIDER_TOKEN}" ]] && ! is_jwt_like "${PROVIDER_TOKEN}"; then
-  echo "WARN: existing PROVIDER_ACCESS_TOKEN is invalid format; acquiring fresh token."
-  PROVIDER_TOKEN=""
-fi
-
-if [[ -n "${ADMIN_TOKEN}" ]] && ! is_jwt_like "${ADMIN_TOKEN}"; then
-  echo "WARN: existing ADMIN_ACCESS_TOKEN is invalid format; acquiring fresh token."
-  ADMIN_TOKEN=""
-fi
-
-if [[ -n "${SEEKER_TOKEN}" ]]; then
-  seeker_status_code="$(
-    local_api_curl -sS -o /dev/null -w "%{http_code}" \
-      -H "Authorization: Bearer ${SEEKER_TOKEN}" \
-      "${BASE_URL}/auth/me" || true
-  )"
-  if [[ "${seeker_status_code}" != "200" ]]; then
-    echo "WARN: existing SEEKER_ACCESS_TOKEN rejected with HTTP ${seeker_status_code}; acquiring fresh token."
-    SEEKER_TOKEN=""
+check_bearer() {
+  local label="$1" token="$2" status
+  [[ -n "$token" ]] || return 0
+  if ! is_jwt_like "$token"; then
+    echo "WARN: Invalid ${label}_ACCESS_TOKEN. Acquiring a fresh token." >&2
+    return 0
   fi
-fi
-
-if [[ -n "${PROVIDER_TOKEN}" ]]; then
-  provider_status_code="$(
-    local_api_curl -sS -o /dev/null -w "%{http_code}" \
-      -H "Authorization: Bearer ${PROVIDER_TOKEN}" \
-      "${BASE_URL}/auth/me" || true
+  status="$(
+    printf 'Authorization: Bearer %s\n' "$token" |
+      local_api_curl -sS -o /dev/null -w '%{http_code}' --header @- "${BASE_URL}/auth/me" || true
   )"
-  if [[ "${provider_status_code}" != "200" ]]; then
-    echo "WARN: existing PROVIDER_ACCESS_TOKEN rejected with HTTP ${provider_status_code}; acquiring fresh token."
-    PROVIDER_TOKEN=""
+  if [[ "$status" == 200 ]]; then
+    printf '%s' "$token"
+  else
+    echo "WARN: ${label}_ACCESS_TOKEN rejected. Acquiring a fresh token." >&2
   fi
-fi
+}
 
-if [[ -n "${ADMIN_TOKEN}" ]]; then
-  admin_status_code="$(
-    local_api_curl -sS -o /dev/null -w "%{http_code}" \
-      -H "Authorization: Bearer ${ADMIN_TOKEN}" \
-      "${BASE_URL}/auth/me" || true
-  )"
-  if [[ "${admin_status_code}" != "200" ]]; then
-    echo "WARN: existing ADMIN_ACCESS_TOKEN rejected with HTTP ${admin_status_code}; acquiring fresh token."
-    ADMIN_TOKEN=""
-  fi
-fi
+SEEKER_TOKEN="$(check_bearer SEEKER "$SEEKER_TOKEN")"
+PROVIDER_TOKEN="$(check_bearer PROVIDER "$PROVIDER_TOKEN")"
+ADMIN_TOKEN="$(check_bearer ADMIN "$ADMIN_TOKEN")"
+SUPERVISOR_TOKEN="$(check_bearer SUPERVISOR "$SUPERVISOR_TOKEN")"
 
 if [[ -z "${SEEKER_TOKEN}" ]]; then
   if [[ -n "${SEEKER_USERNAME}" && -n "${SEEKER_PASSWORD}" ]]; then
@@ -444,15 +435,21 @@ if [[ "${BRUNO_REQUIRE_ADMIN}" == "true" && -z "${ADMIN_TOKEN}" ]]; then
   fi
 fi
 
-persist_cached_generated_users
+if [[ "${BRUNO_REQUIRE_ADMIN}" == "true" && "${RUN_TAGS}" == *"e2e"* ]]; then
+  if [[ -z "$SUPERVISOR_TOKEN" ]]; then
+    SUPERVISOR_TOKEN="$(login_for_token SUPERVISOR "$SUPERVISOR_USERNAME" "$SUPERVISOR_PASSWORD")"
+  fi
+  if [[ "$SUPERVISOR_TOKEN" == "$ADMIN_TOKEN" || ! "$ADMIN_USERNAME" =~ ^[a-zA-Z0-9_.-]{1,120}$ ]]; then
+    echo "ERROR: Provide separate staff tokens and the verifier login E2E_ADMIN_USERNAME." >&2
+    exit 1
+  fi
+fi
 
-export SEEKER_ACCESS_TOKEN="${SEEKER_TOKEN}"
-export PROVIDER_ACCESS_TOKEN="${PROVIDER_TOKEN}"
-export ADMIN_ACCESS_TOKEN="${ADMIN_TOKEN}"
+persist_cached_generated_users
 
 MEDIA_ID="${MEDIA_ID:-}"
 if [[ "${BRUNO_LOGIN_ONLY}" != "true" && "${RUN_TAGS}" == *"e2e"* && -z "${MEDIA_ID}" ]]; then
-  MEDIA_ID="$(node "${ROOT_DIR}/scripts/create-bruno-verification-media.mjs")"
+  MEDIA_ID="$(PROVIDER_ACCESS_TOKEN="$PROVIDER_TOKEN" node "${ROOT_DIR}/scripts/create-bruno-verification-media.mjs")"
   if [[ -z "${MEDIA_ID}" ]]; then
     echo "ERROR: gRPC media fixture creation did not return a media id." >&2
     exit 1
@@ -476,21 +473,6 @@ echo "Collection root: ${COLLECTION_DIR}"
 echo "Run target: ${RUN_TARGET} (recursive)"
 echo "Tags filter: ${RUN_TAGS}"
 echo "Base URL: ${BASE_URL}"
-if [[ "${BRUNO_PRINT_EXPORTS}" == "true" ]]; then
-  echo "Export commands for current terminal:"
-  echo "export SEEKER_USERNAME='${SEEKER_USERNAME}'"
-  echo "export SEEKER_PASSWORD='${SEEKER_PASSWORD}'"
-  echo "export SEEKER_EMAIL='${SEEKER_EMAIL}'"
-  echo "export PROVIDER_USERNAME='${PROVIDER_USERNAME}'"
-  echo "export PROVIDER_PASSWORD='${PROVIDER_PASSWORD}'"
-  echo "export PROVIDER_EMAIL='${PROVIDER_EMAIL}'"
-  echo "export SEEKER_ACCESS_TOKEN='${SEEKER_TOKEN}'"
-  echo "export PROVIDER_ACCESS_TOKEN='${PROVIDER_TOKEN}'"
-  echo "export E2E_ADMIN_USERNAME='${ADMIN_USERNAME}'"
-  echo "export E2E_ADMIN_PASSWORD='${ADMIN_PASSWORD}'"
-  echo "export ADMIN_ACCESS_TOKEN='${ADMIN_TOKEN}'"
-fi
-
 if [[ "${BRUNO_LOGIN_ONLY}" == "true" ]]; then
   echo "Token login-only mode completed."
   exit 0
@@ -498,14 +480,14 @@ fi
 
 (
   cd "${COLLECTION_DIR}"
+  export SEEKER_ACCESS_TOKEN="$SEEKER_TOKEN" PROVIDER_ACCESS_TOKEN="$PROVIDER_TOKEN"
+  export ADMIN_ACCESS_TOKEN="$ADMIN_TOKEN" SUPERVISOR_ACCESS_TOKEN="$SUPERVISOR_TOKEN"
   "${BRU_BIN}" run "${RUN_TARGET}" -r \
     --noproxy \
     --tags "${RUN_TAGS}" \
     --env "${ENV_NAME}" \
     --env-var "baseUrl=${BASE_URL}" \
-    --env-var "seekerAccessToken=${SEEKER_TOKEN}" \
-    --env-var "providerAccessToken=${PROVIDER_TOKEN}" \
-    --env-var "adminAccessToken=${ADMIN_TOKEN}" \
+    --env-var "verifierUsername=${ADMIN_USERNAME}" \
     --env-var "mediaId=${MEDIA_ID}"
 )
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { staffDashboard as copy } from "@illamhelp/shared-types/messages/staffDashboard";
+import { staffVerification } from "@illamhelp/shared-types/messages/staffVerification";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -48,7 +49,37 @@ function mediaSummary(item: ModerationQueueItem) {
   };
 }
 
-function DashboardContent(): React.JSX.Element {
+function VerificationLink() {
+  const { reviewAccess } = useSession();
+  if (!reviewAccess?.verification && !reviewAccess?.assignment) return null;
+  return <div><Link href="/verifications" className="button ghost">
+    {reviewAccess.verification ? copy.reviewVerification : staffVerification.assignTitle}
+  </Link></div>;
+}
+
+function ActivitySearch() {
+  return (
+    <Card variant="action" className="stack">
+      <h3>{copy.searchTitle}</h3>
+      <p className="muted-text">{copy.searchHint}</p>
+      <Link href="/audit" className="button secondary" style={{ marginTop: 8, width: "100%" }}>{copy.search}</Link>
+    </Card>
+  );
+}
+
+function DashboardContent() {
+  const { reviewAccess } = useSession();
+  if (reviewAccess?.moderation) return <ModerationDashboard />;
+  return (
+    <div className="stack admin-workbench-shell">
+      <h1 className="display-title">{copy.title}</h1>
+      <VerificationLink />
+      <ActivitySearch />
+    </div>
+  );
+}
+
+function ModerationDashboard(): React.JSX.Element {
   const { accessToken } = useSession();
   const [summary, setSummary] = useState<{
     items: ModerationQueueItem[];
@@ -182,7 +213,7 @@ function DashboardContent(): React.JSX.Element {
                 </div>
               </div>
               <div><Link href="/moderation" className="button ghost">{copy.viewQueue}</Link></div>
-              <div><Link href="/verifications" className="button ghost">{copy.reviewVerification}</Link></div>
+              <VerificationLink />
             </Card>
           </div>
 
@@ -217,13 +248,7 @@ function DashboardContent(): React.JSX.Element {
               ) : null}
             </Card>
 
-            <Card variant="action" className="stack">
-              <h3>{copy.searchTitle}</h3>
-              <p className="muted-text">
-                {copy.searchHint}
-              </p>
-              <Link href="/audit" className="button secondary" style={{ marginTop: 8, width: "100%" }}>{copy.search}</Link>
-            </Card>
+            <ActivitySearch />
           </div>
 
         </div>

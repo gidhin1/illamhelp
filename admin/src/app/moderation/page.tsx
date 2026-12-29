@@ -1,18 +1,20 @@
 "use client";
 
 import { mustRecheckMutation } from "@illamhelp/shared-types";
+import { staffTools } from "@illamhelp/shared-types/messages/staffTools";
 import { staffModeration as copy } from "@illamhelp/shared-types/messages/staffModeration";
 
 import { ActionControl } from "@illamhelp/ui-web";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useStaffQueue } from "@/components/ui/useStaffQueue";
+import { useStaffQueue, useStaffReadToken } from "@/components/ui/useStaffQueue";
 import { hasPreview } from "@/lib/review";
 import { staffWordingReady } from "@/lib/staff-wording";
 
 import { PageShell } from "@/components/PageShell";
 import { BackToQueue, ReviewConfirmation, ReviewReceipt, useReviewWorkspace, type ReviewDecision } from "@/components/ui/ReviewWorkspace";
-import { ReviewMediaPreview } from "@/components/ui/ReviewMediaPreview";
+import { ReviewMediaPreview, usePreviewExpiry } from "@/components/ui/ReviewMediaPreview";
+import { checkedFile, usePreviewRenewal } from "@/components/ui/usePreviewRenewal";
 import { RequireAdminSession } from "@/components/session/RequireAdminSession";
 import { useSession } from "@/components/session/SessionProvider";
 import {
@@ -173,7 +175,7 @@ function screeningHints(evidence: Evidence) {
 const mediaKey = (item: ModerationQueueItem) => item.mediaId;
 
 function ModerationContent(): React.JSX.Element {
-  const { accessToken } = useSession();
+  const { accessToken, reviewAccess } = useSession();
   const [statusFilter, setStatusFilter] = useState("pending");
   const [purpose, setPurpose] = useState<"" | "job" | "profile">("");
   const [queueSearch, setQueueSearch] = useState("");
@@ -198,28 +200,35 @@ function ModerationContent(): React.JSX.Element {
   const writing = useRef(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const load = useCallback((cursor?: string) => listModerationQueue(accessToken!, {
+  const readToken = useStaffReadToken(accessToken);
+  const load = useCallback((cursor?: string) => listModerationQueue(readToken(), {
     status: statusFilter, purpose: purpose || undefined, limit: 100, query, newestFirst: queueSortOrder === "newest", cursor
-  }), [accessToken, purpose, query, queueSortOrder, statusFilter]);
+  }), [readToken, purpose, query, queueSortOrder, statusFilter]);
   const queue = useStaffQueue(load, query, mediaKey);
 
   useEffect(() => {
-    if (!accessToken || !selectedMediaId) return;
+    if (!selectedItem || !selectedMediaId) return;
 
     let cancelled = false;
     void (async () => {
       setLoadingDetails(true);
       setDetailError(null);
       try {
-        const result = await getModerationDetails(selectedMediaId, accessToken);
-        if (result.media.id !== selectedMediaId || result.media.purpose === "verification_document") {
+        const result = await getModerationDetails(selectedMediaId, readToken());
+        if (result.media.id !== selectedMediaId || result.media.purpose === "verification_document" ||
+            result.media.kind !== selectedItem.kind || result.media.ownerUserId !== selectedItem.ownerUserId ||
+            result.media.purpose !== selectedItem.purpose) {
           if (!cancelled) {
             setDetails(null);
             setDetailError(copy.detailChanged);
           }
           return;
         }
-        if (!cancelled) setDetails(result);
+        if (!cancelled) {
+          setReviewedSha256("");
+          setDecision(null);
+          setDetails(result);
+        }
       } catch (requestError) {
         if (!cancelled) {
           setDetails(null);
@@ -230,7 +239,7 @@ function ModerationContent(): React.JSX.Element {
       }
     })();
     return () => { cancelled = true; };
-  }, [accessToken, detailRevision, selectedMediaId]);
+  }, [readToken, detailRevision, selectedMediaId, selectedItem]);
 
   function clearReview() {
     setSelectedItem(null);
@@ -247,7 +256,22 @@ function ModerationContent(): React.JSX.Element {
     setReasonCode("");
   }
 
+  function revokeReview() {
+    setReviewedSha256("");
+    setDecision(null);
+  }
+
+  function expireReview() {
+    revokeReview();
+    setShowPreview(false);
+    setBanner({ tone: "error", message: staffTools.previewExpired });
+  }
+
+  usePreviewExpiry(details && !loadingDetails && !receipt && (showPreview || reviewedSha256)
+    ? Date.parse(details.media.previewUrlExpiresAt) : null, expireReview);
+
   function backToQueue() {
+    revokeReview();
     setShowPreview(false);
     if (receipt) clearReview();
     workspace.close();
@@ -259,7 +283,7 @@ function ModerationContent(): React.JSX.Element {
   }
 
   function openReview(item: ModerationQueueItem, trigger: HTMLButtonElement) {
-    if (selectedMediaId !== item.mediaId || receipt) {
+    if (selectedMediaId !== item.mediaId || selectedItem?.moderationJobId !== item.moderationJobId || receipt) {
       clearReview();
       setSelectedItem(item);
       setLoadingDetails(true);
@@ -275,7 +299,8 @@ function ModerationContent(): React.JSX.Element {
   }
 
   function refreshDetails() {
-    setReviewedSha256("");
+    revokeReview();
+    setBanner(null);
     setLoadingDetails(true);
     setDetailRevision((current) => current + 1);
   }
@@ -302,6 +327,10 @@ function ModerationContent(): React.JSX.Element {
 
   async function onReview(nextDecision: ReviewDecision): Promise<void> {
     if (!staffWordingReady() || !accessToken || !selectedMediaId || writing.current || submitting || !canReview || !reviewedSha256) return;
+    if (!details || !hasPreview(details.media, selectedMediaId, false)) {
+      expireReview();
+      return;
+    }
     if (nextDecision === "rejected" && !reviewReasons.some((reason) => reason.value === reasonCode)) return;
 
     writing.current = true;
@@ -310,7 +339,11 @@ function ModerationContent(): React.JSX.Element {
     try {
       const reviewed = await reviewMedia(
         selectedMediaId,
-        { decision: nextDecision, reviewedSha256, reasonCode: nextDecision === "rejected" ? reasonCode : undefined, notes: notes.trim() || undefined },
+        {
+          decision: nextDecision, reviewedSha256,
+          ...(details.media.kind === "video" ? { playbackConfirmed: true } : {}),
+          reasonCode: nextDecision === "rejected" ? reasonCode : undefined, notes: notes.trim() || undefined
+        },
         accessToken
       );
       setDetails((current) => current?.media.id === reviewed.id ? {
@@ -357,8 +390,26 @@ function ModerationContent(): React.JSX.Element {
   const awaitingReview = selectedItem?.status === "pending" && details?.moderationJobs.some((job) =>
     job.id === selectedItem.moderationJobId && job.stage === "human_review" && job.status === "pending"
   );
+  const { renew, renewing } = usePreviewRenewal(
+    reviewAccess?.moderation && awaitingReview && !loadingDetails && !receipt && (showPreview || reviewedSha256)
+      ? `${selectedItem.moderationJobId}/${detailRevision}` : null, accessToken);
+
+  function checkPlayback() {
+    if (!details || !selectedItem || writing.current) return;
+    const { media } = details;
+    void renew([checkedFile(media)], {
+      moderationJobId: selectedItem.moderationJobId, ownerUserId: media.ownerUserId,
+      purpose: media.purpose, state: media.state
+    }, ([fresh]) => {
+      setDetails(current => current?.media === media ? { ...current, media: fresh } : current);
+    }, error => {
+      refreshQueue();
+      setBanner({ tone: "error", message: formatUiError(error, copy.detailChanged) });
+    });
+  }
+
   const previewAvailable = selectedItem?.stage === "human_review" && !!details && !!selectedMediaId && hasPreview(details.media, selectedMediaId, false);
-  const canReview = awaitingReview && !loadingDetails && previewAvailable && reviewedSha256 === details.media.checksumSha256;
+  const canReview = awaitingReview && !loadingDetails && !renewing && previewAvailable && reviewedSha256 === details.media.checksumSha256;
   const recordedReview = details?.moderationJobs.find((job) => job.stage === "human_review" && (job.status === "approved" || job.status === "rejected"));
   const recordedNote = recordedReview?.details?.notes;
 
@@ -549,8 +600,9 @@ function ModerationContent(): React.JSX.Element {
                         media={details.media}
                         alt={copy.detailPreviewAlt}
                         testIdPrefix="moderation-preview"
+                        onProgress={checkPlayback}
                         onReady={() => setReviewedSha256(details.media.checksumSha256)}
-                        onFailure={() => setReviewedSha256("")}
+                        onFailure={revokeReview}
                       />
                     </div>
                   ) : <p className="muted-text">{copy.detailInspectHint}</p>}
@@ -576,7 +628,10 @@ function ModerationContent(): React.JSX.Element {
                       </SelectInput>
                     </Field>
                     <Field label={copy.detailNotes} hint={copy.detailNotesHint}>
-                      <TextArea data-testid="moderation-notes" dir="auto" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={copy.detailNotesPlaceholder} />
+                      <TextArea data-testid="moderation-notes" dir="auto" value={notes} onChange={(event) => {
+                        setNotes(event.target.value);
+                        if (reviewedSha256) checkPlayback();
+                      }} placeholder={copy.detailNotesPlaceholder} />
                     </Field>
                     <div className="admin-review-decision-actions">
                       <Button type="button" data-testid="moderation-approve" disabled={submitting || !canReview} onClick={() => { setDecisionError(null); setDecision("approved"); }}>
@@ -616,7 +671,7 @@ function ModerationContent(): React.JSX.Element {
                 <ReviewConfirmation
                   decision={decision}
                   subject="upload"
-                  busy={submitting}
+                  busy={submitting || renewing}
                   onClose={() => setDecision(null)}
                   onConfirm={() => { if (decision) void onReview(decision); }}
                 >
@@ -639,7 +694,7 @@ function ModerationContent(): React.JSX.Element {
 export default function ModerationPage(): React.JSX.Element {
   return (
     <PageShell>
-      <RequireAdminSession>
+      <RequireAdminSession review="moderation">
         <ModerationContent />
       </RequireAdminSession>
     </PageShell>

@@ -290,3 +290,11 @@ describe("member workflow contracts", () => {
     expect(formatUiError(new Error("Invalid credentials"), "Try again.")).toMatch(/username or email and password/);
   });
 });
+
+it("keeps a throttled appeal retryable without repeating a private transport message", async () => {
+  const { mediaAppealError } = await import("../src/media-review");
+  const throttled = Object.assign(new Error("a private media ID"), { statusCode: 429 });
+  expect(mediaAppealError(throttled)).toContain("Wait for a review");
+  expect(mediaAppealError(throttled)).not.toContain(throttled.message);
+  expect(mediaAppealError(new Error("timeout"))).toBe("We couldn’t request a review. Try again.");
+});

@@ -264,13 +264,14 @@ export function createMediaClient(options: MediaClientOptions = {}) {
       ]), accessToken));
     },
 
-    async reviewMedia(mediaId: string, payload: { decision: "approved" | "rejected"; reviewedSha256: string; reasonCode?: string; notes?: string }, accessToken: string): Promise<MediaAssetRecord> {
+    async reviewMedia(mediaId: string, payload: { decision: "approved" | "rejected"; reviewedSha256: string; playbackConfirmed?: boolean; reasonCode?: string; notes?: string }, accessToken: string): Promise<MediaAssetRecord> {
       return decodeMediaAsset(await call(`${ADMIN_SERVICE}/ReviewMedia`, encodeMessage([
         stringField(1, mediaId),
         stringField(2, payload.decision),
         stringField(3, payload.reasonCode ?? ""),
         stringField(4, payload.notes ?? ""),
-        stringField(5, payload.reviewedSha256)
+        stringField(5, payload.reviewedSha256),
+        intField(6, payload.playbackConfirmed === true ? 1 : 0)
       ]), accessToken));
     }
   };

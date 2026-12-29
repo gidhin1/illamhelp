@@ -17,8 +17,11 @@ shift
 
 cd "${ROOT_DIR}"
 
-bash ./scripts/preflight.sh
-make up-core COMPOSE_PROJECT="${COMPOSE_PROJECT}"
+unset E2E_{ADMIN,SUPERVISOR}_{USERNAME,PASSWORD,OTP_SECRET,USER_ID} ADMIN_ACCESS_TOKEN SUPERVISOR_ACCESS_TOKEN
+if [[ -z "${ILLAMHELP_STAFF_FIXTURE_ID:-}" ]]; then
+  bash ./scripts/preflight.sh
+  make up-core COMPOSE_PROJECT="${COMPOSE_PROJECT}"
+fi
 
 export COREPACK_HOME="${COREPACK_HOME:-$(pwd)/.tools/corepack}"
-exec corepack pnpm exec playwright test -c "${CONFIG_PATH}" "$@"
+exec bash ./scripts/run-with-e2e-admin-env.sh corepack pnpm exec playwright test -c "${CONFIG_PATH}" "$@"

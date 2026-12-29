@@ -1,0 +1,57 @@
+meta {
+  name: Supervisor Assignments
+  type: http
+  seq: 23
+  tags: [
+    e2e
+  ]
+}
+
+get {
+  url: {{baseUrl}}/admin/oversight/assignments?limit=100{{assignmentCursorQuery}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{supervisorAccessToken}}
+}
+
+tests {
+  test("supervisor receives references without applicant details", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.body.limit).to.equal(100);
+    for (const row of res.body.items) {
+      expect(Object.keys(row).sort()).to.deep.equal(["assignedVerifier", "createdAt", "id", "revision"]);
+    }
+  });
+}
+
+script:post-response {
+  const id = bru.getVar("verificationRequestId");
+  const verifier = bru.getEnvVar("verifierUsername");
+  const rows = res.body?.items?.filter(item => item.id === id);
+  const cursor = res.body?.nextCursor;
+  if (res.getStatus() === 200 && rows?.length === 0 && cursor) {
+    const query = "&cursor=" + encodeURIComponent(cursor);
+    if (query !== bru.getVar("assignmentCursorQuery")) {
+      bru.setVar("assignmentCursorQuery", query);
+      bru.runner.setNextRequest("Supervisor Assignments");
+      return;
+    }
+  }
+  const row = rows?.[0];
+  if (res.getStatus() !== 200 || !id || !verifier || rows?.length !== 1 ||
+      !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(row.revision) ||
+      (row.assignedVerifier !== null && row.assignedVerifier !== verifier)) {
+    bru.runner.setNextRequest(null);
+    throw new Error("The fixture request is missing or already assigned to another verifier.");
+  }
+  if (row.assignedVerifier === verifier) {
+    bru.setVar("assignedRevision", row.revision);
+    bru.runner.setNextRequest("Admin Verifications List (Pending)");
+    return;
+  }
+  bru.setVar("assignmentRevision", row.revision);
+  bru.runner.setNextRequest("Supervisor Assign Verifier");
+}

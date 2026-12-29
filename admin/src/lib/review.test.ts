@@ -63,13 +63,13 @@ describe("staff paging", () => {
 
   it("continues one audit section without mixing members or losing unrelated rows or cursors", () => {
     const event = (id: string) => ({
-      id, eventType: "recorded", purpose: null, actorUserId: null, targetUserId: "one", metadata: {}, createdAt: ""
+      id, eventType: "recorded", actorUserId: null, targetUserId: "one", metadata: {}, createdAt: ""
     });
     const existing: AdminTimelineResponse = {
       member: { userId: "one", publicUserId: "member", role: "both", createdAt: "", updatedAt: "" },
       accessRequests: [{
         id: "request", requesterUserId: "other", ownerUserId: "one", requestedFields: ["phone"],
-        purpose: "Arrange visit", status: "pending", createdAt: "", resolvedAt: null
+        status: "pending", createdAt: "", resolvedAt: null
       }],
       consentGrants: [], auditEvents: [event("newer")],
       limit: 10, nextConsentGrantsCursor: null, nextAccessRequestsCursor: "requests", nextAuditEventsCursor: "events"

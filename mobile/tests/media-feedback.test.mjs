@@ -81,6 +81,20 @@ it("TC-MOD-011-A restores the correct owner reasons on remount and drops superse
   expect(content()).not.toMatch(/Rejected uploads|contact details|0:15/);
 });
 
+it("TC-MED-006-B preserves appeal eligibility when the last public slot is taken", async () => {
+  requestReview.mockRejectedValueOnce(Object.assign(new Error("private queue data"), { statusCode: 429 }))
+    .mockResolvedValueOnce(undefined);
+  await show([mismatch]);
+  await act(async () => button("Request review").click());
+  expect(content()).toContain("We couldn’t queue your review. Wait for a review to finish or try again later.");
+  expect(content()).not.toContain("private queue data");
+  expect(content()).toContain(mismatch.rejectionMessage);
+  await act(async () => button("Request review").click());
+  expect(requestReview.mock.calls).toEqual([[mismatch.id], [mismatch.id]]);
+  expect(content()).toContain("Review requested.");
+  expect(content()).not.toContain("We couldn’t queue");
+});
+
 it("TC-MOD-011-A offers review only for the eligible upload and clears the reason after appeal", async () => {
   let resolve;
   requestReview.mockRejectedValueOnce(new Error("private reviewer note"))

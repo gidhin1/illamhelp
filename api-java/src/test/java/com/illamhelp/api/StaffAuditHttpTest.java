@@ -69,6 +69,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
     member(staff, "staff_" + staff.toString().substring(0, 8), "Staff");
     member(owner, handle, "Member");
     database.update("UPDATE users SET role='support' WHERE id=?", staff);
+    grantReview(staff, "verification", "moderation", "badge");
     staffUser = CurrentUser.fromJwt(staffToken("staff", MemberOnboarding.STAFF_CLIENT, API_CLIENT, "support"), API_CLIENT);
     identity(owner, "illamhelp-member-web");
   }
@@ -216,6 +217,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
     assertThat(changeBadge("staff", handle).statusCode()).isEqualTo(403);
     assertThat(patch("staff", path, "{\"verified\":true}", command).statusCode()).isEqualTo(403);
     database.update("UPDATE users SET role='support' WHERE id=?", staff);
+    grantReview(staff, "verification", "moderation", "badge");
     var history = get("staff", timeline);
     assertThat(history.statusCode()).isEqualTo(200);
     var saved = json.readTree(history.body());
@@ -283,14 +285,9 @@ class StaffAuditHttpTest extends MemberHttpContract {
     String queue = "/admin/oversight/verifications";
     String lookup = queue + "?query=" + review;
     String path = queue + "/" + review + "/review";
-    String body = json.writeValueAsString(Map.of("decision", "rejected", "notes", notes));
+    String assignment = assignReview(review, staff);
+    String body = json.writeValueAsString(Map.of("decision", "rejected", "notes", notes, "assignmentId", assignment));
     loseReply("staff", path, body, null, 201);
-    database.update("UPDATE users SET role='both' WHERE id=?", staff);
-    var denied = get("staff", lookup);
-    assertThat(denied.statusCode()).isEqualTo(403);
-    assertThat(denied.body()).doesNotContain(notes, owner.toString());
-    assertThat(send("staff", path, body, null).statusCode()).isEqualTo(403);
-    database.update("UPDATE users SET role='support' WHERE id=?", staff);
     var page = get("staff", lookup);
     assertThat(page.statusCode()).isEqualTo(200);
     var saved = json.readTree(page.body()).at("/items/0");
@@ -299,8 +296,17 @@ class StaffAuditHttpTest extends MemberHttpContract {
     assertThat(saved.path("reviewerUserId").asText()).isEqualTo(staff.toString());
     assertThat(saved.path("reviewerNotes").asText()).isEqualTo(notes);
     assertThat(send("staff", path, body, null).statusCode()).isEqualTo(409);
-    assertThat(send("staff", path, "{\"decision\":\"approved\"}", null).statusCode()).isEqualTo(409);
+    assertThat(send("staff", path, json.writeValueAsString(Map.of("decision", "approved", "assignmentId", assignment)), null).statusCode()).isEqualTo(409);
     assertThat(json.readTree(get("staff", lookup).body()).at("/items/0")).isEqualTo(saved);
+    database.update("UPDATE users SET role='both' WHERE id=?", staff);
+    var denied = get("staff", lookup);
+    assertThat(denied.statusCode()).isEqualTo(403);
+    assertThat(denied.body()).doesNotContain(notes, owner.toString());
+    assertThat(send("staff", path, body, null).statusCode()).isEqualTo(403);
+    database.update("UPDATE users SET role='support' WHERE id=?", staff);
+    grantReview(staff, "verification", "moderation", "badge");
+    assertThat(json.readTree(get("staff", lookup).body()).path("items")).isEmpty();
+    assertThat(send("staff", path, body, null).statusCode()).isEqualTo(404);
     assertThat(database.queryForList("SELECT type FROM notifications WHERE user_id=?", String.class, owner))
         .containsExactly("verification_rejected");
     assertThat(database.queryForObject("""
@@ -320,6 +326,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
         """, id, owner, status);
     String path = "/admin/oversight/verifications/" + id + "/review";
     String member = "illamhelp-member-web";
+    String assignment = assignReview(id, staff);
     var malformed = send("staff", "/admin/oversight/verifications/bad-id/review",
         "{\"decision\":\"rejected\",\"notes\":\"Retry ID\"}", null);
     assertThat(malformed.statusCode()).isEqualTo(400);
@@ -331,7 +338,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
         "{\"decision\":\"rejected\",\"notes\":\"Retry ID\\ud800\"}",
         json.writeValueAsString(Map.of("decision", "rejected", "notes", "\t \uFEFF1234567\u00a0\n")),
         json.writeValueAsString(Map.of("decision", "rejected", "notes", "x".repeat(1001))))) {
-      var reply = send("staff", path, payload, null);
+      var reply = send("staff", path, payload.replace("{", "{\"assignmentId\":\"" + assignment + "\","), null);
       assertThat(reply.statusCode()).isEqualTo(400);
       assertThat(reply.body()).doesNotContain("1234567");
     }
@@ -341,7 +348,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
     assertThat(database.queryForObject("SELECT count(*) FROM notifications WHERE user_id=?", Integer.class, owner)).isZero();
     String note = length == 8 ? "Retry ID" : "x".repeat(length);
     String input = length == 8 ? "\u00a0" + note + "\uFEFF " : note;
-    String decision = json.writeValueAsString(Map.of("decision", "rejected", "notes", input));
+    String decision = json.writeValueAsString(Map.of("decision", "rejected", "notes", input, "assignmentId", assignment));
     assertThat(send("staff", path, decision, null).statusCode()).isEqualTo(201);
     assertThat(send("staff", path, decision, null).statusCode()).isEqualTo(409);
     var saved = get(member, "/profiles/me/verification");
@@ -430,7 +437,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
       @Autowired RestClient.Builder builder) throws Exception {
     UUID request = pendingDocumentRequest();
     String path = "/admin/oversight/verifications/" + request + "/review";
-    String approval = "{\"decision\":\"approved\"}";
+    String approval = json.writeValueAsString(Map.of("decision", "approved", "assignmentId", assignReview(request, staff)));
     // Fail after the notice is inserted, so all four database effects must roll back.
     doAnswer(call -> {
       call.callRealMethod();
@@ -493,7 +500,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
           return true;
         }).thenReturn(true);
     String path = "/admin/oversight/verifications/" + request + "/review";
-    String approval = "{\"decision\":\"approved\"}";
+    String approval = json.writeValueAsString(Map.of("decision", "approved", "assignmentId", assignReview(request, staff)));
     assertThat(send("staff", path, approval, null).statusCode()).isEqualTo(403);
     assertThat(database.queryForObject("SELECT status::text FROM verification_requests WHERE id=?", String.class, request))
         .isEqualTo("pending");
@@ -502,7 +509,10 @@ class StaffAuditHttpTest extends MemberHttpContract {
     assertThat(database.queryForObject("SELECT count(*) FROM audit_events WHERE actor_user_id=? AND event_type='verification_request_approved'",
         Integer.class, staff)).isZero();
     database.update("UPDATE users SET role='support' WHERE id=?", staff);
-    assertThat(send("staff", path, approval, null).statusCode()).isEqualTo(201);
+    grantReview(staff, "verification", "moderation", "badge");
+    assertThat(send("staff", path, approval, null).statusCode()).isEqualTo(404);
+    String reassigned = json.writeValueAsString(Map.of("decision", "approved", "assignmentId", assignReview(request, staff)));
+    assertThat(send("staff", path, reassigned, null).statusCode()).isEqualTo(201);
     assertThat(database.queryForObject("SELECT verified FROM users WHERE id=?", Boolean.class, owner)).isTrue();
   }
 
@@ -519,13 +529,14 @@ class StaffAuditHttpTest extends MemberHttpContract {
           database.update("UPDATE media_assets SET review_version='second' WHERE id=?", media);
           return true;
         }).thenReturn(true);
-    var input = new MediaModerationService.ReviewMediaInput("approved", null, null, "b".repeat(64));
+    var input = new MediaModerationService.ReviewMediaInput("approved", null, null, "b".repeat(64), false);
     assertThatThrownBy(() -> moderation.reviewMedia(staffUser, media.toString(), input))
         .isInstanceOfSatisfying(com.illamhelp.api.common.ApiException.class,
             e -> assertThat(e.status()).isEqualTo(org.springframework.http.HttpStatus.FORBIDDEN));
     assertThat(database.queryForObject("SELECT count(*) FROM audit_events WHERE actor_user_id=? AND event_type='media_human_review_decided'",
         Integer.class, staff)).isZero();
     database.update("UPDATE users SET role='support' WHERE id=?", staff);
+    grantReview(staff, "verification", "moderation", "badge");
     assertThatThrownBy(() -> moderation.reviewMedia(staffUser, media.toString(), input))
         .hasMessageContaining("upload changed");
     assertThat(database.queryForObject("SELECT status::text FROM moderation_jobs WHERE media_asset_id=?", String.class, media))
@@ -548,7 +559,7 @@ class StaffAuditHttpTest extends MemberHttpContract {
     assertThat(changeBadge("staff", handle).statusCode()).isEqualTo(200);
     UUID review = UUID.randomUUID();
     database.update("INSERT INTO verification_requests(id,user_id,document_type,notes) VALUES (?,?,'identity',?)",review,owner,notes);
-    assertThat(send("staff",queue + "/" + review + "/review", json.writeValueAsString(Map.of("decision","rejected","notes",notes))).statusCode()).isEqualTo(201);
+    assertThat(send("staff",queue + "/" + review + "/review", json.writeValueAsString(Map.of("decision","rejected","notes",notes,"assignmentId",assignReview(review,staff)))).statusCode()).isEqualTo(201);
     database.update("""
         INSERT INTO media_assets(id,owner_user_id,profile_user_id,purpose,kind,bucket_name,object_key,content_type,
           file_size_bytes,checksum_sha256,state,completion_etag,screened_etag,screened_sha256,review_bucket,review_key,
@@ -559,14 +570,14 @@ class StaffAuditHttpTest extends MemberHttpContract {
     database.update("INSERT INTO moderation_jobs(media_asset_id,stage,status) VALUES (?,'human_review','pending')",media);
     memberMedia.listProfileMedia(staffUser, handle, 1, null);
     memberMedia.listJobMedia(staffUser, UUID.randomUUID().toString(), 1, null);
-    moderation.listModerationQueue(staff.toString(),"human_review","pending",1,notes,false,null,null);
+    moderation.listModerationQueue(staffUser,"human_review","pending",1,notes,false,null,null);
     when(storage.headObject("illamhelp-quarantine","private-object-key")).thenReturn(
         new com.illamhelp.api.storage.StorageService.UploadedObject("image/png",3L,"a".repeat(64),"etag"));
     when(storage.matchesReviewCopy(org.mockito.ArgumentMatchers.eq(false),org.mockito.ArgumentMatchers.any())).thenReturn(true);
     when(storage.presignedGet("approved","review/key","pin")).thenReturn(
         new com.illamhelp.api.storage.StorageService.PresignedGetTicket("signed","expires"));
-    moderation.getModerationDetails(staff.toString(),media.toString(),null);
-    moderation.reviewMedia(staffUser,media.toString(),new MediaModerationService.ReviewMediaInput("rejected","policy_unrelated_media",notes,"b".repeat(64)));
+    moderation.getModerationDetails(staffUser,media.toString(),null);
+    moderation.reviewMedia(staffUser,media.toString(),new MediaModerationService.ReviewMediaInput("rejected","policy_unrelated_media",notes,"b".repeat(64), false));
     moderation.processPendingJobs(staffUser,new MediaModerationService.ProcessModerationInput(1));
 
     var events = database.queryForList("SELECT event_type FROM audit_events WHERE actor_user_id=?",String.class,staff);
