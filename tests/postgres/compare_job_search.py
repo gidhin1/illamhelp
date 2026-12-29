@@ -68,6 +68,12 @@ def compare(base_url, cases, workers):
     }
 
 
+def uses_index(query):
+    statuses = {item.strip().lower() for item in query.get("statuses", "").split(",") if item.strip()}
+    return (bool(query.get("q", "").strip()) and query.get("visibility", "").strip().lower() != "connections_only"
+            and (not statuses or "posted" in statuses) and float(query.get("minSeekerRating", 0)) == 0)
+
+
 def compare_providers(legacy_api, postgresql_api, stats_url, cases, workers, warmup=1):
     for _ in range(warmup):
         compare(legacy_api, cases, workers)
@@ -81,9 +87,8 @@ def compare_providers(legacy_api, postgresql_api, stats_url, cases, workers, war
 
     legacy_queries = after_legacy - before
     postgres_queries = after_postgres - after_legacy
-    # Connections-only and history-only requests have no public candidates.
-    expected = sum(case["query"].get("visibility") != "connections_only"
-                   and "posted" in case["query"].get("statuses", "posted").split(",") for case in cases)
+    # Only keyword queries can use a public ranking hint.
+    expected = sum(uses_index(case["query"]) for case in cases)
     if not expected or legacy_queries != expected or postgres_queries != 0:
         raise ValueError(
             f"Search provider check failed. Expected {expected} public-index and zero PostgreSQL "

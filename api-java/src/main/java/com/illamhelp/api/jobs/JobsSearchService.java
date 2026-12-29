@@ -45,8 +45,17 @@ public class JobsSearchService {
               "sort",List.of(Map.of("created_at","desc")))).retrieve().body(Map.class);
       if (response == null || !(response.get("hits") instanceof Map<?,?> hits)
           || !(hits.get("hits") instanceof List<?> results)) throw new IllegalStateException("Missing search results");
-      return new SearchResult(true, results.stream().filter(Map.class::isInstance).map(Map.class::cast)
-          .map(hit -> hit.get("_id")).filter(String.class::isInstance).map(String.class::cast).filter(id -> !id.isBlank()).toList());
+      if (results.size() > criteria.limit() || Boolean.TRUE.equals(response.get("timed_out"))
+          || (response.get("_shards") instanceof Map<?,?> shards && shards.get("failed") instanceof Number failed
+              && failed.intValue() != 0)) return new SearchResult(false, List.of());
+      var ids = new java.util.LinkedHashSet<String>();
+      for (var result : results) {
+        if (!(result instanceof Map<?,?> hit) || !(hit.get("_id") instanceof String id)
+            || !java.util.UUID.fromString(id).toString().equals(id) || !ids.add(id)) {
+          return new SearchResult(false, List.of());
+        }
+      }
+      return new SearchResult(true, List.copyOf(ids));
     } catch (RuntimeException unavailable) {
       return new SearchResult(false,List.of());
     }

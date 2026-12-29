@@ -107,6 +107,35 @@ class DiscoverRankingHttpTest extends MemberHttpContract {
       assertThat(keys(response(path+"&sort="+sort).path("items"))).containsExactly("far");
   }
 
+  @DisplayName("TC-DSC-005-A Healthy bounded retrieval never asks members to retry")
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(ints = {149, 150, 151})
+  void recentSourceAtBudgetIsHealthy(int supply) throws Exception {
+    database.update("""
+        INSERT INTO jobs(seeker_user_id,title,category,description,location_text,location_label,created_at)
+        SELECT ?, 'Kitchen ' || n, 'cleaning', 'Clean kitchen', 'Kochi', 'Kochi',
+               now() - n * interval '1 minute'
+        FROM generate_series(1, ?) n
+        """, established, supply);
+    String path = "/jobs/discover?sort=recommended&area=Kochi&limit=50";
+    var seen = new java.util.HashSet<String>();
+    String cursor = "";
+    for (int page = 0; page < 3; page++) {
+      var result = response(path + cursor);
+      assertThat(result.required("partial").booleanValue()).isFalse();
+      var ids = result.required("items").findValuesAsText("id");
+      assertThat(ids).hasSize(Math.min(50, supply - 50 * page));
+      for (String id : ids) assertThat(seen.add(id)).isTrue();
+      if (page == 2) {
+        assertThat(result.path("nextCursor").isTextual()).isFalse();
+      } else {
+        assertThat(result.path("nextCursor").isTextual()).isTrue();
+        cursor = "&cursor=" + result.get("nextCursor").asText();
+      }
+    }
+    assertThat(seen).hasSize(Math.min(supply, 150));
+  }
+
   @DisplayName("TC-PRF-008-A Discover uses only current service choices for automatic trade matches")
   @Test void clearsSkillMatchesEvenOnAnOpenPage() throws Exception {
     job("recent", "Clean a kitchen", "cleaning", "Kochi", 1, 1, true, "public");

@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AnalyticsEventPayload } from "@illamhelp/shared-types";
 
 import { collect, resetCollector } from "./analytics-collector";
-import { login } from "./api";
+import { login, requestConnection } from "./api";
+import { invitationReceipt } from "../../../packages/shared-types/test/connection-fixture";
 import { SESSION_CHANGE, SESSION_RENEWED } from "../components/session/session-storage";
 import {
   ANALYTICS_CONSENT_STORAGE_KEY, analyticsPreferenceStatus, captureAnalytics, captureUtmFromLocation, identifyAnalyticsUser,
@@ -81,6 +82,27 @@ describe("web analytics boundaries", () => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  });
+
+  it("tracks only a confirmed outgoing invitation and never includes either member ID", async () => {
+    installWindow();
+    setAnalyticsConsent(grant);
+    vi.mocked(collect).mockClear();
+    const intent = { viewerId: "private_A", targetUserId: "private_B" };
+    const row = invitationReceipt(intent.viewerId, intent.targetUserId);
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json(row, { status: 202 }))
+      .mockResolvedValueOnce(Response.json({ ...row, userAId: "other" }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json(invitationReceipt(intent.viewerId, intent.targetUserId, "declined"), { status: 201 }))
+      .mockResolvedValueOnce(Response.json(invitationReceipt(intent.viewerId, intent.targetUserId, "accepted"), { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ ...row, requestedByUserId: intent.targetUserId }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json(row, { status: 201 })));
+    await expect(requestConnection(intent, "token")).rejects.toThrow();
+    await expect(requestConnection(intent, "token")).rejects.toThrow();
+    for (let index = 0; index < 3; index++) await requestConnection(intent, "token");
+    expect(collect).not.toHaveBeenCalled();
+    await requestConnection(intent, "token", "search");
+    expect(collect).toHaveBeenCalledExactlyOnceWith("connection_requested", { surface: "web", source: "search" }, expect.any(Function));
   });
 
   it("never retains attribution or invokes the sink before permission", () => {

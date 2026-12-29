@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useListPosition } from "../navigation/useListPosition";
-import { ScrollView, Text, View } from "react-native";
-import { PeoplePager, relationshipSections, SAFETY_COPY, type PeopleMode, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
+import { AppState, ScrollView, Text, View } from "react-native";
+import { CONNECTION_REQUEST_UNCONFIRMED, connectionRequestResult, PeoplePager, relationshipSections,
+  SAFETY_COPY, type PeopleMode, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { acceptConnection, blockConnection, declineConnection, formatDate, listPublicApprovedMediaPage, relationshipPage,
   requestConnection, searchPeople, type AuthenticatedUser, type PeopleRelationship, type PublicMediaAssetRecord } from "../api";
 import { AppButton, Banner, CardSurface, InputField, SectionCard, StatusLabel } from "../components";
@@ -75,14 +76,35 @@ function Directory({ mode, ...actions }: Actions & { mode: PeopleMode }) {
 }
 
 function ProfileMedia({ handle, token, invalid }: { handle: string; token: string; invalid: () => void }) {
-  const [items, setItems] = useState<PublicMediaAssetRecord[]>([]);
-  useEffect(() => {
-    let active = true;
-    void listPublicApprovedMediaPage(handle, token).then(page => {
-      if (active) setItems(page.items.filter(m => m.purpose === "profile"));
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [handle, token]);
+  const styles = useAppStyles();
+  const [items, setItems] = useState<PublicMediaAssetRecord[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, retry] = useState(0);
+  useLayoutEffect(() => {
+    let revision = 0;
+    const read = async (active: boolean) => {
+      const current = ++revision;
+      setItems(null);
+      setError(null);
+      if (!active) return;
+      try {
+        const page = await listPublicApprovedMediaPage(handle, token);
+        if (current === revision) setItems(page.items.filter(m => m.purpose === "profile"));
+      } catch (cause) {
+        if (current !== revision) return;
+        setError(asError(cause, "Couldn’t load photos and videos. Try again."));
+        if (shouldForceSignOut(cause)) invalid();
+      }
+    };
+    void read(AppState.currentState == null || AppState.currentState === "active");
+    const subscription = AppState.addEventListener("change", state => void read(state === "active"));
+    return () => { revision++; subscription.remove(); };
+  }, [handle, token, invalid, attempt]);
+  if (error) return <>
+    <Banner tone="error" message={error} />
+    <AppButton label="Retry loading media" variant="secondary" onPress={() => retry(n => n + 1)} />
+  </>;
+  if (!items) return <Text accessibilityLiveRegion="polite" style={styles.cardBodyMuted}>Loading photos and videos…</Text>;
   return <MediaPreviewList items={items} emptyText="No approved profile media yet." testID={`connections-profile-media-${handle}`}
     reporting={{ accessToken: token, onSessionInvalid: invalid }} deferVideo />;
 }
@@ -98,7 +120,7 @@ function RelationshipCard({ row, section, me, ...actions }: Actions & { row: Peo
     <Text style={styles.dataMeta}>Requested {formatDate(row.requestedAt)}</Text>
     {section === "accepted" ? <>
       <AppButton label={showMedia ? "Hide profile media" : "View profile media"} variant="secondary" onPress={() => setShowMedia(!showMedia)} />
-      {showMedia && <ProfileMedia handle={handle} token={actions.token} invalid={actions.invalid} />}
+      {showMedia && actions.active && <ProfileMedia handle={handle} token={actions.token} invalid={actions.invalid} />}
     </> : <Text style={styles.cardBodyMuted}>Approved profile media becomes available after you connect.</Text>}
     {confirm ? <>
       <Text style={styles.dataTitle}>Block {row.displayName}?</Text>
@@ -151,34 +173,54 @@ function People({ accessToken: token, user, onSessionInvalid, onDiscoverProfile,
   const [revision, refresh] = useState(0);
   const [mutation, changed] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ tone: "success" | "info" | "error"; text: string } | null>(null);
+  const liveToken = useRef(token);
+  const pending = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    liveToken.current = token;
+    setNotice(null);
+    setBusy(false);
+    return () => { pending.current = null; };
+  }, [token, active]);
   const act: Actions["act"] = async (action, id) => {
-    if (busy) return;
+    if (!active || pending.current) return;
+    const operation = Symbol();
+    pending.current = operation;
     setBusy(true); setNotice(null);
     try {
-      let message: string;
       if (action === "request") {
-        const row = await requestConnection({ targetUserId: id }, token, "search");
-        message = row.status === "accepted" ? "You’re already connected." :
-          row.requestedByUserId === user.publicUserId ? "Connection request sent." : "This member has already invited you to connect.";
+        const row = await requestConnection({ targetUserId: id, viewerId: user.publicUserId }, token, "search");
+        if (pending.current !== operation) return;
+        const result = connectionRequestResult(row, user.publicUserId, id);
+        setNotice(result ? { tone: result.tone, text: result.message } :
+          { tone: "error", text: CONNECTION_REQUEST_UNCONFIRMED });
       } else {
         const operations = { accept: acceptConnection, decline: declineConnection, withdraw: declineConnection, block: blockConnection };
         await operations[action](id, token);
-        message = { accept: "Connection accepted.", decline: "Connection request declined.",
+        const message = { accept: "Connection accepted.", decline: "Connection request declined.",
           withdraw: "Connection request withdrawn.", block: "Person blocked." }[action];
+        if (pending.current === operation) setNotice({ tone: "success", text: message });
       }
-      setNotice({ error: false, text: message });
     } catch (e) {
-      const text = asError(e, "Refresh connections and try again.");
-      setNotice({ error: true, text }); if (shouldForceSignOut(e)) onSessionInvalid();
-    } finally { changed(n => n + 1); setBusy(false); }
+      if (pending.current !== operation) return;
+      const text = asError(e, action === "request" ? CONNECTION_REQUEST_UNCONFIRMED : "Refresh connections and try again.");
+      setNotice({ tone: "error", text }); if (shouldForceSignOut(e)) onSessionInvalid();
+    } finally {
+      // A previous view's write may have committed after we reopened People.
+      // Read with the current credentials, but leave any newer action alone.
+      changed(n => n + 1);
+      if (pending.current === operation) {
+        pending.current = null;
+        setBusy(false);
+      }
+    }
   };
   const position = useListPosition(active);
-  const liveToken = useRef(token);
-  useLayoutEffect(() => { liveToken.current = token; }, [token]);
   const readToken = useMemo(() => () => liveToken.current, []);
   const blocked = () => {
-    setNotice({ error: false, text: "Member blocked." });
+    pending.current = null;
+    setBusy(false);
+    setNotice({ tone: "success", text: "Member blocked." });
     changed(n => n + 1);
   };
   const actions = { token, readToken, revision, mutation, busy, act, active, blocked, profile: (id: string) => {
@@ -187,7 +229,7 @@ function People({ accessToken: token, user, onSessionInvalid, onDiscoverProfile,
   return <ScrollView {...position.props} contentContainerStyle={styles.screenScroll} testID="connections-scroll" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
     <View style={styles.screenHeader}><Text accessibilityRole="header" style={styles.screenTitle}>People</Text>
       <Text style={styles.screenSubtitle}>Find members, discover workers and respond to invitations.</Text></View>
-    {notice ? <Banner tone={notice.error ? "error" : "success"} message={notice.text} /> : null}
+    {notice ? <Banner tone={notice.tone} message={notice.text} /> : null}
     <View style={styles.stackSmall}>{(["members", "workers"] as const).map(key =>
       <AppButton key={key} label={key === "members" ? "Member lookup" : "Worker directory"} variant={mode === key ? "primary" : "secondary"} onPress={() => setMode(key)} />)}</View>
     <Directory key={mode} mode={mode} {...actions} />

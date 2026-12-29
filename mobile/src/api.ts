@@ -1,3 +1,4 @@
+import { randomUUID } from "expo-crypto";
 import { requireJobWording } from "@illamhelp/shared-types/job-wording";
 import { jobNative, matchesPackagedText } from "@illamhelp/shared-types/messages/jobNative";
 import { checkedAddressReceipt, type JobAddress, type JobAddressChoice } from "@illamhelp/shared-types";
@@ -8,7 +9,8 @@ import {
   type SafetyReportInput, type SafetyReportPage, type SafetyReportReceipt,
   type ProfileContactKey, type ProfilePatch, type ProfileSharingPage
 } from "@illamhelp/shared-types";
-import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
+import { checkedConnectionRequest, connectionRequestState, peoplePath, type PeopleMode, type PeopleQuery,
+  type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { readApplicants, readJobInventory, type ApplicantPage, type JobListSection, type JobFilters } from "@illamhelp/shared-types";
 import { Platform } from "react-native";
 import { createMediaClient } from "@illamhelp/media-client";
@@ -320,15 +322,15 @@ function checkJobInstructions(): void {
 }
 
 async function sendMemberCommand<T>(
-  path: string, options: RequestInit, accessToken?: string, checkReceipt?: (payload: T) => T
+  path: string, options: RequestInit, accessToken?: string, checkReceipt?: (payload: T) => T, expectedStatus?: number
 ): Promise<T> {
   const guard = path === "/jobs" || path.startsWith("/jobs/") ? checkJobInstructions : undefined;
   guard?.();
-  return memberCommands.send(path, String(options.body ?? ""), async () => (await import("expo-crypto")).randomUUID(), async key => {
+  return memberCommands.send(path, String(options.body ?? ""), randomUUID, async key => {
     guard?.();
     const headers = new Headers(options.headers);
     headers.set("Idempotency-Key", key);
-    const result = await sendRequest<T>(path, { ...options, headers }, accessToken);
+    const result = await sendRequest<T>(path, { ...options, headers }, accessToken, expectedStatus);
     // Keep the retry key until the server has confirmed the action.
     return checkReceipt ? checkReceipt(result) : result;
   });
@@ -697,20 +699,24 @@ export function listConnectionsPage(accessToken: string, cursor?: string): Promi
 }
 
 export function requestConnection(
-  { targetUserId }: { targetUserId: string },
+  { targetUserId, viewerId }: { targetUserId: string; viewerId: string },
   accessToken: string,
   source: "profile" | "search" = "profile"
 ): Promise<ConnectionRecord> {
   const trackEvent = captureAnalytics();
-  return apiRequest<ConnectionRecord>(
+  return sendMemberCommand<ConnectionRecord>(
     "/connections/request",
     {
       method: "POST",
       body: JSON.stringify({ targetUserId })
     },
-    accessToken
+    accessToken,
+    row => checkedConnectionRequest(row, viewerId, targetUserId),
+    201
   ).then((connection) => {
-    trackEvent("connection_requested", { surface: "mobile", source });
+    if (connectionRequestState(connection, viewerId, targetUserId) === "outgoing") {
+      trackEvent("connection_requested", { surface: "mobile", source });
+    }
     return connection;
   });
 }

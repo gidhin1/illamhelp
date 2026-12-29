@@ -85,5 +85,5 @@ test("web profile page updates profile and uploads media", async ({ page }) => {
   await page.getByText("Preview a member’s approved media", { exact: true }).click();
   await page.getByTestId("profile-public-owner-input").fill(memberId);
   await page.getByTestId("profile-public-load-button").click();
-  await expect(page.getByText("Approved profile photos and videos will appear here.").first()).toBeVisible();
+  await expect(page.getByTestId("profile-public-media-grid-empty").getByText("Approved profile photos and videos will appear here.")).toBeVisible();
 });

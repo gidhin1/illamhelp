@@ -221,9 +221,38 @@ class JobsSearchServiceTest {
     server.expect(requestTo("http://localhost:9200/_alias/jobs")).andExpect(method(HttpMethod.HEAD)).andRespond(withSuccess());
     server.expect(requestTo("http://localhost:9200/jobs/_search"))
         .andExpect(content().string(org.hamcrest.Matchers.containsString("\"active\":true")))
-        .andRespond(withSuccess("{\"hits\":{\"hits\":[{\"_id\":\"job\"}]}}",MediaType.APPLICATION_JSON));
+        .andRespond(withSuccess("""
+            {"hits":{"hits":[{"_id":"98ea8082-078d-49b7-8623-b5f28678f357"}]}}
+            """,MediaType.APPLICATION_JSON));
     assertThat(service.searchJobIds(new JobsSearchService.SearchCriteria(null,null,null,5)))
-        .isEqualTo(new JobsSearchService.SearchResult(true,List.of("job")));
+        .isEqualTo(new JobsSearchService.SearchResult(true,List.of("98ea8082-078d-49b7-8623-b5f28678f357")));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"{}", "{\"_id\":\"job\"}", "{\"_id\":\"0-0-0-0-0\"}",
+      "{\"_id\":\"98ea8082-078d-49b7-8623-b5f28678f357\"}"})
+  void badOrRepeatedHintsCannotDuplicateJobsOrReachTheSqlCast(String second) {
+    server.expect(requestTo("http://localhost:9200/_alias/jobs")).andRespond(withSuccess());
+    server.expect(requestTo("http://localhost:9200/jobs/_search"))
+        .andRespond(withSuccess("""
+            {"hits":{"hits":[{"_id":"98ea8082-078d-49b7-8623-b5f28678f357"},%s]}}
+            """.formatted(second),MediaType.APPLICATION_JSON));
+    assertThat(service.searchJobIds(new JobsSearchService.SearchCriteria(null,null,null,2)))
+        .isEqualTo(new JobsSearchService.SearchResult(false,List.of()));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"""
+      {"timed_out":true,"hits":{"hits":[]}}
+      """, """
+      {"_shards":{"failed":1},"hits":{"hits":[]}}
+      """})
+  void incompleteIndexResponsesFallBackToPostgres(String response) {
+    server.expect(requestTo("http://localhost:9200/_alias/jobs")).andRespond(withSuccess());
+    server.expect(requestTo("http://localhost:9200/jobs/_search"))
+        .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
+    assertThat(service.searchJobIds(new JobsSearchService.SearchCriteria("leak",null,null,1)))
+        .isEqualTo(new JobsSearchService.SearchResult(false,List.of()));
   }
 
   @Test void returnsAuthorityFallbackOnServiceFailure() {

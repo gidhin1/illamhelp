@@ -162,10 +162,10 @@ class MemberMutationContractHttpTest extends MemberHttpContract {
       assertThat(result(response, 400).path("code").asText()).isEqualTo("INVALID_INPUT");
       assertThat(response.body()).doesNotContain("privateExample");
     }
-    assertThat(jobs.searchVisible(new String[]{restricted.toString(), open.toString()}, true, viewer.toString(),
-        null, null, null, null, 0.0, "posted", null, null, null, null, 1))
+    assertThat(jobs.searchVisible(new String[]{restricted.toString(), open.toString()}, viewer.toString(),
+        null, null, "%" + category + "%", null, 0.0, "posted", null, null, null, null, 1))
         .extracting(row -> row.get("id").toString()).containsExactly(open.toString());
-    assertThat(jobs.searchVisible(new String[]{open.toString()}, true, viewer.toString(),
+    assertThat(jobs.searchVisible(new String[]{open.toString()}, viewer.toString(),
         null, null, null, null, 1.0, "posted", null, null, null, null, 1)).isEmpty();
   }
 

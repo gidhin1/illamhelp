@@ -168,7 +168,11 @@ class DiscoverCandidates {
       }
       if (cards.size() >= target || refill.isEmpty()) break;
       sources = refill;
-      if (round == 1) degraded = true; // Concurrent revocations exhausted the refill budget.
+      // A healthy Recommended source can hit its cap before the ranked window fills.
+      // Newest still needs its chronological frontier. Lost access still consumes the refill.
+      if (round == 1 && (filters.sort() == JobLists.Sort.newest || cards.size() < ids.size())) {
+        degraded = true;
+      }
     }
     if (degraded && cards.isEmpty()) throw unavailable();
     return new Result(cards, degraded);

@@ -1,6 +1,7 @@
 import { rpcAsset, rpcResponse, rpcTicket } from "../../../packages/media-client/test/fixture";
 import { formatUiError, memberCommands, mustRecheckMutation } from "@illamhelp/shared-types";
 import directoryCards from "../../../tests/postgres/fixtures/people-search-response.json";
+import { invitationReceipt } from "../../../packages/shared-types/test/connection-fixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hostedSession, WEB_SESSION_MARKER } from "./member-session";
 import { subscribeMemberExpiry } from "./session-expiry";
@@ -570,13 +571,45 @@ describe("web API client", () => {
     });
   });
 
+  it("TC-PPL-006-A retains one retry key until a matching invitation receipt, including a declined replay", async () => {
+    const intent = { targetUserId: "Sam", viewerId: "PrivateViewer" };
+    const row = invitationReceipt("privateviewer", "sam");
+    const closed = invitationReceipt("privateviewer", "sam", "declined");
+    const wrongStatus = [jsonResponse(row, 200), jsonResponse(row, 202), new Response(null, { status: 204 })];
+    const invalid = [null, {}, { ...row, invitationId: null }, { ...row, userAId: "Other" },
+      { ...closed, userBId: "Other" }, { ...row, requestedByUserId: "Other" },
+      { ...row, status: "unknown" }, { ...closed, status: "blocked" }];
+    const send = vi.fn();
+    for (const reply of wrongStatus) send.mockResolvedValueOnce(reply);
+    for (const body of invalid) send.mockResolvedValueOnce(jsonResponse(body, 201));
+    send.mockResolvedValueOnce(jsonResponse(closed, 201)).mockResolvedValueOnce(jsonResponse(row, 201));
+    vi.stubGlobal("fetch", send);
+    for (let index = 0; index < wrongStatus.length; index++) {
+      await expect(requestConnection(intent, "token")).rejects.toThrow();
+    }
+    for (let index = 0; index < invalid.length; index++) {
+      await expect(requestConnection(intent, "token")).rejects.toThrow("Couldn’t confirm this connection");
+    }
+    await expect(requestConnection(intent, "renewed")).resolves.toEqual(closed);
+    expect(send).toHaveBeenCalledTimes(wrongStatus.length + invalid.length + 1);
+    await expect(requestConnection(intent, "renewed", "search")).resolves.toEqual(row);
+    const keys = send.mock.calls.map(([, options]) => options.headers.get("Idempotency-Key"));
+    expect(keys[0]).toBeTruthy();
+    expect(new Set(keys.slice(0, -1)).size).toBe(1);
+    expect(keys.at(-1)).not.toBe(keys[0]);
+    for (const [, request] of send.mock.calls) {
+      expect(JSON.parse(request.body)).toEqual({ targetUserId: "Sam" });
+    }
+    expect(send.mock.calls.at(-2)?.[1].headers.get("Authorization")).toBe("Bearer renewed");
+  });
+
   it.each([40, 41, 64])("TC-IDN-004-A keeps the full %i-character member ID through invitation and contact checks", async length => {
     const ownerUserId = "-" + "a".repeat(length - 2) + ".";
-    const send = vi.fn().mockResolvedValueOnce(jsonResponse({ id: "pair" }))
+    const send = vi.fn().mockResolvedValueOnce(jsonResponse(invitationReceipt("viewer", ownerUserId), 201))
       .mockResolvedValueOnce(jsonResponse({ id: "request" }))
       .mockResolvedValueOnce(jsonResponse({ allowed: false }));
     vi.stubGlobal("fetch", send);
-    const result = { targetUserId: ownerUserId, displayName: "Private name" };
+    const result = { targetUserId: ownerUserId, viewerId: "viewer", displayName: "Private name" };
     await requestConnection(result, "token", "search");
     await requestConsentAccess({ ownerUserId, connectionId: "pair", requestedFields: ["phone"], purpose: "Arrange visit" }, "token");
     await canViewConsent({ ownerUserId, field: "phone" }, "token");

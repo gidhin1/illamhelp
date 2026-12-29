@@ -122,7 +122,7 @@ async function sendConnectionRequestByUi(page: Page, targetUserId: string): Prom
 
   await expect(matchCard).toBeVisible();
   await matchCard.getByRole("button", { name: "Send request", exact: true }).click();
-  await waitForSuccessMessage(page, "Connection request sent.");
+  await waitForSuccessMessage(page, "Your connection request is pending.");
 }
 
 test("web registration keeps the draft and consent unchecked while reading policies", async ({ page, context }) => {
@@ -509,7 +509,7 @@ test("web people page explains profile media privacy gate", async ({ page }) => 
     await expect(result.getByRole("button", { name: "Send request" })).toBeVisible();
     await result.getByRole("button", { name: "View profile" }).click();
     await expect(page.getByRole("heading", { name: `${other.firstName} ${other.lastName}`, exact: true, level: 1 })).toBeVisible();
-    await expect(page.getByText("No approved profile photos or videos are visible to you.")).toBeVisible();
+    await expect(page.getByText("Connect with this member to see their approved photos and videos.")).toBeVisible();
   } finally {
     await otherPage.close();
   }

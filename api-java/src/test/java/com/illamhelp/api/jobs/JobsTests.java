@@ -74,7 +74,7 @@ class JobsTests {
     JobsSearchService search = mock(JobsSearchService.class);
     when(search.searchJobIds(any())).thenReturn(new JobsSearchService.SearchResult(true, List.of("job-one", "job-two")));
     JobsService service = new JobsService(repository, mock(AuditService.class), mock(NotificationService.class), search, properties());
-    when(repository.searchVisible(org.mockito.AdditionalMatchers.aryEq(new String[]{"job-one","job-two"}), org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.eq("actor"),
+    when(repository.searchVisible(org.mockito.AdditionalMatchers.aryEq(new String[]{"job-one","job-two"}), org.mockito.ArgumentMatchers.eq("actor"),
         org.mockito.ArgumentMatchers.eq("%plumber%"), org.mockito.ArgumentMatchers.eq("plumber"), org.mockito.ArgumentMatchers.eq("%care%"),
         org.mockito.ArgumentMatchers.eq("%doha%"), org.mockito.ArgumentMatchers.eq(0.0),
         org.mockito.ArgumentMatchers.eq("posted,accepted"), org.mockito.ArgumentMatchers.eq("public"),
@@ -84,7 +84,7 @@ class JobsTests {
     assertThat(service.search("actor", new JobsService.SearchJobsRequest(
         "Plumber", "CARE", "Doha", 0.0, "posted,accepted", "public", 25.28, 51.53, 10.0, 50))).isEmpty();
 
-    verify(repository).searchVisible(org.mockito.AdditionalMatchers.aryEq(new String[]{"job-one","job-two"}), org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.eq("actor"),
+    verify(repository).searchVisible(org.mockito.AdditionalMatchers.aryEq(new String[]{"job-one","job-two"}), org.mockito.ArgumentMatchers.eq("actor"),
         org.mockito.ArgumentMatchers.eq("%plumber%"), org.mockito.ArgumentMatchers.eq("plumber"), org.mockito.ArgumentMatchers.eq("%care%"),
         org.mockito.ArgumentMatchers.eq("%doha%"), org.mockito.ArgumentMatchers.eq(0.0),
         org.mockito.ArgumentMatchers.eq("posted,accepted"), org.mockito.ArgumentMatchers.eq("public"),
@@ -96,14 +96,13 @@ class JobsTests {
   void defaultsSearchToPostedJobsAndRejectsPartialCoordinates() {
     JobRepository repository = mock(JobRepository.class);
     JobsSearchService search = mock(JobsSearchService.class);
-    when(search.searchJobIds(any())).thenReturn(new JobsSearchService.SearchResult(false, List.of()));
     JobsService service = new JobsService(repository, mock(AuditService.class), mock(NotificationService.class), search, properties());
-    when(repository.searchVisible(null, false, "actor", null, null, null, null, null, "posted", null, null, null, null, 20))
+    when(repository.searchVisible(null, "actor", null, null, null, null, null, "posted", null, null, null, null, 20))
         .thenReturn(List.of());
 
     assertThat(service.search("actor", new JobsService.SearchJobsRequest(
         null, null, null, null, null, null, null, null, null, null))).isEmpty();
-    verify(repository).searchVisible(null, false, "actor", null, null, null, null, null, "posted", null, null, null, null, 20);
+    verify(repository).searchVisible(null, "actor", null, null, null, null, null, "posted", null, null, null, null, 20);
     assertThatThrownBy(() -> service.search("actor", new JobsService.SearchJobsRequest(
         null, null, null, null, null, null, 25.28, null, null, null)))
         .isInstanceOf(ApiException.class)
@@ -111,17 +110,36 @@ class JobsTests {
   }
 
   @Test
-  void returnsNoDatabaseRowsWhenAvailableIndexHasNoCandidates() {
+  void emptyOrUnavailableKeywordIndexCannotExcludeSqlMatches() {
+    var repository = mock(JobRepository.class);
+    var search = mock(JobsSearchService.class);
+    var service = new JobsService(repository, mock(AuditService.class), mock(NotificationService.class), search, properties());
+    when(repository.searchVisible(null, "actor", "%tap%", "tap", null, null, null, "posted", "public", null, null, null, 1))
+        .thenReturn(List.of(Map.of("id", "match", "seekerUserId", "owner", "seekerPublicUserId", "poster")));
+    for (boolean available : List.of(true, false)) {
+      when(search.searchJobIds(any())).thenReturn(new JobsSearchService.SearchResult(available, List.of()));
+      assertThat(service.search("actor", new JobsService.SearchJobsRequest(
+          "tap", null, null, null, null, "public", null, null, null, 1)))
+          .extracting(JobsService.JobRecord::id).containsExactly("match");
+    }
+    verify(search, org.mockito.Mockito.times(2)).searchJobIds(new JobsSearchService.SearchCriteria("tap", null, null, 1));
+  }
+
+  @Test
+  void filterOnlySearchDoesNotDependOnIndexMembership() {
     JobRepository repository = mock(JobRepository.class);
     JobsSearchService search = mock(JobsSearchService.class);
-    when(search.searchJobIds(any())).thenReturn(new JobsSearchService.SearchResult(true, List.of()));
     JobsService service = new JobsService(repository, mock(AuditService.class), mock(NotificationService.class), search, properties());
 
     assertThat(service.search("actor", new JobsService.SearchJobsRequest(
         null, null, null, null, null, "public", null, null, null, null))).isEmpty();
     assertThat(service.search("actor", new JobsService.SearchJobsRequest(
         null, null, null, 0.0, null, "public", null, null, null, null))).isEmpty();
-    verifyNoInteractions(repository);
+    verifyNoInteractions(search);
+    for (Double minimum : new Double[]{null, 0.0}) {
+      verify(repository).searchVisible(null, "actor", null, null, null, null, minimum,
+          "posted", "public", null, null, null, 20);
+    }
   }
 
   @Test

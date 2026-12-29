@@ -1,4 +1,5 @@
 import { readListPages } from "./list-pages";
+import { isMemberId } from "./registration";
 import { needsPageRestart } from "./ui-errors";
 
 export type PeopleMode = "members" | "workers";
@@ -22,6 +23,70 @@ export interface PeopleQuery {
   q: string;
   area?: string;
   widerArea?: string;
+}
+
+export interface ConnectionRequestResult {
+  label: string;
+  message: string;
+  tone: "success" | "info";
+}
+
+type RequestParticipants = { userAId: string; userBId: string; requestedByUserId: string; status: string };
+const connectionId = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
+
+export const CONNECTION_REQUEST_UNCONFIRMED = "Couldn’t confirm this connection. Check your requests and connections in People.";
+export const CONNECTION_REQUEST_FOLLOW_UP = "Review your requests and connections in People.";
+
+function memberHandle(value: unknown) {
+  return typeof value === "string" && value === value.trim() && isMemberId(value) ? value.toLowerCase() : null;
+}
+
+// A new request, an existing relationship and a replay all return the current
+// relationship. An outgoing pending row alone cannot establish a new delivery.
+export function connectionRequestState(
+  row: RequestParticipants | null | undefined,
+  viewerId: string,
+  targetId: string
+) {
+  const viewer = memberHandle(viewerId);
+  const target = memberHandle(targetId);
+  if (!row || !viewer || !target || viewer === target) return null;
+  const a = memberHandle(row.userAId);
+  const b = memberHandle(row.userBId);
+  const requester = memberHandle(row.requestedByUserId);
+  if (!((a === viewer && b === target) || (b === viewer && a === target))) return null;
+  if (requester !== viewer && requester !== target) return null;
+
+  if (row.status === "accepted" || row.status === "declined") return row.status;
+  if (row.status !== "pending") return null;
+  return requester === viewer ? "outgoing" : "incoming";
+}
+
+// Validate before retiring the retry key. A replay may have been declined or
+// withdrawn since the first attempt. Both decisions finish the original command.
+export function checkedConnectionRequest<T extends RequestParticipants & {
+  id: string; invitationId: string; requestedAt: string; decidedAt: string | null;
+}>(row: T, viewerId: string, targetId: string): T {
+  if (!connectionRequestState(row, viewerId, targetId) ||
+      typeof row.id !== "string" || !connectionId.test(row.id) ||
+      typeof row.invitationId !== "string" || !connectionId.test(row.invitationId) ||
+      typeof row.requestedAt !== "string" || !row.requestedAt.trim() ||
+      (row.status === "pending" ? row.decidedAt !== null : typeof row.decidedAt !== "string" || !row.decidedAt.trim())) {
+    throw new Error(CONNECTION_REQUEST_UNCONFIRMED);
+  }
+  return row;
+}
+
+export function connectionRequestResult(
+  row: RequestParticipants | null | undefined, viewerId: string, targetId: string
+): ConnectionRequestResult | null {
+  switch (connectionRequestState(row, viewerId, targetId)) {
+    case "accepted": return { tone: "success", label: "Connected", message: "You’re already connected." };
+    case "declined": return { tone: "info", label: "Request closed", message: "This connection request is no longer pending." };
+    case "outgoing": return { tone: "success", label: "Request pending", message: "Your connection request is pending." };
+    case "incoming": return { tone: "success", label: "Request received", message: "This member has already invited you to connect." };
+    default: return null;
+  }
 }
 
 export function peoplePath(section: PeopleMode | RelationshipSection, query: Partial<PeopleQuery> = {}, cursor?: string) {

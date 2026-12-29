@@ -1,13 +1,12 @@
 "use client";
 
 import { formatUiError } from "@illamhelp/shared-types";
+import { isMemberId } from "@illamhelp/shared-types/registration";
 
 import type { CSSProperties } from "react";
 import {
   ChangeEvent,
-  useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState
 } from "react";
@@ -15,12 +14,11 @@ import Link from "next/link";
 import { LinkButton } from "@/components/ui/LinkButton";
 
 import {
-  approvedMedia,
   MediaUploadPanel,
   pendingReviewMedia
 } from "@/components/media/MediaUploadPanel";
 import { FilePicker } from "@/components/media/FilePicker";
-import { MediaPreviewGrid } from "@/components/media/MediaPreviewGrid";
+import { ProfileGallery, useProfileGallery, useProfileUploads } from "@/components/media/ProfileGallery";
 import { PageShell } from "@/components/PageShell";
 import { SafetyActions } from "@/components/SafetyActions";
 import { RequireSession } from "@/components/session/RequireSession";
@@ -40,11 +38,8 @@ import {
   DashboardResponse,
   formatDate,
   getMyDashboard,
-  listMyMediaPage,
-  listPublicApprovedMediaPage,
   MediaAssetRecord,
   MediaKind,
-  PublicMediaAssetRecord,
   ProfileRecord
 } from "@/lib/api";
 import { useMediaUpload } from "@/lib/use-media-upload";
@@ -74,22 +69,23 @@ function resolveUploadMedia(file: File): { kind: MediaKind; contentType: string 
 
 export default function ProfilePage(): JSX.Element {
   const { user } = useSession();
-  return <MemberProfile key={user?.userId} />;
+  return <MemberProfile key={`${user?.userId}:${user?.publicUserId}`} />;
 }
 
 function MemberProfile(): JSX.Element {
   const { accessToken, user } = useSession();
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
   const [editing, setEditing] = useState(false);
-  const [ownApprovedMedia, setOwnApprovedMedia] = useState<PublicMediaAssetRecord[]>([]);
+  const ownGallery = useProfileGallery(user?.publicUserId, accessToken);
+  const currentProfilePicture = ownGallery.items.find(item => item.kind === "image");
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   // Closing the editor must not turn an unconfirmed save into an editable snapshot.
   const [reloadNotice, setReloadNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [mediaAssets, setMediaAssets] = useState<MediaAssetRecord[]>([]);
-  const [mediaCursor, setMediaCursor] = useState<string | null>(null);
+  const history = useProfileUploads(user?.publicUserId, accessToken);
+  const { items: mediaAssets, updateItems: setMediaAssets } = history;
   const { upload, busy } = useMediaUpload();
   const [uploadFiles, setUploadFiles] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -101,104 +97,50 @@ function MemberProfile(): JSX.Element {
   const [profilePictureSuccess, setProfilePictureSuccess] = useState<string | null>(null);
   const [pendingProfilePicture, setPendingProfilePicture] = useState<MediaAssetRecord | null>(null);
   
-  const [publicGalleryOwner, setPublicGalleryOwner] = useState("");
+  const [ownerInput, setOwnerInput] = useState<string | null>(null);
+  const publicGalleryOwner = ownerInput ?? user?.publicUserId ?? "";
   const galleryHandle = publicGalleryOwner.trim().toLowerCase();
   const otherMember = galleryHandle !== user?.publicUserId.toLowerCase();
   const [galleryBlocked, setGalleryBlocked] = useState(false);
-  const galleryRead = useRef(0);
-  const [publicMediaAssets, setPublicMediaAssets] = useState<PublicMediaAssetRecord[]>([]);
-  const [publicMediaCursor, setPublicMediaCursor] = useState<string | null>(null);
-  const [publicGalleryLoading, setPublicGalleryLoading] = useState(false);
-  const [publicGalleryError, setPublicGalleryError] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [invalidMember, setInvalidMember] = useState(false);
+  const memberGallery = useProfileGallery(previewing && otherMember ? galleryHandle : null, accessToken);
+  const preview = otherMember ? memberGallery : ownGallery;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const profilePictureInputRef = useRef<HTMLInputElement | null>(null);
   const [recentJobs, setRecentJobs] = useState<DashboardResponse["recentJobs"]>([]);
-  const profileRead = useRef(0);
-
-  const profileApprovedMedia = useMemo(
-    () => approvedMedia(ownApprovedMedia.filter((asset) => asset.purpose === "profile")),
-    [ownApprovedMedia]
-  );
-  const currentProfilePicture = useMemo(
-    () => profileApprovedMedia.find((asset) => asset.kind === "image") ?? null,
-    [profileApprovedMedia]
-  );
 
   function clearGallery() {
-    galleryRead.current++;
-    setPublicGalleryLoading(false);
-    setPublicMediaAssets([]);
-    setPublicMediaCursor(null);
-    setPublicGalleryError(null);
+    setPreviewing(false);
+    setInvalidMember(false);
     setGalleryBlocked(false);
   }
 
-  async function loadPublicGallery(cursor?: string): Promise<void> {
-    if (!accessToken || publicGalleryLoading) return;
-    if (!galleryHandle) {
-      setPublicGalleryError("Enter a member ID to load approved media.");
+  function loadPublicGallery() {
+    if (!accessToken || preview.loading) return;
+    if (!isMemberId(publicGalleryOwner)) {
+      setInvalidMember(true);
       return;
     }
-    const read = ++galleryRead.current;
     setGalleryBlocked(false);
-    setPublicGalleryLoading(true);
-    setPublicGalleryError(null);
-    try {
-      const page = await listPublicApprovedMediaPage(galleryHandle, accessToken, cursor);
-      if (read !== galleryRead.current) return;
-      setPublicMediaAssets(previous => cursor ? [...previous, ...page.items] : page.items);
-      setPublicMediaCursor(page.nextCursor);
-    } catch (requestError) {
-      if (read !== galleryRead.current) return;
-      setPublicGalleryError(formatUiError(requestError, "Couldn’t load these photos or videos. Check the member ID and your connection."));
-      setPublicMediaAssets([]);
-      setPublicMediaCursor(null);
-    } finally {
-      if (read === galleryRead.current) setPublicGalleryLoading(false);
-    }
+    setPreviewing(true);
+    if (!otherMember || previewing) void preview.load();
   }
 
-  const loadProfileData = useCallback(async (): Promise<void> => {
-    if (!accessToken || !user) return;
-    const read = ++profileRead.current;
+  useEffect(() => {
+    if (!accessToken || !user?.publicUserId || profile) return;
+    let active = true;
     setLoading(true);
     setError(null);
-    try {
-      const dashboard = await getMyDashboard(accessToken);
-      if (read !== profileRead.current || dashboard.profile.userId !== user.publicUserId) return;
+    void getMyDashboard(accessToken).then(dashboard => {
+      if (!active || dashboard.profile.userId !== user.publicUserId) return;
       setRecentJobs(dashboard.recentJobs);
       setProfile(dashboard.profile);
-      if (!galleryRead.current) setPublicGalleryOwner(dashboard.profile.userId);
-      const [mediaPage, publicMediaPage] = await Promise.all([
-        listMyMediaPage(accessToken).catch(() => ({ items: [], nextCursor: null })),
-        listPublicApprovedMediaPage(dashboard.profile.userId, accessToken).catch(() => ({ items: [], nextCursor: null }))
-      ]);
-      if (read !== profileRead.current) return;
-      setMediaAssets(previous => [...previous, ...mediaPage.items.filter(item => !previous.some(asset => asset.id === item.id))]);
-      setMediaCursor(mediaPage.nextCursor);
-      setOwnApprovedMedia(publicMediaPage.items);
-      if (!galleryRead.current) {
-        setPublicMediaAssets(publicMediaPage.items);
-        setPublicMediaCursor(publicMediaPage.nextCursor);
-      }
-    } catch (requestError) {
-      if (read !== profileRead.current) return;
-      setError(formatUiError(requestError, "Couldn’t load your profile. Refresh to try again."));
-    } finally {
-      if (read === profileRead.current) setLoading(false);
-    }
-  }, [accessToken, user]);
-
-  const loadMoreMedia = async (): Promise<void> => {
-    if (!accessToken || !mediaCursor) return;
-    const page = await listMyMediaPage(accessToken, mediaCursor);
-    setMediaAssets(previous => [...previous, ...page.items.filter(item => !previous.some(asset => asset.id === item.id))]);
-    setMediaCursor(page.nextCursor);
-  };
-
-  useEffect(() => {
-    if (!profile) void loadProfileData();
-  }, [loadProfileData, profile]);
+    }).catch(requestError => {
+      if (active) setError(formatUiError(requestError, "Couldn’t load your profile. Refresh to try again."));
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [accessToken, user?.publicUserId, profile]);
 
   const onFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
     const selected = Array.from(event.target.files ?? []);
@@ -357,7 +299,8 @@ function MemberProfile(): JSX.Element {
                         <h3>Add a profile picture</h3>
                       </div>
                       <StatusLabel tone={currentProfilePicture ? "success" : "warning"}>
-                        {currentProfilePicture ? "Approved" : pendingProfilePicture ? "In review" : "No picture yet"}
+                        {currentProfilePicture ? "Approved" : pendingProfilePicture ? "In review"
+                          : ownGallery.error ? "Picture unavailable" : !ownGallery.loaded ? "Loading picture…" : "No picture yet"}
                       </StatusLabel>
                     </div>
                     <p className="muted-text">
@@ -414,12 +357,16 @@ function MemberProfile(): JSX.Element {
                     onRemoveFile={removeUploadFile}
                     onUpload={() => void onUploadMedia()}
                   />
-                  {mediaAssets.length === 0 ? (
+                  {history.loading && <p role="status">Loading uploads…</p>}
+                  {history.error && <Banner tone="error">{history.error}</Banner>}
+                  {history.loaded && mediaAssets.length === 0 && !history.nextCursor ? (
                     <EmptyState title="No media uploaded" body="Add images or videos that help others understand your services." />
                   ) : null}
-                  {mediaCursor ? (
+                  {history.nextCursor || history.error ? (
                     <div style={{ display: "flex", justifyContent: "center" }}>
-                      <Button type="button" variant="secondary" onClick={() => void loadMoreMedia()}>Load more media</Button>
+                      <Button type="button" variant="secondary" disabled={history.loading} onClick={history.next}>
+                        {history.error ? "Retry loading uploads" : "Load more media"}
+                      </Button>
                     </div>
                   ) : null}
                 </Card>
@@ -429,10 +376,12 @@ function MemberProfile(): JSX.Element {
                     <div>
                       <h3 id="profile-gallery-heading">Approved photos and videos</h3>
                     </div>
-                    <StatusLabel tone="success">{profileApprovedMedia.length} approved</StatusLabel>
+                    {ownGallery.loaded && <StatusLabel tone="success">{ownGallery.items.length} approved</StatusLabel>}
                   </div>
-                  <MediaPreviewGrid
-                    items={profileApprovedMedia}
+                  <ProfileGallery
+                    gallery={ownGallery}
+                    reportable={false}
+                    moreLabel="Show more approved media"
                     emptyText="Approved profile photos and videos will appear here."
                     testId="profile-approved-media-grid"
                   />
@@ -446,34 +395,30 @@ function MemberProfile(): JSX.Element {
                 <details className="card-disclosure">
                 <summary>Preview a member’s approved media</summary>
                 <p className="muted-text">Enter a member ID to see approved media you have permission to view.</p>
-                {publicGalleryError && <Banner tone="error">{publicGalleryError}</Banner>}
+                {invalidMember && <Banner tone="error">Enter a valid member ID to load approved media.</Banner>}
                 <div className="grid two" style={{ alignItems: "end" }}>
                   <Field label="Member to preview" hint="Use the ID shown on the member’s profile.">
                     <TextInput data-testid="profile-public-owner-input" value={publicGalleryOwner}
-                      onChange={e => { clearGallery(); setPublicGalleryOwner(e.target.value); }} />
+                      onChange={e => { clearGallery(); setOwnerInput(e.target.value); }} />
                   </Field>
                   <div>
-                    <Button type="button" data-testid="profile-public-load-button" disabled={publicGalleryLoading} onClick={() => void loadPublicGallery()}>
-                      {publicGalleryLoading ? "Loading media" : "View approved media"}
+                    <Button type="button" data-testid="profile-public-load-button" disabled={preview.loading} onClick={loadPublicGallery}>
+                      {preview.loading ? "Loading media" : "View approved media"}
                     </Button>
                   </div>
                 </div>
                 {galleryBlocked && <Banner tone="success">Person blocked.</Banner>}
-                {!galleryBlocked && <MediaPreviewGrid
+                {previewing && <ProfileGallery
+                  gallery={preview}
                   reportable={otherMember}
-                  items={publicMediaAssets.filter((asset) => asset.purpose === "profile")}
+                  suggestConnection
+                  moreLabel="Show more approved photos and videos"
                   emptyText="Approved profile photos and videos will appear here."
                   testId="profile-public-media-grid"
                 />}
-                {otherMember && publicMediaAssets.length > 0 && <SafetyActions key={galleryHandle}
-                  subjectType="member" subjectId={galleryHandle} label={galleryHandle} disabled={publicGalleryLoading}
+                {previewing && otherMember && preview.items.length > 0 && <SafetyActions key={galleryHandle}
+                  subjectType="member" subjectId={galleryHandle} label={galleryHandle} disabled={preview.loading}
                   member={{ handle: galleryHandle, name: galleryHandle, onBlocked: () => { clearGallery(); setGalleryBlocked(true); } }} />}
-                {publicMediaCursor ? (
-                  <div style={{ display: "flex", justifyContent: "center" }}>
-                    <Button type="button" variant="secondary" disabled={publicGalleryLoading}
-                      onClick={() => void loadPublicGallery(publicMediaCursor)}>Show more approved photos and videos</Button>
-                  </div>
-                ) : null}
                 </details>
               </Card>
 

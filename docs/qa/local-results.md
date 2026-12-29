@@ -1,5 +1,22 @@
 # Local verification record
 
+## Job results, invitations and profile galleries
+
+**29 December 2026** · [Search](../brd/marketplace.md#discover-and-general-search) · [People](../brd/marketplace.md#people-worker-discovery-and-invitations) · [Test setup](automation.md#job-results-invitations-and-profile-galleries)
+
+| Check | Local observation |
+|---|---|
+| TC-DSC-011-A and TC-DSC-012-A | The full API package run passed 673 tests with no skips on disposable services. With PostgreSQL and a live local public index, the six search cases kept eligible results when the first indexed job was blocked, rejected, withdrawn or cancelled, an exact category filter missed a substring, or the index lagged. A targeted rerun also confirmed which job the keyword index returned first. |
+| TC-DSC-005-A and TC-DSC-006-A | With 149, 150 and 151 eligible recent jobs, Recommended returned 149, 150 and 150 distinct jobs across pages without a retry warning. Access lost during refill still produced a partial result or an unavailable response when no cards remained. |
+| TC-NFR-007-A | After a hosted fixture timeout, the local HTTP test seeded in batches of at most 100. All 48 traced pages retained their read counts across the original 100 and 1,000 row cohorts. No query or timeout allowance changed. |
+| TC-PPL-006-A, TC-PPL-007-A and TC-SCR-030-A | Four Chromium runs passed without retries at 390 and 1,366 pixels in both themes. Two newly registered members saw outgoing and incoming states. After acceptance in People, a gallery retry on the existing page changed a restriction into a confirmed empty result. Reopening the profile returned Connected. The self gallery and member preview were checked separately. |
+| Clients | Lint, type checks, both web builds and 1,305 tests passed across 216 admin, 487 member web, 408 mobile and 194 shared package tests. Invitation tests covered the canonical member ID, same-key recovery for unexpected status or mismatched receipts, and closed requests. Gallery tests covered access removal, page retries, duplicate items and late replies. Both web badge states passed. |
+| TC-SCR-056-A and TC-VER-008-B | Both installed development clients displayed incoming, outgoing and connected profile states in both themes with matching badge visibility. The Android emulator reproduced a key creation failure with the deferred module load. Both platforms generated a key with the direct import. A private fixture exercised the real command handler with synthetic responses. The 24 header and button views did not exercise a real account, persistent storage, a device restart or physical hardware. |
+| Paired local devices | The installed Android emulator and iPhone simulator clients used the real mobile registration and login functions against fresh local services. Chromium verified both disposable emails. In light mode, Android sent the request and iPhone saw the incoming invitation. Both displayed the connection requirement. After the iPhone client accepted, both showed Connected and the same single relationship in dark mode. The fixture drove the real profile handler and called the acceptance API directly. This did not verify navigation, manual taps, persistence, physical devices or signed releases. |
+| Traceability | 267 QA, five moderation and four capacity tests passed. The catalogue links 454 requirements, 713 test designs and 26 controls. The English inventory covers 75 screens and 197 sources. Translation review remains open. |
+
+Independent source review covered search membership, loss of access, invitation receipts, telemetry and retry keys. Launch still requires independently graded relevance data, representative performance measurements and release checks on physical devices.
+
 ## Confidential safety reports
 
 **29 December 2026** · [Safety and support](../brd/trust-operations.md#safety-reports-and-human-support) · [Test setup](automation.md#confidential-safety-reports)
