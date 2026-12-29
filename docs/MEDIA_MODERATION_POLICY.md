@@ -4,7 +4,7 @@
 
 This policy covers service photos and videos attached to jobs and member profiles, including portfolios, work evidence and before-and-after examples. [Trust operations](brd/trust-operations.md) tracks which controls are implemented and which still need release evidence.
 
-Verification documents stay out of member galleries and ordinary moderation lists. File safety and duration checks apply. Public contact-overlay rules do not apply to identity evidence. Staff preview requires an active verification request for that owner and document. Individual reviewer assignment and entitlement checks remain open under VER-004 and ADM-003.
+Verification documents stay out of member galleries and ordinary moderation lists. File safety and duration checks apply. Public contact-overlay rules do not apply to identity evidence. Staff preview requires an active verification request for that owner and document. Only a verifier with an explicit duty and a current supervisor assignment can preview those documents. VER-004 and ADM-003 track remaining operational checks.
 
 ## Policy Principles
 
