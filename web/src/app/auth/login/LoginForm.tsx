@@ -20,12 +20,12 @@ import { GoogleSignInLink } from "../GoogleSignInLink";
 
 type Failure = ReturnType<typeof signInFailure> | "missingUser" | "missingPassword" | "interrupted" | "verificationError";
 
-export default function LoginForm({ hosted, google, facebook, reset, retry, returnTo }: {
+export default function LoginForm({ hosted, google, facebook, reset, initialFailure, returnTo }: {
   hosted: boolean;
   google: boolean;
   facebook: boolean;
   reset: boolean;
-  retry: boolean;
+  initialFailure: "interrupted" | "verifyEmail" | "emailUnavailable" | "rateLimited" | null;
   returnTo: "/jobs/discover" | "/delete-account";
 }): JSX.Element {
   const query = returnTo === "/delete-account" ? "?next=%2Fdelete-account" : "";
@@ -39,7 +39,7 @@ export default function LoginForm({ hosted, google, facebook, reset, retry, retu
   const pending = useRef(false);
   const active = useRef(true);
   const [loading, setLoading] = useState(false);
-  const [failure, setFailure] = useState<Failure | null>(retry ? "interrupted" : null);
+  const [failure, setFailure] = useState<Failure | null>(initialFailure);
   const error = failure ? copy?.[failure] : sessionError;
 
   useEffect(() => {

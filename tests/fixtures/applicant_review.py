@@ -10,6 +10,8 @@ import time
 from urllib.request import Request, urlopen
 import uuid
 
+from verified_member import register_member
+
 
 def sql(statement, **variables):
     command = ["docker", "exec", "-i", args.postgres_container, "psql", "-XAt", "-U", "postgres",
@@ -33,9 +35,9 @@ def post(path, fields, token=None):
 def owner(platform):
     username = "qa" + secrets.token_hex(5)
     password = "Qa" + secrets.token_hex(12) + "3"
-    session = post("/auth/register", {
+    session = register_member(args.api_port, {
         "username": username, "password": password, "firstName": "Test", "lastName": "Poster",
-        "email": username + "@example.com", "userType": "both",
+        "userType": "both",
         "acceptedLegalAt": datetime.now(timezone.utc).isoformat(), "acceptanceSource": platform,
         "acceptedTermsVersion": "2026-06-14", "acceptedPrivacyPolicyVersion": "2026-06-14",
     })

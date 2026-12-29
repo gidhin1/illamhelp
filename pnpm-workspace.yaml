@@ -6,7 +6,7 @@ packages:
 
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
-  - "minimatch@11.0.10" # GHSA-3924-r96c-gp9w
+  - "node-forge@1.5.0" # CVE-2026-159117 and CVE-2026-161164. Eligible 2027-01-03 18:29:26 UTC.
 trustPolicy: no-downgrade
 trustPolicyExclude:
   - "eslint-import-resolver-typescript"

@@ -25,9 +25,9 @@ vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: host.wrap }));
 vi.mock("lucide-react-native", () => ({ House: () => null, LockKeyhole: () => null }));
 vi.mock("react-native-paper", () => ({
   TouchableRipple: host.button,
-  TextInput: ({ label, placeholder, value, testID, editable, accessibilityLabel }) =>
+  TextInput: ({ label, placeholder, value, testID, editable, accessibilityLabel, maxLength }) =>
     h("input", { "aria-label": accessibilityLabel, id: testID, value, disabled: !editable, readOnly: true,
-      placeholder, "data-floating": label }),
+      placeholder, maxLength, "data-floating": label }),
   Checkbox: { Item: ({ label, status, onPress, disabled, testID, mode }) =>
     h("button", { id: testID, role: "checkbox", "aria-checked": status === "checked",
       "data-mode": mode, disabled, onClick: onPress }, label) }
@@ -39,7 +39,7 @@ vi.mock("../src/theme-context", () => ({
 vi.mock("../src/components", async importOriginal => ({
   ...await importOriginal(),
   SectionCard: ({ title, subtitle, children }) => h("section", null, title, subtitle, children),
-  Banner: ({ message }) => h("span", { role: "alert" }, message)
+  Banner: ({ message, tone, testID }) => h("span", { id: testID, role: tone === "error" ? "alert" : "status" }, message)
 }));
 vi.mock("../src/screens/HostedAuthButtons", () => ({ HostedAuthButtons: () => "Provider options" }));
 vi.mock("../src/AnalyticsConsentBanner", () => ({ AnalyticsConsentBanner: () => "Analytics choice" }));
@@ -85,6 +85,15 @@ function unavailable() {
   expect(submit).not.toHaveBeenCalled();
 }
 
+it("TC-IDN-007-A shows the verification instructions with an empty password sign-in form", async () => {
+  await show({ mode: "login", checkEmail: true });
+  expect(field("auth-verification-banner").textContent).toBe(identity.verifyEmail);
+  expect(field("auth-login-password").value).toBe("");
+  expect(field("auth-login-submit").textContent).toBe(identity.signIn);
+  expect(field("auth-register-submit")).toBeNull();
+  expect(field("auth-register-legal-acceptance")).toBeNull();
+});
+
 it.each(["missing", "blank", "stale"])("TC-LNG-004-E blocks %s registration copy and keeps login available", async kind => {
   if (kind === "missing") Reflect.deleteProperty(registration, "accept");
   if (kind === "blank") registration.passwordHint = " ";
@@ -128,6 +137,7 @@ it.each([1, 1.5])("TC-LNG-004-C keeps complete entry labels outside single-line 
     ["first-name", registration.firstName], ["last-name", registration.lastName], ["email", registration.email],
     ["username", registration.memberId], ["phone", registration.phone], ["password", registration.password]
   ]) checkInput("auth-register-" + key, label);
+  expect(field("auth-register-username").hasAttribute("maxlength")).toBe(false);
   for (const [id, label] of [
     ["auth-register-submit", registration.title], ["auth-open-terms", registration.terms],
     ["auth-open-privacy-policy", registration.privacy], ["auth-open-faq", registration.faq]

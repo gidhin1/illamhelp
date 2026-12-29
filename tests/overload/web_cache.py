@@ -1,5 +1,6 @@
 """After a production web build, check two web processes with shared disposable Redis."""
 from concurrent.futures import ThreadPoolExecutor
+import base64
 import contextlib
 import http.client
 import http.server
@@ -18,10 +19,21 @@ from rehearse import REDIS, docker, free_port, stop, wait_until
 WEB = Path(__file__).resolve().parents[2] / "web"
 
 
+def fixture_token(name):
+    claims = json.dumps(dict(sub="member", jti=name)).encode()
+    return "e30." + base64.urlsafe_b64encode(claims).decode().rstrip("=") + ".fixture"
+
+
 class MemberFixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         profiles = {"Bearer fixture-a": "First member", "Bearer fixture-b": "Second member",
-                    "Bearer renewed": "First member"}
+                    "Bearer " + fixture_token("renewed"): "First member"}
+        if self.path == "/auth/me" and self.headers.get("Authorization") == "Bearer " + fixture_token("renewed"):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(dict(userId="member", tokenSubject="member", publicUserId="worker")).encode())
+            return
         name = profiles.get(self.headers.get("Authorization"))
         if not name or self.path not in ("/jobs/discover", "/people/workers"):
             self.send_error(403)
@@ -57,7 +69,7 @@ class MemberFixture(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
-        self.wfile.write(json.dumps(dict(access_token="renewed", refresh_token="rotated",
+        self.wfile.write(json.dumps(dict(access_token=fixture_token("renewed"), refresh_token="rotated",
                                          expires_in=60, refresh_expires_in=120)).encode())
 
     def log_message(self, *args):
@@ -87,7 +99,7 @@ def check_renewal(redis, upstream, ports, independent, scenario):  # TC-SES-006-
     cookie, marker = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     key = "illamhelp:web:session:" + cookie
     lock = "{" + key + "}:refresh"
-    session = json.dumps(dict(marker=marker, accessToken="expired", refreshToken="initial",
+    session = json.dumps(dict(marker=marker, accessToken=fixture_token("expired"), refreshToken="initial",
                               accessExpires=0, expires=int(time.time() * 1000) + 120_000))
     docker("exec", redis, "redis-cli", "SET", key, session, "EX", "120")
     upstream.calls = []

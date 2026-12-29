@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CURRENT_LEGAL_VERSIONS } from "@illamhelp/shared-types";
 import { onboarding } from "@illamhelp/shared-types/messages/onboarding";
 import { onboardingRecovery, readOnboarding } from "@illamhelp/shared-types/messages/onboardingRecovery";
+import { isMemberId } from "@illamhelp/shared-types/registration";
 import { AnalyticsConsentBanner } from "@/components/analytics/AnalyticsConsentBanner";
 import { SectionHeader } from "@illamhelp/ui-web/section-header";
 import { clearHostedMarker, CONFIRMED_LOGIN_HEADER, hostedSessionMarker } from "@/lib/member-session";
@@ -29,8 +30,10 @@ export default function MemberOnboardingPage(): JSX.Element {
   const [accepted, setAccepted] = useState(false);
   const [login, setLogin] = useState<string | null>(null);
   const [blocked, setBlocked] = useState(false);
+  const [unverified, setUnverified] = useState(false);
   const copy = blocked ? null : readOnboarding(onboarding);
   const loadError = copy?.loadError;
+  const verifyEmail = copy?.verifyEmail;
   // Restoring the bundle in this tab must never restore an old acceptance.
   if (!blocked && !copy) setBlocked(true);
 
@@ -64,6 +67,15 @@ export default function MemberOnboardingPage(): JSX.Element {
         window.location.replace("/auth/login");
         return;
       }
+      if (response.status === 403 && verifyEmail) {
+        const body = await response.json().catch(() => null);
+        if (controller.signal.aborted || hostedSessionMarker() !== login) return;
+        if (body?.code === "EMAIL_VERIFICATION_REQUIRED") {
+          setUnverified(true);
+          setError(verifyEmail);
+          return;
+        }
+      }
       if (!response.ok) throw new Error();
       const setup: unknown = await response.json();
       if (controller.signal.aborted || hostedSessionMarker() !== login) return;
@@ -74,7 +86,7 @@ export default function MemberOnboardingPage(): JSX.Element {
       if (!controller.signal.aborted && hostedSessionMarker() === login) setError(loadError);
     });
     return () => controller.abort();
-  }, [login, loadError]);
+  }, [login, loadError, verifyEmail]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -88,6 +100,8 @@ export default function MemberOnboardingPage(): JSX.Element {
     if (login !== hostedSessionMarker()) return window.location.replace("/auth/login?signin=retry");
     const data = new FormData(event.currentTarget);
     if (!accepted || !data.has("acceptedPolicies") || !event.currentTarget.checkValidity()) return;
+    const username = String(data.get("username") ?? "").trim();
+    if (!isMemberId(username)) return setError(copy.usernameError);
     setSaving(true);
     setError(null);
     try {
@@ -95,7 +109,7 @@ export default function MemberOnboardingPage(): JSX.Element {
         method: "POST",
         headers: { "Content-Type": "application/json", [CONFIRMED_LOGIN_HEADER]: login },
         body: JSON.stringify({
-          username: String(data.get("username") ?? "").trim(),
+          username: username.toLowerCase(),
           firstName: String(data.get("firstName") ?? "").trim(),
           lastName: String(data.get("lastName") ?? "").trim(),
           acceptedTermsVersion: status.termsVersion,
@@ -108,7 +122,11 @@ export default function MemberOnboardingPage(): JSX.Element {
       if (response.status === 403) {
         const body = await response.json().catch(() => null);
         if (hostedSessionMarker() !== login) return;
-        return setError(body?.code === "EMAIL_VERIFICATION_REQUIRED" ? copy.verifyEmail : copy.accessDenied);
+        if (body?.code !== "EMAIL_VERIFICATION_REQUIRED") return setError(copy.accessDenied);
+        setUnverified(true);
+        setStatus(null);
+        setAccepted(false);
+        return setError(copy.verifyEmail);
       }
       if (response.status === 400) return setError(copy.checkDetails);
       if (!response.ok) throw new Error();
@@ -148,7 +166,7 @@ export default function MemberOnboardingPage(): JSX.Element {
           {error && (copy || error === onboardingRecovery.signOutError) && (
             <div className="banner error" role="alert">{error}</div>
           )}
-          {!copy || (!status && error) ? (
+          {unverified ? null : !copy || (!status && error) ? (
             <button type="button" className="button" onClick={() => window.location.reload()}>
               {onboardingRecovery.reload}
             </button>
@@ -169,7 +187,7 @@ export default function MemberOnboardingPage(): JSX.Element {
               <div className="field">
                 <label className="field-label" htmlFor="username">{copy.username}</label>
                 <input id="username" required name="username" autoComplete="username" autoCapitalize="none" spellCheck={false}
-                  minLength={3} maxLength={40} pattern={"[A-Za-z0-9._\\-]{3,40}"} aria-describedby="username-hint" />
+                  aria-describedby="username-hint" />
                 <span id="username-hint" className="field-hint">{copy.usernameHint}</span>
               </div>
               <div>
@@ -194,7 +212,7 @@ export default function MemberOnboardingPage(): JSX.Element {
             <button type="button" className={`button ghost ${styles.provider}`} onClick={signOut}>
               {onboardingRecovery.signOut}
             </button>
-            <Link href="/delete-account" className={styles.help}>{onboardingRecovery.reviewDeletion}</Link>
+            {!unverified && <Link href="/delete-account" className={styles.help}>{onboardingRecovery.reviewDeletion}</Link>}
           </div>
         </div>
         <div className={styles.privacyChoice}><AnalyticsConsentBanner inline /></div>

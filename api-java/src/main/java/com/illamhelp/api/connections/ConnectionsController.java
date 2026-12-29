@@ -1,6 +1,7 @@
 package com.illamhelp.api.connections;
 
 import com.illamhelp.api.common.CurrentUser;
+import com.illamhelp.api.common.MemberId;
 import com.illamhelp.api.common.CommandReceipts;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -42,8 +43,8 @@ public class ConnectionsController {
       @RequestHeader("Idempotency-Key") String key) {
     String actor = CurrentUser.fromJwt(jwt).userId();
     return commands.run(actor, "connections.request", key, null, request,
-        () -> service.request(actor,
-        new ConnectionsService.ConnectionRequestInput(request.targetUserId(), request.targetQuery())), result -> service.replay(result, actor, "request"));
+        () -> service.request(actor, request.targetUserId()),
+        result -> service.replay(result, actor, "request"));
   }
 
   @PostMapping("/connections/{id}/accept")
@@ -83,11 +84,10 @@ public class ConnectionsController {
   }
 
   public record MemberBlockRequest(
-      @NotBlank @Size(min = 3, max = 64) @Pattern(regexp = "[a-zA-Z0-9._-]+") String targetUserId) {}
+      @NotBlank @Size(min = MemberId.MIN, max = MemberId.MAX) @Pattern(regexp = MemberId.FORMAT) String targetUserId) {}
 
   public record MemberBlockResponse(String status) {}
 
-  public record ConnectionRequest(@Size(min = 3, max = 40) String targetUserId,
-      @Size(min = 2, max = 120) String targetQuery) {
-  }
+  public record ConnectionRequest(
+      @NotBlank @Size(min = MemberId.MIN, max = MemberId.MAX) @Pattern(regexp = MemberId.FORMAT) String targetUserId) {}
 }

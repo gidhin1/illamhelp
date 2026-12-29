@@ -54,6 +54,8 @@ public class SecurityConfig {
             .requestMatchers(HttpMethod.GET, "/api/health", "/api/health/live", "/api/health/startup").permitAll()
             .requestMatchers(publicJsonAuth).permitAll()
             .requestMatchers(HttpMethod.GET, "/api/media/public/**").permitAll()
+            .requestMatchers(HttpMethod.GET, properties.apiPrefix() + "/auth/me").authenticated()
+            .requestMatchers(HttpMethod.POST, properties.apiPrefix() + "/auth/member-email-verification").authenticated()
             .requestMatchers(HttpMethod.POST, properties.apiPrefix() + "/auth/account-deletion").authenticated()
             .requestMatchers(HttpMethod.GET, properties.apiPrefix() + "/auth/member-onboarding").authenticated()
             .requestMatchers(HttpMethod.POST, properties.apiPrefix() + "/auth/member-onboarding").authenticated()

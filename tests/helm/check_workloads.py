@@ -256,14 +256,61 @@ class WorkloadTest(unittest.TestCase):
         self.assertNotIn("kcadm.sh", guard)
         web = {"WEB_AUTH_ORIGIN": "https://member.example.test", "WEB_AUTH_CLIENT_SECRET": "fixture"}
         android = {"ANDROID_AUTH_REDIRECT_URI": "https://member.example.test/auth/android/callback"}
+        smtp = {"KEYCLOAK_SMTP_CONFIG": json.dumps({"host": "relay.example.test", "from": "sender@example.test"})}
         for settings, success in (
-            (web, True), (android, True), (web | android, True), (web | {"KEYCLOAK_SMTP_CONFIG": "{}"}, True),
+            (web, True), (android, True), (web | android, True), (web | smtp, True),
+            (smtp, True), (android | smtp, True), (web | android | smtp, True),
+            (smtp | {"WEB_AUTH_CLIENT_SECRET": "fixture"}, False), ({"KEYCLOAK_SMTP_CONFIG": " "}, False),
+            (web | {"KEYCLOAK_SMTP_CONFIG": '{"host":"relay.example.test"}'}, False),
             ({}, False), ({"WEB_AUTH_ORIGIN": "https://member.example.test"}, False),
             (android | {"WEB_AUTH_CLIENT_SECRET": "fixture"}, False), ({"KEYCLOAK_SMTP_CONFIG": "{}"}, False),
             (web | {"ANDROID_AUTH_REDIRECT_URI": "http://member.example.test/auth/android/callback"}, False)
         ):
             result = subprocess.run(["/bin/bash", "-c", guard], env=settings, capture_output=True, timeout=5)
             self.assertEqual(result.returncode == 0, success, sorted(settings))
+
+    def test_private_mail_capture_and_independent_smtp(self):
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", "/dev/null", "-f", "infra/docker-compose.yml",
+             "config", "--no-interpolate", "--format", "json"],
+            cwd=ROOT, check=True, capture_output=True, timeout=30,
+        )
+        services = json.loads(result.stdout)["services"]
+        mailbox = services["mailpit"]
+        self.assertEqual(mailbox["network_mode"], "service:keycloak")
+        self.assertEqual(mailbox["environment"], {"MP_SMTP_BIND_ADDR": "127.0.0.1:1025"})
+        self.assertFalse(mailbox.get("ports"))
+        self.assertEqual({(port["host_ip"], int(port["published"]), port["target"])
+                          for port in services["keycloak"]["ports"]},
+                         {("127.0.0.1", 8080, 8080), ("127.0.0.1", 8025, 8025)})
+
+        resources = render("illamhelp-local-infra", INFRA, "--set", "mailpit.enabled=true")
+        mail, = (pod for pod in pods(resources) if pod["metadata"]["labels"][ROLE] == "mailpit")
+        self.assertEqual(mail["spec"]["containers"][0]["image"], mailbox["image"])
+        service, = (s for s in manifests(resources, "Service") if s["metadata"]["name"] == INFRA + "-mailpit")
+        self.assertEqual(service["spec"].get("type", "ClusterIP"), "ClusterIP")
+        self.assertEqual({port["port"] for port in service["spec"]["ports"]}, {1025, 8025})
+        job, = (j for j in manifests(resources, "Job") if j["metadata"]["labels"][ROLE] == "keycloak-bootstrap")
+        setup = job["spec"]["template"]["spec"]["containers"][0]["args"][0]
+        guard = setup.split("KC_URL=", 1)[0]
+        conflict = subprocess.run(["/bin/bash", "-c", guard], env={"KEYCLOAK_SMTP_CONFIG": "external"},
+                                  capture_output=True, timeout=5)
+        self.assertNotEqual(conflict.returncode, 0)
+
+        # Exercise the rendered SMTP choice and the real setup script without contacting Keycloak.
+        script = (ROOT / "charts/illamhelp-local-infra/files/configure-member-clients.sh").read_text()
+        stub = 'record_settings() { printf "%s\\n" "$@"; }\n'
+        local = {"host": INFRA + "-mailpit", "from": "noreply@example.test", "port": "1025",
+                 "auth": "false", "ssl": "false", "starttls": "false"}
+        relay = {"host": "relay.example.test", "from": "sender@example.test"}
+        for prefix, env, expected in ((guard, {}, local), ("", {"KEYCLOAK_SMTP_CONFIG": json.dumps(relay)}, relay)):
+            result = subprocess.run(["/bin/bash", "-s"], env=env, text=True, check=True, timeout=5,
+                                    input=prefix + stub + script.replace("kc=/opt/keycloak/bin/kcadm.sh", "kc=record_settings"),
+                                    capture_output=True)
+            *command, settings = result.stdout.splitlines()
+            self.assertEqual(command, ["update", "realms/illamhelp", "-s"])
+            self.assertTrue(settings.startswith("smtpServer="))
+            self.assertEqual(json.loads(settings.removeprefix("smtpServer=")), expected)
 
     def test_member_provisioning_uses_exact_callbacks(self):
         resources = render("illamhelp-local-infra", INFRA, "--set", "keycloak.memberWebSecretName=member-login")

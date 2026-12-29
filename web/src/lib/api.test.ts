@@ -34,6 +34,7 @@ import {
   register,
   reportSafetyConcern,
   requestConsentAccess,
+  requestConnection,
   resolveConsentRequest,
   revokeConsent,
   revokeJobAssignment,
@@ -376,10 +377,14 @@ describe("web API client", () => {
   });
 
   it("serializes policy acceptance during registration", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ accessToken: "token" }));
+    const receipt = { code: "EMAIL_VERIFICATION_REQUIRED" };
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(receipt, 202))
+      .mockResolvedValueOnce(jsonResponse(receipt, 200))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: "token" }, 202))
+      .mockResolvedValueOnce(jsonResponse({ ...receipt, refreshToken: "token" }, 202));
     vi.stubGlobal("fetch", fetchMock);
 
-    await register({
+    const payload = {
       username: "member",
       email: "member@example.com",
       password: "StrongPass#2026",
@@ -388,7 +393,9 @@ describe("web API client", () => {
       acceptedPrivacyPolicyVersion: "2026-06-14",
       acceptedLegalAt: "2026-06-14T12:00:00Z",
       acceptanceSource: "web"
-    });
+    } as const;
+    await expect(register(payload)).resolves.toEqual(receipt);
+    for (let bad = 0; bad < 3; bad++) await expect(register(payload)).rejects.toThrow();
 
     expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/api/auth/register");
     expect(fetchMock.mock.calls[0][1]).toMatchObject({
@@ -563,6 +570,22 @@ describe("web API client", () => {
     expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({
       editToken: "edit", sharingToken: "reviewed", email: "work@example.test", clearFields: ["alternatePhone"]
     });
+  });
+
+  it.each([40, 41, 64])("TC-IDN-004-A keeps the full %i-character member ID through invitation and contact checks", async length => {
+    const ownerUserId = "-" + "a".repeat(length - 2) + ".";
+    const send = vi.fn().mockResolvedValueOnce(jsonResponse({ id: "pair" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "request" }))
+      .mockResolvedValueOnce(jsonResponse({ allowed: false }));
+    vi.stubGlobal("fetch", send);
+    const result = { targetUserId: ownerUserId, displayName: "Private name" };
+    await requestConnection(result, "token", "search");
+    await requestConsentAccess({ ownerUserId, connectionId: "pair", requestedFields: ["phone"], purpose: "Arrange visit" }, "token");
+    await canViewConsent({ ownerUserId, field: "phone" }, "token");
+    expect(send.mock.calls[0][0]).toBe("http://localhost:4000/api/connections/request");
+    expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ targetUserId: ownerUserId });
+    expect(JSON.parse(send.mock.calls[1][1].body).ownerUserId).toBe(ownerUserId);
+    expect(JSON.parse(send.mock.calls[2][1].body)).toEqual({ ownerUserId, field: "phone" });
   });
 
   it("serializes consent, media, and notification mutations", async () => {

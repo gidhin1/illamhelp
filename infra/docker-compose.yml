@@ -137,6 +137,8 @@ services:
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
     ports:
       - "127.0.0.1:8080:8080"
+      # Mailpit shares this network namespace. Expose only its inbox on host loopback.
+      - "127.0.0.1:8025:8025"
     volumes:
       - type: bind
         source: ../charts/illamhelp-local-infra/files/keycloak/themes/illamhelp/login/theme.properties
@@ -156,6 +158,17 @@ services:
       timeout: 10s
       retries: 10
       start_period: 30s
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    container_name: illamhelp-mailpit
+    restart: unless-stopped
+    network_mode: "service:keycloak"
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MP_SMTP_BIND_ADDR: "127.0.0.1:1025"
 
   opa:
     image: openpolicyagent/opa@sha256:564adcf7657817d3d8cab1ef6ae2612744209ddbe5e1b9773626fb2602c04db5

@@ -8,7 +8,12 @@ const input = {
 };
 
 describe("TC-LNG-004-E direct registration", () => {
-  it("accepts trimmed names, the direct ID range and optional fields", () => {
+  it.each([3, 40, 41, 64])("TC-IDN-004-A accepts a %i-character member ID including punctuation at the edges", length => {
+    const username = " ." + "A".repeat(length - 2) + "- ";
+    expect(registrationProblem({ ...input, username })).toBeNull();
+  });
+
+  it("accepts trimmed names, the shared ID range and optional fields", () => {
     expect(registrationProblem(input)).toBeNull();
     expect(registrationProblem({
       ...input, firstName: "आशा", lastName: " S ", email: " member@example.test ",
@@ -21,6 +26,7 @@ describe("TC-LNG-004-E direct registration", () => {
     ["firstName", " a ", "firstNameError"], ["firstName", "a".repeat(81), "firstNameError"],
     ["lastName", "a".repeat(81), "lastNameError"], ["username", "xx", "memberIdError"],
     ["username", "x".repeat(65), "memberIdError"], ["username", "name@example", "memberIdError"],
+    ["username", "member id", "memberIdError"], ["username", "member/id", "memberIdError"],
     ["username", "मीरा", "memberIdError"], ["username", "abK", "memberIdError"],
     ["email", "bad@@example.test", "emailError"], ["email", "a".repeat(113) + "@ex.test", "emailError"],
     ["email", "a..b@example.test", "emailError"], ["email", "member@bad..domain", "emailError"],

@@ -5,6 +5,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { verifyFixtureEmail } from './verify-email.mjs';
 import legal from './legal.cjs';
 const { CURRENT_LEGAL_VERSIONS } = legal;
 import mediaClient from './media-client.cjs';
@@ -42,8 +43,9 @@ async function request(path, token, body, timeoutMs = 6000) {
     headers['Idempotency-Key'] = Math.floor(Date.now()/1000) + '.' + randomUUID();
   }
   const response = await trackedFetch(path.startsWith('/auth/') ? 'identity' : 'api', api + path, {method: body ? 'POST' : 'GET', headers,
-    body: body && JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs)});
-  if (response.status !== (body ? 201 : 200)) {
+    body: body && JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(timeoutMs)});
+  const expected = path === '/auth/register' ? 202 : body ? 201 : 200;
+  if (response.status !== expected) {
     await response.body?.cancel();
     throw Object.assign(new Error('Unexpected HTTP status'), {statusCode: response.status});
   }
@@ -53,10 +55,15 @@ async function request(path, token, body, timeoutMs = 6000) {
 async function register() {
   for (let i = 0; i < input.members; i++) {
     const username = 'load_'+input.run+'_'+i;
-    const session = await request('/auth/register', null, {username, password: randomBytes(24).toString('hex') + 'A1z',
-      firstName:'Local', lastName:'Member', email:username+'@example.test', userType:'both',
+    const password = randomBytes(24).toString('hex') + 'A1z';
+    const email = username + '@example.test';
+    const receipt = await request('/auth/register', null, {username, password, email,
+      firstName:'Local', lastName:'Member', userType:'both',
       acceptedTermsVersion:CURRENT_LEGAL_VERSIONS.terms, acceptedPrivacyPolicyVersion:CURRENT_LEGAL_VERSIONS.privacyPolicy,
       acceptedLegalAt:new Date().toISOString(), acceptanceSource:'web'}, 45000);
+    await verifyFixtureEmail(email, receipt, {kindCluster: true});
+    const session = await request('/auth/login', null, {username, password}, 45000);
+    assert.ok(session.accessToken && session.refreshToken && session.userId);
     sessions.push(session);
     saveSessions();
   }

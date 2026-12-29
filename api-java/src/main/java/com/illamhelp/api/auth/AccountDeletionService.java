@@ -32,7 +32,8 @@ public class AccountDeletionService {
     if (!"DELETE".equals(confirmation)) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Type DELETE to confirm.");
     }
-    if (!MemberOnboarding.acceptsClient(token, props.keycloakClientId())) {
+    if (MemberOnboarding.STAFF_CLIENT.equals(token.getClaimAsString("azp"))
+        || !MemberOnboarding.acceptsClient(token, props.keycloakClientId())) {
       throw new ApiException(HttpStatus.FORBIDDEN, "Sign in with the IllamHelp member app.");
     }
     UUID userId;
@@ -42,6 +43,7 @@ public class AccountDeletionService {
       throw new ApiException(HttpStatus.FORBIDDEN, "Invalid member identity. Sign in again.");
     }
     CurrentUser.fromJwt(token, props.keycloakClientId()).roles().forEach(AccountDeletionService::rejectStaff);
+    MemberOnboarding.requireVerifiedEmail(token);
     if (users.isDeleted(userId)) return;
     Object authTime = token.getClaim("auth_time");
     Instant signedInAt;
@@ -63,6 +65,9 @@ public class AccountDeletionService {
       throw new ApiException(HttpStatus.FORBIDDEN, "Sign out and sign back in before deleting your account.");
     }
     users.lockMember(userId).ifPresent(member -> rejectStaff(member.getRole()));
+    if (users.pendingEmail(userId)) {
+      throw new ApiException(HttpStatus.FORBIDDEN, "Verify your email and sign in again before deleting this account.");
+    }
     if (deletions.hasActiveBooking(userId)) {
       throw new ApiException(HttpStatus.CONFLICT, "Finish or cancel your active bookings before deleting your account.",
           "DELETION_ACTIVE_BOOKING");

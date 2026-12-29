@@ -3,6 +3,7 @@ import { useState } from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { memberCommands } from "@illamhelp/shared-types";
+import { identity as signInCopy } from "@illamhelp/shared-types/messages/identity";
 import { CONFIRMED_LOGIN_HEADER, WEB_SESSION_MARKER } from "@/lib/member-session";
 import type { AuthSessionResponse } from "@/lib/api";
 import { SessionProvider, useSession } from "./SessionProvider";
@@ -67,6 +68,20 @@ afterEach(() => {
   clearRefreshToken();
   document.cookie = WEB_SESSION_MARKER + "=; Max-Age=0; path=/";
   vi.unstubAllGlobals();
+});
+
+it("TC-IDN-007-A retires an unverified hosted login on restore without requesting another email", async () => {
+  hosted(first);
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ code: "EMAIL_VERIFICATION_REQUIRED" }, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ success: true }));
+  vi.stubGlobal("fetch", send);
+  renderAccount();
+  await screen.findByText(signInCopy.verifyEmail);
+  expect(screen.getByText("Visitor")).toBeDefined();
+  expect(document.cookie).not.toContain(first);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][0]).toBe("/api/member/logout");
+  expect(send.mock.calls[1][1].headers[CONFIRMED_LOGIN_HEADER]).toBe(first);
 });
 
 it("TC-LNG-004-E waits for the matching member before publishing a direct sign-in", async () => {

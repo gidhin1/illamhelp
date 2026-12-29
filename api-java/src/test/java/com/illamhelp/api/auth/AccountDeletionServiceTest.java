@@ -77,6 +77,7 @@ class AccountDeletionServiceTest {
 
   private Jwt.Builder token() {
     return Jwt.withTokenValue("fixture").header("alg", "RS256").subject(member.toString())
+        .claim("email", "verified@example.test").claim("email_verified", true)
         .claim("typ", "Bearer").claim("azp", "illamhelp-api").claim("sid", "member-session");
   }
 }

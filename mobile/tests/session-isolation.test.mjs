@@ -10,7 +10,7 @@ import { onboarding } from "@illamhelp/shared-types/messages/onboarding";
 import { registration } from "@illamhelp/shared-types/messages/registration";
 import { registrationRecovery } from "@illamhelp/shared-types/messages/registrationRecovery";
 import { trackEvent } from "../src/analytics";
-import { ApiRequestError, authMe, completeMemberOnboarding, login, logoutSession, memberOnboarding, refreshSession, register } from "../src/api";
+import { ApiRequestError, authMe, completeMemberOnboarding, login, logoutSession, memberOnboarding, refreshSession, register, sendMemberVerification } from "../src/api";
 import { createHostedRenewal, nativeSession, restoreHostedSession, revokeHostedSession, saveHostedRefresh, startHostedAuth } from "../src/hosted-auth";
 
 // Render the real session owner. Host stubs expose the same screen callbacks
@@ -54,7 +54,7 @@ vi.mock("../src/api", () => ({
     constructor(message, status, code) { super(message); this.status = status; this.code = code; }
   },
   authMe: vi.fn(), login: vi.fn(), register: vi.fn(), logoutSession: vi.fn(), refreshSession: vi.fn(),
-  completeMemberOnboarding: vi.fn(), memberOnboarding: vi.fn()
+  completeMemberOnboarding: vi.fn(), memberOnboarding: vi.fn(), sendMemberVerification: vi.fn()
 }));
 
 const auth = () => host.auth.mock.lastCall[0];
@@ -80,7 +80,8 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   host.initialUrl.mockReturnValue(new Promise(resolve => { deliverInitialUrl = resolve; }));
   login.mockImplementation(async form => credentials(form.username));
-  register.mockImplementation(async form => credentials(form.username));
+  register.mockResolvedValue({ code: "EMAIL_VERIFICATION_REQUIRED" });
+  sendMemberVerification.mockResolvedValue(undefined);
   authMe.mockImplementation(async userId => identity(userId));
   logoutSession.mockResolvedValue(undefined);
   root = createRoot(globalThis.document.body);
@@ -104,11 +105,18 @@ it.each([
   [401, undefined, "invalidCredentials"],
   [429, "RATE_LIMITED", "rateLimited"],
   [403, "REGISTRATION_INCOMPLETE", "incomplete"],
+  [403, "EMAIL_VERIFICATION_REQUIRED", "verifyEmail"],
+  [503, "EMAIL_VERIFICATION_UNAVAILABLE", "emailUnavailable"],
+  [503, "EMAIL_VERIFICATION_REQUIRED", "signInError"],
+  [403, "EMAIL_VERIFICATION_UNAVAILABLE", "signInError"],
   [503, "REGISTRATION_INCOMPLETE", "signInError"]
 ])("TC-LNG-004-E selects safe sign-in guidance for %i", async (status, code, key) => {
   login.mockRejectedValueOnce(new ApiRequestError("private-marker", status, code));
   await act(() => auth().onLogin());
   expect(auth().error).toBe(originalSignIn[key]);
+  expect(auth().loginForm).toEqual({ username: "first", password: "" });
+  expect(authMe).not.toHaveBeenCalled();
+  expect(saveHostedRefresh).not.toHaveBeenCalled();
   expect(host.signedIn).not.toHaveBeenCalled();
 });
 
@@ -146,6 +154,17 @@ it("TC-LNG-004-E recovers from a failed Android restore without exposing altered
   expect(restoreHostedSession).toHaveBeenCalledOnce();
 });
 
+it("TC-IDN-007-A refuses an unverified Android restore without sending email", async () => {
+  host.platform.OS = "android";
+  restoreHostedSession.mockRejectedValueOnce(new ApiRequestError("private", 403, "EMAIL_VERIFICATION_REQUIRED"));
+  await act(async () => root.render(h(App, { key: "restore" })));
+  expect(auth().error).toBe(signInCopy.verifyEmail);
+  expect(sendMemberVerification).not.toHaveBeenCalled();
+  expect(saveHostedRefresh).not.toHaveBeenCalled();
+  expect(host.setup).not.toHaveBeenCalled();
+  expect(host.signedIn).not.toHaveBeenCalled();
+});
+
 it("TC-LNG-004-E cannot activate a delayed login after instructions disappear and return", async () => {
   let confirm;
   authMe.mockImplementationOnce(() => new Promise(resolve => { confirm = resolve; }));
@@ -167,7 +186,12 @@ it("TC-LNG-004-E cannot activate a delayed login after instructions disappear an
 it.each(["onLogin", "onRegister"])("TC-SES-005-B clears both form drafts and acceptance after %s", async action => {
   if (action === "onRegister") await act(async () => auth().setMode("register"));
   await act(() => auth()[action]());
-  await act(async () => { member().signOut(); });
+  if (action === "onLogin") await act(async () => { member().signOut(); });
+  else {
+    expect(host.signedIn).not.toHaveBeenCalled();
+    expect(auth().mode).toBe("login");
+    expect(auth().checkEmail).toBe(true);
+  }
   expect(auth().loginForm).toEqual({ username: "", password: "" });
   expect(auth().registerForm).toEqual({
     firstName: "", lastName: "", email: "", phone: "", username: "", password: "", legalAccepted: false
@@ -217,6 +241,8 @@ it("TC-SES-007-A rejects a session when the authenticated member differs from th
   expect(auth().error).toBe("We couldn’t verify your sign-in. Try again.");
   expect(logoutSession).toHaveBeenCalledExactlyOnceWith("first-refresh");
   expect(auth().busy).toBe(false);
+  expect(auth().loginForm.password).toBe("");
+  await act(async () => auth().setLoginForm({ username: "first", password: "retyped" }));
   await act(() => auth().onLogin());
   expect(member().user.userId).toBe("first");
 });
@@ -270,6 +296,14 @@ it("TC-LNG-004-E submits one normalized registration with the current mobile rec
     acceptedTermsVersion: CURRENT_LEGAL_VERSIONS.terms, acceptedPrivacyPolicyVersion: CURRENT_LEGAL_VERSIONS.privacyPolicy
   });
   expect(trackEvent).toHaveBeenCalledExactlyOnceWith("signup_started", { surface: "mobile", source: "register_form" });
+  expect(auth().mode).toBe("login");
+  expect(auth().checkEmail).toBe(true);
+  expect(authMe).not.toHaveBeenCalled();
+  expect(host.signedIn).not.toHaveBeenCalled();
+  expect(host.setup).not.toHaveBeenCalled();
+  expect(saveHostedRefresh).not.toHaveBeenCalled();
+  await act(async () => auth().setLoginForm({ username: "second", password: "retyped" }));
+  await act(() => auth().onLogin());
   expect(member().user.userId).toBe("second");
 });
 
@@ -279,33 +313,46 @@ it.each([
   ["different subject", { ...identity("second"), tokenSubject: "another" }],
   ["different public ID", { ...identity("second"), publicUserId: "another" }]
 ])("TC-LNG-004-E discards the new grant after an %s identity reply", async (_label, reply) => {
-  await act(async () => auth().setMode("register"));
+  await act(async () => auth().setLoginForm({ username: "second", password: "retyped" }));
   authMe.mockResolvedValueOnce(reply);
-  await act(() => auth().onRegister());
+  await act(() => auth().onLogin());
   expect(logoutSession).toHaveBeenCalledExactlyOnceWith("second-refresh");
-  expect(auth().error).toBe(original.unconfirmed);
-  expect(auth().registerForm).toEqual({ ...draft, password: "", legalAccepted: false });
+  expect(auth().error).toBe(originalSignIn.verificationError);
+  expect(auth().loginForm.password).toBe("");
   expect(host.signedIn).not.toHaveBeenCalled();
 });
 
-it("TC-LNG-004-E rejects an incomplete registration grant before requesting the member", async () => {
-  await act(async () => auth().setMode("register"));
-  register.mockResolvedValueOnce({ ...credentials("second"), publicUserId: " " });
-  await act(() => auth().onRegister());
+it("TC-LNG-004-E rejects an incomplete sign-in grant before requesting the member", async () => {
+  login.mockResolvedValueOnce({ ...credentials("second"), publicUserId: " " });
+  await act(() => auth().onLogin());
   expect(authMe).not.toHaveBeenCalled();
   expect(logoutSession).toHaveBeenCalledExactlyOnceWith("second-refresh");
-  expect(auth().error).toBe(original.unconfirmed);
+  expect(auth().error).toBe(originalSignIn.verificationError);
   expect(host.signedIn).not.toHaveBeenCalled();
 });
 
-it("TC-LNG-004-E treats a failure after creating the account as unconfirmed", async () => {
+it("TC-IDN-007-A directs members to sign in after a verification delivery failure", async () => {
   await act(async () => auth().setMode("register"));
-  authMe.mockRejectedValueOnce(new ApiRequestError("private-marker", 409));
-  await act(() => auth().onRegister());
+  register.mockRejectedValueOnce(new ApiRequestError("private-marker", 503, "EMAIL_VERIFICATION_UNAVAILABLE"));
+  const submit = auth().onRegister;
+  await act(submit);
+  await act(submit);
   expect(register).toHaveBeenCalledOnce();
-  expect(logoutSession).toHaveBeenCalledExactlyOnceWith("second-refresh");
-  expect(auth().error).toBe(original.unconfirmed);
-  expect(auth().registerForm).toEqual({ ...draft, password: "", legalAccepted: false });
+  expect(authMe).not.toHaveBeenCalled();
+  expect(auth().mode).toBe("login");
+  expect(auth().error).toBe(originalSignIn.emailUnavailable);
+  expect(auth().registerForm.password).toBe("");
+  expect(auth().registerForm.legalAccepted).toBe(false);
+  expect(auth().checkEmail).toBe(false);
+  expect(host.signedIn).not.toHaveBeenCalled();
+});
+
+it("TC-IDN-007-A discards a login that loses verification during identity confirmation", async () => {
+  authMe.mockRejectedValueOnce(new ApiRequestError("private-marker", 403, "EMAIL_VERIFICATION_REQUIRED"));
+  await act(() => auth().onLogin());
+  expect(logoutSession).toHaveBeenCalledExactlyOnceWith("first-refresh");
+  expect(auth().error).toBe(originalSignIn.verifyEmail);
+  expect(auth().loginForm.password).toBe("");
   expect(host.signedIn).not.toHaveBeenCalled();
 });
 
@@ -344,6 +391,7 @@ it("TC-LNG-004-E clears both passwords on tab changes and invalidates earlier su
 
 it.each([
   [{ username: "ab" }, "memberIdError"], [{ password: "lowercase" }, "passwordError"],
+  [{ username: "a".repeat(65) }, "memberIdError"], [{ username: "abK" }, "memberIdError"],
   [{ legalAccepted: false }, "acceptError"]
 ])("TC-LNG-004-E validates direct registration before a request (%s)", async (change, key) => {
   await act(async () => {
@@ -387,7 +435,10 @@ it.each(["registration", "onboarding"])(
     expect(host.signedIn).not.toHaveBeenCalled();
     expect(host.setup).not.toHaveBeenCalled();
     await act(async () => { finish(); await pending; });
-    if (path === "registration") expect(member().user.userId).toBe("second");
+    if (path === "registration") {
+      expect(auth().checkEmail).toBe(true);
+      expect(host.signedIn).not.toHaveBeenCalled();
+    }
     else expect(host.setup.mock.lastCall[0].accessToken).toBe("second");
     expect(saveHostedRefresh).toHaveBeenCalledOnce();
   }
@@ -401,7 +452,8 @@ it.each(["registration", "onboarding"])(
     expect(host.signedIn).not.toHaveBeenCalled();
     expect(host.setup).not.toHaveBeenCalled();
     expect(auth().busy).toBe(false);
-    expect(path === "registration" ? logoutSession : revokeHostedSession).toHaveBeenCalledExactlyOnceWith("second-refresh");
+    if (path === "registration") expect(register).not.toHaveBeenCalled();
+    else expect(revokeHostedSession).toHaveBeenCalledExactlyOnceWith("second-refresh");
   }
 );
 
@@ -465,6 +517,17 @@ it.each([[503, "SERVICE_BUSY"], [429, "RATE_LIMITED"]])(
   }
 );
 
+it("TC-IDN-007-A ends renewal and returns to verification without sending another email", async () => {
+  await expiringLogin();
+  refreshSession.mockRejectedValueOnce(new ApiRequestError("private", 403, "EMAIL_VERIFICATION_REQUIRED"));
+  await advance(90_000);
+  expect(refreshSession).toHaveBeenCalledOnce();
+  expect(logoutSession).toHaveBeenCalledExactlyOnceWith("first-refresh");
+  expect(sendMemberVerification).not.toHaveBeenCalled();
+  expect(auth().error).toBe(signInCopy.verifyEmail);
+  expect(auth().loginForm.password).toBe("");
+});
+
 it.each([
   ["unconfirmed exchange", new ApiRequestError("Lost", 503, "REFRESH_UNCONFIRMED")],
   ["interrupted body", new Error("Lost reply")],
@@ -515,7 +578,43 @@ it.each([
 });
 
 it.each([
-  [400, null, "checkDetails"], [401, null, "expired"], [403, "EMAIL_VERIFICATION_REQUIRED", "verifyEmail"],
+  [403, "EMAIL_VERIFICATION_REQUIRED", 202, "verifyEmail"],
+  [403, "EMAIL_VERIFICATION_REQUIRED", 503, "emailUnavailable"],
+  [403, "EMAIL_VERIFICATION_REQUIRED", 429, "rateLimited"],
+  [500, "EMAIL_VERIFICATION_REQUIRED", 0, null],
+  [403, "OTHER_DENIAL", 0, null]
+])("TC-IDN-007-A stops hosted setup at a denied status and resends only for unverified email (%#)", async (status, code, delivery, key) => {
+  await afterRefusedAndroidRestore();
+  memberOnboarding.mockRejectedValueOnce(new ApiRequestError("private", status, code));
+  if (delivery >= 400) sendMemberVerification.mockRejectedValueOnce(
+    new ApiRequestError("private", delivery, "EMAIL_VERIFICATION_UNAVAILABLE"));
+  await act(async () => { await Promise.all([auth().onHosted("password"), auth().onHosted("password")]); });
+  if (delivery) expect(sendMemberVerification).toHaveBeenCalledExactlyOnceWith("second");
+  else expect(sendMemberVerification).not.toHaveBeenCalled();
+  expect(revokeHostedSession).toHaveBeenCalledExactlyOnceWith("second-refresh");
+  expect(saveHostedRefresh).not.toHaveBeenCalled();
+  expect(auth().error).toBe(key ? signInCopy[key] : nativeIdentity.hostedError);
+  expect(nativeSession).not.toHaveBeenCalled();
+  expect(host.setup).not.toHaveBeenCalled();
+  expect(host.signedIn).not.toHaveBeenCalled();
+});
+
+it("TC-IDN-007-A drops setup and credentials if verification is lost before submission", async () => {
+  await startSetup();
+  completeMemberOnboarding.mockRejectedValueOnce(new ApiRequestError("private", 403, "EMAIL_VERIFICATION_REQUIRED"));
+  const submit = setup().onSubmit;
+  await act(() => submit(profile));
+  await act(() => submit(profile));
+  expect(completeMemberOnboarding).toHaveBeenCalledOnce();
+  expect(auth().error).toBe(signInCopy.verifyEmail);
+  expect(revokeHostedSession).toHaveBeenCalledExactlyOnceWith("second-refresh");
+  expect(sendMemberVerification).not.toHaveBeenCalled();
+  expect(nativeSession).not.toHaveBeenCalled();
+  expect(host.signedIn).not.toHaveBeenCalled();
+});
+
+it.each([
+  [400, null, "checkDetails"], [401, null, "expired"],
   [403, "OTHER_DENIAL", "accessDenied"], [403, undefined, "accessDenied"], [409, null, "usernameTaken"],
   [500, "EMAIL_VERIFICATION_REQUIRED", "saveError"], [0, undefined, "saveError"]
 ])("TC-LNG-004-E maps native setup failures (%i, %s) to safe %s wording", async (status, code, key) => {

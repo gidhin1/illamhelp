@@ -19,7 +19,7 @@ export function readOnboarding(resource: OnboardingText | undefined): Onboarding
     copy.firstName === "First name" &&
     copy.lastName === "Last name (optional)" &&
     copy.username === "Public username" &&
-    copy.usernameHint === "Use 3–40 characters from A–Z, a–z, 0–9, dots, underscores and hyphens." &&
+    copy.usernameHint === "We save your username in lowercase. Use 3–64 characters from A–Z, a–z, 0–9, dots, underscores and hyphens." &&
     copy.readTerms === "Read Terms" &&
     copy.readPrivacy === "Read Privacy Policy" &&
     copy.accept === "I accept the Terms and Privacy Policy." &&
@@ -29,11 +29,11 @@ export function readOnboarding(resource: OnboardingText | undefined): Onboarding
     copy.loadError === "We couldn’t load your profile setup. Refresh this page to try again." &&
     copy.saveError === "We couldn’t save your profile. Try again." &&
     copy.usernameTaken === "That username is taken. Choose another." &&
-    copy.verifyEmail === "Verify your email, then sign in again to finish your profile." &&
+    copy.verifyEmail === "Sign out and check your email. Open the verification link, then sign in again." &&
     copy.accessDenied === "We couldn’t finish this profile. Sign out and check which account you’re using." &&
     copy.checkDetails === "Check your details. If the policies changed, reopen profile setup to review them." &&
     copy.firstNameError === "Enter at least two characters for your first name." &&
-    copy.usernameError === "For your username, use 3–40 characters from A–Z, a–z, 0–9, dots, underscores and hyphens." &&
+    copy.usernameError === "For your username, use 3–64 characters from A–Z, a–z, 0–9, dots, underscores and hyphens." &&
     copy.acceptError === "Accept the Terms and Privacy Policy to finish your profile." &&
     copy.expired === "Your session expired. Sign in again to finish your profile." &&
     copy.close === "Close" ? copy : null;

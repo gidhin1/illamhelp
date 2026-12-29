@@ -31,7 +31,6 @@ const reuseExistingServer = process.env.PW_REUSE_EXISTING_SERVERS
   : !process.env.CI;
 const headless = process.env.PW_HEADLESS === "true";
 const browserChannel = process.env.PW_BROWSER_CHANNEL;
-const video = process.env.PW_VIDEO === "off" ? "off" as const : "retain-on-failure" as const;
 
 process.env.PW_MOBILE_BASE_URL = mobileBaseUrl;
 process.env.PW_MOBILE_API_BASE_ORIGIN = apiBaseOrigin;
@@ -67,9 +66,10 @@ export default defineConfig({
   use: {
     baseURL: mobileBaseUrl,
     headless,
-    trace: "retain-on-failure",
-    screenshot: "only-on-failure",
-    video
+    // Verification URLs and inbox contents must stay out of persisted artifacts.
+    trace: "off",
+    screenshot: "off",
+    video: "off"
   },
   webServer: [
     {

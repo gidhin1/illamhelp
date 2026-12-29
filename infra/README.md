@@ -23,11 +23,17 @@ Run `make backend-preflight` before starting. The [API launcher](../scripts/run-
 
 | Command | Services and default host ports |
 | --- | --- |
-| `make up-core` | PostgreSQL 5432, Redis 6379, Silo 9000 and 9001, storage initializer, NATS 4222 and monitoring 8222, Keycloak 8080, OPA 8181, Envoy gRPC-Web 9091 and ClamAV 3310 |
+| `make up-core` | PostgreSQL 5432, Redis 6379, Silo 9000 and 9001, storage initializer, NATS 4222 and monitoring 8222, Keycloak 8080, Mailpit 8025, OPA 8181, Envoy gRPC-Web 9091 and ClamAV 3310 |
 | `make up` | Core plus OpenSearch 9200 and 9600 |
 | `make api-dev` | Spring Boot in the foreground on 4000 after infrastructure is ready |
 
 Compose publishes these ports on loopback. Changing the storage port requires matching `MINIO_HOST_PORT` and `MINIO_ENDPOINT`. The database, object store and message broker have named volumes. Compose Keycloak has **no persistent realm volume**. Avoid `make up-auth` for a routine restart because it force-recreates that container. Local Keycloak bootstrap relaxes HTTPS requirements for development only.
+
+### Confirm a test email
+
+`make up`, `make up-core` and `make up-auth` start Mailpit with Keycloak. SMTP listens on `127.0.0.1:1025` inside their shared container network namespace. Only the inbox is published on host loopback. No additional environment settings are needed for local mail.
+
+Use a unique synthetic address for each registration. Open [Mailpit](http://127.0.0.1:8025) on the development machine, select the matching message, open the link and confirm the address on [local Keycloak](http://localhost:8080). Return to the app and sign in. Keep the inbox and action links private. They can grant access to local test accounts. Never forward the inbox to a shared network.
 
 ## Diagnose and restart
 

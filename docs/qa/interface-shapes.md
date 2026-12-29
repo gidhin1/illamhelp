@@ -22,14 +22,14 @@ HTTP AuditTimelineEvent {actorUserId="string", createdAt="string", eventType="st
 HTTP AuthSession {accessToken="string", expiresIn={format="int64", type="integer"}, publicUserId="string", refreshExpiresIn={format="int64", type="integer"}, refreshToken="string", roles={items="string", type="array"}, scope="string", tokenType="string", userId="string", userType="string", username="string"}
 HTTP AuthenticatedUser {publicUserId="string", roles={items="string", type="array"}, tokenSubject="string", userId="string", userType="string"}
 HTTP BadgeReceipt {verified="boolean"}
-HTTP CanViewRequest {field!={minLength=1, pattern="phone|alternate_phone|email|full_address", type="string"}, ownerUserId!={maxLength=40, minLength=3, type="string"}}
+HTTP CanViewRequest {field!={minLength=1, pattern="phone|alternate_phone|email|full_address", type="string"}, ownerUserId!={maxLength=64, minLength=3, pattern="^[a-zA-Z0-9._-]+$", type="string"}}
 HTTP CanViewResponse {allowed="boolean"}
 HTTP CancelBookingRequest {applicationId={format="uuid", type="string"}, reason={maxLength=240, minLength=2, type="string"}}
 HTTP Card {action="string", category="string", createdAt={format="date-time", type="string"}, id={format="uuid", type="string"}, locationLabel="string", reason="Reason", status="string", title="string", visibility="string"}
 HTTP Confirmation {text="string"}
 HTTP ConnectionListResponse {items={items="ConnectionRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string"}
 HTTP ConnectionRecord {decidedAt="string", id="string", invitationId="string", requestedAt="string", requestedByUserId="string", status="string", userAId="string", userBId="string"}
-HTTP ConnectionRequest {targetQuery={maxLength=120, minLength=2, type="string"}, targetUserId={maxLength=40, minLength=3, type="string"}}
+HTTP ConnectionRequest {targetUserId!={maxLength=64, minLength=3, pattern="^[a-zA-Z0-9._-]+$", type="string"}}
 HTTP ConsentGrantRecord {expiresAt="string", grantedAt="string", grantedFields={}, granteeUserId="string", id="string", ownerUserId="string", purpose="string", revokeReason="string", revokedAt="string", status="string"}
 HTTP ConsentPageAccessRequestRecord {items={items="AccessRequestRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string"}
 HTTP ConsentPageGrantRecord {items={items="GrantRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string"}
@@ -45,7 +45,7 @@ HTTP JobRecord {acceptedApplicationId="string", assignedProviderUserId="string",
 HTTP LoginRequest {otp={pattern="[0-9]{6}", type="string"}, password!={maxLength=128, minLength=8, type="string"}, username!={maxLength=120, minLength=3, type="string"}}
 HTTP LogoutResponse {success="boolean"}
 HTTP Member {action="string", displayName="string", invitationId={format="uuid", type="string"}, locationLabel="string", serviceCategories={items="string", type="array"}, userId="string"}
-HTTP MemberBlockRequest {targetUserId!={maxLength=64, minLength=3, pattern="[a-zA-Z0-9._-]+", type="string"}}
+HTTP MemberBlockRequest {targetUserId!={maxLength=64, minLength=3, pattern="^[a-zA-Z0-9._-]+$", type="string"}}
 HTTP MemberBlockResponse {status="string"}
 HTTP MemberRecord {createdAt="string", publicUserId="string", role="string", updatedAt="string", userId="string"}
 HTTP NotificationListResponse {items={items="NotificationRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string", unreadCount={format="int32", type="integer"}}
@@ -67,8 +67,8 @@ HTTP RecentJobRecord {category="string", createdAt="string", id="string", locati
 HTTP RefreshRequest {refreshToken!={minLength=1, type="string"}, staff="boolean"}
 HTTP RegisterRequest {acceptanceSource!={minLength=1, type="string"}, acceptedLegalAt!={minLength=1, type="string"}, acceptedPrivacyPolicyVersion!={minLength=1, type="string"}, acceptedTermsVersion!={minLength=1, type="string"}, email!={format="email", maxLength=120, minLength=0, type="string"}, firstName!={maxLength=80, minLength=2, type="string"}, lastName={maxLength=80, minLength=0, type="string"}, password!={maxLength=128, minLength=8, pattern="^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).+$", type="string"}, phone={maxLength=20, minLength=8, pattern="^[+0-9][0-9\\s-]{7,19}$", type="string"}, userType="string", username!={maxLength=64, minLength=3, pattern="^[a-zA-Z0-9._-]+$", type="string"}}
 HTTP Relationship {decidedAt="string", displayName="string", id="string", invitationId="string", locationLabel="string", requestedAt="string", requestedByUserId="string", serviceCategories={items="string", type="array"}, status="string", userAId="string", userBId="string"}
-HTTP Request {acceptedPrivacyPolicyVersion!={minLength=1, type="string"}, acceptedTermsVersion!={minLength=1, type="string"}, firstName!={maxLength=80, minLength=2, type="string"}, lastName={maxLength=80, minLength=0, type="string"}, username!={maxLength=40, minLength=3, pattern="[a-zA-Z0-9._-]+", type="string"}}
-HTTP RequestAccessRequest {connectionId!={minLength=1, pattern="(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", type="string"}, ownerUserId!={maxLength=40, minLength=3, type="string"}, purpose!={maxLength=200, minLength=3, pattern="[^\\p{Cs}\\x00]+", type="string"}, requestedFields!={items={pattern="phone|alternate_phone|email|full_address", type="string"}, maxItems=4, minItems=1, type="array"}}
+HTTP Request {acceptedPrivacyPolicyVersion!={minLength=1, type="string"}, acceptedTermsVersion!={minLength=1, type="string"}, firstName!={maxLength=80, minLength=2, type="string"}, lastName={maxLength=80, minLength=0, type="string"}, username!={maxLength=64, minLength=3, pattern="^[a-zA-Z0-9._-]+$", type="string"}}
+HTTP RequestAccessRequest {connectionId!={minLength=1, pattern="(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", type="string"}, ownerUserId!={maxLength=64, minLength=3, pattern="^[a-zA-Z0-9._-]+$", type="string"}, purpose!={maxLength=200, minLength=3, pattern="[^\\p{Cs}\\x00]+", type="string"}, requestedFields!={items={pattern="phone|alternate_phone|email|full_address", type="string"}, maxItems=4, minItems=1, type="array"}}
 HTTP RevokeAccessRequest {reason!={maxLength=300, minLength=3, type="string"}}
 HTTP RevokeAssignmentRequest {applicationId!={format="uuid", type="string"}, reason={maxLength=240, minLength=2, type="string"}}
 HTTP SafetyReceipt {createdAt="string", id="string", status="string"}
@@ -86,6 +86,7 @@ HTTP UnreadCountResponse {unreadCount={format="int32", type="integer"}}
 HTTP UpdateProfileRequest {alternatePhone={maxLength=20, minLength=8, pattern="^[+0-9][0-9\\s-]{7,19}$", type="string"}, area={maxLength=80, minLength=0, type="string"}, city={maxLength=80, minLength=0, type="string"}, clearFields={items={minLength=1, type="string"}, maxItems=7, minItems=0, type="array"}, editToken!={maxLength=36, minLength=0, type="string"}, email={format="email", maxLength=120, minLength=0, type="string"}, firstName={maxLength=80, minLength=2, type="string"}, fullAddress={maxLength=240, minLength=5, type="string"}, lastName={maxLength=80, minLength=0, type="string"}, phone={maxLength=20, minLength=8, pattern="^[+0-9][0-9\\s-]{7,19}$", type="string"}, serviceCategories={items="string", maxItems=20, minItems=0, type="array"}, sharingToken={maxLength=128, minLength=0, type="string"}}
 HTTP UpdatedCountResponse {updated={format="int32", type="integer"}}
 HTTP VerificationListRequest {cursor="string", limit={format="int32", maximum=100, minimum=1, type="integer"}, newestFirst="boolean", query={maxLength=100, minLength=0, type="string"}, status={pattern="pending|under_review|approved|rejected", type="string"}}
+HTTP VerificationNotice {code="string"}
 HTTP VerificationPage {items={items="VerificationRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string", total={format="int64", type="integer"}}
 HTTP VerificationRecord {createdAt="string", documentMediaIds={items="string", type="array"}, documentType="string", id="string", notes="string", reviewedAt="string", reviewerNotes="string", reviewerUserId="string", status="string", updatedAt="string", userId="string"}
 HTTP VerificationReviewRequest {decision!={minLength=1, pattern="approved|rejected", type="string"}, notes={maxLength=1000, minLength=0, pattern="[^\\p{Cs}\\x00]*", type="string"}}
@@ -165,9 +166,10 @@ Route POST /api/admin/oversight/verifications/{id}/review {body!={application/js
 Route POST /api/auth/account-deletion {body!={application/json="Confirmation"}, response.202={*/*="Receipt"}}
 Route POST /api/auth/login {body!={application/json="LoginRequest"}, response.201={*/*="AuthSession"}}
 Route POST /api/auth/logout {body!={application/json="RefreshRequest"}, response.201={*/*="LogoutResponse"}}
+Route POST /api/auth/member-email-verification {response.202={*/*="VerificationNotice"}}
 Route POST /api/auth/member-onboarding {body!={application/json="Request"}, response.200={*/*="Status"}}
 Route POST /api/auth/refresh {body!={application/json="RefreshRequest"}, response.201={*/*="AuthSession"}}
-Route POST /api/auth/register {body!={application/json="RegisterRequest"}, response.201={*/*="AuthSession"}}
+Route POST /api/auth/register {body!={application/json="RegisterRequest"}, response.202={*/*="VerificationNotice"}}
 Route POST /api/connections/request {body!={application/json="ConnectionRequest"}, header.Idempotency-Key!="string", response.201={*/*="ConnectionRecord"}}
 Route POST /api/connections/{id}/accept {header.Idempotency-Key!="string", path.id!="string", response.201={*/*="ConnectionRecord"}}
 Route POST /api/connections/{id}/block {header.Idempotency-Key!="string", path.id!="string", response.201={*/*="ConnectionRecord"}}

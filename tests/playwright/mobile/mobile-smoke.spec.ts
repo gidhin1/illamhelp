@@ -1,5 +1,6 @@
 import { expect, Page, test } from "@playwright/test";
-import { fillRegister, openRegister, registerAccount } from "../utils/mobile-registration";
+import { makeUser } from "../utils/flow-helpers";
+import { completeMobileRegistration, fillRegister, openRegister, registerAccount } from "../utils/mobile-registration";
 
 async function openPostedJobs(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open navigation menu" }).click();
@@ -18,8 +19,10 @@ test("mobile registration validates a short user id in the UI", async ({ page })
   await expect(page.getByLabel("Member ID")).toHaveValue("ab");
 });
 
-test("mobile registration opens authenticated navigation and supports sign out", async ({ page }) => {
-  await registerAccount(page);
+test("TC-IDN-007-A mobile registration blocks sign-in until email verification, then supports navigation and sign out", async ({ page }) => {
+  test.setTimeout(30_000);
+  await openRegister(page);
+  await completeMobileRegistration(page, makeUser("both"), { checkResend: true });
   await expect(page.getByRole("button", { name: "Home" })).toBeVisible();
   await expect(page.getByTestId("tab-jobs-discover")).toBeVisible();
   await expect(page.getByTestId("tab-privacy")).toBeVisible();
@@ -56,20 +59,30 @@ test("mobile posted jobs validates the draft then creates a connections-only job
   await expect(page.getByTestId(/^jobs-inventory-/).filter({ hasText: jobTitle }).getByText(/^\u2068Connections only\u2069 · \u2068/)).toBeVisible();
 });
 
-test("mobile profile edits contact and service details through visible controls", async ({ page }) => {
+test("TC-PRF-008-A mobile profile edits contact and service details through visible controls", async ({ page }) => {
   await registerAccount(page);
   await page.getByRole("button", { name: "Open profile" }).click();
 
   await page.getByRole("button", { name: "Edit profile", exact: true }).click();
   await page.getByLabel("City").fill("Kochi");
   await page.getByLabel("Area").fill("Kakkanad");
-  await page.getByLabel("Services you offer (separated by commas)").fill("plumber, cleaner");
+  const services = page.getByLabel("Services you offer (separated by commas)");
+  await expect(services).toHaveValue("");
+  await services.fill("plumber, cleaner");
   await page.getByLabel("Phone", { exact: true }).fill("+919812345678");
   await page.getByRole("button", { name: "Save profile" }).click();
 
   await expect(page.getByText("Profile updated.")).toBeVisible();
   await expect(page.getByText("Kochi")).toBeVisible();
   await expect(page.getByText("plumber")).toBeVisible();
+  await services.fill('"Heating, ventilation');
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await expect(page.getByText(/Check the quotation marks/)).toBeVisible();
+  await services.fill("");
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await expect(page.getByText("Profile updated.")).toBeVisible();
+  await expect(page.getByText("plumber", { exact: true })).toHaveCount(0);
+  await expect(services).toHaveValue("");
 });
 
 test("mobile verification requires an uploaded private document before submission", async ({ page }) => {

@@ -48,7 +48,8 @@ def capture_mail(cleanup, issuer):
     return mailbox
 
 
-def run(jar, measure_bearer=False, member_return=False, member_recovery=False, staff_layouts=False):
+def run(jar, measure_bearer=False, member_return=False, member_recovery=False, staff_layouts=False, member_verification=False):
+    member_recovery = member_recovery or member_verification
     member_return = member_return or member_recovery
     if member_return:
         require_production_web()
@@ -128,7 +129,8 @@ def run(jar, measure_bearer=False, member_return=False, member_recovery=False, s
         wait_until(ready, 60)
         if member_return:
             mailbox = capture_mail(cleanup, issuer) if member_recovery else None
-            check_member_return(issuer, address, redis_id, redis, port, mailbox=mailbox)
+            check_member_return(issuer, address, redis_id, redis, port, mailbox=mailbox,
+                                verification=member_verification)
         if staff_layouts:
             # The build gets no staff credentials. The existing wrapper supplies
             # a short-lived identity only to the separate UI check for each engine.
@@ -176,7 +178,10 @@ if __name__ == "__main__":
                         help="Check the hosted login callback with a production web build and a disposable member")
     parser.add_argument("--member-recovery", action="store_true",
                         help="Include member return and a password reset through a disposable local Mailpit inbox")
+    parser.add_argument("--member-verification", action="store_true",
+                        help="Include hosted recovery and verification expiry, resend, account isolation and replay")
     parser.add_argument("--staff-layouts", action="store_true",
                         help="Include isolated browser layouts with one disposable staff login per build and engine")
     args = parser.parse_args()
-    run(args.jar.resolve(), args.measure_bearer, args.member_return, args.member_recovery, args.staff_layouts)
+    run(args.jar.resolve(), args.measure_bearer, args.member_return, args.member_recovery, args.staff_layouts,
+        args.member_verification)

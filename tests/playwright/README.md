@@ -10,7 +10,7 @@
 
 ## Flows covered
 
-- Register / Login
+- Register, verify email through the private Mailpit inbox and Keycloak, then sign in
 - Jobs create + list
 - Job apply + accept + booking start + complete
 - Final withdrawal, prevention of reapplication on the same job, and pre-assignment cancellation
@@ -24,6 +24,14 @@
 ## Commands
 
 Run from the repository root against isolated test services. The Make targets start core infrastructure and provision a temporary staff fixture. They can create or change accounts, connections, jobs, uploads and verification decisions.
+
+Use a disposable realm with SMTP delivering only to its private Mailpit inbox.
+For sign-up journeys, set `PW_MAILPIT_BASE_URL` to the loopback inbox origin
+(default `http://127.0.0.1:8025`) and `KEYCLOAK_URL` to the loopback origin in
+the email links (default `http://localhost:8080`). The test realm defaults to
+`illamhelp` and can be set with `KEYCLOAK_REALM`. Use loopback app and API
+origins. Keep traces and video off when exercising email links. Dispose of
+the inbox, realm and database together after the run.
 
 ```bash
 make ui-install

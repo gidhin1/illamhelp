@@ -6,7 +6,7 @@ import { registration } from "@illamhelp/shared-types/messages/registration";
 import { registrationRecovery } from "@illamhelp/shared-types/messages/registrationRecovery";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiRequestError, register } from "@/lib/api";
 import { trackEvent } from "@/lib/analytics";
@@ -33,13 +33,6 @@ const draft = {
 };
 const submit = () => screen.getByRole<HTMLButtonElement>("button", { name: copy.title });
 const acceptance = () => screen.getByRole<HTMLInputElement>("checkbox", { name: copy.accept });
-
-beforeEach(() => {
-  session.apply.mockImplementation(async (request: () => Promise<unknown>) => {
-    await request();
-    return true;
-  });
-});
 
 afterEach(() => {
   cleanup();
@@ -143,6 +136,7 @@ it("keeps configured provider entry points and the existing sign-in route", () =
 it.each([
   ["firstName", "x", copy.firstNameError], ["lastName", "x".repeat(81), copy.lastNameError],
   ["email", "x", copy.emailError], ["phone", "x", copy.phoneError], ["username", "x", copy.memberIdError],
+  ["username", "a".repeat(65), copy.memberIdError], ["username", "abK", copy.memberIdError],
   ["password", "alllowercase", copy.passwordError]
 ])("rejects invalid %s on the client before starting a login", (key, value, message) => {
   render(direct);
@@ -158,10 +152,9 @@ it.each([
 it("sends one registration with the current receipts, timestamp and exact password", async () => {
   let resolve!: () => void;
   const pending = new Promise<void>(done => { resolve = done; });
-  session.apply.mockImplementationOnce(async request => {
-    await request();
+  vi.mocked(register).mockImplementationOnce(async () => {
     await pending;
-    return true;
+    return { code: "EMAIL_VERIFICATION_REQUIRED" };
   });
   render(direct);
   fillDraft({ ...draft, firstName: " Test ", username: " Test.Member " });
@@ -170,7 +163,7 @@ it("sends one registration with the current receipts, timestamp and exact passwo
   const start = Date.now();
   fireEvent.submit(form);
   fireEvent.submit(form);
-  expect(session.apply).toHaveBeenCalledTimes(1);
+  expect(session.apply).not.toHaveBeenCalled();
   expect(register).toHaveBeenCalledTimes(1);
   const payload = vi.mocked(register).mock.calls[0][0];
   expect(payload).toEqual({
@@ -183,7 +176,12 @@ it("sends one registration with the current receipts, timestamp and exact passwo
   expect(screen.getByRole<HTMLButtonElement>("button", { name: copy.creating }).disabled).toBe(true);
   expect(trackEvent).toHaveBeenCalledExactlyOnceWith("signup_started", { surface: "web", source: "register_page" });
   resolve();
-  await waitFor(() => expect(session.push).toHaveBeenCalledExactlyOnceWith("/jobs/discover"));
+  expect((await screen.findByRole("status")).textContent).toBe(identity.verifyEmail);
+  expect(screen.getByRole("link", { name: identity.signIn }).getAttribute("href")).toBe("/auth/login");
+  expect(screen.queryByLabelText(copy.password)).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(session.apply).not.toHaveBeenCalled();
+  expect(session.push).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -202,15 +200,20 @@ it.each([
   expect(session.push).not.toHaveBeenCalled();
 });
 
-it("does not display raw session errors or redirect when a login loses a session race", async () => {
+it("offers sign-in after a delivery failure without exposing session errors or resubmitting registration", async () => {
   session.error = "private-marker";
-  session.apply.mockResolvedValueOnce(false);
+  vi.mocked(register).mockRejectedValueOnce(new ApiRequestError("private-marker", 503, "EMAIL_VERIFICATION_UNAVAILABLE"));
   render(direct);
-  expect(screen.getByRole("alert").textContent).toBe(copy.unconfirmed);
+  expect(screen.queryByRole("alert")).toBeNull();
   fillDraft();
   fireEvent.click(acceptance());
   fireEvent.click(submit());
-  await waitFor(() => expect(acceptance().checked).toBe(false));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(identity.emailUnavailable));
+  expect(screen.getByRole("link", { name: identity.signIn }).getAttribute("href")).toBe("/auth/login");
+  expect(screen.queryByLabelText(copy.password)).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(session.apply).not.toHaveBeenCalled();
+  expect(register).toHaveBeenCalledOnce();
   expect(screen.queryByText(/private-marker/)).toBeNull();
   expect(session.push).not.toHaveBeenCalled();
 });

@@ -4,6 +4,8 @@ export const identity = {
   signingIn: "Signing in…",
   signInError: "Couldn’t sign in. Try again.",
   verificationError: "We couldn’t verify your sign-in. Try again.",
+  verifyEmail: "Check your email. Open the verification link, then sign in. To request another link, sign in again.",
+  emailUnavailable: "We couldn’t send the verification email. Sign in again to request a new link.",
   username: "Username or email",
   password: "Password",
   create: "Create account",

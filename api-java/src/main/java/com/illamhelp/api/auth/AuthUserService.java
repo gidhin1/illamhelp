@@ -2,6 +2,7 @@ package com.illamhelp.api.auth;
 
 import com.illamhelp.api.common.ApiException;
 import com.illamhelp.api.common.CurrentUser;
+import com.illamhelp.api.common.MemberId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,17 +14,25 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuthUserService {
   private final UserRepository userRepository;
 
-  public AuthUserService(UserRepository userRepository) {
+  private final MemberOnboarding onboarding;
+
+  public AuthUserService(UserRepository userRepository, MemberOnboarding onboarding) {
+    this.onboarding = onboarding;
     this.userRepository = userRepository;
   }
 
+  void requireVerificationSubject(String subject) {
+    onboarding.requireEligibleIdentity(subject);
+  }
+
   @Transactional
-  public String signInUsername(String userId, List<String> roles, String publicUserId) {
+  public String signInUsername(String userId, List<String> roles, String publicUserId, String verifiedEmail) {
     UUID subject = UUID.fromString(userId);
     userRepository.lockIdentity(subject);
     if (userRepository.isDeleted(subject)) throw new ApiException(HttpStatus.UNAUTHORIZED, "This account was deleted.");
     String role = CurrentUser.staffRole(roles);
     if (role == null) {
+      onboarding.confirmPending(subject, verifiedEmail);
       // A password alone must never provision a member after interrupted setup.
       if (!userRepository.activeMember(subject, LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY)) {
         throw new ApiException(HttpStatus.FORBIDDEN,
@@ -63,9 +72,9 @@ public class AuthUserService {
   }
 
   private String normalizePublicUserId(String value, String userId) {
-    String raw = value == null ? "" : value.trim().toLowerCase();
-    if (raw.length() >= 3 && raw.length() <= 40 && raw.matches("^[a-z0-9._-]+$")) {
-      return raw;
+    String raw = value == null ? "" : value.trim();
+    if (MemberId.valid(raw)) {
+      return raw.toLowerCase(java.util.Locale.ROOT);
     }
     return "member_" + userId.replace("-", "").substring(0, Math.min(10, userId.length()));
   }

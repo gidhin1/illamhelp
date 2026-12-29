@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  buildProfileEdit, formatUiError, profileContactLabels, profileEditCount,
+  buildProfileEdit, formatServiceCategories, formatUiError, parseServiceCategories, serviceFormatError, profileContactLabels, profileEditCount,
   type ProfileContactKey, type ProfileSharingPage
 } from "@illamhelp/shared-types";
 import { Dialog } from "@illamhelp/ui-web/dialog";
@@ -16,7 +16,7 @@ function buildForm(profile: ProfileRecord) {
     lastName: profile.lastName ?? "",
     city: profile.city ?? "",
     area: profile.area ?? "",
-    serviceCategories: profile.serviceCategories.join(", "),
+    serviceCategories: formatServiceCategories(profile.serviceCategories),
     email: profile.contact.email ?? "",
     phone: profile.contact.phone ?? "",
     alternatePhone: profile.contact.alternatePhone ?? "",
@@ -84,10 +84,9 @@ export function ProfileEditor({ profile, accessToken, busy, setBusy, reloadNotic
         return;
       }
       // Page and confirm exactly the change first submitted, never a later draft.
-      const edit = review?.edit ?? buildProfileEdit(profile, {
-        ...form,
-        serviceCategories: form.serviceCategories.split(",").map(value => value.trim()).filter(Boolean)
-      });
+      const serviceCategories = parseServiceCategories(form.serviceCategories, profile.serviceCategories);
+      if (!serviceCategories) return setError(serviceFormatError);
+      const edit = review?.edit ?? buildProfileEdit(profile, { ...form, serviceCategories });
       if (!profileEditCount(edit.patch)) {
         setError("Change a field before saving your profile.");
         return;

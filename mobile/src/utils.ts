@@ -1,5 +1,5 @@
 export { jobPostError as validateJobPayload } from "@illamhelp/shared-types/job-post";
-import { formatUiError } from "@illamhelp/shared-types";
+import { formatServiceCategories, formatUiError } from "@illamhelp/shared-types";
 
 import type { ProfileRecord } from "./api";
 
@@ -32,19 +32,12 @@ export function buildProfileForm(profile: ProfileRecord): ProfileFormState {
     lastName: profile.lastName ?? "",
     city: profile.city ?? "",
     area: profile.area ?? "",
-    serviceCategories: profile.serviceCategories.join(", "),
+    serviceCategories: formatServiceCategories(profile.serviceCategories),
     email: profile.contact.email ?? "",
     phone: profile.contact.phone ?? "",
     alternatePhone: profile.contact.alternatePhone ?? "",
     fullAddress: profile.contact.fullAddress ?? ""
   };
-}
-
-export function parseServiceCategories(value: string): string[] {
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0);
 }
 
 export function shouldForceSignOut(error: unknown): boolean {

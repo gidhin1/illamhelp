@@ -58,6 +58,7 @@ class DeletionUploadWindowIntegrationTest extends MemberHttpContract {
   void lateUploadDuringDeletion() throws Exception {
     UUID owner = UUID.randomUUID();
     var token = Jwt.withTokenValue("owner").header("alg", "test").subject(owner.toString())
+        .claim("email", "verified@example.test").claim("email_verified", true)
         .claim("typ", "Bearer").claim("azp", "illamhelp-member-web").audience(List.of("illamhelp-api"))
         .claim("sid", "pending").build();
     when(tokens.decode("owner")).thenReturn(token);

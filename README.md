@@ -33,6 +33,8 @@ Wait for the API to start. Run `make health` in another terminal. Launch each cl
 | [Staff web](admin/README.md) | `NEXT_PUBLIC_WEB_APP_URL=http://localhost:3001 make dev-admin` | [localhost:3003](http://localhost:3003) |
 | [Android and iPhone](mobile/README.md) | `make dev-mobile` | Expo prints the development URL. Follow the device networking instructions. |
 
+For local sign-up, use a disposable address and open the confirmation link in [Mailpit](http://127.0.0.1:8025). Then sign in. No member action is available before confirmation. Keep the inbox on loopback. See [identity setup](docs/IDENTITY.md) for hosted email.
+
 The standalone web commands can restart a running Next development server in this checkout and select a free port. Use the address they print. Keep browser origins, hosted sign-in redirects and the API allowlist aligned. The gRPC-Web proxy listens on port 9091.
 
 For a combined session, run `make dev` **instead of** starting the API and member web individually. It runs preflight, Maven tests and workspace tests, starts the full Compose services and launches those two processes. Use `DEV_PROFILE=core make dev` for the smaller service set. Full Compose adds OpenSearch.

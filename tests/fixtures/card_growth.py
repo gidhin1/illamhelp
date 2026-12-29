@@ -1,12 +1,12 @@
 """Seed a fresh illamhelp_cards_local API for TC-NFR-007-A, then add only out-of-area rows."""
 import argparse
 from datetime import datetime, timezone
-import json
 import os
 from pathlib import Path
 import re
 import subprocess
-from urllib.request import Request, urlopen
+
+from verified_member import register_member
 
 
 def sql(container, statement, **values):
@@ -26,17 +26,12 @@ def credentials():
 
 
 def register(port, name, password):
-    fields = {
+    register_member(port, {
         "username": name, "password": password, "firstName": "Card", "lastName": "Viewer", "userType": "both",
-        "email": name + "@example.com", "acceptanceSource": "web",
+        "acceptanceSource": "web",
         "acceptedLegalAt": datetime.now(timezone.utc).isoformat(),
         "acceptedTermsVersion": "2026-06-14", "acceptedPrivacyPolicyVersion": "2026-06-14",
-    }
-    request = Request(f"http://127.0.0.1:{port}/api/auth/register", data=json.dumps(fields).encode(),
-                      headers={"Content-Type": "application/json"})
-    with urlopen(request, timeout=20) as response:
-        if response.status != 201:
-            raise ValueError("Could not register the isolated card viewer.")
+    })
 
 
 # Independent deterministic worker and job IDs. Outside-area rows use the

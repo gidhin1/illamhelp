@@ -3,6 +3,7 @@
 import { browserCommandStorage, confirmedMember, isSessionValue, memberCommands, validDirectGrant } from "@illamhelp/shared-types";
 import { identity } from "@illamhelp/shared-types/messages/identity";
 import { identityRecovery, readIdentity } from "@illamhelp/shared-types/messages/identityRecovery";
+import { verificationProblem } from "@illamhelp/shared-types/sign-in";
 import { flushSync } from "react-dom";
 import { usePathname } from "next/navigation";
 import { clearListReturn, leaveListJourney } from "@/lib/list-return";
@@ -57,7 +58,7 @@ interface SessionContextValue {
 
 type SessionState = SessionContextValue & { cancelLogin: () => void };
 const SessionContext = createContext<SessionState | undefined>(undefined);
-type SessionError = "verificationError" | "unconfirmed" | "expired" | "localSignOut" | "renewalError";
+type SessionError = "verificationError" | "verifyEmail" | "unconfirmed" | "expired" | "localSignOut" | "renewalError";
 
 function browserSession() {
   const token = readAccessToken();
@@ -123,7 +124,8 @@ export function SessionProvider({
     clearRefreshToken();
     announceSessionChange();
     discard();
-    setError(uncertain ? "unconfirmed" : "expired");
+    setError(verificationProblem(cause.statusCode, cause.code) === "verifyEmail" ? "verifyEmail"
+      : uncertain ? "unconfirmed" : "expired");
     return true;
   }, [discard]);
 
@@ -186,6 +188,18 @@ export function SessionProvider({
         const response = await fetch("/api/member/auth/me", {
           cache: "no-store", headers: { [CONFIRMED_LOGIN_HEADER]: marker }
         });
+        if (response.status === 403) {
+          const body = await response.json().catch(() => null);
+          if (current() && verificationProblem(response.status, body?.code) === "verifyEmail") {
+            clearHostedMarker(marker);
+            discard();
+            announceSessionChange();
+            setError("verifyEmail");
+            void fetch("/api/member/logout", { method: "POST", keepalive: true,
+              headers: { [CONFIRMED_LOGIN_HEADER]: marker } }).catch(() => {});
+            return;
+          }
+        }
         if (!response.ok) throw new Error("Session unavailable");
         me = await response.json() as AuthenticatedUser;
       } else {
@@ -264,8 +278,7 @@ export function SessionProvider({
     const initial = browserSession();
     const initialRefresh = readRefreshToken();
     const signal = loginSignal();
-    // Direct registration has its own wording check. Session restoration,
-    // sign-out and already authenticated activity do not depend on this form.
+    // Session restoration and sign-out do not depend on the login form.
     const canSignIn = () => pathname !== "/auth/login" || !!readIdentity(identity);
     const current = () => attempt === loginAttempt.current && initial === browserSession()
       && initialRefresh === readRefreshToken() && signal === loginSignal() && canSignIn();
@@ -287,7 +300,11 @@ export function SessionProvider({
       if (!validDirectGrant(session) || hostedMarkerFor(session.accessToken)) throw new Error();
       me = await authMe(session.accessToken);
       if (!confirmedMember(me, session.userId, session.publicUserId)) throw new Error();
-    } catch {
+    } catch (cause) {
+      if (current() && cause instanceof ApiRequestError && verificationProblem(cause.statusCode, cause.code)) {
+        abandon();
+        throw cause;
+      }
       if (current()) setError("verificationError");
       return abandon();
     }

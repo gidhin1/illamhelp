@@ -102,6 +102,29 @@ it.each([null, {}, { ...status, complete: "false" }, { ...status, termsVersion: 
   }
 );
 
+it.each([3, 40, 41, 64])("TC-IDN-004-A submits the full lowercased %i-character member ID", async length => {
+  const { acceptance, finish } = await openSetup();
+  const username = "." + "A".repeat(length - 2) + "-";
+  const input = screen.getByLabelText(original.username);
+  expect(input.hasAttribute("maxlength")).toBe(false);
+  fireEvent.change(input, { target: { value: " " + username + " " } });
+  send.mockResolvedValueOnce(Response.json({ ...status, complete: true }));
+  fireEvent.click(acceptance);
+  fireEvent.click(finish);
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith("/jobs/discover"));
+  expect(JSON.parse(send.mock.calls[1][1].body).username).toBe(username.toLowerCase());
+});
+
+it.each(["ab", "a".repeat(65), "abK", "a/b", "a b"])("TC-IDN-004-A rejects an invalid hosted ID before saving (%#)", async username => {
+  const { acceptance, finish } = await openSetup();
+  fireEvent.change(screen.getByLabelText(original.username), { target: { value: username } });
+  fireEvent.click(acceptance);
+  fireEvent.click(finish);
+  expect(screen.getByRole("alert").textContent).toBe(original.usernameError);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(replace).not.toHaveBeenCalled();
+});
+
 it("requires explicit acceptance and sends only the displayed policy references for this login", async () => {
   const { acceptance, finish } = await openSetup();
   expect(screen.getByRole("link", { name: original.readTerms }).getAttribute("href")).toBe("/terms");
@@ -124,8 +147,22 @@ it("requires explicit acceptance and sends only the displayed policy references 
   });
 });
 
+it.each(["GET", "POST"])("blocks profile setup and deletion after an unverified %s without resending", async method => {
+  const controls = method === "POST" ? await openSetup() : null;
+  send.mockResolvedValueOnce(Response.json({ code: "EMAIL_VERIFICATION_REQUIRED" }, { status: 403 }));
+  if (controls) {
+    fireEvent.click(controls.acceptance);
+    fireEvent.click(controls.finish);
+  } else render(<MemberOnboardingPage />);
+  expect((await screen.findByRole("alert")).textContent).toBe(original.verifyEmail);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("link", { name: onboardingRecovery.reviewDeletion })).toBeNull();
+  expect(screen.getByRole("button", { name: onboardingRecovery.signOut })).toBeDefined();
+  expect(send).toHaveBeenCalledTimes(controls ? 2 : 1);
+  expect(replace).not.toHaveBeenCalled();
+});
+
 it.each([
-  [403, { code: "EMAIL_VERIFICATION_REQUIRED" }, original.verifyEmail],
   [403, { code: "ACCESS_DENIED", message: "private-marker" }, original.accessDenied],
   [409, {}, original.usernameTaken],
   [400, {}, original.checkDetails],

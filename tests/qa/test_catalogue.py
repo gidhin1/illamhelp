@@ -89,6 +89,26 @@ class DesignTest(unittest.TestCase):
             self.assertEqual(len(cells), 6)
             self.assertTrue(all(field.strip() for field in cells))
 
+    def test_verification_barrier_covers_http_and_media(self):
+        named = qa.named_assertions(self.cases)
+        for source in ("RegistrationRecoveryHttpTest.java", "media/MediaRecoveryGrpcTest.java",
+                       "web/registration-language.spec.ts", "mobile/mobile-smoke.spec.ts"):
+            self.assertIn(source + "#L", named["TC-IDN-007-A"])
+        self.assertIn("RegistrationRecoveryHttpTest.java#L", named["TC-INT-001-H70"])
+        self.assertIn("member_verification.mjs#L", named["TC-IDN-007-B"])
+        self.assertIn("test_member_return.py#L", named["TC-IDN-007-B"])
+
+    def test_member_ids_and_service_listings_have_cross_client_checks(self):
+        named = qa.named_assertions(self.cases)
+        for source in ("RegistrationRecoveryHttpTest.java", "ConnectionRecoveryHttpTest.java",
+                       "shared-types/test/registration.test.ts", "web/src/app/auth/onboarding/page.test.tsx",
+                       "web/src/lib/server/contact-proxy.test.ts", "mobile/tests/onboarding-messages.test.mjs"):
+            self.assertIn(source + "#L", named["TC-IDN-004-A"])
+        for source in ("RegistrationRecoveryHttpTest.java", "ProfileSharingHttpTest.java",
+                       "PeopleSearchHttpTest.java", "DiscoverRankingHttpTest.java",
+                       "shared-types/test/profile-edit.test.ts", "mobile/mobile-smoke.spec.ts", "web/smoke-suite.spec.ts"):
+            self.assertIn(source + "#L", named["TC-PRF-008-A"])
+
     def test_recovery_links_component_http_and_ui_checks(self):
         named = qa.named_assertions(self.cases)
         for source in ("web/src/lib/api.test.ts", "admin/src/lib/api.test.ts", "mobile/src/api.test.ts",
@@ -155,6 +175,13 @@ class DesignTest(unittest.TestCase):
             self.assertEqual(count, len(selected))
             self.assertEqual(set(reqs.split()), {key[3:10] for key in selected})
             self.assertEqual(set(gates.split()), {self.cases[key].cells[7] for key in selected})
+
+    def test_recovery_inventory_counts_match_the_listed_operations(self):
+        text = (qa.QA / "mutation-recovery.md").read_text()
+        actions = re.findall(r"^\| `[A-Z]+ /api/", text, re.M)
+        self.assertIn(f"{len(actions)} active HTTP operations", text)
+        self.assertIn(f"{len(actions)} HTTP operations", (qa.BRD / "service-quality.md").read_text())
+        self.assertIn(f"{len(actions)} HTTP actions", (qa.QA / "cases/service-quality.md").read_text())
 
     def test_mutations_must_have_one_recovery_entry(self):
         writes = {"POST /api/example", "MediaService.CompleteUpload"}

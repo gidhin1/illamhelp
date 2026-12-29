@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isMemberId } from "@illamhelp/shared-types/registration";
 import { apiFetch, endSession, memberAuthConfig, sessionAccessToken } from "@/lib/server/member-auth";
 
 const restRoots = new Set(["jobs", "people", "profiles", "connections", "consent", "notifications"]);
@@ -17,7 +18,11 @@ async function proxy(request: NextRequest, context: RouteContext<"/api/member/[.
     return new NextResponse(null, { status: 403, headers: noStore });
   }
   const { path } = await context.params;
-  if (!path.every((segment) => /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(segment))) {
+  // Only a single public profile handle may start with a dot. Keep the other
+  // route, origin and session checks unchanged.
+  const profile = request.method === "GET" && path.length === 2 && path[0] === "profiles"
+    && path[1] === path[1].trim() && isMemberId(path[1]);
+  if (!profile && !path.every((segment) => /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(segment))) {
     return new NextResponse(null, { status: 404, headers: noStore });
   }
   const route = path.join("/");

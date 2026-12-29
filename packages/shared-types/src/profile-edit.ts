@@ -30,6 +30,48 @@ export interface ProfileSharingPage {
   sharingToken: string | null;
 }
 
+// Quoting preserves a service such as "Heating, ventilation" when a different
+// offering is added or removed. Doubled quotes represent one literal quote.
+export function formatServiceCategories(services: string[]): string {
+  return services.map(value => /[",]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value).join(", ");
+}
+
+export const serviceFormatError = 'Check the quotation marks. Put quotes around any service name that contains a comma.';
+
+export function parseServiceCategories(value: string, saved: string[]): string[] | null {
+  if (value === formatServiceCategories(saved)) return saved;
+  const services: string[] = [];
+  // Advance once through the input, including malformed or unfinished fields.
+  let cursor = 0;
+  while (cursor < value.length) {
+    while (cursor < value.length && !value[cursor].trim()) cursor++;
+    let name: string;
+    if (value[cursor] === '"') {
+      const start = ++cursor;
+      while (cursor < value.length) {
+        if (value[cursor] !== '"') cursor++;
+        else if (value[cursor + 1] === '"') cursor += 2;
+        else break;
+      }
+      if (cursor === value.length) return null;
+      name = value.slice(start, cursor).replaceAll('""', '"').trim();
+      cursor++;
+      while (cursor < value.length && !value[cursor].trim()) cursor++;
+      if (cursor < value.length && value[cursor] !== ",") return null;
+    } else {
+      const start = cursor;
+      while (cursor < value.length && value[cursor] !== ",") {
+        if (value[cursor] === '"') return null;
+        cursor++;
+      }
+      name = value.slice(start, cursor).trim();
+    }
+    if (name) services.push(name);
+    if (cursor < value.length) cursor++;
+  }
+  return services;
+}
+
 // Never send saved private values back with an unrelated change. Only the
 // explicit clear list removes a value. Omitted fields retain their ciphertext.
 export function buildProfileEdit(profile: SavedProfile, form: ProfileForm) {

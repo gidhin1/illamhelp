@@ -49,14 +49,14 @@ class AuthRecoveryHttpTest extends MemberHttpContract {
     UUID id = UUID.randomUUID();
     String name = "operator_" + id.toString().substring(0, 12);
     try {
-      assertThat(users.signInUsername(id.toString(), List.of(role), name)).isEqualTo(name);
-      assertThat(users.signInUsername(id.toString(), List.of(role), "changed")).isEqualTo(name);
+      assertThat(users.signInUsername(id.toString(), List.of(role), name, null)).isEqualTo(name);
+      assertThat(users.signInUsername(id.toString(), List.of(role), "changed", null)).isEqualTo(name);
       String other = role.equals("admin") ? "support" : "admin";
-      assertThatThrownBy(() -> users.signInUsername(id.toString(), List.of(other), name))
+      assertThatThrownBy(() -> users.signInUsername(id.toString(), List.of(other), name, null))
           .isInstanceOfSatisfying(ApiException.class, failure -> assertThat(failure.status()).isEqualTo(HttpStatus.FORBIDDEN));
       assertThat(database.queryForObject("SELECT role::text FROM users WHERE id=? AND username=?",
           String.class, id, name)).isEqualTo(role);
-      assertThat(users.signInUsername(id.toString(), List.of(role), name)).isEqualTo(name);
+      assertThat(users.signInUsername(id.toString(), List.of(role), name, null)).isEqualTo(name);
     } finally {
       database.update("DELETE FROM users WHERE id=?", id);
     }
@@ -71,10 +71,10 @@ class AuthRecoveryHttpTest extends MemberHttpContract {
     try {
       member(id, name, "Fixture");
       for (UUID subject : List.of(id, stranger)) {
-        assertThatThrownBy(() -> users.signInUsername(subject.toString(), List.of("admin"), name))
+        assertThatThrownBy(() -> users.signInUsername(subject.toString(), List.of("admin"), name, null))
             .isInstanceOfSatisfying(ApiException.class, failure -> assertThat(failure.status()).isEqualTo(HttpStatus.FORBIDDEN));
       }
-      assertThat(users.signInUsername(id.toString(), List.of("both"), name)).isEqualTo(name);
+      assertThat(users.signInUsername(id.toString(), List.of("both"), name, null)).isEqualTo(name);
       assertThat(database.queryForObject("SELECT count(*) FROM users WHERE id=?", Integer.class, stranger)).isZero();
     } finally {
       database.update("DELETE FROM users WHERE id IN (?,?)", id, stranger);
@@ -97,7 +97,7 @@ class AuthRecoveryHttpTest extends MemberHttpContract {
           blocker = rows.getInt(1);
         }
       }
-      var login = pool.submit(() -> users.signInUsername(id.toString(), List.of("admin"), name));
+      var login = pool.submit(() -> users.signInUsername(id.toString(), List.of("admin"), name, null));
       long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
       boolean waiting = false;
       while (!login.isDone() && System.nanoTime() < deadline) {
@@ -140,6 +140,7 @@ class AuthRecoveryHttpTest extends MemberHttpContract {
     String client = "illamhelp-member-web";
     member(id, "deletion_" + id.toString().substring(0, 12), "Fixture");
     var token = Jwt.withTokenValue(client).header("alg", "test").subject(id.toString())
+        .claim("email", "verified@example.test").claim("email_verified", true)
         .claim("typ", "Bearer").claim("azp", client).audience(List.of("illamhelp-api"))
         .claim("auth_time", Instant.now().getEpochSecond()).build();
     when(tokens.decode(client)).thenReturn(token);
@@ -172,9 +173,10 @@ class AuthRecoveryHttpTest extends MemberHttpContract {
         name + "@example.test", null, "both", LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY,
         Instant.now().toString(), "web");
     String credentials = json.writeValueAsString(Map.of("username", name, "password", password));
-    loseReply(null, "/auth/register", json.writeValueAsString(registration), null, 201);
+    loseReply(null, "/auth/register", json.writeValueAsString(registration), null, 202);
     UUID id = database.queryForObject("SELECT id FROM users WHERE username=?", UUID.class, name);
     try {
+      TestFixtures.verifyMailbox(registration.email());
       loseReply(null, "/auth/login", credentials, null, 201);
       String session = signIn(credentials, id);
       String wrongClient = json.writeValueAsString(Map.of(
@@ -206,14 +208,15 @@ class AuthRecoveryHttpTest extends MemberHttpContract {
         name + "@example.test", null, "both", LegalPolicyVersions.TERMS, LegalPolicyVersions.PRIVACY_POLICY,
         Instant.now().toString(), "web");
     var created = send(null, "/auth/register", json.writeValueAsString(registration), null);
-    assertThat(created.statusCode()).isEqualTo(201);
-    UUID id = UUID.fromString(json.readTree(created.body()).path("userId").asText());
+    assertThat(created.statusCode()).isEqualTo(202);
+    UUID id = database.queryForObject("SELECT id FROM users WHERE username=?", UUID.class, name);
     var paused = new CountDownLatch(1);
     var resume = new CountDownLatch(1);
     var first = new AtomicBoolean(true);
     try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-      String original = refreshBody(created.body(), id);
+      TestFixtures.verifyMailbox(registration.email());
       String credentials = json.writeValueAsString(Map.of("username", name, "password", password));
+      String original = signIn(credentials, id);
       String other = signIn(credentials, id);
       // Pause the first HTTP call at the issuer boundary. Both grants, logout and all
       // follow-up probes still reach the disposable realm, with no recorded tokens.

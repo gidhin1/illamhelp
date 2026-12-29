@@ -20,8 +20,8 @@ vi.mock("../src/components", () => ({
   SectionCard: ({ title, subtitle, children }) => h("section", null, title, subtitle, children),
   AppButton: ({ label, disabled, onPress }) => h("button", { disabled, onClick: onPress }, label),
   Banner: ({ message }) => h("span", null, message),
-  InputField: ({ label, value, onChangeText }) => h("input", {
-    "aria-label": label, value, onChange: event => onChangeText(event.target.value)
+  InputField: ({ label, value, maxLength, onChangeText }) => h("input", {
+    "aria-label": label, value, maxLength, onChange: event => onChangeText(event.target.value)
   })
 }));
 vi.mock("../src/theme-context", () => ({ useAppStyles: () => ({}) }));
@@ -103,6 +103,27 @@ it("TC-LNG-004-E resets consent if policy data is lost and restored during revie
   unavailable();
   await show();
   expect(document.querySelector("[role=checkbox]").getAttribute("aria-checked")).toBe("false");
+});
+
+it.each([3, 40, 41, 64])("TC-IDN-004-A sends all %i characters of a hosted member ID in lowercase", async length => {
+  await show();
+  const username = "." + "A".repeat(length - 2) + "-";
+  expect(document.querySelector('input[aria-label="' + original.username + '"]').hasAttribute("maxlength")).toBe(false);
+  await enter(original.firstName, "Test");
+  await enter(original.username, " " + username + " ");
+  await press(original.accept);
+  await press(original.finish);
+  expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ firstName: "Test", lastName: undefined, username: username.toLowerCase() });
+});
+
+it.each(["ab", "a".repeat(65), "abK", "a/b", "a b"])("TC-IDN-004-A rejects an invalid hosted ID before saving (%#)", async username => {
+  await show();
+  await enter(original.firstName, "Test");
+  await enter(original.username, username);
+  await press(original.accept);
+  await press(original.finish);
+  expect(document.body.textContent).toContain(original.usernameError);
+  expect(onSubmit).not.toHaveBeenCalled();
 });
 
 it("TC-LNG-004-E opens both policies, validates the profile and submits only the confirmed fields", async () => {

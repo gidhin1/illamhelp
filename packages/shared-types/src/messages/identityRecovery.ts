@@ -10,11 +10,13 @@ type IdentityText = typeof import("./identity").identity;
 export function readIdentity(resource: IdentityText | undefined): IdentityText | null {
   if (!resource || typeof resource !== "object") return null;
   const copy = { ...resource };
-  return Object.keys(copy).length === 31 &&
+  return Object.keys(copy).length === 33 &&
     copy.signIn === "Sign in" &&
     copy.signingIn === "Signing in…" &&
     copy.signInError === "Couldn’t sign in. Try again." &&
     copy.verificationError === "We couldn’t verify your sign-in. Try again." &&
+    copy.verifyEmail === "Check your email. Open the verification link, then sign in. To request another link, sign in again." &&
+    copy.emailUnavailable === "We couldn’t send the verification email. Sign in again to request a new link." &&
     copy.username === "Username or email" &&
     copy.password === "Password" &&
     copy.create === "Create account" &&

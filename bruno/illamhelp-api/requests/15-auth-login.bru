@@ -38,9 +38,13 @@ tests {
 }
 
 script:post-response {
+  if (res.getStatus() !== 201 || !res.body.accessToken) {
+    return;
+  }
+
   const userType = res.body.userType;
   const userId = res.body.userId;
-  const publicUserId = res.body.publicUserId || userId;
+  const publicUserId = res.body.publicUserId;
   const accessToken = res.body.accessToken;
   const refreshToken = res.body.refreshToken;
 

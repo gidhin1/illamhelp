@@ -1,5 +1,5 @@
 meta {
-  name: Connections Request By Query
+  name: Connections Request By Public ID
   type: http
   seq: 6
   tags: [
@@ -21,17 +21,17 @@ headers {
 
 body:json {
   {
-    "targetQuery": "{{providerUserId}}"
+    "targetUserId": "{{providerPublicUserId}}"
   }
 }
 
 tests {
-  test("connection request by query returns 201", function () {
+  test("connection request by public ID returns 201", function () {
     expect(res.getStatus()).to.equal(201);
   });
 
-  test("connection request by query returns a valid shape", function () {
+  test("connection request by public ID returns a valid shape", function () {
     expect(res.body.id).to.be.a("string");
-    expect(res.body.status).to.be.oneOf(["pending", "accepted", "declined", "blocked"]);
+    expect(res.body.status).to.be.oneOf(["pending", "accepted"]);
   });
 }

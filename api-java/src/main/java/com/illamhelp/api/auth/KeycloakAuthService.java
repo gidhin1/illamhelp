@@ -4,6 +4,7 @@ import com.illamhelp.api.auth.AuthController.RegisterRequest;
 import com.illamhelp.api.common.ApiException;
 import com.illamhelp.api.common.CurrentUser;
 import com.illamhelp.api.config.AppProperties;
+import com.illamhelp.api.config.RequestQuotas;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
@@ -29,8 +30,10 @@ public class KeycloakAuthService {
   private final AuthUserService authUserService;
   private final RestClient restClient;
   private final ObjectMapper objectMapper;
+  private final RequestQuotas quotas;
 
-  public KeycloakAuthService(AppProperties properties, AuthUserService authUserService, RestClient.Builder builder, ObjectMapper objectMapper) {
+  public KeycloakAuthService(AppProperties properties, AuthUserService authUserService, RestClient.Builder builder, ObjectMapper objectMapper, RequestQuotas quotas) {
+    this.quotas = quotas;
     this.properties = properties;
     this.authUserService = authUserService;
     this.restClient = builder.build();
@@ -48,37 +51,53 @@ public class KeycloakAuthService {
       String subject = payload.path("sub").asText();
       List<String> roles = normalizeAppRoles(extractAppRoles(payload));
       requireSessionRole(staff, roles);
-      String publicUsername = authUserService.signInUsername(subject, roles, payload.path("preferred_username").asText(username));
+      String email = verifiedEmail(payload, staff, true);
+      String publicUsername = authUserService.signInUsername(subject, roles, payload.path("preferred_username").asText(username), email);
       return session(token, subject, publicUsername, roles);
     } catch (RuntimeException failure) {
-      if (staff && token.get("refresh_token") instanceof String grant && !grant.isBlank()) {
-        retireRejectedGrant(grant, true);
+      if (token.get("refresh_token") instanceof String grant && !grant.isBlank()) {
+        retireRejectedGrant(grant, staff);
       }
       throw failure;
     }
   }
 
-  public AuthSession register(RegisterRequest request) {
-    String username = request.username().trim().toLowerCase(java.util.Locale.ROOT);
-    String provisionalUserId = UUID.randomUUID().toString();
-    String serviceToken = identityServiceToken();
-    String keycloakUserId = createUser(serviceToken, provisionalUserId, username, request);
-    Map<String, Object> token;
+  public String register(RegisterRequest request) {
+    // Creating an identity is not authentication. Never mint a grant during signup.
+    return createUser(identityServiceToken(), request.username().trim().toLowerCase(java.util.Locale.ROOT), request);
+  }
+
+  private String verifiedEmail(JsonNode claims, boolean staff, boolean resend) {
+    String address = claims.path("email").textValue();
+    JsonNode verified = claims.path("email_verified");
     try {
-      token = token(Map.of("grant_type", "password", "username", username, "password", request.password()), false);
-    } catch (ApiException failedExchange) {
-      // The issuer already created the account. A failed grant must not prompt another sign-up.
-      throw registrationUnconfirmed();
+      return MemberOnboarding.requireVerifiedEmail(address, verified.isBoolean() ? verified.booleanValue() : null);
+    } catch (ApiException denied) {
+      if (staff) throw AuthUserService.staffAccessUnavailable();
+      // Only a successful password exchange for an unverified mailbox may resend.
+      if (resend && "EMAIL_VERIFICATION_REQUIRED".equals(denied.code())) {
+        String subject = claims.path("sub").asText();
+        authUserService.requireVerificationSubject(subject);
+        sendVerification(subject);
+      }
+      throw denied;
     }
-    if (token == null || token.get("access_token") == null) throw registrationUnconfirmed();
-    JsonNode payload = decodePayload(token.get("access_token"));
-    String userId = payload.path("sub").asText();
-    if (userId.isBlank() || !userId.equals(keycloakUserId)) {
-      throw new ApiException(HttpStatus.BAD_GATEWAY, "We couldn’t confirm the new account. Contact support.");
+  }
+
+  public void sendVerification(String subject) {
+    quotas.requireVerificationMail(subject);
+    try {
+      var response = restClient.put()
+          .uri(properties.keycloakUrl() + "/admin/realms/" + properties.keycloakRealm()
+              + "/users/{id}/send-verify-email", UUID.fromString(subject))
+          .header("Authorization", "Bearer " + identityServiceToken())
+          .retrieve().toBodilessEntity();
+      if (response.getStatusCode() == HttpStatus.NO_CONTENT) return;
+    } catch (RestClientException | ApiException | IllegalArgumentException unavailable) {
+      // Never return provider diagnostics, the address or a verification link.
     }
-    List<String> roles = normalizeAppRoles(extractAppRoles(payload));
-    requireSessionRole(false, roles);
-    return session(token, userId, username, roles);
+    throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
+        "We couldn’t send the verification email. Sign in again to retry.", "EMAIL_VERIFICATION_UNAVAILABLE");
   }
 
   static ApiException registrationUnconfirmed() {
@@ -100,6 +119,7 @@ public class KeycloakAuthService {
       if (userId.isBlank() || lifetime == null || lifetime <= 0) throw refreshUnconfirmed();
       List<String> roles = normalizeAppRoles(extractAppRoles(payload));
       requireSessionRole(staff, roles);
+      verifiedEmail(payload, staff, false);
       authUserService.requireActiveSession(userId, roles);
       String username = authUserService.getUsernameByUserId(userId).orElseThrow(KeycloakAuthService::refreshUnconfirmed);
       return session(token, userId, username, roles);
@@ -250,15 +270,14 @@ public class KeycloakAuthService {
     }
   }
 
-  private String createUser(String serviceToken, String userId, String username, RegisterRequest request) {
+  private String createUser(String serviceToken, String username, RegisterRequest request) {
     Map<String, Object> passwordCredential = Map.of(
         "type", "password",
         "value", request.password(),
         "temporary", false);
     Map<String, Object> payload = new LinkedHashMap<>();
-    payload.put("id", userId);
     payload.put("username", username);
-    payload.put("email", request.email().trim().toLowerCase());
+    payload.put("email", request.email().trim().toLowerCase(java.util.Locale.ROOT));
     payload.put("firstName", request.firstName().trim());
     payload.put("lastName", request.lastName() == null || request.lastName().isBlank()
         ? request.firstName().trim()
@@ -277,10 +296,12 @@ public class KeycloakAuthService {
           .toBodilessEntity()
           .getHeaders()
           .getLocation();
-      if (location == null || location.getPath() == null || !location.getPath().contains("/")) {
-        return userId;
-      }
-      return location.getPath().substring(location.getPath().lastIndexOf('/') + 1);
+      if (location == null || location.getRawPath() == null) throw registrationUnconfirmed();
+      String path = location.getRawPath();
+      String id = path.substring(path.lastIndexOf('/') + 1);
+      if (!path.endsWith("/admin/realms/" + properties.keycloakRealm() + "/users/" + id)
+          || !id.matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")) throw registrationUnconfirmed();
+      return id;
     } catch (HttpClientErrorException exception) {
       if (exception.getStatusCode() == HttpStatus.CONFLICT) {
         throw new ApiException(HttpStatus.CONFLICT, "User ID or email is already registered");

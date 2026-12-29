@@ -37,9 +37,13 @@ configure_member_client() {
 
 if [[ -n "${WEB_AUTH_ORIGIN:-}" && -n "${WEB_AUTH_CLIENT_SECRET:-}" ]]; then
   configure_member_client illamhelp-member-web "${WEB_AUTH_ORIGIN%/}/auth/oidc/callback" false "$WEB_AUTH_CLIENT_SECRET"
-  if [[ -n "${KEYCLOAK_SMTP_CONFIG:-}" ]]; then
-    "$kc" update realms/illamhelp -s "smtpServer=$KEYCLOAK_SMTP_CONFIG" -s resetPasswordAllowed=true
+fi
+if [[ -n "${KEYCLOAK_SMTP_CONFIG:-}" ]]; then
+  mail_settings=(-s "smtpServer=$KEYCLOAK_SMTP_CONFIG")
+  if [[ -n "${WEB_AUTH_ORIGIN:-}" && -n "${WEB_AUTH_CLIENT_SECRET:-}" ]]; then
+    mail_settings+=(-s resetPasswordAllowed=true)
   fi
+  "$kc" update realms/illamhelp "${mail_settings[@]}"
 fi
 if [[ -n "${ANDROID_AUTH_REDIRECT_URI:-}" ]]; then
   configure_member_client illamhelp-member-android "$ANDROID_AUTH_REDIRECT_URI" true

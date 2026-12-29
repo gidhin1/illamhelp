@@ -94,7 +94,6 @@ public class ProfilesService {
         phone == null || phone.isBlank() ? null : maskPhone(phone.trim()));
     profileRepository.upsertRegistrationProfile(userId, firstName == null ? "" : firstName.trim(),
         lastName == null || lastName.isBlank() ? null : lastName.trim(),
-        new String[]{"housekeeping", "cooking", "elder_care", "child_care"},
         contacts.encrypt(userId, "email", email == null ? null : email.trim().toLowerCase(Locale.ROOT)),
         contacts.encrypt(userId, "phone", phone));
   }
@@ -185,6 +184,11 @@ public class ProfilesService {
     var row = profileRepository.profileRow(userId);
     if (row == null || row.getEditToken() == null) throw new ApiException(HttpStatus.NOT_FOUND, "Profile not found");
     if (!row.getEditToken().equals(body.editToken())) throw staleEdit();
+    if (body.serviceCategories() != null) {
+      for (String service : body.serviceCategories()) {
+        if (service == null || service.isBlank()) throw invalidEdit();
+      }
+    }
     Set<String> clear = new HashSet<>();
     if (body.clearFields() != null) {
       for (String key : body.clearFields()) {

@@ -251,6 +251,7 @@ http,AuthController.LoginRequest,otp,credential
 http,AuthController.RefreshRequest,refreshToken,session
 http,AuthController.RefreshRequest,staff,session
 http,AuthController.LogoutResponse,success,session
+http,AuthController.VerificationNotice,code,account
 http,AuthController.RegisterRequest,username,account
 http,AuthController.RegisterRequest,password,credential
 http,AuthController.RegisterRequest,firstName,profile
@@ -499,7 +500,6 @@ http,PeopleDirectory.Page,nextCursor,cursor
 http,PeopleDirectory.Page,asOf,operational
 http,PeopleDirectory.Page,partial,operational
 http,ConnectionsController.ConnectionRequest,targetUserId,connection
-http,ConnectionsController.ConnectionRequest,targetQuery,discovery
 http,ConnectionsController.MemberBlockRequest,targetUserId,connection
 http,ConnectionsController.MemberBlockResponse,status,connection
 http,SafetyReportsController.SafetyReport,subjectType,support

@@ -2,7 +2,7 @@ import { identity } from "@illamhelp/shared-types/messages/identity";
 import { readIdentity } from "@illamhelp/shared-types/messages/identityRecovery";
 import { nativeIdentity } from "@illamhelp/shared-types/messages/nativeIdentity";
 import { nativeIdentityRecovery, readNativeIdentity } from "@illamhelp/shared-types/messages/nativeIdentityRecovery";
-import { signInFailure } from "@illamhelp/shared-types/sign-in";
+import { signInFailure, verificationProblem } from "@illamhelp/shared-types/sign-in";
 import { registration } from "@illamhelp/shared-types/messages/registration";
 import { readRegistration, registrationRecovery } from "@illamhelp/shared-types/messages/registrationRecovery";
 import { registrationFailure, registrationProblem } from "@illamhelp/shared-types/registration";
@@ -31,7 +31,8 @@ import {
   login,
   logoutSession,
   refreshSession,
-  register
+  register,
+  sendMemberVerification
 } from "./src/api";
 import { identifyAnalyticsUser, resetAnalytics, trackEvent } from "./src/analytics";
 import { AppThemeProvider, useAppTheme, useThemePreference } from "./src/theme-context";
@@ -70,6 +71,10 @@ class MemberConfirmationError extends Error {}
 
 function signInCopyAvailable(): boolean {
   return !!readIdentity(identity) && !!readNativeIdentity(nativeIdentity);
+}
+
+function verificationNotice(error: unknown) {
+  return error instanceof ApiRequestError ? verificationProblem(error.status, error.code) : null;
 }
 
 function mapSessionUser(session: AuthSessionResponse): AuthenticatedUser {
@@ -135,6 +140,7 @@ function AppContent(): JSX.Element {
   const [authBusy, setAuthBusy] = useState(false);
   const authInFlight = useRef(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [checkEmail, setCheckEmail] = useState(false);
   const [instructionsBlocked, setInstructionsBlocked] = useState(false);
   const instructionsInvalidated = useRef(false);
   // A response started before a wording failure cannot activate a login, even
@@ -161,6 +167,7 @@ function AppContent(): JSX.Element {
     authInFlight.current = true;
     setAuthBusy(true);
     setAuthError(null);
+    setCheckEmail(false);
     return true;
   }, []);
   const endAuth = useCallback(() => {
@@ -168,6 +175,7 @@ function AppContent(): JSX.Element {
     setAuthBusy(false);
   }, []);
   const clearAuthForms = useCallback(() => {
+    setCheckEmail(false);
     setLoginForm({ ...initialLoginForm });
     setRegisterForm({ ...initialRegisterForm });
     setAuthMode("login");
@@ -244,9 +252,9 @@ function AppContent(): JSX.Element {
         if (!validDirectGrant(credentials) || !canConfirmSignIn()) throw new Error();
         user = await authMe(credentials.accessToken);
         if (!confirmedMember(user, credentials.userId, credentials.publicUserId) || !canConfirmSignIn()) throw new Error();
-      } catch {
-        // A new account may have an issued session even when confirmation fails.
+      } catch (error) {
         if (isSessionValue(credentials?.refreshToken)) void logoutSession(credentials.refreshToken).catch(() => undefined);
+        if (verificationNotice(error)) throw error;
         throw new MemberConfirmationError();
       }
     }
@@ -260,7 +268,7 @@ function AppContent(): JSX.Element {
       }
     } else if (hostedAndroidAuth) {
       // A refused startup exchange may have left another member's grant.
-      // Direct registration must not restore it on the next launch.
+      // Direct sign-in must not restore it on the next launch.
       try {
         await saveHostedRefresh();
       } catch {
@@ -311,11 +319,11 @@ function AppContent(): JSX.Element {
         setSession({ credentials, receivedAt, user, source: session.source, binding });
         identifyAnalyticsUser(user.userId);
       },
-      () => {
+      (cause) => {
         if (!session.binding.isCurrent()) return;
         signOut();
         setAuthMode("login");
-        setAuthError(readIdentity(identity)?.expired ?? null);
+        setAuthError(readIdentity(identity)?.[verificationNotice(cause) ?? "expired"] ?? null);
       }
     );
     stopSessionRefresh.current = refresh.stop;
@@ -333,9 +341,10 @@ function AppContent(): JSX.Element {
     let cancelled = false;
     void restoreHostedSession().then(async (credentials) => {
       if (!cancelled && credentials) await applySession(credentials, "hosted");
-    }).catch(() => {
+    }).catch(error => {
       if (cancelled) return;
-      setAuthError(readNativeIdentity(nativeIdentity)?.restoreError ?? null);
+      const notice = verificationNotice(error);
+      setAuthError(notice ? readIdentity(identity)?.[notice] ?? null : readNativeIdentity(nativeIdentity)?.restoreError ?? null);
     }).finally(() => {
       if (!cancelled) setRestoring(false);
     });
@@ -351,7 +360,14 @@ function AppContent(): JSX.Element {
       tokens = await startHostedAuth(method);
       if (!tokens) return;
       if (!canConfirmSignIn()) throw new MemberConfirmationError();
-      const status = await memberOnboarding(tokens.accessToken);
+      const access = tokens.accessToken;
+      const status = await memberOnboarding(access).catch(async error => {
+        // Resend once per interactive sign-in, never on restore or refresh.
+        if (canConfirmSignIn() && verificationNotice(error) === "verifyEmail") {
+          await sendMemberVerification(access);
+        }
+        throw error;
+      });
       if (!canConfirmSignIn()) throw new MemberConfirmationError();
       if (hasOnboardingReceipt(status, true)) {
         const credentials = await nativeSession(tokens);
@@ -367,12 +383,17 @@ function AppContent(): JSX.Element {
     } catch (error) {
       void revokeHostedSession(tokens?.refreshToken);
       if (!canConfirmSignIn()) return blockSignIn();
-      setAuthError(error instanceof ApiRequestError && error.status === 429
-        ? identity.rateLimited : nativeIdentity.hostedError);
+      const notice = verificationNotice(error);
+      if (notice || (error instanceof ApiRequestError && error.status === 429)) {
+        clearAuthForms();
+        setAuthError(identity[notice ?? "rateLimited"]);
+        return;
+      }
+      setAuthError(nativeIdentity.hostedError);
     } finally {
       endAuth();
     }
-  }, [applySession, beginAuth, beginLogin, blockSignIn, canConfirmSignIn, endAuth, loginForm, registerForm]);
+  }, [applySession, beginAuth, beginLogin, blockSignIn, canConfirmSignIn, clearAuthForms, endAuth, loginForm, registerForm]);
 
   const onCompleteSetup = useCallback(async (profile: OnboardingProfile): Promise<void> => {
     if (!hostedSetup?.binding.isCurrent()) return;
@@ -390,13 +411,17 @@ function AppContent(): JSX.Element {
       await applySession(credentials, "hosted", hostedSetup.binding);
     } catch (error) {
       if (!hostedSetup.binding.isCurrent()) return;
-      if (!(error instanceof ApiRequestError)) {
+      const notice = verificationNotice(error);
+      if (notice) {
+        signOut();
+        setAuthError(readIdentity(identity)?.[notice] ?? null);
+      } else if (!(error instanceof ApiRequestError)) {
         setAuthError(copy.saveError);
       } else if (error.status === 401) {
         signOut();
         setAuthError(copy.expired);
       } else if (error.status === 403) {
-        setAuthError(error.code === "EMAIL_VERIFICATION_REQUIRED" ? copy.verifyEmail : copy.accessDenied);
+        setAuthError(copy.accessDenied);
       } else if (error.status === 409) {
         setAuthError(copy.usernameTaken);
       } else {
@@ -411,6 +436,7 @@ function AppContent(): JSX.Element {
     if (authMode !== "login" || loginForm !== activeLogin.current || authInFlight.current) return;
     if (!canConfirmSignIn()) return blockSignIn();
     Keyboard.dismiss();
+    setCheckEmail(false);
     if (!loginForm.username.trim()) {
       setAuthError(identity.missingUser);
       return;
@@ -425,12 +451,13 @@ function AppContent(): JSX.Element {
       await applySession(session);
     } catch (requestError) {
       if (!canConfirmSignIn()) return blockSignIn();
+      setLoginForm({ ...loginForm, password: "" });
       setAuthError(requestError instanceof MemberConfirmationError
         ? identity.verificationError : identity[signInFailure(requestError)]);
     } finally {
       endAuth();
     }
-  }, [applySession, authMode, beginAuth, blockSignIn, canConfirmSignIn, endAuth, loginForm]);
+  }, [applySession, authMode, beginAuth, blockSignIn, canConfirmSignIn, endAuth, loginForm, setLoginForm]);
 
   const onRegister = useCallback(async (): Promise<void> => {
     Keyboard.dismiss();
@@ -438,7 +465,6 @@ function AppContent(): JSX.Element {
     if (!canConfirmSignIn()) return blockSignIn();
     if (!beginAuth()) return;
     const copy = readRegistration(registration);
-    let created = false;
     try {
       if (!copy) {
         setRegisterForm(initialRegisterForm);
@@ -454,7 +480,15 @@ function AppContent(): JSX.Element {
         setAuthError(copy[problem]);
         return;
       }
-      const session = await register({
+      // Never restore a previous Android account beneath the verification prompt.
+      if (hostedAndroidAuth) await saveHostedRefresh();
+      if (!canConfirmSignIn()) return blockSignIn();
+      if (!readRegistration(registration) || registerForm !== activeDraft.current) {
+        setRegisterForm(initialRegisterForm);
+        setAuthError(registrationRecovery.nativeDetails);
+        return;
+      }
+      await register({
         username: registerForm.username.trim().toLowerCase(),
         email: registerForm.email.trim(),
         password: registerForm.password,
@@ -466,17 +500,25 @@ function AppContent(): JSX.Element {
         acceptedLegalAt: new Date().toISOString(),
         acceptanceSource: "mobile"
       });
-      created = true;
-      await applySession(session);
+      if (!canConfirmSignIn()) return blockSignIn();
+      clearAuthForms();
+      setCheckEmail(true);
     } catch (requestError) {
-      const problem = !created && requestError instanceof ApiRequestError
+      if (!canConfirmSignIn()) return blockSignIn();
+      const notice = verificationNotice(requestError);
+      if (notice) {
+        clearAuthForms();
+        setAuthError(identity[notice]);
+        return;
+      }
+      const problem = requestError instanceof ApiRequestError
         ? registrationFailure(requestError.status, requestError.code) : "unconfirmed";
       setRegisterForm({ ...registerForm, password: "", legalAccepted: false });
       setAuthError(copy?.[problem] ?? registrationRecovery.nativeDetails);
     } finally {
       endAuth();
     }
-  }, [applySession, authMode, beginAuth, blockSignIn, canConfirmSignIn, endAuth, registerForm, setRegisterForm]);
+  }, [authMode, beginAuth, blockSignIn, canConfirmSignIn, clearAuthForms, endAuth, registerForm, setRegisterForm]);
 
   if (hostedSetup) {
     return (
@@ -526,6 +568,7 @@ function AppContent(): JSX.Element {
         if (authMode === "register") setRegisterForm({ ...registerForm, password: "", legalAccepted: false });
         else setLoginForm({ ...loginForm, password: "" });
         setAuthError(null);
+        setCheckEmail(false);
         setAuthMode(next);
       }}
       loginForm={loginForm}
@@ -538,6 +581,7 @@ function AppContent(): JSX.Element {
       }}
       busy={authBusy}
       error={authError}
+      checkEmail={checkEmail}
       onLogin={onLogin}
       onHosted={hostedAndroidAuth ? onHosted : undefined}
       onRegister={onRegister}

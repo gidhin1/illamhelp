@@ -10,6 +10,8 @@ import secrets
 import subprocess
 from urllib.request import Request, urlopen
 
+from verified_member import register_member
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--api-port", type=int, default=4000)
 parser.add_argument("--postgres-container", default="illamhelp-postgres")
@@ -42,9 +44,9 @@ def post(path, fields, token=None):
 def member():
     username = "qa" + secrets.token_hex(5)
     password = "Qa" + secrets.token_hex(12) + "3"
-    response = post("/auth/register", {
+    response = register_member(args.api_port, {
         "username": username, "password": password, "firstName": "Test", "lastName": "Member",
-        "email": username + "@example.com", "userType": "both",
+        "userType": "both",
         "acceptedLegalAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "acceptanceSource": "mobile",
         "acceptedTermsVersion": "2026-06-14", "acceptedPrivacyPolicyVersion": "2026-06-14",

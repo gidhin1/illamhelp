@@ -15,6 +15,8 @@ make bruno-e2e
 
 The [wrapper](../scripts/run-with-e2e-admin-env.sh) provisions temporary staff credentials and attempts cleanup on exit. Confirm cleanup after an interruption. The [runner](../scripts/run-bruno-e2e.sh) selects `BRUNO_ENV=local` and `BRUNO_TAGS=e2e` by default. It registers a seeker and provider when no identities are supplied. Member records and uploaded files can remain after the staff fixture is removed.
 
+Generated members use the local API, the `illamhelp` realm and a private Mailpit inbox. Set `P12_MAILPIT` to its loopback origin (default `http://127.0.0.1:8025`) and `P12_KC` to the exact issuer origin used in the email (default `KEYCLOAK_URL` or `http://localhost:8080`). Configure Keycloak to send only to this local inbox. The [verification helper](../tests/fixtures/verify-email.mjs) uses Node 24 to confirm the delivered link before login. Keep the inbox and its contents private.
+
 ## What the run covers
 
 - Health, member identity, job posting, filtered search, application, private shortlist and removal, assignment, booking, payment acknowledgements and close.
@@ -29,4 +31,4 @@ Requests 16–18 carry the `manual` tag. They exercise the gRPC ticket, signed P
 
 Supply both members' username and password pairs through a private test environment (`SEEKER_USERNAME`, `SEEKER_PASSWORD`, `PROVIDER_USERNAME`, `PROVIDER_PASSWORD`) or provide `SEEKER_ACCESS_TOKEN` and `PROVIDER_ACCESS_TOKEN`. The runner caches credentials in the ignored `.cache/bruno-e2e-users.env`. Keep the file local. Leave `BRUNO_PRINT_EXPORTS` disabled to avoid printing credentials. `BRUNO_LOGIN_ONLY=true` exits before media upload and collection execution.
 
-For interactive use, open `bruno/illamhelp-api`, select `local` and set the environment's private test values. The separate registration and login requests use the `auth` tag. Registration needs `registerUsername`, `registerEmail`, `registerPassword` and `registerFirstName`. Set `registerLastName` and `registerPhone` if used. Login reads `loginUsername` and `loginPassword`. Do not save secrets to the collection.
+For interactive use, open `bruno/illamhelp-api`, select `local` and set the environment's private test values. The separate registration and login requests use the `auth` tag. Registration needs `registerUsername`, `registerEmail`, `registerPassword` and `registerFirstName`. Set `registerLastName` and `registerPhone` if used. Request 14 must return HTTP 202 with only `EMAIL_VERIFICATION_REQUIRED`. Open the matching email in the local inbox and confirm the address on Keycloak. Then run request 15 with the same credentials in `loginUsername` and `loginPassword`. A correct password before confirmation returns HTTP 403 and requests another verification email. Do not save secrets to the collection.

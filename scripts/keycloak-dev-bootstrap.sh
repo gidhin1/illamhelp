@@ -163,6 +163,13 @@ else
     -s sslRequired=NONE >/dev/null
 fi
 
+if [[ -z "${ILLAMHELP_STAFF_FIXTURE_ID:-}" ]]; then
+  # Development mail stays inside the Compose issuer's network namespace.
+  # Disposable staff rehearsals provision their own isolated SMTP receiver.
+  docker exec "${CONTAINER_NAME}" /opt/keycloak/bin/kcadm.sh update "realms/${KEYCLOAK_REALM}" \
+    -s 'smtpServer={"from":"noreply@example.test","host":"127.0.0.1","port":"1025","ssl":"false","starttls":"false","auth":"false"}' >/dev/null
+fi
+
 echo "Ensuring Keycloak client '${KEYCLOAK_CLIENT_ID}' in realm '${KEYCLOAK_REALM}'..."
 CLIENT_INTERNAL_ID="$(get_client_internal_id "${KEYCLOAK_REALM}" "${KEYCLOAK_CLIENT_ID}")"
 if [[ -z "${CLIENT_INTERNAL_ID}" ]]; then

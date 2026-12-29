@@ -12,7 +12,7 @@ overrides:
   '@babel/preset-env>@babel/plugin-transform-modules-systemjs': 7.29.4
   '@expo/plist>@xmldom/xmldom': 0.8.15
   simple-plist>plist: 5.2.2
-  node-forge: 1.4.4
+  node-forge: 1.5.0
   cross-spawn@>=7 <7.1.1: 7.1.1
   terser@>=5 <5.51.3: 5.51.3
   '@react-native/dev-middleware>chromium-edge-launcher': 0.3.0
@@ -4248,8 +4248,8 @@ packages:
       encoding:
         optional: true
 
-  node-forge@1.4.4:
-    resolution: {integrity: sha512-T6VRRpF3+czIGcXW/LOeoD7Ej28d8CF1UMEAbJyJRUtYMvyXAgxUPW2kbUibumvV9LiUQAznJOFyeYclzSJMMg==}
+  node-forge@1.5.0:
+    resolution: {integrity: sha512-tgu4P1sZf7VLoFb6MYApMTG1R2wEItBN7GFtY180fgwO7ePGH7yIzRK97YsRiRJJZZTwEFOHnz+naCvz8DJgMQ==}
     engines: {node: '>= 6.13.0'}
 
   node-int64@0.4.0:
@@ -6406,7 +6406,7 @@ snapshots:
       glob: 14.0.7
       lan-network: 0.1.7
       minimatch: 11.0.10
-      node-forge: 1.4.4
+      node-forge: 1.5.0
       npm-package-arg: 11.0.3
       ora: 3.4.0
       picomatch: 3.0.2
@@ -6439,7 +6439,7 @@ snapshots:
 
   '@expo/code-signing-certificates@0.0.6':
     dependencies:
-      node-forge: 1.4.4
+      node-forge: 1.5.0
 
   '@expo/config-plugins@10.1.2':
     dependencies:
@@ -9945,7 +9945,7 @@ snapshots:
     dependencies:
       whatwg-url: 5.0.0
 
-  node-forge@1.4.4: {}
+  node-forge@1.5.0: {}
 
   node-int64@0.4.0: {}
 

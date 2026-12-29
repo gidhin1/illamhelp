@@ -36,13 +36,15 @@ class RuntimeIdentityTest {
     when(config.keycloakRealm()).thenReturn("illamhelp");
     when(config.keycloakClientId()).thenReturn("illamhelp-api");
     when(config.keycloakServiceSecret()).thenReturn(System.getenv("KEYCLOAK_SERVICE_SECRET"));
-    var service = new KeycloakAuthService(config, mock(AuthUserService.class), RestClient.builder(), json);
+    var service = new KeycloakAuthService(config, mock(AuthUserService.class), RestClient.builder(), json, mock(com.illamhelp.api.config.RequestQuotas.class));
     String name = "rotation_" + UUID.randomUUID().toString().substring(0, 12);
     var registration = new AuthController.RegisterRequest(name, UUID.randomUUID() + "aA9", "Fixture", "Member",
         name + "@example.test", null, "both", null, null, null, "web");
-    var session = service.register(registration);
-    UUID member = UUID.fromString(session.userId());
+    UUID member = UUID.fromString(service.register(registration));
     try {
+      service.sendVerification(member.toString());
+      TestFixtures.verifyMailbox(registration.email());
+      var session = service.login(name, registration.password(), null);
       var claims = json.readTree(Base64.getUrlDecoder().decode(session.accessToken().split("[.]")[1]));
       assertThat(claims.at("/resource_access/illamhelp-api/roles").toString()).contains("\"both\"");
       assertThat(service.sessionStartedAt(member, claims.get("sid").asText())).isNotNull();

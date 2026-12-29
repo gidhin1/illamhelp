@@ -39,6 +39,7 @@ it.each([
   ["GET", "auth/member-onboarding"],
   ["POST", "auth/member-onboarding"],
   ["GET", "profiles/me"],
+  ["GET", "profiles/." + "x".repeat(62) + "-"],
   ["PATCH", "profiles/me"],
   ["POST", "media.MediaService/ListMyMedia"],
   ["POST", "media.MediaService/CompleteUpload"]
@@ -173,3 +174,15 @@ it("limits private receipt retrieval to the confirmed login and a single case", 
   expect(send).toHaveBeenCalledTimes(1);
   expect(send.mock.calls[0][1].headers.has("X-Report-Cursor")).toBe(false);
 });
+
+it.each(["profiles/.", "profiles/..", "profiles/.a ", "profiles/.abc/extra", "jobs/.abc", "profiles/." + "x".repeat(64)])(
+  "TC-IDN-004-A refuses malformed or out-of-scope dotted paths %s", async path => {
+    const send = vi.fn();
+    vi.stubGlobal("fetch", send);
+    const context = { params: Promise.resolve({ path: path.split("/") }) };
+    const headers = { Cookie: cookies, Origin: origin, [CONFIRMED_LOGIN_HEADER]: marker };
+    const response = await GET(new NextRequest(origin + "/api/member/" + path, { headers }), context);
+    expect(response.status).toBe(404);
+    expect(send).not.toHaveBeenCalled();
+  }
+);

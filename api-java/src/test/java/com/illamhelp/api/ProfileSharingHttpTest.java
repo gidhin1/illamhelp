@@ -86,6 +86,32 @@ class ProfileSharingHttpTest extends MemberHttpContract {
         "fullAddress", ADDRESS), 200);
   }
 
+  @DisplayName("TC-PRF-008-A Null and omitted services retain the selection and invalid edits never replace it")
+  @Test void validateServiceEdits() throws Exception {
+    var services = java.util.stream.IntStream.rangeClosed(1, 20).mapToObj(i -> "service " + i).toList();
+    JsonNode expected = json.valueToTree(services);
+    var chosen = save(editToken(), Map.of("serviceCategories", services), 200);
+    assertThat(chosen.get("serviceCategories")).isEqualTo(expected);
+    String token = chosen.get("editToken").asText();
+    for (var invalid : List.of(new String[]{"cooking", null}, new String[]{""}, new String[]{"  ", "cooking"})) {
+      var rejected = save(token, Map.of("serviceCategories", invalid), 400);
+      assertThat(rejected.path("code").asText()).isEqualTo("INVALID_PROFILE_EDIT");
+    }
+    var tooMany = new ArrayList<>(services);
+    tooMany.add("one more");
+    save(token, Map.of("serviceCategories", tooMany), 400);
+    save(token, Map.of("clearFields", List.of("serviceCategories")), 400);
+    assertThat(editToken()).isEqualTo(token);
+    var unchanged = save(token, Map.of("serviceCategories", json.readTree("null")), 200);
+    assertThat(unchanged.get("serviceCategories")).isEqualTo(expected);
+    var moved = save(unchanged.get("editToken").asText(), Map.of("city", "Pune"), 200);
+    assertThat(moved.get("serviceCategories")).isEqualTo(expected);
+    String latest = moved.get("editToken").asText();
+    save(latest, Map.of("serviceCategories", List.of()), 200);
+    save(latest, Map.of("serviceCategories", services), 409);
+    assertThat(read(ANDROID, ME).get("serviceCategories")).isEqualTo(json.createArrayNode());
+  }
+
   // Compare the exact stored bytes, including IVs. Retaining a value must not re-encrypt it.
   private Map<String, Object> stored() {
     return database.queryForMap("""

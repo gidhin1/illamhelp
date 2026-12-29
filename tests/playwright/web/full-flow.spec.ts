@@ -2,7 +2,8 @@ import { freshStaffCode } from "../utils/staff-code";
 import { type Browser, expect, Locator, Page, test } from "@playwright/test";
 
 import {
-  openSignedOutMemberHome,
+  loginByUi,
+  registerByUi,
   cardByHeading,
   E2eUser,
   makeUser,
@@ -12,11 +13,6 @@ import {
 } from "../utils/flow-helpers";
 
 const adminBaseUrl = process.env.PW_ADMIN_BASE_URL ?? "http://localhost:3103";
-
-type AuthSessionResponse = {
-  userId: string;
-  accessToken: string;
-};
 
 type AdminPortalUser = {
   username: string;
@@ -83,11 +79,6 @@ async function reviewVerificationByUi(
   ).toBeVisible();
 }
 
-async function gotoHome(page: Page): Promise<void> {
-  await page.goto("/");
-  await expect(page.getByRole("link", { name: /IllamHelp/i }).first()).toBeVisible();
-}
-
 async function gotoAdminHome(page: Page): Promise<void> {
   await page.goto(`${adminBaseUrl}/`, { waitUntil: "domcontentloaded" });
 }
@@ -152,163 +143,6 @@ async function signOutIfVisible(page: Page): Promise<void> {
   if (await signOut.isVisible()) {
     await signOut.click();
   }
-}
-
-async function resetBrowserSession(page: Page): Promise<void> {
-  await openSignedOutMemberHome(page, "/");
-}
-async function waitForAuthResponse(
-  page: Page,
-  path: string,
-  method: string
-): Promise<import("@playwright/test").Response | null> {
-  try {
-    return await page.waitForResponse(
-      (response) =>
-        response.url().includes(path) && response.request().method() === method,
-      { timeout: 8_000 }
-    );
-  } catch {
-    return null;
-  }
-}
-
-async function assertAuthResponse(
-  responsePromise: Promise<import("@playwright/test").Response | null>,
-  action: "register" | "login"
-): Promise<AuthSessionResponse> {
-  const response = await responsePromise;
-  if (!response) {
-    throw new Error(`Auth ${action} request was not fired from UI.`);
-  }
-  if (response.ok()) {
-    return (await response.json()) as AuthSessionResponse;
-  }
-
-  let payloadText = "";
-  try {
-    const payload = (await response.json()) as { message?: string | string[]; error?: string };
-    if (Array.isArray(payload.message)) {
-      payloadText = payload.message.join(", ");
-    } else if (typeof payload.message === "string") {
-      payloadText = payload.message;
-    } else if (typeof payload.error === "string") {
-      payloadText = payload.error;
-    }
-  } catch {
-    payloadText = await response.text();
-  }
-
-  throw new Error(
-    `Auth ${action} failed with HTTP ${response.status()}: ${payloadText || "unknown error"}`
-  );
-}
-
-function isAuthRateLimitedError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-  return message.includes("http 429") || message.includes("too many authentication attempts");
-}
-
-async function waitForAuthRateLimitBackoff(page: Page, attempt: number): Promise<void> {
-  const waitMs = Math.min(20_000, 2_500 * attempt);
-  await page.waitForTimeout(waitMs);
-}
-
-async function waitForAuthRedirectOrError(page: Page, expectedUrl: RegExp): Promise<void> {
-  const timeoutMs = 10_000;
-  const started = Date.now();
-  const errorBanner = page.getByRole("main").getByRole("alert").first();
-
-  while (Date.now() - started < timeoutMs) {
-    if (expectedUrl.test(page.url())) {
-      return;
-    }
-
-    if (await errorBanner.isVisible().catch(() => false)) {
-      const message = await errorBanner.innerText();
-      throw new Error(`Auth flow failed: ${message}`);
-    }
-
-    await page.waitForTimeout(250);
-  }
-
-  throw new Error(`Auth flow timed out. Current URL: ${page.url()}`);
-}
-
-async function openAuthEntry(page: Page, mode: "register" | "login"): Promise<void> {
-  await gotoHome(page);
-  const main = page.getByRole("main");
-  if (mode === "register") {
-    const registerLink = main
-      .getByRole("link", { name: /join now|sign up|create account|register/i })
-      .first();
-    await registerLink.click();
-    await expect(page.getByLabel("First name")).toBeVisible();
-    return;
-  }
-
-  const signInLink = main
-    .getByRole("link", { name: /sign in/i })
-    .first();
-  await signInLink.click();
-  await expect(page.getByLabel("Username or email")).toBeVisible();
-}
-
-async function registerByUi(page: Page, user: E2eUser): Promise<AuthSessionResponse> {
-  for (let attempt = 1; attempt <= 8; attempt += 1) {
-    await resetBrowserSession(page);
-    await openAuthEntry(page, "register");
-    await page.getByLabel("First name").fill(user.firstName);
-    await page.getByLabel("Last name").fill(user.lastName);
-    await page.getByLabel("Email").fill(user.email);
-    await page.getByLabel("Member ID").fill(user.username);
-    await page.getByLabel("Phone (optional)").fill("+919876543210");
-    await page.getByLabel("Password").fill(user.password);
-    await page.getByLabel(/I agree to the current Terms and Conditions and Privacy Policy/i).check();
-
-    const submitButton = page.locator("form button[type='submit']").first();
-    const responsePromise = waitForAuthResponse(page, "/auth/register", "POST");
-    await submitButton.click();
-    try {
-      const session = await assertAuthResponse(responsePromise, "register");
-      await waitForAuthRedirectOrError(page, /\/jobs\/discover$/);
-      return session;
-    } catch (error) {
-      if (attempt < 8 && isAuthRateLimitedError(error)) {
-        await waitForAuthRateLimitBackoff(page, attempt);
-        continue;
-      }
-      throw error;
-    }
-  }
-
-  throw new Error("Register flow did not complete.");
-}
-
-async function loginByUi(page: Page, user: E2eUser): Promise<AuthSessionResponse> {
-  for (let attempt = 1; attempt <= 8; attempt += 1) {
-    await resetBrowserSession(page);
-    await openAuthEntry(page, "login");
-    await page.getByLabel("Username or email").fill(user.username);
-    await page.getByLabel("Password").fill(user.password);
-
-    const submitButton = page.locator("form button[type='submit']").first();
-    const responsePromise = waitForAuthResponse(page, "/auth/login", "POST");
-    await submitButton.click();
-    try {
-      const session = await assertAuthResponse(responsePromise, "login");
-      await waitForAuthRedirectOrError(page, /\/jobs\/discover$/);
-      return session;
-    } catch (error) {
-      if (attempt < 8 && isAuthRateLimitedError(error)) {
-        await waitForAuthRateLimitBackoff(page, attempt);
-        continue;
-      }
-      throw error;
-    }
-  }
-
-  throw new Error("Login flow did not complete.");
 }
 
 async function readCurrentUserId(page: Page): Promise<string> {
@@ -628,7 +462,7 @@ const pairTest = test.extend<{ seekerPage: Page; providerPage: Page }>({
 pairTest("web UI full flow: auth -> jobs -> connections -> consent TC-CON-006-A TC-PRF-006-A TC-CON-009-A", async ({ seekerPage, providerPage }) => {
   test.setTimeout(75_000);
   const seeker = makeUser("seeker");
-  seeker.username = seeker.username.padEnd(40, "x");
+  seeker.username = seeker.username.padEnd(64, "x");
   const provider = makeUser("provider");
 
   const shortId = Date.now().toString(36).slice(-4);

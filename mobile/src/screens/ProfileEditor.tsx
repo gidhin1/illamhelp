@@ -2,13 +2,13 @@ import type { JSX } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { AppState, Keyboard, Modal, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { buildProfileEdit, profileContactLabels, profileEditCount } from "@illamhelp/shared-types";
+import { buildProfileEdit, parseServiceCategories, serviceFormatError, profileContactLabels, profileEditCount } from "@illamhelp/shared-types";
 
 import { getMyProfile, type ProfileRecord, updateMyProfile } from "../api";
 import { AppButton, Banner, InputField, SectionCard } from "../components";
 import { type EditReview, type EditStage, prepareProfileEdit, profileEditRecovery } from "../profile-edit";
 import { useAppStyles } from "../theme-context";
-import { asError, buildProfileForm, parseServiceCategories, type ProfileFormState } from "../utils";
+import { asError, buildProfileForm, type ProfileFormState } from "../utils";
 
 const labels = { ...profileContactLabels, lastName: "Last name", city: "City", area: "Area" };
 const uncertain = "We couldn’t confirm the save. Reload your profile to see what changed.";
@@ -80,9 +80,9 @@ export function ProfileEditor({
       if (requiresReload) {
         updated = await getMyProfile(accessToken);
       } else {
-        const edit = review?.edit ?? buildProfileEdit(baseline, {
-          ...form, serviceCategories: parseServiceCategories(form.serviceCategories)
-        });
+        const serviceCategories = parseServiceCategories(form.serviceCategories, baseline.serviceCategories);
+        if (!serviceCategories) return setError(serviceFormatError);
+        const edit = review?.edit ?? buildProfileEdit(baseline, { ...form, serviceCategories });
         if (!profileEditCount(edit.patch)) {
           setError("Edit a detail before saving.");
           return;

@@ -1,5 +1,54 @@
 # Local verification record
 
+## Email confirmation and package checks
+
+**29 December 2026** · [Identity contract](../brd/membership.md) · [Link rehearsal](automation.md#email-link-expiry-account-isolation-and-replay) · [Package controls](cases/service-quality.md)
+
+| Check | Local observation |
+|---|---|
+| TC-IDN-007-A on Android and iPhone | On a visible Pixel 10 emulator and iPhone 17e simulator, each new signup cleared the credentials and stayed signed out. The correct password before verification produced another email and no Home screen. A host fixture confirmed the replacement link through a disposable Keycloak realm and Mailpit. A fresh password sign-in on each device opened Home and showed “Your jobs and updates”. |
+| TC-IDN-007-B in Chromium and WebKit | Each browser used a new pending account. An expired link failed. Signing in triggered a resend without returning credentials. The issuer refused the new link in another member’s session. In an isolated context the intended member confirmed once. A second click before expiry acknowledged the verified address without offering confirmation or setting an issuer login cookie. The other member retained both issuer cookies after the refused attempt and their own app account after both attempts. Only the intended member’s fresh sign-in returned that member’s identity. |
+| Hosted access | Password reset through local mail capture passed on both browsers. Staff MFA and denial of renewal and replay after application or issuer role removal passed. |
+| TC-PRF-008-A | The shared service parser passed tests for embedded commas, doubled quotes, blank fields and long malformed entries. A local comparison matched the previous behavior on 335,923 inputs of up to seven characters using commas, quotes, spaces, line breaks, nonbreaking spaces and a letter. The parser passed 14 checks on each of two visible Hermes test apps, an iPhone 16 simulator and an Android 17 emulator. These isolated runtime checks did not submit a profile edit. |
+| Package inputs | Frozen installation and the package policy tests passed. A local Trivy filesystem scan of the tracked project with the updated lockfile reported no fixable high or critical findings. The early release allowance covers only node-forge 1.5.0. |
+
+The native checks used local QA builds. Physical devices, signed release builds, opening the message from a phone mail app and external provider delivery remain open. The earlier notice-only run below records the state on 28 December.
+
+## Cycle 2 — Email verification before member access
+
+**28 December 2026** · [Identity contract](../brd/membership.md) · [Test procedure](automation.md#api-validation-and-uncertain-actions) · [Verification cases](cases/membership.md)
+
+The final API run passed **586 tests with zero skipped** and all coverage checks. The tested JAR matched a clean offline rebuild byte for byte. The earlier service-listing results below predate the email requirement. Password registration returned a 202 verification notice with no session. Signing in before verification requested a second email and returned 403. Opening the new link in the disposable Keycloak realm enabled fresh sign-in. No member action is allowed before verification, including setup, app recovery and deletion.
+
+| Check | Local observation |
+|---|---|
+| TC-IDN-007-A and TC-INT-001-H70 | Used a fresh PostgreSQL schema. Tests checked pending directory exclusion, matching the reserved subject and mailbox, missing and false proof, denial after prior setup, media denial, resend limits, delivery failure, staff sign-in and renewal. Dropping a resend reply left the subject unregistered and produced no duplicate delivery. Hosted proof and client sessions used controlled credentials. |
+| Client regression | Lint, type checks and 1,051 tests passed across media, shared types, mobile, staff and member web. The hosted renewal tests covered a refused replacement and concurrent logout using local Redis. |
+| Browser verification | Three Chromium journeys passed on member web and three on Expo Web. Both used Keycloak, an isolated Mailpit inbox and real confirmation links. Fixed the confirmation selector to recognize the issuer’s leading arrow. The long member ID stayed within the shared profile at 390 pixels after correcting grid and chip wrapping. Both service-editing and sharing journeys passed. |
+| Staff and media | Bruno passed 42 requests and 84 tests. The first isolated setup lacked the private document fixture and a later run lacked a screening worker. Restoring the test PNG and running the worker with ClamAV allowed the real screening path to complete. |
+| Native notice | The actual sign-in screen rendered the complete verification notice and controls in English at default type size on iPhone Simulator and Android Emulator in both themes. These four views used an isolated offline host. Its Android status icons were pale. Full native login and physical devices remain unverified. |
+| Traceability | 453 BRD IDs, 702 cases, 26 controls, 127 cases linked to named assertions and 747 data fields. The QA, media and capacity suites passed 224, five and four checks respectively. The interface register covers 70 HTTP routes, 11 RPCs and four browser handlers. |
+
+The temporary accounts, mailboxes and credential files belonged only to the test runs. A disposable local inbox does not qualify hosted delivery, link expiry, replay or account switching. Previously issued proof may last to token expiry plus clock tolerance. A Redis outage limits resend counting to each process. Identity release approval remains pending.
+
+## Cycle 2 — Service listings and member IDs
+
+**28 December 2026** · [Procedure](automation.md#member-ids-and-explicit-service-listings) · [Membership requirements](../brd/membership.md) · [Cases](cases/membership.md)
+
+The isolated API run passed **577 tests with zero skipped**, including all 16 media lifecycle checks. Coverage passed. The clean offline rebuild matched the tested package byte for byte. PostgreSQL checks included job search, People, concurrent profile edits, screening leases and appeals.
+
+| Check | Local observation |
+|---|---|
+| TC-PRF-008-A | Direct and hosted signup left the profile and worker postings empty. Retrying setup preserved the member’s selection. Changing or clearing a service updated worker eligibility, including on a saved continuation. An empty list supplied no implicit trade match to Discover. Exact member lookup and explicit job filters remained available. |
+| TC-IDN-004-A and TC-PRF-006-A | The HTTP tests covered 3, 40, 41 and 64 characters, rejected invalid input including 2 and 65, and followed invitations through acceptance, sharing and denial after a block. A UUID-shaped public ID selected its owner even when another member had the same internal identifier. |
+| Client checks | Lint, type checks and 1,010 tests passed across the media client, shared types, mobile, admin and web. Twelve isolated browser scenarios passed on desktop Chromium and phone-width WebKit in light and dark mode. These used synthetic responses. |
+| Native screen checks | On iPhone Simulator and the Android emulator, both signup paths preserved invalid 65-character input for correction and sent the corrected 64-character ID once in lowercase. The hosted iPhone field needed a label layout fix after blur. Rechecks in both themes passed, including adding a service next to a name containing a comma and clearing the last offering. Android completed with software rendering after two emulator exits. The isolated hosts used synthetic transport. The agreement text was actionable but the checkbox icon was absent in the captures. Verify it in full app builds. |
+| Catalogue and privacy | Traceability covers 453 requirements, 701 cases and 26 controls. 125 cases have named assertions. Checks passed for 746 privacy fields, 220 QA tests, five media tests and four capacity tests. The updated language inventory contains 2,575 candidates and 1,851 distinct strings. Only English was checked across the 30 namespaces. |
+
+The initial boundary tests hit a shared loopback signup quota and an older consent test expected rejection at 41 characters. The signup fixture now has its own test quota. The consent rejection case uses 65. The production quota and independent admission tests are unchanged. A simultaneous browser fixture caused timeouts in five media cases, so the full service suite was repeated in isolation with unchanged limits.
+
+Independent design, correctness and security reviews covered these changes. The evidence is local. Physical-device builds, translation approval and launch qualification remain separate.
+
 ## Cycle 1 — Account cleanup and video duration
 
 **28 December 2026** · [Deletion procedure](automation.md#interrupted-account-cleanup) · [Video procedure](automation.md#video-duration-and-retry-recovery)

@@ -15,8 +15,21 @@ public final class TestFixtures {
         call -> call.getArgument(5, java.util.function.Supplier.class).get());
   }
 
+  static void verifyMailbox(String email) throws Exception {
+    var script = java.nio.file.Path.of("../tests/fixtures/verify-email.mjs").toAbsolutePath().normalize();
+    if (!java.nio.file.Files.isRegularFile(script)) throw new AssertionError("Missing disposable inbox fixture");
+    var process = new ProcessBuilder("node", script.toString(), email)
+        .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+    if (!process.waitFor(40, java.util.concurrent.TimeUnit.SECONDS)) {
+      process.destroyForcibly();
+      throw new AssertionError("Disposable email verification timed out");
+    }
+    if (process.exitValue() != 0) throw new AssertionError("Disposable mailbox confirmation failed");
+  }
+
   public static Jwt jwt(String subject) {
     return Jwt.withTokenValue("token")
+        .claim("email", "verified@example.test").claim("email_verified", true)
         .header("alg", "none")
         .subject(subject)
         .claim("preferred_username", "member_public")

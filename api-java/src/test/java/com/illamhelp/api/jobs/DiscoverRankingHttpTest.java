@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.test.context.TestPropertySource;
@@ -101,6 +102,30 @@ class DiscoverRankingHttpTest extends MemberHttpContract {
     assertThat(apply.body()).contains("no longer open");
     for (var sort:List.of("newest","recommended"))
       assertThat(keys(response(path+"&sort="+sort).path("items"))).containsExactly("far");
+  }
+
+  @DisplayName("TC-PRF-008-A Discover uses only current service choices for automatic trade matches")
+  @Test void clearsSkillMatchesEvenOnAnOpenPage() throws Exception {
+    job("recent", "Clean a kitchen", "cleaning", "Kochi", 1, 1, true, "public");
+    job("cook", "Prepare meals", "cooking", "Kochi", 2, 1, false, "public");
+    job("cook-older", "Prepare dinner", "cooking", "Kochi", 4, 1, true, "public");
+    String path = "/jobs/discover?area=Kochi&sort=recommended";
+    var initial = response(path).get("items");
+    assertThat(keys(initial)).containsExactly("recent", "cook", "cook-older");
+    assertThat(initial.findValuesAsText("match")).isEmpty();
+
+    database.update("UPDATE profiles SET service_categories=ARRAY['cooking'] WHERE user_id=?", viewer);
+    var selected = response(path + "&limit=1");
+    assertThat(keys(selected.get("items"))).containsExactly("cook");
+    assertThat(selected.at("/items/0/reason/match").asText()).isEqualTo("trade");
+    assertThat(selected.get("nextCursor").isTextual()).isTrue();
+
+    database.update("UPDATE profiles SET service_categories='{}' WHERE user_id=?", viewer);
+    var remaining = response(path + "&cursor=" + selected.get("nextCursor").asText()).get("items");
+    assertThat(keys(remaining)).containsExactly("cook-older", "recent");
+    assertThat(remaining.findValuesAsText("match")).isEmpty();
+    assertThat(response(path).get("items")).isEqualTo(initial);
+    assertThat(keys(response(path + "&category=cooking").get("items"))).containsExactly("cook", "cook-older");
   }
 
   @Test void ranksOlderSpecialistHitsOutsideTheChronologicalFrontier() throws Exception {

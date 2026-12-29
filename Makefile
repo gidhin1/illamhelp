@@ -49,6 +49,7 @@ KNOWN_CONTAINERS := \
 	illamhelp-minio-init \
 	illamhelp-nats \
 	illamhelp-opensearch \
+	illamhelp-mailpit \
 	illamhelp-keycloak \
 	illamhelp-opa \
 	illamhelp-clamav
@@ -90,12 +91,12 @@ up-full:
 	bash ./scripts/keycloak-dev-bootstrap.sh
 
 up-core:
-	$(COMPOSE) up -d postgres redis minio minio-init nats opa keycloak media-grpc-web
+	$(COMPOSE) up -d postgres redis minio minio-init nats opa keycloak mailpit media-grpc-web
 	@$(COMPOSE) up -d clamav || echo "ClamAV did not start. Media stays private until the scanner is available." >&2
 	bash ./scripts/keycloak-dev-bootstrap.sh
 
 up-auth:
-	$(COMPOSE) up -d --force-recreate keycloak
+	$(COMPOSE) up -d --force-recreate keycloak mailpit
 	bash ./scripts/keycloak-dev-bootstrap.sh
 
 keycloak-bootstrap:
@@ -303,7 +304,7 @@ k8s-search-load:
 k8s-template:
 	@command -v helm >/dev/null 2>&1 || { echo "'helm' is required for k8s-template."; exit 1; }
 	helm lint charts/illamhelp-local-infra charts/illamhelp-app
-	helm template "$(K8S_INFRA_RELEASE)" charts/illamhelp-local-infra --namespace "$(K8S_NAMESPACE)" >/tmp/illamhelp-local-infra.yaml
+	helm template "$(K8S_INFRA_RELEASE)" charts/illamhelp-local-infra --namespace "$(K8S_NAMESPACE)" --set mailpit.enabled=true >/tmp/illamhelp-local-infra.yaml
 	helm template "$(K8S_APP_RELEASE)" charts/illamhelp-app --namespace "$(K8S_NAMESPACE)" $(K8S_APP_ROUTES) >/tmp/illamhelp-app.yaml
 	python3 -B tests/helm/check_workloads.py
 	@echo "Rendered manifests: /tmp/illamhelp-local-infra.yaml and /tmp/illamhelp-app.yaml"
@@ -317,6 +318,7 @@ k8s-up:
 	kubectl create namespace "$(K8S_NAMESPACE)" --dry-run=client -o yaml | kubectl apply -f -
 	K8S_NAMESPACE="$(K8S_NAMESPACE)" K8S_INFRA_RELEASE="$(K8S_INFRA_RELEASE)" K8S_SECRET_NAME="$(K8S_SECRET_NAME)" K8S_API_SECRET_NAME="$(K8S_API_SECRET_NAME)" bash scripts/k8s-local-secret.sh
 	helm upgrade --install "$(K8S_INFRA_RELEASE)" charts/illamhelp-local-infra --namespace "$(K8S_NAMESPACE)" --set-string secrets.name="$(K8S_SECRET_NAME)" --set-string runtimeSecretName="$(K8S_API_SECRET_NAME)" \
+		--set mailpit.enabled=true \
 		$(if $(K8S_KEYCLOAK_PERSISTENCE),--set keycloak.persistence.enabled="$(K8S_KEYCLOAK_PERSISTENCE)") \
 		--wait --timeout=12m
 	helm upgrade --install "$(K8S_APP_RELEASE)" charts/illamhelp-app --namespace "$(K8S_NAMESPACE)" \

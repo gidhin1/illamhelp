@@ -196,7 +196,7 @@ public interface MediaAssetRepository extends JpaRepository<MediaAssetEntity, UU
       """, nativeQuery = true)
   Map<String, Object> completeUpload(@Param("userId") String userId, @Param("mediaId") String mediaId, @Param("etag") String etag);
 
-  @Query(value = "SELECT id::text FROM users WHERE lower(username) = lower(:identifier) LIMIT 1", nativeQuery = true)
+  @Query(value = "SELECT id::text FROM users WHERE role <> 'pending_email' AND lower(username) = lower(:identifier) LIMIT 1", nativeQuery = true)
   String findInternalUserIdByUsername(@Param("identifier") String identifier);
 
   String HUMAN_MATCHES = """

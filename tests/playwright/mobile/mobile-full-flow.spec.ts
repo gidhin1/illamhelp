@@ -1,6 +1,6 @@
 import { expect, Page, test } from "@playwright/test";
 import { makeUser } from "../utils/flow-helpers";
-import { fillRegister, openRegister, registerAccount } from "../utils/mobile-registration";
+import { completeMobileRegistration, registerAccount } from "../utils/mobile-registration";
 
 async function openDrawer(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open navigation menu" }).click();
@@ -58,12 +58,9 @@ test("mobile full flow covers primary functional routes from authenticated shell
 
 async function jobWithApplicant(owner: Page, worker: Page) {
   const title = `Repair sink ${Date.now().toString(36)}`;
-  await openRegister(owner);
-  const ownerId = await fillRegister(owner);
-  const password = makeUser("both").password;
-  await owner.getByLabel("Password").fill(password);
-  await owner.getByTestId("auth-register-legal-acceptance").click();
-  await owner.getByRole("button", { name: "Create account" }).click();
+  const member = makeUser("both");
+  const ownerId = await registerAccount(owner, member);
+  const { password } = member;
   await owner.getByTestId("home-post-job").click();
   await owner.getByLabel("Category").fill("plumber");
   await owner.getByLabel("Title").fill(title);
@@ -227,9 +224,7 @@ test("TC-ALT-006-A TC-BKG-008-A mobile stale revocation, cross-session reads, of
     await openDrawer(other);
     await other.getByTestId("drawer-signout").click();
     await other.getByRole("tab", { name: "Create account" }).click();
-    await fillRegister(other);
-    await other.getByTestId("auth-register-legal-acceptance").click();
-    await other.getByRole("button", { name: "Create account" }).click();
+    await completeMobileRegistration(other, makeUser("both"));
     await openDrawer(other);
     await other.getByTestId("drawer-nav-alerts").click();
     await expect(other.getByTestId("notifications-unread-count")).toHaveText("0 unread");
@@ -388,15 +383,9 @@ test("mobile verification route supports doc-type switching and refresh interact
 
 async function inviteMember(sender: Page, recipient: Page, customId?: string) {
   const senderId = await registerAccount(sender);
-  const handle = customId ?? await registerAccount(recipient);
-  if (customId) {
-    await openRegister(recipient);
-    await fillRegister(recipient);
-    await recipient.getByLabel("Member ID").fill(handle);
-    await recipient.getByTestId("auth-register-legal-acceptance").click();
-    await recipient.getByRole("button", { name: "Create account" }).click();
-    await expect(recipient.getByText("Your jobs and updates")).toBeVisible();
-  }
+  const member = makeUser("both");
+  if (customId) member.username = customId;
+  const handle = await registerAccount(recipient, member);
   await openDrawer(sender);
   await sender.getByTestId("drawer-nav-people").click();
   await sender.getByTestId("connections-target-user-id").fill(handle);
@@ -507,7 +496,7 @@ test("TC-CON-006-A TC-PRF-006-A TC-CON-009-A TC-PRF-009-A mobile reviews shared 
   const requester = await browser.newPage({ baseURL, colorScheme: "light", timezoneId: "Asia/Kolkata" });
   const owner = await browser.newPage({ baseURL, colorScheme: "dark", timezoneId: "UTC" });
   try {
-    const { handle, senderId } = await inviteMember(requester, owner, makeUser("both").username.padStart(40, "w"));
+    const { handle, senderId } = await inviteMember(requester, owner, makeUser("both").username.padStart(41, "w"));
     await owner.getByTestId("tab-home").click();
     await expect(owner.getByTestId("home-count-incoming")).toHaveText("1");
     await expect(owner.getByTestId("home-count-accepted")).toHaveText("0");
@@ -634,12 +623,9 @@ test("TC-CON-006-A TC-PRF-006-A TC-CON-009-A TC-PRF-009-A mobile reviews shared 
 test("TC-PRF-009-B mobile requires a reload instead of overwriting a newer contact edit", async ({ page: owner, browser, baseURL }) => {
   const other = await browser.newPage({ baseURL, colorScheme: "dark" });
   try {
-    await openRegister(owner);
-    const ownerId = await fillRegister(owner);
-    const password = makeUser("both").password;
-    await owner.getByLabel("Password").fill(password);
-    await owner.getByTestId("auth-register-legal-acceptance").click();
-    await owner.getByRole("button", { name: "Create account" }).click();
+    const member = makeUser("both");
+    const ownerId = await registerAccount(owner, member);
+    const { password } = member;
     await expect(owner.getByTestId("home-post-job")).toBeVisible();
     await other.goto("/");
     await other.getByRole("button", { name: "Decline analytics" }).click();

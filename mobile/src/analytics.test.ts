@@ -90,6 +90,7 @@ describe("mobile analytics", () => {
       vi.stubGlobal("fetch", vi.fn(async (url: string) => {
         dispatched();
         await hold;
+        if (url.endsWith("/auth/register")) return Response.json({ code: "EMAIL_VERIFICATION_REQUIRED" }, { status: 202 });
         if (url.endsWith("/CompleteUpload")) return rpcAsset("approved", "image", media++ ? "profile" : "job");
         if (url.endsWith("/jobs")) return new Response(JSON.stringify({
           id: "ae339bb4-5f60-4892-b400-14812906cc66", seekerUserId: "owner", status: "posted", category: "repair",
