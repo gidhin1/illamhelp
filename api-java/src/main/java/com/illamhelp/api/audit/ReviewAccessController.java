@@ -38,7 +38,8 @@ public class ReviewAccessController {
   @GetMapping("/admin/oversight/review-access")
   public ReviewAccess access(@AuthenticationPrincipal Jwt jwt) {
     var duties = guard.reviewDuties(CurrentUser.fromJwt(jwt, apiClientId));
-    return new ReviewAccess(duties.contains("moderation"), duties.contains("verification"), duties.contains("assignment"), duties.contains("badge"));
+    return new ReviewAccess(duties.contains("moderation"), duties.contains("verification"), duties.contains("assignment"), duties.contains("badge"),
+        duties.contains("safety_lead"), duties.contains("safety"));
   }
 
   @GetMapping("/admin/oversight/assignments")
@@ -54,7 +55,8 @@ public class ReviewAccessController {
     return assignments.assign(CurrentUser.fromJwt(jwt, apiClientId), id, request.verifier().strip(), request.revision());
   }
 
-  public record ReviewAccess(boolean moderation, boolean verification, boolean assignment, boolean badge) {}
+  public record ReviewAccess(boolean moderation, boolean verification, boolean assignment, boolean badge,
+                             boolean safetyLead, boolean safety) {}
 
   public record AssignmentListRequest(@Min(1) @Max(100) Integer limit, String cursor) {}
 

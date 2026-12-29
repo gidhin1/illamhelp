@@ -155,7 +155,7 @@ test("TC-SES-007-A staff can retry or sign out locally when the issuer is unavai
 test("admin portal auth guard blocks protected pages when signed out", async ({ page }) => {
   await gotoAdminHome(page);
 
-  for (const route of ["/moderation", "/verifications", "/audit"]) {
+  for (const route of ["/moderation", "/verifications", "/audit", "/safety"]) {
     await page.goto(`${adminBaseUrl}${route}`);
     await expect(page.getByRole("heading", { name: "Sign in required" })).toBeVisible();
     await expect(page.getByRole("link", { name: /sign in/i }).first()).toBeVisible();
@@ -207,6 +207,10 @@ test("admin portal login, navigation, and sign out flow works", async ({ page })
   await loginAdminPortalByUi(page, adminUser);
 
   await expect(page.getByRole("heading", { name: /Review work/i })).toBeVisible();
+  await expect(page.getByRole("link", { name: /safety reports/i })).toHaveCount(0);
+  await page.goto(adminBaseUrl + "/safety");
+  await expect(page.getByRole("heading", { name: "Contact your administrator to check your staff access." })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refresh reports" })).toHaveCount(0);
   await clickAdminNav(page, "Moderation");
   await expect(page.getByRole("heading", { name: /Review photos and videos/i })).toBeVisible();
 
@@ -275,6 +279,7 @@ test("TC-ADM-003-A supervisor cannot open moderation or read private verificatio
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
     if (/\/(ListModerationQueue|GetModerationDetails|oversight\/verifications)$/.test(path)) unexpected.push(path);
+    if (/\/oversight\/safety(\/|$)/.test(path)) unexpected.push("safety");
   });
   await openSupervisorPortal(page);
   await expect(page.getByTestId("verification-queue-search")).toHaveCount(0);
@@ -283,6 +288,10 @@ test("TC-ADM-003-A supervisor cannot open moderation or read private verificatio
   await expect(page.getByRole("heading", { name: "Contact your administrator to check your staff access." })).toBeVisible();
   await expect(page.getByTestId("moderation-details-panel")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Run automated checks" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Safety reports" })).toHaveCount(0);
+  await page.goto(adminBaseUrl + "/safety");
+  await expect(page.getByRole("heading", { name: "Contact your administrator to check your staff access." })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refresh reports" })).toHaveCount(0);
   expect(unexpected).toEqual([]);
 });
 
@@ -347,7 +356,7 @@ test("signed-in member cannot access operations pages", async ({ browser }) => {
     await adminPage.getByRole("main").getByRole("button", { name: "Sign in" }).click();
     await expect(adminPage.getByRole("main").getByRole("alert")).toBeVisible();
 
-    for (const route of ["/moderation", "/verifications", "/audit"]) {
+    for (const route of ["/moderation", "/verifications", "/audit", "/safety"]) {
       await adminPage.goto(`${adminBaseUrl}${route}`);
       await expect(adminPage.getByRole("heading", { name: "Sign in required" })).toBeVisible();
     }

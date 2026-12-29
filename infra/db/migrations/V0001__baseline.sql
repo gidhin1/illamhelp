@@ -228,6 +228,26 @@ CREATE TABLE connections (
   UNIQUE (user_a_id, user_b_id)
 );
 
+-- An old invitation may still be the subject of a confidential report. Never
+-- use this association to authorize a connection action or resolve member input.
+CREATE TABLE retired_invitation_references (
+  invitation_id UUID PRIMARY KEY,
+  connection_id UUID NOT NULL REFERENCES connections(id) ON DELETE CASCADE
+);
+CREATE INDEX retired_invitation_connection_idx ON retired_invitation_references(connection_id);
+
+CREATE FUNCTION remember_invitation_reference() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO retired_invitation_references(invitation_id, connection_id)
+    VALUES (OLD.invitation_id, OLD.id);
+  RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER invitation_replaced AFTER UPDATE OF invitation_id ON connections
+  FOR EACH ROW WHEN (OLD.invitation_id IS DISTINCT FROM NEW.invitation_id)
+  EXECUTE FUNCTION remember_invitation_reference();
+
 -- Permission belongs to one accepted application and one exact address.
 CREATE FUNCTION expire_job_address() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -273,8 +293,23 @@ CREATE TABLE safety_reports (
   subject_encrypted BYTEA NOT NULL,
   reason TEXT NOT NULL CHECK (reason IN ('harassment', 'fraud', 'privacy', 'threat', 'other')),
   details_encrypted BYTEA,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  case_status TEXT NOT NULL DEFAULT 'received' CHECK (case_status IN ('received','in_review','escalated','closed')),
+  case_revision UUID NOT NULL DEFAULT gen_random_uuid(),
+  responder_id UUID REFERENCES users(id) ON DELETE SET NULL CHECK (responder_id <> reporter_id),
+  escalated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  opened_at TIMESTAMPTZ,
+  disposition TEXT CHECK (disposition IN ('resolved','referred','duplicate','insufficient_information')),
+  case_updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((case_status = 'closed') = (disposition IS NOT NULL)),
+  CHECK (responder_id IS NULL OR case_status IN ('in_review','escalated')),
+  CHECK (responder_id IS NULL OR responder_id IS DISTINCT FROM escalated_by),
+  CHECK (opened_at IS NULL OR responder_id IS NOT NULL)
 );
+CREATE INDEX safety_lead_queue ON safety_reports ((reason NOT IN ('threat','privacy')), created_at, id)
+  WHERE case_status <> 'closed';
+CREATE INDEX safety_responder_queue ON safety_reports (responder_id, (reason NOT IN ('threat','privacy')), created_at, id)
+  WHERE case_status <> 'closed';
 CREATE INDEX idx_safety_reports_reporter_time ON safety_reports (reporter_id, created_at DESC, id DESC);
 
 CREATE TABLE pii_access_requests (
@@ -472,7 +507,7 @@ CREATE TABLE job_search_delivery_failures (
 -- A successful staff login never confers a review duty.
 CREATE TABLE staff_review_grants (
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  duty TEXT NOT NULL CHECK (duty IN ('moderation', 'verification', 'assignment', 'badge')),
+  duty TEXT NOT NULL CHECK (duty IN ('moderation', 'verification', 'assignment', 'badge', 'safety_lead', 'safety')),
   PRIMARY KEY (user_id, duty)
 );
 
@@ -531,6 +566,28 @@ END;
 $$;
 CREATE TRIGGER withdraw_verification_assignments AFTER DELETE ON staff_review_grants
   FOR EACH ROW WHEN (OLD.duty = 'verification') EXECUTE FUNCTION clear_verification_assignments();
+
+-- FK deletion and duty withdrawal both invalidate the open attestation and all pending actions.
+CREATE FUNCTION invalidate_safety_assignment() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.case_revision := gen_random_uuid();
+  NEW.opened_at := NULL;
+  NEW.case_updated_at := now();
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER change_safety_assignment BEFORE UPDATE OF responder_id ON safety_reports
+  FOR EACH ROW WHEN (OLD.responder_id IS DISTINCT FROM NEW.responder_id)
+  EXECUTE FUNCTION invalidate_safety_assignment();
+
+CREATE FUNCTION clear_safety_assignments() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE safety_reports SET responder_id = NULL WHERE responder_id = OLD.user_id;
+  RETURN OLD;
+END;
+$$;
+CREATE TRIGGER withdraw_safety_assignments AFTER DELETE ON staff_review_grants
+  FOR EACH ROW WHEN (OLD.duty = 'safety') EXECUTE FUNCTION clear_safety_assignments();
 
 -- Match the ordered, private proof checked by VerificationEvidence at staff review.
 -- No object keys or document details are copied into jobs, member responses or alerts.

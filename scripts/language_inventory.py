@@ -163,6 +163,8 @@ def staff_tool_screens(namespace, key):
         return ("SCR-047",)
     if namespace == "staffDashboard":
         return ("SCR-041",)
+    if namespace == "staffSafety":
+        return ("SCR-075",)
     if namespace == "staffToolsRecovery":
         # The access gate replaces the protected work area, including any open dialog.
         return ("SCR-039",)
@@ -196,28 +198,29 @@ def staff_tool_screens(namespace, key):
             return ("SCR-045", "SCR-074")
         return ("SCR-045",)
     if key == "description":
-        return ("SCR-039", "SCR-040", "SCR-041", "SCR-042", "SCR-044", "SCR-047", "SCR-048")
+        return ("SCR-039", "SCR-040", "SCR-041", "SCR-042", "SCR-044", "SCR-047", "SCR-048", "SCR-075")
     if key in {"notFound", "checkAddress", "dashboard"}:
         return ("SCR-048",)
-    if key in {"back", "approveUpload", "rejectUpload", "approveVerification", "rejectVerification",
-               "cancel", "approve", "reject"}:
+    if key in {"back", "cancel"}:
+        return ("SCR-046", "SCR-075")
+    if key in {"approveUpload", "rejectUpload", "approveVerification", "rejectVerification", "approve", "reject"}:
         return ("SCR-046",)
     if key in {"noPreview", "previewFailed", "playbackHint", "playbackConfirmation", "previewExpired"}:
         return ("SCR-074",)
     if key == "queueFailed":
-        return ("SCR-042", "SCR-044")
+        return ("SCR-042", "SCR-044", "SCR-075")
     if key == "memberChanged":
         return ("SCR-047",)
     if key in {"visible", "clear", "noMatches"}:
-        return ("SCR-041", "SCR-047")
+        return ("SCR-041", "SCR-047", "SCR-075")
     if key == "numberMissing":
         return ("SCR-041", "SCR-042", "SCR-043", "SCR-047")
     if key == "dateMissing":
-        return ("SCR-041", "SCR-042", "SCR-044", "SCR-045", "SCR-047")
+        return ("SCR-041", "SCR-042", "SCR-044", "SCR-045", "SCR-047", "SCR-075")
     if key == "restart":
-        return ("SCR-042", "SCR-044", "SCR-047")
+        return ("SCR-042", "SCR-044", "SCR-047", "SCR-075")
     if key in {"invalid", "expired", "denied", "staffAccess", "missing", "changed", "tooLarge", "slowDown"}:
-        return ("SCR-041", "SCR-042", "SCR-043", "SCR-044", "SCR-045", "SCR-046", "SCR-047")
+        return ("SCR-041", "SCR-042", "SCR-043", "SCR-044", "SCR-045", "SCR-046", "SCR-047", "SCR-075")
     raise ValueError(f"Review staff tool screen for {namespace}.{key}")
 
 
@@ -350,7 +353,7 @@ def message_screens(context):
     if namespace.startswith("job") and message:
         return job_message_screens(namespace, message.partition(".")[0])
     if namespace in {"staffTools", "staffToolsRecovery", "staffDashboard", "staffModeration",
-                     "staffVerification", "staffAudit"}:
+                     "staffVerification", "staffAudit", "staffSafety"}:
         return staff_tool_screens(namespace, message.partition(".")[0])
     if context.startswith("navigation."):
         key = context.split(".", 1)[1]

@@ -109,14 +109,16 @@ describe("mobile API client", () => {
     "TC-SUP-002-A sends only the intended %s report fields on iPhone, even after a malformed receipt", async subjectType => {
       const subjectId = subjectType === "member" ? "member_42" : crypto.randomUUID();
       const input = { subjectType, subjectId, reason: "harassment" as const, details: "   ", downloadUrl: "private" };
-      const receipt = { id: crypto.randomUUID(), status: "received", createdAt: new Date().toISOString() };
+      const receipt = { id: crypto.randomUUID(), status: "in_review", createdAt: new Date().toISOString() };
       const send = vi.fn()
         .mockResolvedValueOnce(jsonResponse({ ...receipt, id: "private" }, 201))
-        .mockResolvedValueOnce(jsonResponse({ ...receipt, reporter: "private" }, 201));
+        .mockResolvedValueOnce(jsonResponse({ ...receipt, reporter: "private" }, 201))
+        .mockResolvedValueOnce(jsonResponse(receipt, 201));
       vi.stubGlobal("fetch", send);
       await expect(reportSafety(input, "first")).rejects.toThrow("confirm your report");
+      await expect(reportSafety(input, "first")).rejects.toThrow("confirm your report");
       await expect(reportSafety(input, "second")).resolves.toEqual(receipt);
-      expect(send).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenCalledTimes(3);
       const key = send.mock.calls[0][1].headers.get("Idempotency-Key");
       expect(key).toBeTruthy();
       for (const [url, request] of send.mock.calls) {
@@ -130,14 +132,16 @@ describe("mobile API client", () => {
   );
 
   it("TC-HLP-004-A reads private iPhone receipts without sending a reference in the URL or telemetry", async () => {
-    const receipt = { id: crypto.randomUUID(), status: "received", createdAt: new Date().toISOString() };
+    const receipt = { id: crypto.randomUUID(), status: "escalated", createdAt: new Date().toISOString() };
     const send = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ items: [{ ...receipt, details: "private" }], nextCursor: "next_older" }))
+      .mockResolvedValueOnce(jsonResponse({ items: [receipt], nextCursor: "next_older" }))
       .mockResolvedValueOnce(jsonResponse({ items: [], nextCursor: null }))
+      .mockResolvedValueOnce(jsonResponse({ items: [{ ...receipt, details: "private" }], nextCursor: null }))
       .mockResolvedValueOnce(jsonResponse({ items: [receipt, receipt], nextCursor: null }));
     vi.stubGlobal("fetch", send);
     await expect(listSafetyReports("first")).resolves.toEqual({ items: [receipt], nextCursor: "next_older" });
     await expect(listSafetyReports("renewed", "next_older")).resolves.toEqual({ items: [], nextCursor: null });
+    await expect(listSafetyReports("renewed")).rejects.toThrow("load your reports");
     await expect(listSafetyReports("renewed")).rejects.toThrow("load your reports");
     for (const [url, options] of send.mock.calls) {
       expect(url).toBe("http://localhost:4000/api/safety/reports");

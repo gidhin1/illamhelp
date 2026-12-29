@@ -22,6 +22,7 @@ vi.mock("expo-video", () => ({ VideoView: () => null, useVideoPlayer: () => ({})
 vi.mock("../src/components", () => ({
   AppButton: ({ label, disabled, onPress }) => h("button", { disabled, onClick: onPress }, label),
   Banner: ({ message }) => h("span", null, message),
+  StatusLabel: ({ label }) => h("span", null, label),
   SectionCard: ({ title, children }) => h("section", null, title, children),
   InputField: ({ value, editable, onChangeText, onBlur, label }) => h("textarea", {
     value, disabled: !editable, onBlur, "aria-label": label, onChange: event => onChangeText(event.target.value)
@@ -38,6 +39,7 @@ vi.mock("../src/api", () => ({
 
 const onBlocked = vi.fn();
 const onSessionInvalid = vi.fn();
+const receipt = { id: "673c446f-2d79-4d87-a939-c8c34a1ce102", status: "received", createdAt: "2026-12-08T00:00:00Z" };
 const target = {
   accessToken: "actor", onSessionInvalid, subjectType: "member", subjectId: "member_42",
   label: "Report member", block: { userId: "member_42", name: "Test member", onBlocked }
@@ -68,8 +70,7 @@ afterEach(async () => {
 });
 
 it("TC-SUP-002-A requires a reason, locks an uncertain filing and shows a selectable reference after retry", async () => {
-  const id = "673c446f-2d79-4d87-a939-c8c34a1ce102";
-  reportSafety.mockRejectedValueOnce(new Error("private error")).mockResolvedValueOnce({ id });
+  reportSafety.mockRejectedValueOnce(new Error("private error")).mockResolvedValueOnce({ ...receipt, status: "in_review" });
   await press("Report member");
   expect(globalThis.document.body.textContent).toContain("emergency services");
   expect(button("Send report").disabled).toBe(true);
@@ -80,7 +81,9 @@ it("TC-SUP-002-A requires a reason, locks an uncertain filing and shows a select
   expect(globalThis.document.querySelector("textarea").disabled).toBe(true);
   await press("Retry report");
   expect(reportSafety.mock.calls[0]).toEqual(reportSafety.mock.calls[1]);
-  expect(globalThis.document.body.textContent).toContain(id);
+  expect(globalThis.document.body.textContent).toContain(receipt.id);
+  expect(globalThis.document.body.textContent).toContain("Review in progress");
+  expect(globalThis.document.body.textContent).not.toContain("Report received");
   expect(button("Send report")).toBeUndefined();
   await press("Done");
   expect(blockMember).not.toHaveBeenCalled();
@@ -114,7 +117,7 @@ it("TC-SUP-002-A keeps a report bound to the selected media ID across gallery re
   await press("Report video");
   await press("Sharing private information");
   await show([video, photo], session);
-  reportSafety.mockResolvedValueOnce({ id: "case-reference" });
+  reportSafety.mockResolvedValueOnce(receipt);
   await press("Send report");
   expect(reportSafety).toHaveBeenCalledWith({
     subjectType: "media", subjectId: video.id, reason: "privacy", details: ""
@@ -170,7 +173,7 @@ it.each([
   expect(globalThis.document.body.textContent).toContain(subjectType === "member" ? "3 to 64" : "36-character");
   await edit(input, ` ${subjectId} `);
   await edit("Details (optional)", "private note");
-  reportSafety.mockRejectedValueOnce(new Error("raw response")).mockResolvedValueOnce({ id: "receipt" });
+  reportSafety.mockRejectedValueOnce(new Error("raw response")).mockResolvedValueOnce(receipt);
   await press("Send report");
   expect(field(input).disabled).toBe(true);
   expect(button("Member").disabled).toBe(true);
@@ -179,6 +182,7 @@ it.each([
   await press("Retry report");
   expect(reportSafety).toHaveBeenCalledWith({ subjectType, subjectId, reason: "other", details: "private note" }, "actor");
   expect(reportSafety.mock.calls[1]).toEqual(reportSafety.mock.calls[0]);
+  expect(globalThis.document.body.textContent).toContain("Report received");
   expect(globalThis.document.body.textContent).toContain("Help under My reports");
   expect(field(input)).toBeNull();
   await press("Done");
@@ -186,8 +190,55 @@ it.each([
   expect(blockMember).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["received", "Received"],
+  ["in_review", "Review in progress"],
+  ["escalated", "Escalated"],
+  ["closed", "Closed"],
+])("TC-HLP-004-A separates %s from the filing date and clears the history on close", async (status, label) => {
+  listSafetyReports.mockResolvedValueOnce({ items: [{ ...receipt, status }], nextCursor: null });
+  await showHelp();
+  await press("My reports");
+  expect(globalThis.document.body.textContent).toContain(receipt.id);
+  expect(globalThis.document.body.textContent).toContain("Submitted " + receipt.createdAt);
+  expect(globalThis.document.body.textContent).toContain(label);
+  await press("Close");
+  expect(globalThis.document.body.textContent).not.toContain(receipt.id);
+  expect(globalThis.document.body.textContent).not.toContain(label);
+});
+
+it("TC-HLP-004-A discards visible status and reference before another session loads", async () => {
+  let finish;
+  listSafetyReports.mockResolvedValueOnce({ items: [{ ...receipt, status: "escalated" }], nextCursor: null })
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await showHelp();
+  await press("My reports");
+  expect(globalThis.document.body.textContent).toContain("Escalated");
+  await showHelp("renewed");
+  expect(globalThis.document.body.textContent).toContain("Loading reports");
+  expect(globalThis.document.body.textContent).not.toContain("Escalated");
+  expect(globalThis.document.body.textContent).not.toContain(receipt.id);
+  await act(async () => finish({ items: [], nextCursor: null }));
+  expect(globalThis.document.body.textContent).toContain("No reports yet.");
+});
+
+it("TC-HLP-004-A reloads the latest status for the same reference when My reports reopens", async () => {
+  listSafetyReports.mockResolvedValueOnce({ items: [{ ...receipt, status: "escalated" }], nextCursor: null })
+    .mockResolvedValueOnce({ items: [{ ...receipt, status: "closed" }], nextCursor: null });
+  await showHelp();
+  await press("My reports");
+  expect(globalThis.document.body.textContent).toContain("Escalated");
+  expect(globalThis.document.body.textContent).toContain(receipt.id);
+  await press("Close");
+  await press("My reports");
+  expect(globalThis.document.body.textContent).not.toContain("Escalated");
+  expect(globalThis.document.body.textContent).toContain("Closed");
+  expect(globalThis.document.body.textContent).toContain(receipt.id);
+  expect(listSafetyReports).toHaveBeenCalledTimes(2);
+});
+
 it("TC-HLP-004-A only shows the selected receipt page and recovers from a timeout or expired continuation", async () => {
-  const item = { id: "first-case", createdAt: "2026-12-08T00:00:00Z", details: "secret" };
+  const item = { ...receipt, id: "first-case", details: "secret" };
   listSafetyReports.mockResolvedValueOnce({ items: [item], nextCursor: "cursor-a" })
     .mockRejectedValueOnce(new Error("raw timeout"))
     .mockResolvedValueOnce({ items: [{ ...item, id: "older-case" }], nextCursor: "cursor-b" })
@@ -222,8 +273,9 @@ it("TC-HLP-004-A drops closed and stale receipts, aborts old requests and expire
   await press("Close");
   expect(listSafetyReports.mock.calls[0][2].aborted).toBe(true);
   await press("My reports");
-  await act(async () => resolve({ items: [{ id: "stale-case" }], nextCursor: null }));
+  await act(async () => resolve({ items: [{ ...receipt, id: "stale-case", status: "closed" }], nextCursor: null }));
   expect(globalThis.document.body.textContent).not.toContain("stale-case");
+  expect(globalThis.document.body.textContent).not.toContain("Closed");
   await showHelp("renewed");
   expect(listSafetyReports.mock.calls[1][2].aborted).toBe(true);
   expect(onSessionInvalid).toHaveBeenCalledOnce();

@@ -200,7 +200,7 @@ export const FAQ_ENTRIES: FaqEntry[] = [
   },
   {
     question: "How do I report a safety or privacy issue?",
-    answer: "Sign in and report the item where you see it. If it’s gone or you’ve blocked the member, open Help and choose Report a concern. Enter the member or item ID. Find your case reference in Help under My reports."
+    answer: "Sign in and report the item where you see it. If it’s gone or you’ve blocked the member, open Help and choose Report a concern. Enter the member or item ID. Open My reports in Help to check the status and find your case reference."
   },
   {
     question: "Can I delete or correct my account data?",

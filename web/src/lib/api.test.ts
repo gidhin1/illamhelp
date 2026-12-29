@@ -111,17 +111,20 @@ describe("web API client", () => {
   });
 
   it("TC-SUP-002-A safely retries a report with no receipt or account leaks", async () => {
-    const receipt = { status: "received", id: "73f45ed9-7021-493e-8c49-7e6fb90e9a55", createdAt: "2026-12-17T09:00:00Z" };
+    const receipt = { status: "in_review", id: "73f45ed9-7021-493e-8c49-7e6fb90e9a55", createdAt: "2026-12-17T09:00:00Z" };
     const input = { subjectType: "job" as const, subjectId: "job-id", reason: "threat" as const };
     const send = vi.fn().mockRejectedValueOnce(new Error("timeout"))
-      .mockResolvedValueOnce(jsonResponse({ ...receipt, reporterId: "private" }, 201));
+      .mockResolvedValueOnce(jsonResponse({ ...receipt, reporterId: "private" }, 201))
+      .mockResolvedValueOnce(jsonResponse(receipt, 201));
     vi.stubGlobal("fetch", send);
     await expect(reportSafetyConcern(input, hostedHandle)).rejects.toThrow();
     expect(send).not.toHaveBeenCalled();
     await expect(reportSafetyConcern(input, "token")).rejects.toThrow();
+    await expect(reportSafetyConcern(input, "token")).rejects.toThrow("We couldn’t confirm your report. Try again.");
     await expect(reportSafetyConcern(input, "token")).resolves.toEqual(receipt);
-    const [first, retry] = send.mock.calls.map(([, options]) => new Headers(options.headers));
-    expect(retry.get("Idempotency-Key")).toBe(first.get("Idempotency-Key"));
+    const keys = send.mock.calls.map(([, options]) => new Headers(options.headers).get("Idempotency-Key"));
+    expect(keys[0]).toBeTruthy();
+    expect(keys).toEqual([keys[0], keys[0], keys[0]]);
   });
 
   const draft = { category: "Plumbing", title: "Fix a tap", description: "Repair the leak",

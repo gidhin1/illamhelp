@@ -33,6 +33,8 @@ async function fileByReference(page: Page, subject: string) {
   await page.getByTestId("safety-details").fill("Synthetic private note");
   await page.getByTestId("safety-submit").click();
   const receipt = page.getByTestId("safety-reference");
+  await expect(page.getByTestId("help-safety")).toContainText(
+    "Report received. Find your case reference and status in Help under My reports.");
   // A collapsed form can leave the reference above the scroll viewport.
   await expect(receipt).toBeInViewport({ ratio: 1 });
   await expect(receipt).toHaveText(UUID_PATTERN);
@@ -81,7 +83,10 @@ for (const device of ["Pixel 7", "iPhone 14"] as const) {
         expect(new Set(references).size).toBe(targets.length);
         await reports.click();
         const rows = history.getByText(UUID_PATTERN);
+        const statuses = history.getByText("Received", { exact: true });
         await expect(rows).toHaveCount(Math.min(5, targets.length));
+        await expect(history.getByText(/^Submitted /)).toHaveCount(Math.min(5, targets.length));
+        await expect(statuses).toHaveCount(Math.min(5, targets.length));
         await expect(history).not.toContainText("Synthetic private note");
         await expect(history).not.toContainText("removed-member");
         expect((await rows.first().innerText()) === references.at(-1)).toBe(true);
@@ -89,9 +94,11 @@ for (const device of ["Pixel 7", "iPhone 14"] as const) {
         if (paging) {
           await page.getByTestId("safety-older").click();
           await expect(rows).toHaveCount(1);
+          await expect(statuses).toHaveCount(1);
           expect((await rows.first().innerText()) === references[0]).toBe(true);
           await page.getByTestId("safety-latest").click();
           await expect(rows).toHaveCount(5);
+          await expect(statuses).toHaveCount(5);
           expect((await rows.first().innerText()) === references.at(-1)).toBe(true);
         }
         await page.getByTestId("safety-history-close").click();

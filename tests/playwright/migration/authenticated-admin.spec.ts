@@ -39,6 +39,7 @@ test('authenticated admin displays at phone and desktop widths', async ({ page }
     ['/audit', 'Contact sharing and account activity'],
     ['/moderation', 'Review photos and videos'],
     ['/verifications', 'Review verification requests'],
+    ['/safety', 'Contact your administrator to check your staff access.'],
   ];
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });

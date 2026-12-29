@@ -8,7 +8,7 @@ const targets = [
     '/consent', '/notifications', '/verification', '/settings',
   ] },
   { name: 'admin', origin: adminOrigin, heading: 'Sign in required', routes: [
-    '/', '/audit', '/moderation', '/verifications',
+    '/', '/audit', '/moderation', '/verifications', '/safety',
   ] },
 ];
 

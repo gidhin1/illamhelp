@@ -46,7 +46,9 @@ function purpose(node) {
         if (("/" + file).endsWith("/admin/src/lib/api.ts") &&
             ["Missing media receipt", "Invalid verification queue", "Missing verification receipt",
              "Invalid review access", "Invalid assignment queue", "Invalid assignment",
-             "Missing assignment receipt", "Missing review assignment"].includes(node.text)) return "protocol";
+             "Missing assignment receipt", "Missing review assignment", "Invalid safety queue",
+             "Invalid safety case", "Invalid responder", "Unconfirmed assignment", "Invalid safety details",
+             "Invalid safety decision", "Unconfirmed decision"].includes(node.text)) return "protocol";
         if (("/" + file).endsWith("/admin/src/components/ui/useStaffQueue.ts") &&
             node.text === "Missing staff session") return "protocol";
         if (("/" + file).endsWith("/admin/src/components/session/SessionProvider.tsx") &&

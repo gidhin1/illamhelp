@@ -8,12 +8,13 @@ import { staffNavigation } from "@illamhelp/shared-types/messages/staffNavigatio
 import { staffRecovery } from "@illamhelp/shared-types/messages/staffRecovery";
 
 import { PageShell } from "./PageShell";
+import type { ReviewAccess } from "@/lib/api";
 
 const signOut = vi.fn();
 const operator = { publicUserId: "staff-123", roles: ["support"] };
 let user: typeof operator | null;
 let hasAdminAccess: boolean;
-let reviewAccess: { badge: boolean; moderation: boolean; verification: boolean; assignment: boolean };
+let reviewAccess: ReviewAccess;
 let pathname: string;
 vi.mock("next/navigation", () => ({ usePathname: () => pathname }));
 vi.mock("./session/SessionProvider", () => ({ useSession: () => ({ user, hasAdminAccess, reviewAccess, signOut }) }));
@@ -31,7 +32,7 @@ beforeEach(() => {
   pathname = "/audit";
   user = operator;
   hasAdminAccess = true;
-  reviewAccess = { badge: false, moderation: true, verification: true, assignment: false };
+  reviewAccess = { safety: false, safetyLead: false, badge: false, moderation: true, verification: true, assignment: false };
 });
 
 afterEach(() => {
@@ -49,6 +50,7 @@ async function render() {
 
 it("TC-LNG-004-C binds both staff menus, roles and skip link to the catalogue without changing routes", async () => {
   for (const key of Object.keys(original)) Object.assign(staffNavigation, { [key]: `⟦${key}⟧` });
+  reviewAccess.safety = true;
   pathname = "/verifications/request";
   await render();
 
@@ -69,6 +71,7 @@ it("TC-LNG-004-C binds both staff menus, roles and skip link to the catalogue wi
     ["/", staffNavigation.dashboard],
     ["/moderation", staffNavigation.moderation],
     ["/verifications", staffNavigation.verifications, staffNavigation.verificationShort],
+    ["/safety", staffNavigation.safety, staffNavigation.safetyShort],
     ["/audit", staffNavigation.audit, staffNavigation.auditShort]
   ]) {
     const desktopLink = sidebar.querySelector<HTMLAnchorElement>(`.nav-item-hover[href="${href}"]`)!;
@@ -121,16 +124,19 @@ it.each([
 });
 
 it.each([
-  { badge: false, moderation: true, verification: false, assignment: false },
-  { badge: false, moderation: false, verification: true, assignment: false },
-  { badge: false, moderation: false, verification: false, assignment: true },
-  { badge: false, moderation: false, verification: false, assignment: false }
+  { safety: false, safetyLead: false, badge: false, moderation: true, verification: false, assignment: false },
+  { safety: false, safetyLead: false, badge: false, moderation: false, verification: true, assignment: false },
+  { safety: false, safetyLead: false, badge: false, moderation: false, verification: false, assignment: true },
+  { safety: false, safetyLead: true, badge: false, moderation: false, verification: false, assignment: false },
+  { safety: true, safetyLead: false, badge: false, moderation: false, verification: false, assignment: false },
+  { safety: false, safetyLead: false, badge: false, moderation: false, verification: false, assignment: false }
 ])("TC-ADM-003-A limits both menus to fresh duties %j", async access => {
   reviewAccess = access;
   await render();
   for (const menu of host.querySelectorAll("nav")) {
     expect(Boolean(menu.querySelector('a[href="/moderation"]'))).toBe(access.moderation);
     expect(Boolean(menu.querySelector('a[href="/verifications"]'))).toBe(access.verification || access.assignment);
+    expect(Boolean(menu.querySelector('a[href="/safety"]'))).toBe(access.safety || access.safetyLead);
     expect(menu.querySelector('a[href="/audit"]')).not.toBeNull();
   }
 });

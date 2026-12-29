@@ -38,9 +38,11 @@ afterEach(() => {
 });
 
 it.each([
-  { badge: false, moderation: false, assignment: true, verification: false },
-  { badge: false, moderation: false, assignment: false, verification: true },
-  { badge: false, moderation: false, assignment: false, verification: false }
+  { safety: false, safetyLead: false, badge: false, moderation: false, assignment: true, verification: false },
+  { safety: false, safetyLead: false, badge: false, moderation: false, assignment: false, verification: true },
+  { safety: true, safetyLead: false, badge: false, moderation: false, assignment: false, verification: false },
+  { safety: false, safetyLead: true, badge: false, moderation: false, assignment: false, verification: false },
+  { safety: false, safetyLead: false, badge: false, moderation: false, assignment: false, verification: false }
 ])("TC-ADM-003-A never loads uploads from the dashboard or a direct queue URL for %j", async duties => {
   access = duties;
   await act(async () => root.render(<HomePage />));
@@ -48,6 +50,8 @@ it.each([
   expect(link?.textContent).toBe(duties.assignment ? staffVerification.assignTitle :
     duties.verification ? staffDashboard.reviewVerification : undefined);
   expect(host.querySelector('a[href="/moderation"]')).toBeNull();
+  expect(host.querySelector('main a[href="/safety"]')?.textContent).toBe(
+    duties.safety || duties.safetyLead ? staffDashboard.safety : undefined);
   expect(host.querySelector('[data-testid="dashboard-pending-count"]')).toBeNull();
   expect(listModerationQueue).not.toHaveBeenCalled();
   await act(async () => root.render(<ModerationPage />));
@@ -56,7 +60,7 @@ it.each([
 });
 
 it("TC-ADM-003-A shows upload counts without a verification shortcut for a moderator", async () => {
-  access = { badge: false, moderation: true, assignment: false, verification: false };
+  access = { safety: false, safetyLead: false, badge: false, moderation: true, assignment: false, verification: false };
   await act(async () => root.render(<HomePage />));
   expect(listModerationQueue).toHaveBeenCalledTimes(4);
   expect(host.querySelector('[data-testid="dashboard-pending-count"]')?.textContent).toBe("0");

@@ -73,7 +73,7 @@ async function mountReview() {
 describe("staff account boundaries", () => {
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    vi.mocked(getReviewAccess).mockResolvedValue({ badge: false, moderation: true, verification: true, assignment: false });
+    vi.mocked(getReviewAccess).mockResolvedValue({ safety: false, safetyLead: false, badge: false, moderation: true, verification: true, assignment: false });
     vi.mocked(logoutStaff).mockResolvedValue({});
     host = document.createElement("div");
     root = createRoot(host);
@@ -88,7 +88,7 @@ describe("staff account boundaries", () => {
   it("TC-ADM-003-A rechecks duties on focus, clears a changed workspace and blocks a failed validation", async () => {
     await mountReview();
     expect(getReviewAccess).toHaveBeenCalledExactlyOnceWith(loginA.accessToken);
-    const restricted = { badge: false, moderation: false, verification: false, assignment: true };
+    const restricted = { safety: false, safetyLead: false, badge: false, moderation: false, verification: false, assignment: true };
     vi.mocked(getReviewAccess).mockResolvedValueOnce(restricted);
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(session.reviewAccess).toEqual(restricted);
@@ -109,7 +109,7 @@ describe("staff account boundaries", () => {
     await act(async () => { void session.refreshUser(); });
     expect(getReviewAccess).toHaveBeenCalledTimes(2);
     act(() => session.signOut());
-    await act(async () => { pending.resolve({ badge: false, moderation: true, verification: true, assignment: true }); });
+    await act(async () => { pending.resolve({ safety: false, safetyLead: false, badge: false, moderation: true, verification: true, assignment: true }); });
     expect(session.reviewAccess).toBeNull();
     expect(session.hasAdminAccess).toBe(false);
     expect(host.textContent).toContain("Sign in required");
@@ -117,7 +117,7 @@ describe("staff account boundaries", () => {
   });
 
   it("TC-ADM-003-A drops stale workspace actions when just badge authority is withdrawn", async () => {
-    vi.mocked(getReviewAccess).mockResolvedValueOnce({ moderation: true, verification: true, assignment: false, badge: true });
+    vi.mocked(getReviewAccess).mockResolvedValueOnce({ moderation: true, verification: true, assignment: false, badge: true, safety: false, safetyLead: false });
     await mountReview();
     expect(session.reviewAccess?.badge).toBe(true);
     await act(async () => { await session.refreshUser(); });

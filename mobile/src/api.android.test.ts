@@ -10,13 +10,18 @@ import { blockMember, cancelBooking, getJob, listJobApplications, listJobInvento
 afterEach(() => vi.unstubAllGlobals());
 
 it("TC-HLP-004-A keeps Android receipt paging private and distinguishes expiry from revoked access", async () => {
+  const item = { id: crypto.randomUUID(), status: "closed", createdAt: new Date().toISOString() };
   const send = vi.fn()
     .mockResolvedValueOnce(Response.json({ code: "PAGE_RESTART_REQUIRED" }, { status: 400 }))
-    .mockResolvedValueOnce(Response.json({ message: "internal text" }, { status: 401 }));
+    .mockResolvedValueOnce(Response.json({ message: "internal text" }, { status: 401 }))
+    .mockResolvedValueOnce(Response.json({ items: [{ ...item, status: "internal text" }], nextCursor: null }))
+    .mockResolvedValueOnce(Response.json({ items: [item], nextCursor: null }));
   vi.stubGlobal("fetch", send);
   await expect(listSafetyReports("actor", "expired").catch(needsPageRestart)).resolves.toBe(true);
   await expect(listSafetyReports("actor")).rejects.toMatchObject({ status: 401 });
-  expect(send).toHaveBeenCalledTimes(2);
+  await expect(listSafetyReports("actor")).rejects.toThrow("We couldn’t load your reports. Try again.");
+  await expect(listSafetyReports("actor")).resolves.toEqual({ items: [item], nextCursor: null });
+  expect(send).toHaveBeenCalledTimes(4);
   for (const [url, options] of send.mock.calls) {
     expect(url).toBe("http://10.0.2.2:4000/api/safety/reports");
     expect(options.method).toBe("GET");
@@ -28,7 +33,7 @@ it("TC-HLP-004-A keeps Android receipt paging private and distinguishes expiry f
 
 it("TC-SUP-002-A retries the same Android report after a lost response and throttling, independently of blocking", async () => {
   const request = { subjectType: "member", subjectId: "neighbour_11", reason: "threat", details: "  Synthetic note. " } as const;
-  const receipt = { id: crypto.randomUUID(), status: "received", createdAt: new Date().toISOString() };
+  const receipt = { id: crypto.randomUUID(), status: "escalated", createdAt: new Date().toISOString() };
   const send = vi.fn()
     .mockRejectedValueOnce(new Error("private transport error"))
     .mockResolvedValueOnce(Response.json({ status: "blocked" }))

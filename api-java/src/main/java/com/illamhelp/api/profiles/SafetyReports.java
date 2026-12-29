@@ -21,7 +21,7 @@ class SafetyReports {
   private static final Pattern ID = Pattern.compile("[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}");
   private static final int PAGE_SIZE = 5;
   private static final RowMapper<SafetyReceipt> RECEIPT = (row, index) -> new SafetyReceipt(
-      row.getString("id"), "received", row.getTimestamp("created_at").toInstant().toString());
+      row.getString("id"), row.getString("case_status"), row.getTimestamp("created_at").toInstant().toString());
   private final JdbcTemplate db;
   private final ProfileContacts protection;
   private final ScopedListCursor cursors;
@@ -38,7 +38,8 @@ class SafetyReports {
     if (!format.matcher(request.subjectId()).matches()) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Reopen the item and try reporting it again.");
     }
-    if (request.details() != null && request.details().isBlank()) {
+    if (request.details() != null && request.details().codePoints().allMatch(c ->
+        Character.isWhitespace(c) || Character.isSpaceChar(c) || c == 0xfeff)) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Add a short note or leave the details field empty.");
     }
     UUID id = UUID.randomUUID();
@@ -53,7 +54,7 @@ class SafetyReports {
 
   SafetyReceipt receipt(String actor, String id) {
     if (!ID.matcher(id).matches()) throw missing();
-    return db.query("SELECT id, created_at FROM safety_reports WHERE id=? AND reporter_id=?", RECEIPT,
+    return db.query("SELECT id, created_at, case_status FROM safety_reports WHERE id=? AND reporter_id=?", RECEIPT,
         UUID.fromString(id), UUID.fromString(actor)).stream().findFirst().orElseThrow(SafetyReports::missing);
   }
 
@@ -62,7 +63,7 @@ class SafetyReports {
     String scope = reporter + "/safety-receipts";
     var token = cursors.decodeToken(scope, cursor);
     // Seek directly into this reporter's index. Never load the subject, reason or note.
-    String select = "SELECT id, created_at FROM safety_reports WHERE reporter_id=?";
+    String select = "SELECT id, created_at, case_status FROM safety_reports WHERE reporter_id=?";
     String order = " ORDER BY created_at DESC, id DESC LIMIT ?";
     var rows = token == null
         ? db.query(select + order, RECEIPT, reporter, PAGE_SIZE + 1)

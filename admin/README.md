@@ -1,6 +1,6 @@
 # IllamHelp staff console
 
-Staff use this Next.js application to review uploads, verify members and audit contact sharing. The [shared MUI components](../packages/ui-web/README.md) follow system appearance. Navigation changes from a sidebar to a bottom bar at compact widths.
+Staff use this Next.js application to review uploads, verify members, handle safety reports and audit contact sharing. The [shared MUI components](../packages/ui-web/README.md) follow system appearance. Navigation changes from a sidebar to a bottom bar at compact widths.
 
 ## Run locally
 
@@ -15,7 +15,7 @@ Open the reported address, normally `http://127.0.0.1:3003`. The [Make target](.
 | Browser setting | Default | Purpose |
 |---|---|---|
 | `NEXT_PUBLIC_WEB_APP_URL` | `http://localhost:3000` | Member Help and legal links |
-| `NEXT_PUBLIC_API_BASE_URL` | `http://localhost:4000/api` | Staff login, verification and audit |
+| `NEXT_PUBLIC_API_BASE_URL` | `http://localhost:4000/api` | Staff login, verification, safety reports and audit |
 | `NEXT_PUBLIC_MEDIA_GRPC_WEB_URL` | `http://localhost:9091` | Media review and private previews |
 
 Set public values before building. Staff sign in at `/auth/login` with username or email, password and a six-digit authenticator code. Use the [identity setup](../docs/IDENTITY.md) to provision the dedicated staff client, assign `admin` or `support` on the API client and enroll the authenticator.
@@ -29,11 +29,16 @@ An active API staff role and MFA open the redacted timeline. A role alone grants
 | `/` | Shows permitted destinations. Moderators see independent queue totals and the oldest five pending uploads. |
 | `/moderation` | The `moderation` duty permits ordinary media review. Search across matching uploads, page by 100 and run checks in batches of up to 20. |
 | `/verifications` | The `assignment` duty allows a supervisor to select an active case reference and assign it to another verifier by username. The `verification` duty permits searching assigned requests and opening the active case’s cleared evidence. The server filters before paging. |
+| `/safety` | A `safety_lead` can assign or transfer an open case to another responder by username. A responder with the `safety` duty sees only their assigned cases. Staff with both duties switch between separate queues. |
 | `/audit` | Staff can inspect a redacted timeline with independent pages of 100 per section. A manual badge change through the API requires the separate `badge` duty. |
 
-Grant both review duties only when explicitly approved. Never assign a case to its applicant or to the assigning supervisor. To transfer a case, refresh its current assignment and choose a different verifier. Changing staff role removes grants. Removing verification access clears assignments. New previews and decisions require fresh permission. Direct links already issued expire within 60 seconds.
+Grant both verification duties only when explicitly approved. Never assign a case to its applicant or to the assigning supervisor. To transfer a case, refresh its current assignment and choose a different verifier. Changing staff role removes grants. Removing verification access clears assignments. New previews and decisions require fresh permission. Direct links already issued expire within 60 seconds.
 
 Open each cleared file in an active case. For video, play the clip and confirm review after playback advances. A load event or seek alone cannot confirm it. Expired or failed previews need a fresh check. A supervisor cannot view private documents through the assignment list.
+
+Safety queues place threats and private information disclosures first. The assignment list omits the reported ID, report text and reporter identity. Only the assigned responder can open the private report. Each opening is audited. Treat the report as unverified and potentially identifying. Do not copy it, forward it or follow links in it.
+
+Open the case, choose a decision and review the reference before confirming. Escalation releases the case for assignment to a different responder. Resolved, referred, duplicate and insufficient information close the case. If the result is uncertain, check the refreshed queue before taking another action. Member receipts omit staff identities and private text.
 
 Treat these bounds as limits on what the screen can show. See [review requirements](../docs/brd/trust-operations.md) and [moderation checks](../docs/SEARCH_MODERATION.md).
 

@@ -2,7 +2,7 @@
 
 [Interface register](../brd/contracts.md) · [HTTP and RPC regression check](../../api-java/src/test/java/com/illamhelp/api/ApiBoundaryHttpTest.java) · [Lost responses](mutation-recovery.md)
 
-The isolated Spring contract test generates the OpenAPI document. The deployed API omits the generator and Swagger UI. The test document produces 86 schema shapes and 80 route bindings. It includes eight retired media handlers. Its two parameterised People mappings expand to five operations in the active register. The 82 source record definitions in the BRD include declarations outside this projection. The protobuf descriptor contributes 22 messages, three enums and 11 procedures.
+The isolated Spring contract test generates the OpenAPI document. The deployed API omits the generator and Swagger UI. The test document produces 93 schema shapes and 84 route bindings. It includes eight retired media handlers. Its two parameterised People mappings expand to five operations in the active register. The 89 source record definitions in the BRD include declarations outside this projection. The protobuf descriptor contributes 22 messages, three enums and 11 procedures.
 
 Compare `api-java/target/observed-interfaces.txt` with the lines below on an isolated API test run. A change requires reviewing the affected client requests, validation, audiences, tests and BRD before replacing the corresponding entries. Do not approve by copying the generated file blindly. The check deliberately excludes operation IDs, server addresses, examples and explanatory metadata.
 
@@ -19,6 +19,7 @@ HTTP AddressPermission {applicationId!={format="uuid", type="string"}, revision!
 HTTP Application {createdAt={format="date-time", type="string"}, id={format="uuid", type="string"}, job="Card", status="string"}
 HTTP ApplicationRecord {createdAt="string", id="string", jobId="string", message="string", providerUserId="string", status="string", updatedAt="string"}
 HTTP ApplyJobRequest {message={maxLength=500, minLength=4, type="string"}}
+HTTP AssignSafetyCase {responder!={maxLength=120, minLength=0, pattern="[^\\p{Cs}\\p{Cc}]+", type="string"}, revision!={minLength=1, pattern="(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", type="string"}}
 HTTP AssignVerifierRequest {revision!={minLength=1, pattern="(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", type="string"}, verifier!={maxLength=120, minLength=0, pattern="[^\\p{Cs}\\p{Cc}]+", type="string"}}
 HTTP AssignmentItem {assignedVerifier="string", createdAt="string", id="string", revision="string"}
 HTTP AssignmentListRequest {cursor="string", limit={format="int32", maximum=100, minimum=1, type="integer"}}
@@ -41,6 +42,7 @@ HTTP ConsentPageGrantRecord {items={items="GrantRecord", type="array"}, limit={f
 HTTP CreateJobRequest {category!={maxLength=64, minLength=2, type="string"}, description!={maxLength=1000, minLength=10, type="string"}, locationLabel={maxLength=160, minLength=0, type="string"}, locationLatitude={format="double", maximum=90.0, minimum=-90.0, type="number"}, locationLongitude={format="double", maximum=180.0, minimum=-180.0, type="number"}, locationText!={maxLength=160, minLength=2, type="string"}, title!={maxLength=120, minLength=4, type="string"}, visibility!={minLength=1, pattern="public|connections_only", type="string"}}
 HTTP DashboardMetrics {activeConsentGrants={format="int32", type="integer"}, consentRequests={format="int32", type="integer"}, pendingConnections={format="int32", type="integer"}, totalConnections={format="int32", type="integer"}, totalJobs={format="int32", type="integer"}, totalMedia={format="int32", type="integer"}}
 HTTP DashboardResponse {metrics="DashboardMetrics", profile="ProfileRecord", recentJobs={items="RecentJobRecord", type="array"}}
+HTTP DecideSafetyCase {decision!={minLength=1, pattern="escalate|resolved|referred|duplicate|insufficient_information", type="string"}, revision!={minLength=1, pattern="(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", type="string"}}
 HTTP Discover {area="string", category="string", cursor="string", latitude={format="double", type="number"}, limit={format="int32", type="integer"}, longitude={format="double", type="number"}, q="string", radiusKm={format="double", type="number"}, sort="string"}
 HTTP DiscoverPage {asOf={format="date-time", type="string"}, items={items="Card", type="array"}, limit={format="int32", type="integer"}, nextCursor="string", partial="boolean", recommendedAvailable="boolean", sort="string"}
 HTTP GrantAccessRequest {expiresAt="string", grantedFields!={items={pattern="phone|alternate_phone|email|full_address", type="string"}, maxItems=4, minItems=1, type="array"}, purpose!={maxLength=200, minLength=3, pattern="[^\\p{Cs}\\x00]+", type="string"}}
@@ -56,6 +58,7 @@ HTTP MemberBlockResponse {status="string"}
 HTTP MemberRecord {createdAt="string", publicUserId="string", role="string", updatedAt="string", userId="string"}
 HTTP NotificationListResponse {items={items="NotificationRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string", unreadCount={format="int32", type="integer"}}
 HTTP NotificationRecord {body="string", createdAt="string", data={additionalProperties={}, type="object"}, id="string", read="boolean", readAt="string", title="string", type="string", userId="string"}
+HTTP OpenSafetyCase {revision!={minLength=1, pattern="(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", type="string"}}
 HTTP Page {items={items="ApplicationRecord", type="array"}, limit={format="int32", type="integer"}, nextCursor="string", total={format="int64", type="integer"}}
 HTTP PageApplication {items={items="Application", type="array"}, limit={format="int32", type="integer"}, nextCursor="string"}
 HTTP PageCard {items={items="Card", type="array"}, limit={format="int32", type="integer"}, nextCursor="string"}
@@ -75,10 +78,14 @@ HTTP RegisterRequest {acceptanceSource!={minLength=1, type="string"}, acceptedLe
 HTTP Relationship {decidedAt="string", displayName="string", id="string", invitationId="string", locationLabel="string", requestedAt="string", requestedByUserId="string", serviceCategories={items="string", type="array"}, status="string", userAId="string", userBId="string"}
 HTTP Request {acceptedPrivacyPolicyVersion!={minLength=1, type="string"}, acceptedTermsVersion!={minLength=1, type="string"}, firstName!={maxLength=80, minLength=2, type="string"}, lastName={maxLength=80, minLength=0, type="string"}, username!={maxLength=64, minLength=3, pattern="^[a-zA-Z0-9._-]+$", type="string"}}
 HTTP RequestAccessRequest {connectionId!={minLength=1, pattern="(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", type="string"}, ownerUserId!={maxLength=64, minLength=3, pattern="^[a-zA-Z0-9._-]+$", type="string"}, purpose!={maxLength=200, minLength=3, pattern="[^\\p{Cs}\\x00]+", type="string"}, requestedFields!={items={pattern="phone|alternate_phone|email|full_address", type="string"}, maxItems=4, minItems=1, type="array"}}
-HTTP ReviewAccess {assignment="boolean", badge="boolean", moderation="boolean", verification="boolean"}
+HTTP ReviewAccess {assignment="boolean", badge="boolean", moderation="boolean", safety="boolean", safetyLead="boolean", verification="boolean"}
 HTTP ReviewedVideo {mediaId!={minLength=1, pattern="[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", type="string"}, reviewedSha256!={minLength=1, pattern="[a-f0-9]{64}", type="string"}}
 HTTP RevokeAccessRequest {reason!={maxLength=300, minLength=3, type="string"}}
 HTTP RevokeAssignmentRequest {applicationId!={format="uuid", type="string"}, reason={maxLength=240, minLength=2, type="string"}}
+HTTP SafetyCaseDetails {details="string", subjectId="string"}
+HTTP SafetyCaseItem {assignee="string", createdAt="string", id="string", reason="string", revision="string", status="string", subjectType="string"}
+HTTP SafetyCasePage {items={items="SafetyCaseItem", type="array"}, limit={format="int32", type="integer"}, nextCursor="string"}
+HTTP SafetyQueueRequest {cursor="string", limit={format="int32", maximum=100, minimum=1, type="integer"}, queue!={minLength=1, pattern="assignment|mine", type="string"}}
 HTTP SafetyReceipt {createdAt="string", id="string", status="string"}
 HTTP SafetyReceiptPage {items={items="SafetyReceipt", type="array"}, nextCursor="string"}
 HTTP SafetyReport {details={maxLength=500, minLength=0, type="string"}, reason!={minLength=1, pattern="harassment|fraud|privacy|threat|other", type="string"}, subjectId!={maxLength=64, minLength=0, type="string"}, subjectType!={minLength=1, pattern="member|job|media|interaction", type="string"}}
@@ -137,6 +144,7 @@ Route GET /api/admin/media/moderation-queue {response.200={}}
 Route GET /api/admin/media/{mediaId}/moderation {path.mediaId!="string", response.200={}}
 Route GET /api/admin/oversight/assignments {query.request!="AssignmentListRequest", response.200={*/*="AssignmentPage"}}
 Route GET /api/admin/oversight/review-access {response.200={*/*="ReviewAccess"}}
+Route GET /api/admin/oversight/safety {query.request!="SafetyQueueRequest", response.200={*/*="SafetyCasePage"}}
 Route GET /api/admin/oversight/timeline {query.request!="TimelineRequest", response.200={*/*="TimelineResponse"}}
 Route GET /api/admin/oversight/verifications {query.request!="VerificationListRequest", response.200={*/*="VerificationPage"}}
 Route GET /api/auth/me {response.200={*/*="AuthenticatedUser"}}
@@ -175,6 +183,9 @@ Route PATCH /api/profiles/me {body!={application/json="UpdateProfileRequest"}, r
 Route POST /api/admin/media/moderation/process {response.200={}}
 Route POST /api/admin/media/{mediaId}/review {path.mediaId!="string", response.200={}}
 Route POST /api/admin/oversight/assignments/{id} {body!={application/json="AssignVerifierRequest"}, path.id!={pattern="(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", type="string"}, response.200={*/*="AssignmentItem"}}
+Route POST /api/admin/oversight/safety/{id}/assign {body!={application/json="AssignSafetyCase"}, path.id!={pattern="(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", type="string"}, response.204={}}
+Route POST /api/admin/oversight/safety/{id}/decide {body!={application/json="DecideSafetyCase"}, path.id!={pattern="(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", type="string"}, response.204={}}
+Route POST /api/admin/oversight/safety/{id}/open {body!={application/json="OpenSafetyCase"}, path.id!={pattern="(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", type="string"}, response.200={*/*="SafetyCaseDetails"}}
 Route POST /api/admin/oversight/verifications/{id}/review {body!={application/json="VerificationReviewRequest"}, path.id!={pattern="(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", type="string"}, response.201={*/*="VerificationRecord"}}
 Route POST /api/auth/account-deletion {body!={application/json="Confirmation"}, response.202={*/*="Receipt"}}
 Route POST /api/auth/login {body!={application/json="LoginRequest"}, response.201={*/*="AuthSession"}}

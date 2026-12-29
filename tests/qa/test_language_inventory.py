@@ -10,7 +10,7 @@ from scripts import language_inventory as inventory
 class LanguageInventoryTest(unittest.TestCase):
     def test_screen_inventory(self):  # TC-LNG-001-A
         screens = inventory.screens()
-        self.assertEqual(set(screens), {f"SCR-{i:03}" for i in range(1, 75)})
+        self.assertEqual(set(screens), {f"SCR-{i:03}" for i in range(1, 76)})
         sources, records = inventory.scan()
         catalogue = inventory.catalogue(screens, sources, records)
         messages = catalogue["messages"]
@@ -21,7 +21,7 @@ class LanguageInventoryTest(unittest.TestCase):
             "onboarding.", "onboardingRecovery.", "registration.", "registrationRecovery.", "nativeWelcome.",
             "identity.", "identityRecovery.", "nativeIdentityRecovery.", "staff.", "staffRecovery.", "issuer.",
             "navigation.", "staffNavigation.", "staffAudit.", "staffDashboard.", "staffModeration.",
-            "staffVerification.", "staffTools.", "staffToolsRecovery.", "job"))]
+            "staffVerification.", "staffSafety.", "staffTools.", "staffToolsRecovery.", "job"))]
         self.assertTrue(all(m["risk"] == "critical" and m["disposition"] == "review" for m in setup))
         for message in setup:
             if message["context"].startswith("staff") and not message["context"].startswith(
@@ -73,11 +73,12 @@ class LanguageInventoryTest(unittest.TestCase):
             "jobBooking.paymentReceived": ["SCR-021", "SCR-061", "SCR-062"],
             "staffNavigation.verificationShort": ["SCR-039"],
             "staffToolsRecovery.signOut": ["SCR-039"],
+            "staffSafety.title": ["SCR-075"],
             "staffTools.notFound": ["SCR-048"],
             "staffTools.memberChanged": ["SCR-047"],
-            "staffTools.visible": ["SCR-041", "SCR-047"],
-            "staffTools.queueFailed": ["SCR-042", "SCR-044"],
-            "staffTools.restart": ["SCR-042", "SCR-044", "SCR-047"],
+            "staffTools.visible": ["SCR-041", "SCR-047", "SCR-075"],
+            "staffTools.queueFailed": ["SCR-042", "SCR-044", "SCR-075"],
+            "staffTools.restart": ["SCR-042", "SCR-044", "SCR-047", "SCR-075"],
             "staffTools.rejectVerification": ["SCR-046"],
             "staffTools.previewFailed": ["SCR-074"],
             "staffAudit.sharedBy": ["SCR-047"],

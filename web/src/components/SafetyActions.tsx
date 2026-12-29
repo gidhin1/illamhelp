@@ -1,8 +1,8 @@
 "use client";
 
 import {
-  SAFETY_COPY, SAFETY_REASONS, SAFETY_SUBJECTS, safetySubjectError,
-  type SafetyReportReason, type SafetySubjectType
+  SAFETY_COPY, SAFETY_REASONS, SAFETY_SUBJECTS, safetyReportConfirmation, safetySubjectError,
+  type SafetyReportReason, type SafetyReportReceipt, type SafetySubjectType
 } from "@illamhelp/shared-types";
 import { Dialog } from "@illamhelp/ui-web/dialog";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -98,7 +98,7 @@ export function SafetyDialog({ subject, token, login, onClose }: {
   const [details, setDetails] = useState("");
   const [sending, setSending] = useState(false);
   const [retry, setRetry] = useState(false);
-  const [reference, setReference] = useState("");
+  const [report, setReport] = useState<SafetyReportReceipt | null>(null);
   const [error, setError] = useState("");
 
   async function submit() {
@@ -121,7 +121,7 @@ export function SafetyDialog({ subject, token, login, onClose }: {
         if (!checkLogin()) return;
         onClose();
         member.onBlocked();
-      } else if (reason && !reference) {
+      } else if (reason && !report) {
         const note = details.trim();
         const receipt = await reportSafetyConcern({
           subjectType, subjectId, reason, ...(note ? { details: note } : {})
@@ -129,7 +129,7 @@ export function SafetyDialog({ subject, token, login, onClose }: {
         if (!checkLogin()) return;
         setManualId("");
         setDetails("");
-        setReference(receipt.id);
+        setReport(receipt);
       }
     } catch (cause) {
       if (checkLogin()) {
@@ -144,21 +144,21 @@ export function SafetyDialog({ subject, token, login, onClose }: {
   const close = () => { if (!sending) onClose(); };
   return <Dialog open titleId={titleId} onClose={close}>
     <h2 id={titleId}>{changedLogin ? "Sign-in changed" : blocking ? `Block ${member?.name}?`
-      : reference ? "Report received" : subject ? reportAction(subject) : "Report a concern"}</h2>
+      : report ? safetyReportConfirmation(report.status) : subject ? reportAction(subject) : "Report a concern"}</h2>
     {changedLogin ? <LoginChanged /> : <>
-      <div key={blocking ? "block" : reference ? "receipt" : "form"} className="stack safety-dialog-body">
-        {reference && <div role="status" className="stack">
+      <div key={blocking ? "block" : report ? "receipt" : "form"} className="stack safety-dialog-body">
+        {report && <div role="status" className="stack">
           <p>{SAFETY_COPY.received}</p>
-          <strong style={{ overflowWrap: "anywhere" }}>{reference}</strong>
+          <strong style={{ overflowWrap: "anywhere" }}>{report.id}</strong>
         </div>}
         {blocking ? <>
           <p>{SAFETY_COPY.block}</p>
-          {!reference && <p className="muted-text">{SAFETY_COPY.blockAdvice}</p>}
+          {!report && <p className="muted-text">{SAFETY_COPY.blockAdvice}</p>}
         </> : <>
           <p>{SAFETY_COPY.urgent}</p>
           {member && <Button type="button" variant="secondary" disabled={sending}
             onClick={() => { setError(""); setBlocking(true); }}>Block {member.name}</Button>}
-          {!reference && <>
+          {!report && <>
             <p className="muted-text">{SAFETY_COPY.privacy}</p>
             {!subject && <>
               <Field label="What are you reporting?">
@@ -196,7 +196,7 @@ export function SafetyDialog({ subject, token, login, onClose }: {
         {blocking ? <>
           <Button type="button" variant="ghost" disabled={sending} onClick={() => { setBlocking(false); setError(""); }}>Go back</Button>
           <Button type="button" variant="danger" loading={sending} onClick={() => void submit()}>Block member</Button>
-        </> : reference ? <Button type="button" onClick={close}>Done</Button> : <>
+        </> : report ? <Button type="button" onClick={close}>Done</Button> : <>
           <Button type="button" variant="ghost" disabled={sending} onClick={close}>Cancel</Button>
           <Button type="button" disabled={!reason} loading={sending} onClick={() => void submit()}>{retry ? "Retry report" : "Send report"}</Button>
         </>}

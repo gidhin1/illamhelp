@@ -40,7 +40,7 @@ class MessageBuildTest(unittest.TestCase):
                  "admin/src/components/session/RequireAdminSession.tsx", "admin/src/components/session/staff-copy.tsx",
                  "admin/src/components/session/SessionProvider.tsx", "admin/src/app/layout.tsx",
                  "admin/src/app/page.tsx", "admin/src/app/not-found.tsx", "admin/src/app/audit/page.tsx",
-                 "admin/src/app/moderation/page.tsx", "admin/src/app/verifications/page.tsx",
+                 "admin/src/app/moderation/page.tsx", "admin/src/app/verifications/page.tsx", "admin/src/app/safety/page.tsx",
                  "admin/src/components/ui/ReviewMediaPreview.tsx", "admin/src/components/ui/ReviewWorkspace.tsx",
                  "admin/src/components/ui/VisibleRows.tsx", "admin/src/lib/review.ts", "admin/src/lib/api.ts",
                  "admin/src/lib/staff-queue.ts", "admin/src/lib/staff-wording.ts",

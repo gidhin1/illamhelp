@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 
 import { ApiRequestError, formatDate, listSafetyReports } from "./api";
-import { AppButton, Banner, SectionCard } from "./components";
+import { AppButton, Banner, SectionCard, StatusLabel } from "./components";
 import { ReportForm, type SafetySession } from "./SafetyActions";
 import { useAppStyles } from "./theme-context";
 import { asError, shouldForceSignOut } from "./utils";
@@ -50,8 +50,9 @@ function ReportHistory({ accessToken, onSessionInvalid, onClose, onReveal }: Hel
       {page.items.length === 0 && <Text style={styles.cardBody} accessibilityLiveRegion="polite">No reports yet.</Text>}
       {page.items.map(receipt => (
         <View key={receipt.id} style={styles.alertRow}>
-          <Text style={styles.fieldLabel}>Received {formatDate(receipt.createdAt)}</Text>
+          <Text style={styles.fieldLabel}>{SAFETY_COPY.submitted} {formatDate(receipt.createdAt)}</Text>
           <Text selectable style={styles.cardBody}>{receipt.id}</Text>
+          <StatusLabel label={SAFETY_COPY.status[receipt.status]} />
         </View>
       ))}
       {older && <AppButton label="Older reports" variant="secondary" testID="safety-older" onPress={() => load(older)} />}

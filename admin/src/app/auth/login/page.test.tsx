@@ -35,7 +35,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  vi.mocked(getReviewAccess).mockResolvedValue({ badge: false, moderation: true, verification: true, assignment: false });
+  vi.mocked(getReviewAccess).mockResolvedValue({ safety: false, safetyLead: false, badge: false, moderation: true, verification: true, assignment: false });
   vi.mocked(logoutStaff).mockResolvedValue({});
   vi.mocked(authMe).mockResolvedValue(confirmed);
 });

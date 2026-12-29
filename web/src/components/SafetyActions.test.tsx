@@ -184,7 +184,8 @@ it("TC-SUP-002-A distinguishes reporting an application from reporting the appli
 
 it("TC-SUP-002-A keeps the same report key on an uncertain receipt and offers a separate block", async () => {
   const send = vi.fn().mockResolvedValueOnce(Response.json({ status: "received" }))
-    .mockResolvedValueOnce(Response.json({ ...receipt, reporterId: "hidden" }, { status: 201 }));
+    .mockResolvedValueOnce(Response.json({ ...receipt, reporterId: "hidden" }, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ ...receipt, status: "escalated" }, { status: 201 }));
   vi.stubGlobal("fetch", send);
   render(<SafetyActions subjectType="member" subjectId={member.userId} label="Anita"
     member={{ handle: member.userId, name: "Anita", onBlocked: vi.fn() }} />);
@@ -197,9 +198,14 @@ it("TC-SUP-002-A keeps the same report key on an uncertain receipt and offers a 
   await screen.findByText(/couldn’t confirm this report/);
   expect((screen.getByLabelText("Details (optional)") as HTMLTextAreaElement).disabled).toBe(true);
   click("Retry report");
+  await screen.findByText(/couldn’t confirm this report/);
+  expect(screen.queryByText(receipt.id)).toBeNull();
+  expect(screen.queryByText(/hidden/)).toBeNull();
+  click("Retry report");
   await screen.findByText(receipt.id);
+  expect(screen.getByRole("heading", { name: "Escalated" })).toBeTruthy();
   expect(screen.queryByText(/hidden|deposit/)).toBeNull();
-  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(3);
   const key = new Headers(send.mock.calls[0][1].headers).get("Idempotency-Key");
   expect(key).toMatch(/^\d{10}\.[a-f0-9-]{36}$/);
   for (const [url, options] of send.mock.calls) {
@@ -213,7 +219,7 @@ it("TC-SUP-002-A keeps the same report key on an uncertain receipt and offers a 
   click("Go back");
   click("Done");
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(3);
 });
 
 it("TC-SUP-002-A reports the active video by ID only and keeps owner uploads separate", async () => {

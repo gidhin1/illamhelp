@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
-  SAFETY_COPY, SAFETY_REASONS, SAFETY_SUBJECTS, safetySubjectError,
-  type SafetyReportReason, type SafetySubjectType
+  SAFETY_COPY, SAFETY_REASONS, SAFETY_SUBJECTS, safetyReportConfirmation, safetySubjectError,
+  type SafetyReportReason, type SafetyReportReceipt, type SafetySubjectType
 } from "@illamhelp/shared-types";
 
 import { ApiRequestError, blockMember, reportSafety } from "./api";
@@ -54,14 +54,14 @@ export function ReportForm({
   const [sending, setSending] = useState(false);
   const [retry, setRetry] = useState(false);
   const [error, setError] = useState("");
-  const [reference, setReference] = useState("");
+  const [report, setReport] = useState<SafetyReportReceipt | null>(null);
   useEffect(() => {
-    if (reference) onReceived?.();
-  }, [reference, onReceived]);
+    if (report) onReceived?.();
+  }, [report, onReceived]);
   const pending = useRef(false);
   const locked = sending || retry;
   const submit = async () => {
-    if (!reason || invalid || pending.current || reference) return;
+    if (!reason || invalid || pending.current || report) return;
     pending.current = true;
     setSending(true);
     setError("");
@@ -69,7 +69,7 @@ export function ReportForm({
       const receipt = await reportSafety({ subjectType, subjectId, reason, details }, accessToken);
       setInput("");
       setDetails("");
-      setReference(receipt.id);
+      setReport(receipt);
     } catch (cause) {
       if (shouldForceSignOut(cause)) return onSessionInvalid();
       // A lost response can follow a committed report. Retry the exact same filing.
@@ -80,9 +80,10 @@ export function ReportForm({
       setSending(false);
     }
   };
-  if (reference) return <View style={styles.stackSmall}>
-    <Banner tone="success" message={`Report received. ${SAFETY_COPY.received}`} />
-    <Text style={styles.dataTitle} selectable testID="safety-reference">{reference}</Text>
+  if (report) return <View style={styles.stackSmall}>
+    <Banner tone={report.status === "received" ? "success" : "info"}
+      message={`${safetyReportConfirmation(report.status)}. ${SAFETY_COPY.received}`} />
+    <Text style={styles.dataTitle} selectable testID="safety-reference">{report.id}</Text>
     <AppButton label="Done" variant="secondary" onPress={onClose} />
   </View>;
   return <View style={styles.stackSmall} testID="safety-report-form">

@@ -16,7 +16,7 @@ vi.mock("@/components/session/RequireAdminSession", () => ({
 }));
 vi.mock("@/components/session/SessionProvider", () => ({
   useSession: () => ({ accessToken: "fixture", reviewAccess: {
-    badge: false, assignment: false, verification: false, moderation: false
+    safety: false, safetyLead: false, badge: false, assignment: false, verification: false, moderation: false
   } })
 }));
 vi.mock("@/lib/api", async original => ({
