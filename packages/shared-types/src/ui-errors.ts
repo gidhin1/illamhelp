@@ -47,6 +47,7 @@ const byCode = new Map<string, string>([
   ["PROFILE_CHANGED", "Your profile changed. Reload it before editing again."],
   ["SHARING_REVIEW_REQUIRED", "Review who can see your contact details before saving."],
   ["INVALID_DOCUMENT_SELECTION", "Choose each uploaded document once and check that it belongs to your account."],
+  ["VERIFICATION_ATTACHMENT_LIMIT", "The selected documents are too large together. Remove a document and try again."],
   ["VERIFICATION_PENDING", "You already have a request in review. Refresh verification to check its status."],
   ["CONTACT_UNAVAILABLE", "We couldn’t open your contact details. Try again later."],
   ["INVALID_PROFILE_EDIT", "Check the details you want to change or remove."],

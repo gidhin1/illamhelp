@@ -50,6 +50,19 @@ export async function openVerificationQueue(page: Page) {
   requireLocalPage(page, origin);
 }
 
+export async function confirmVerificationPhoto(page: Page) {
+  const photo = page.getByRole("checkbox", { name: /^Photo 1 · .*68 bytes/ });
+  const submit = page.getByRole("button", { name: "Submit verification request" });
+  await expect(photo).toBeVisible();
+  await expect(photo).not.toBeChecked();
+  await expect(submit).toBeDisabled();
+  await photo.check();
+  await expect(page.getByText("1 document selected · 68 bytes", { exact: true })).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await page.getByRole("checkbox", { name: /I’ve reviewed these documents/ }).check();
+  await expect(submit).toBeEnabled();
+}
+
 export async function submitGovernmentId(page: Page, memberUserId: string) {
   requireLocalPage(page, process.env.PW_WEB_BASE_URL!);
   const [response] = await Promise.all([
@@ -127,7 +140,7 @@ export async function approveBookingWorker(browser: Browser, credentials: Member
     await member.getByLabel("Choose private verification document")
       .setInputFiles("tests/playwright/fixtures/verification-document.png");
     await member.getByRole("button", { name: "Upload private document" }).click();
-    await expect(member.getByText("1 private document ready to submit.", { exact: true })).toBeVisible();
+    await confirmVerificationPhoto(member);
     const requestId = await submitGovernmentId(member, userId);
     await expect(member.getByText("Pending review", { exact: true })).toBeVisible();
 

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  contactApprovalPurpose, contactChangeMessage, contactPurposeHint,
   contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, formatShareEnd, formatUiError, validateStopSharingReason
 } from "@illamhelp/shared-types";
 import { ActionControl, CheckboxInput } from "@illamhelp/ui-web";
@@ -91,7 +92,6 @@ function ContactSharing(): JSX.Element {
   const [requestFields, setRequestFields] = useState<ConsentField[]>(["phone"]);
 
   const [grantRequestId, setGrantRequestId] = useState("");
-  const [grantPurpose, setGrantPurpose] = useState("");
   const [grantExpiresAt, setGrantExpiresAt] = useState("");
   const [grantFields, setGrantFields] = useState<ConsentField[]>(["phone"]);
   const [decision, setDecision] = useState<AccessRequestRecord | null>(null);
@@ -118,7 +118,7 @@ function ContactSharing(): JSX.Element {
 
   // Discard late history pages, mutations and access checks from before a reset.
   const generation = useRef(0);
-  const loadConsentData = useCallback(async (changed = false): Promise<void> => {
+  const loadConsentData = useCallback(async (message: string | null = null): Promise<void> => {
     generation.current += 1;
     const read = generation.current;
     setRequests([]);
@@ -132,7 +132,6 @@ function ContactSharing(): JSX.Element {
     setCheckField("phone");
     setCheckResult(null);
     setGrantRequestId("");
-    setGrantPurpose("");
     setGrantExpiresAt("");
     setGrantFields(["phone"]);
     setDecision(null);
@@ -141,7 +140,7 @@ function ContactSharing(): JSX.Element {
     setRevokeReason("");
     setRevokeError(null);
     setSubmitting(false);
-    setActionError(changed ? "This request has changed. Check your history for the latest status." : null);
+    setActionError(message);
     setActionSuccess(null);
     setListLoading(true);
     setListError(null);
@@ -163,16 +162,16 @@ function ContactSharing(): JSX.Element {
     }
   }, [accessToken]);
 
-  function refresh(changed = false) {
+  function refresh(message: string | null = null) {
     pager.cancel();
     void pager.load();
-    void loadConsentData(changed);
+    void loadConsentData(message);
   }
 
   async function loadConnections(more: boolean) {
     const read = generation.current;
     await pager.load(more);
-    if (read === generation.current && contactAccessChanged(pager.snapshot().error)) refresh(true);
+    if (read === generation.current && contactAccessChanged(pager.snapshot().error)) refresh(contactChangeMessage());
   }
 
   const loadMoreRequests = async (): Promise<void> => {
@@ -187,7 +186,7 @@ function ContactSharing(): JSX.Element {
       setRequestsCursor(page.nextCursor);
     } catch (requestError) {
       if (generation.current !== read) return;
-      if (contactAccessChanged(requestError)) return refresh(true);
+      if (contactAccessChanged(requestError)) return refresh(contactChangeMessage());
       setListError(formatUiError(requestError, "Couldn’t load more requests. Try again."));
     } finally {
       if (generation.current === read) setListLoading(false);
@@ -206,7 +205,7 @@ function ContactSharing(): JSX.Element {
       setGrantsCursor(page.nextCursor);
     } catch (requestError) {
       if (generation.current !== read) return;
-      if (contactAccessChanged(requestError)) return refresh(true);
+      if (contactAccessChanged(requestError)) return refresh(contactChangeMessage());
       setListError(formatUiError(requestError, "Couldn’t load more shares. Try again."));
     } finally {
       if (generation.current === read) setListLoading(false);
@@ -276,7 +275,7 @@ function ContactSharing(): JSX.Element {
       if (generation.current === read) apply(result);
     } catch (requestError) {
       if (generation.current !== read) return;
-      if (contactAccessChanged(requestError)) return refresh(true);
+      if (contactAccessChanged(requestError)) return refresh(contactChangeMessage(requestError));
       showError(formatUiError(requestError, "We couldn’t confirm the update. Try again with the same choices."));
     } finally {
       if (generation.current === read) setSubmitting(false);
@@ -342,23 +341,20 @@ function ContactSharing(): JSX.Element {
     }, setDecisionError);
   };
 
-  const onGrant = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+  const onGrant = async (event: FormEvent<HTMLFormElement>, request: AccessRequestRecord): Promise<void> => {
     event.preventDefault();
-    if (!accessToken) return;
-    if (grantPurpose.trim().length < 3 || grantPurpose.trim().length > 200) {
-      setActionError("Explain why you’re sharing these details in 3 to 200 characters.");
-      return;
-    }
+    const purpose = contactApprovalPurpose(request.purpose);
+    if (!accessToken || request.id !== grantRequestId || !purpose || !grantFields.length) return;
     await withSubmission(async () => {
       const expiresAt = toOptionalIsoString(grantExpiresAt);
       if (grantExpiresAt.trim() && (!expiresAt || Date.parse(expiresAt) <= Date.now())) {
         throw new Error("Choose a future end date and time, or leave it blank.");
       }
       return grantConsent(
-        grantRequestId.trim(),
+        request.id,
         {
           grantedFields: grantFields,
-          purpose: grantPurpose.trim(),
+          purpose,
           expiresAt
         },
         accessToken
@@ -373,7 +369,6 @@ function ContactSharing(): JSX.Element {
       setActionSuccess(contactShareStatus(grant, Date.now()) === "active"
         ? "Contact details shared." : "This share is no longer active.");
       setGrantRequestId("");
-      setGrantPurpose("");
       setGrantExpiresAt("");
     });
   };
@@ -514,12 +509,16 @@ function ContactSharing(): JSX.Element {
           const incoming = request.ownerUserId === currentUserId;
           const member = incoming ? request.requesterUserId : request.ownerUserId;
           const reviewing = incoming && request.id === grantRequestId;
+          const purpose = contactApprovalPurpose(request.purpose);
           return (
             <Card key={request.id} as="article" variant="record" className="stack">
               {person(member)}
               <div>
                 <p>{incoming ? "Asking for" : "You requested"}: {fieldList(request.requestedFields)}</p>
-                <p className="muted-text">{request.purpose}</p>
+                {reviewing && <p className="field-label">Why they need these details</p>}
+                <p className="muted-text" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                  {purpose ?? "Purpose unavailable."}
+                </p>
               </div>
               <div className="privacy-decision-actions">
                 {incoming && (
@@ -531,7 +530,6 @@ function ContactSharing(): JSX.Element {
                     onClick={() => {
                       setGrantRequestId(reviewing ? "" : request.id);
                       setGrantFields(request.requestedFields);
-                      setGrantPurpose(request.purpose);
                       setGrantExpiresAt("");
                     }}
                   >
@@ -548,10 +546,8 @@ function ContactSharing(): JSX.Element {
                 </Button>
               </div>
               {reviewing && (
-                <form className="stack privacy-action-form" onSubmit={onGrant}>
-                  <Field label="Why are you sharing?" hint="Explain why this person needs the details.">
-                    <TextInput value={grantPurpose} onChange={(e) => setGrantPurpose(e.target.value)} required minLength={3} maxLength={200} disabled={busy} />
-                  </Field>
+                <form className="stack privacy-action-form" onSubmit={event => void onGrant(event, request)}>
+                  <p className="field-hint">{contactPurposeHint}</p>
                   <Field label="Access end date and time (optional)" hint="Leave blank to share until you stop access.">
                     <TextInput type="datetime-local" value={grantExpiresAt} onChange={(e) => setGrantExpiresAt(e.target.value)} disabled={busy} />
                   </Field>
@@ -567,7 +563,7 @@ function ContactSharing(): JSX.Element {
                       ))}
                     </div>
                   </fieldset>
-                  <Button type="submit" disabled={busy || grantFields.length === 0 || !grantPurpose.trim()}>
+                  <Button type="submit" disabled={busy || grantFields.length === 0 || !purpose}>
                     {submitting && !decision ? "Sharing details..." : "Share selected details"}
                   </Button>
                 </form>

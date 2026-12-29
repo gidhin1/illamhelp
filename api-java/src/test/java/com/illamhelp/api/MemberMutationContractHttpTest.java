@@ -311,6 +311,30 @@ class MemberMutationContractHttpTest extends MemberHttpContract {
     return json.writeValueAsString(Map.of("documentType", "identity", "documentMediaIds", ids));
   }
 
+  @Test
+  @DisplayName("TC-VER-010-A Only the chosen files are submitted and limits use stored bytes")
+  void verificationAttachmentLimits() throws Exception {
+    UUID omitted = document(owner);
+    UUID video = document(owner);
+    String[] ids = {document(owner).toString(), video.toString(), document(owner).toString(),
+        document(owner).toString(), document(owner).toString()};
+    result(send(OWNER, VERIFY, submission(ids[0], ids[1], ids[2], ids[3], ids[4], omitted.toString())), 400);
+    long remaining = 100L * 1024 * 1024 - 4 * 64;
+    database.update("UPDATE media_assets SET kind='video', content_type='video/mp4', review_content_type='video/mp4', file_size_bytes=? WHERE id=?",
+        remaining + 1, video);
+    var oversized = result(send(OWNER, VERIFY, submission(ids)), 400);
+    assertThat(oversized.path("code").asText()).isEqualTo("VERIFICATION_ATTACHMENT_LIMIT");
+    assertThat(oversized.toString()).doesNotContain(ids);
+    assertThat(count("SELECT count(*) FROM verification_requests WHERE user_id=?", owner)).isZero();
+    assertThat(count("SELECT count(*) FROM audit_events WHERE actor_user_id=? AND event_type='verification_request_submitted'",
+        owner)).isZero();
+    database.update("UPDATE media_assets SET file_size_bytes=? WHERE id=?", remaining, video);
+    var saved = result(send(OWNER, VERIFY, submission(ids)), 201);
+    assertThat(saved.path("documentMediaIds")).isEqualTo(json.readTree(submission(ids)).path("documentMediaIds"));
+    assertThat(result(get(OWNER, VERIFY), 200).path("documentMediaIds")).isEqualTo(saved.path("documentMediaIds"));
+    assertThat(count("SELECT count(*) FROM verification_requests WHERE user_id=? AND ?=ANY(document_media_ids)", owner, omitted)).isZero();
+  }
+
   @DisplayName("TC-REL-004-A A lost verification reply can be recovered only by the current member")
   @Test void verificationAfterLostReply() throws Exception {
     identity(owner, JOINER);

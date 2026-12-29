@@ -149,17 +149,20 @@ public class ConsentService {
     String requesterUserId = request.getRequesterUserId();
     String connectionId = request.getConnectionId();
     String expiresAt = validExpiresAt(body.expiresAt());
+    if (body.purpose() == null || !body.purpose().equals(request.getPurpose())) {
+      throw new ApiException(HttpStatus.CONFLICT, "Approve the original purpose or ask for a new request.",
+          "CONSENT_PURPOSE_MISMATCH");
+    }
     if (!lockAcceptedPair(connectionId, ownerUserId, requesterUserId)) throw staleRequest();
     consentRepository.expirePriorGrant(connectionId, ownerUserId, requesterUserId);
-    Object purpose = body.purpose() == null ? request.getPurpose() : body.purpose();
     ConsentRepository.GrantRow grant = consentRepository.grantPendingRequest(requestId, ownerUserId,
-        grantedFields, purpose, expiresAt);
+        grantedFields, request.getPurpose(), expiresAt);
     if (grant == null) {
       throw new ApiException(HttpStatus.CONFLICT,
           "Access request is no longer pending or an active consent grant already exists.");
     }
     String granteeUserId = requesterUserId;
-    auditService.logEvent(ownerUserId, granteeUserId, "pii_access_granted", String.valueOf(purpose),
+    auditService.logEvent(ownerUserId, granteeUserId, "pii_access_granted", grant.getPurpose(),
         Map.of("requestId", requestId, "grantId", grant.getId()));
     notificationService.create(granteeUserId, "consent_grant_received", "Contact details shared with you",
         "Open Privacy to see which contact details the member shared.", Map.of("grantId", grant.getId()));

@@ -15,6 +15,7 @@ Enum MediaKind MEDIA_KIND_UNSPECIFIED=0, MEDIA_KIND_IMAGE=1, MEDIA_KIND_VIDEO=2
 Enum MediaPurpose MEDIA_PURPOSE_UNSPECIFIED=0, MEDIA_PURPOSE_PROFILE=1, MEDIA_PURPOSE_JOB=2, MEDIA_PURPOSE_VERIFICATION_DOCUMENT=3
 Enum MediaState MEDIA_STATE_UNSPECIFIED=0, MEDIA_STATE_UPLOADED=1, MEDIA_STATE_SCANNING=2, MEDIA_STATE_AI_REVIEWED=3, MEDIA_STATE_HUMAN_REVIEW_PENDING=4, MEDIA_STATE_APPROVED=5, MEDIA_STATE_REJECTED=6, MEDIA_STATE_APPEAL_PENDING=7, MEDIA_STATE_APPEAL_RESOLVED=8
 HTTP AccessRequestRecord {connectionId="string", createdAt="string", id="string", ownerUserId="string", purpose="string", requestedFields={items="string", type="array"}, requesterUserId="string", resolvedAt="string", status="string"}
+HTTP AddressPermission {applicationId!={format="uuid", type="string"}, revision!={format="uuid", type="string"}, shared!="boolean"}
 HTTP Application {createdAt={format="date-time", type="string"}, id={format="uuid", type="string"}, job="Card", status="string"}
 HTTP ApplicationRecord {createdAt="string", id="string", jobId="string", message="string", providerUserId="string", status="string", updatedAt="string"}
 HTTP ApplyJobRequest {message={maxLength=500, minLength=4, type="string"}}
@@ -41,6 +42,7 @@ HTTP DiscoverPage {asOf={format="date-time", type="string"}, items={items="Card"
 HTTP GrantAccessRequest {expiresAt="string", grantedFields!={items={pattern="phone|alternate_phone|email|full_address", type="string"}, maxItems=4, minItems=1, type="array"}, purpose!={maxLength=200, minLength=3, pattern="[^\\p{Cs}\\x00]+", type="string"}}
 HTTP GrantRecord {accessRequestId="string", connectionId="string", expiresAt="string", grantedAt="string", grantedFields={items="string", type="array"}, granteeUserId="string", id="string", ownerUserId="string", purpose="string", revokeReason="string", revokedAt="string", status="string"}
 HTTP HealthResponse {dependencyStatus="string", service="string", status="string", timestamp="string"}
+HTTP JobAddress {address="string", applicationId="string", canShare="boolean", id="string", revision="string", shared="boolean"}
 HTTP JobRecord {acceptedApplicationId="string", assignedProviderUserId="string", assignmentRevokeUntil="string", bookingPaused="boolean", category="string", createdAt="string", description="string", id="string", locationLatitude={format="double", type="number"}, locationLongitude={format="double", type="number"}, locationText="string", seekerRating={format="double", type="number"}, seekerUserId="string", serverNow="string", status="string", title="string", updatedAt="string", visibility="string"}
 HTTP LoginRequest {otp={pattern="[0-9]{6}", type="string"}, password!={maxLength=128, minLength=8, type="string"}, username!={maxLength=120, minLength=3, type="string"}}
 HTTP LogoutResponse {success="boolean"}
@@ -79,7 +81,7 @@ HTTP SearchJobsRequest {category="string", latitude={format="double", type="numb
 HTTP SharingPage {editToken="string", items={items="SharingRecipient", type="array"}, nextCursor="string", sharingToken="string"}
 HTTP SharingRecipient {fields={items="string", type="array"}, userId="string"}
 HTTP Status {complete="boolean", privacyPolicyVersion="string", termsVersion="string"}
-HTTP SubmitVerificationRequest {documentMediaIds!={items={minLength=1, pattern="(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", type="string"}, maxItems=2147483647, minItems=1, type="array"}, documentType!={maxLength=50, minLength=0, type="string"}, notes={maxLength=500, minLength=0, type="string"}}
+HTTP SubmitVerificationRequest {documentMediaIds!={items={minLength=1, pattern="(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", type="string"}, maxItems=5, minItems=1, type="array"}, documentType!={maxLength=50, minLength=0, type="string"}, notes={maxLength=500, minLength=0, type="string"}}
 HTTP TimelineRequest {cursor="string", limit={format="int32", maximum=200, minimum=1, type="integer"}, memberId!={minLength=1, type="string"}, section={pattern="accessRequests|consentGrants|auditEvents", type="string"}}
 HTTP TimelineResponse {accessRequests={items="AccessRequestRecord", type="array"}, auditEvents={items="AuditTimelineEvent", type="array"}, consentGrants={items="ConsentGrantRecord", type="array"}, limit={format="int32", type="integer"}, member="MemberRecord", nextAccessRequestsCursor="string", nextAuditEventsCursor="string", nextConsentGrantsCursor="string"}
 HTTP UnreadCountResponse {unreadCount={format="int32", type="integer"}}
@@ -142,6 +144,7 @@ Route GET /api/jobs/mine/assigned {query.page!="Paging", response.200={*/*="Page
 Route GET /api/jobs/mine/posted {query.page!="Paging", response.200={*/*="PagePosted"}}
 Route GET /api/jobs/search {query.request!="SearchJobsRequest", response.200={*/*={items="JobRecord", type="array"}}}
 Route GET /api/jobs/{id} {path.id!="string", response.200={*/*="JobRecord"}}
+Route GET /api/jobs/{id}/address {path.id!="string", response.200={*/*="JobAddress"}}
 Route GET /api/jobs/{id}/applications {path.id!="string", query.page!="Paging", query.shortlistedOnly={default=false, type="boolean"}, response.200={*/*="Page"}}
 Route GET /api/media {response.200={}}
 Route GET /api/media/public/{ownerUserId} {path.ownerUserId!="string", response.200={}}
@@ -186,6 +189,7 @@ Route POST /api/jobs/applications/{applicationId}/reject {body={application/json
 Route POST /api/jobs/applications/{applicationId}/shortlist {header.Idempotency-Key!="string", path.applicationId!={format="uuid", type="string"}, response.201={*/*="ApplicationRecord"}}
 Route POST /api/jobs/applications/{applicationId}/unshortlist {header.Idempotency-Key!="string", path.applicationId!={format="uuid", type="string"}, response.201={*/*="ApplicationRecord"}}
 Route POST /api/jobs/applications/{applicationId}/withdraw {header.Idempotency-Key!="string", path.applicationId!="string", response.201={*/*="ApplicationRecord"}}
+Route POST /api/jobs/{id}/address {body!={application/json="AddressPermission"}, header.Idempotency-Key!="string", path.id!="string", response.200={*/*="JobAddress"}}
 Route POST /api/jobs/{id}/apply {body={application/json="ApplyJobRequest"}, header.Idempotency-Key!="string", path.id!="string", response.201={*/*="ApplicationRecord"}}
 Route POST /api/jobs/{id}/booking/cancel {body={application/json="CancelBookingRequest"}, header.Idempotency-Key!="string", path.id!="string", response.201={*/*="JobRecord"}}
 Route POST /api/jobs/{id}/booking/close {header.Idempotency-Key!="string", path.id!="string", response.201={*/*="JobRecord"}}

@@ -1,3 +1,5 @@
+import { needsPageRestart, statusOf } from "./ui-errors";
+
 export const verificationDocumentTypes = [
   ["government_id", "Government ID"],
   ["professional_certification", "Professional certificate"],
@@ -74,7 +76,7 @@ type VerificationFile = { id: string; state: string; purpose: string; createdAt:
 
 type VerificationPage<T> = { items: T[]; nextCursor: string | null };
 
-// Only active requests need older attachments for status. Do not expand the submission selection.
+// Active requests look up only their attachments. Editable requests page on demand.
 export async function verificationDocumentsForStatus<T extends VerificationFile>(
   page: VerificationPage<T>,
   request: Pick<VerificationRequest, "status" | "documentMediaIds"> | null,
@@ -126,47 +128,90 @@ export function checkVerificationUpload(mediaId: string, file: VerificationFile)
   }
 }
 
-export function readyVerificationDocuments<T extends VerificationFile>(
-  media: T[], rejected: Pick<VerificationRequest, "createdAt" | "documentMediaIds"> | null, reuse: boolean
-) {
-  const cutoff = rejected ? verificationTime(rejected.createdAt) : null;
-  const previousIds = new Set(rejected?.documentMediaIds);
-  const previousDocuments: T[] = [];
-  const readyDocuments: T[] = [];
-  const seen = new Set<string>();
-  for (const file of media) {
-    if (file.purpose !== "verification_document" || file.state === "uploaded" ||
-        file.state === "rejected" || seen.has(file.id)) continue;
-    seen.add(file.id);
-    // A previous attachment needs explicit permission even if the timestamps disagree.
-    if (previousIds.has(file.id)) {
-      previousDocuments.push(file);
-      if (reuse) readyDocuments.push(file);
-    } else if (cutoff === null || verificationTime(file.createdAt) > cutoff) {
-      readyDocuments.push(file);
-    }
-  }
-  return { previousDocuments, readyDocuments };
-}
-
 export const verificationPrivacy = "Your documents are visible only to you and verification reviewers.";
 export const verificationBookingHint = "You need an approved Government ID to work on bookings.";
+export const verificationLimits = { count: 5, bytes: 100 * 1024 * 1024 } as const;
+export const verificationLimitHint = `Select up to ${verificationLimits.count} documents, ${verificationLimits.bytes / 1024 / 1024} MiB in total. Uploads start unchecked.`;
+export const verificationConfirmation = "I’ve reviewed these documents and want to send them to the verification team.";
+export const verificationPageError = "Your document list changed. Refresh verification and select your documents again.";
 
-// On renewal the old proof is never selectable. Even newer uploads from a
-// previous visit need explicit confirmation before they join the new request.
-export function verificationForm<T extends VerificationFile>(
-  request: VerificationRequest | null, media: T[], reuse: boolean, uploaded: ReadonlySet<string>
+type VerificationDraft<T> = VerificationPage<T> & {
+  cursors: ReadonlySet<string>;
+  lastUploadId?: string;
+  selected: ReadonlySet<string>;
+  selectedOnly: boolean;
+  confirmed: boolean;
+};
+
+export function verificationDraft<T extends VerificationFile>(
+  page: VerificationPage<T> = { items: [], nextCursor: null }, previous?: VerificationDraft<T>
+): VerificationDraft<T> {
+  const cursors = new Set(previous?.cursors);
+  if (page.nextCursor) {
+    if (cursors.has(page.nextCursor)) throw Object.assign(new Error(), { code: "PAGE_RESTART_REQUIRED" });
+    cursors.add(page.nextCursor);
+  }
+  const files = new Map(previous?.items.map(file => [file.id, file]));
+  for (const file of page.items) {
+    if (file.purpose === "verification_document") files.set(file.id, file);
+  }
+  // Neither a fresh read nor a continuation may grant permission to send evidence.
+  return { items: [...files.values()], nextCursor: page.nextCursor, cursors, lastUploadId: previous?.lastUploadId,
+    selected: previous?.selected ?? new Set(), selectedOnly: false, confirmed: false };
+}
+
+export function addVerificationUpload<T extends VerificationFile>(draft: VerificationDraft<T>, file: T): VerificationDraft<T> {
+  return { ...draft, selectedOnly: false, confirmed: false, lastUploadId: file.id,
+    items: [file, ...draft.items.filter(item => item.id !== file.id)] };
+}
+
+export function verificationNeedsRefresh(error: unknown) {
+  return needsPageRestart(error) || [400, 401, 403, 409, 410].includes(statusOf(error) ?? 0);
+}
+
+export function toggleVerificationDocument<T>(draft: VerificationDraft<T>, id: string): VerificationDraft<T> {
+  const selected = new Set(draft.selected);
+  if (!selected.delete(id)) selected.add(id);
+  return { ...draft, selected, confirmed: false, selectedOnly: draft.selectedOnly && selected.size > 0 };
+}
+
+function documentBytes(bytes: number) {
+  return `${bytes.toLocaleString()} ${bytes === 1 ? "byte" : "bytes"}`;
+}
+
+export function verificationForm<T extends VerificationMedia & { fileSizeBytes: number }>(
+  request: VerificationRequest | null, draft: VerificationDraft<T>
 ) {
   const renewing = request?.status === "approved" && request.bookingEligible === false;
   const canSubmitNew = !request || request.status === "rejected" || renewing;
-  const selection = readyVerificationDocuments(media, request, !renewing && reuse);
-  if (renewing) {
-    selection.previousDocuments = selection.readyDocuments.filter(file => !uploaded.has(file.id));
-    if (!reuse) selection.readyDocuments = selection.readyDocuments.filter(file => uploaded.has(file.id));
-  }
+  const previous = new Set(request?.documentMediaIds);
+  const cutoff = request ? verificationTime(request.createdAt) : -Infinity;
+  const choices = draft.items.filter(file => {
+    if (!canSubmitNew || !file.id || file.purpose !== "verification_document" ||
+        file.state === "uploaded" || file.state === "rejected" ||
+        !Number.isSafeInteger(file.fileSizeBytes) || file.fileSizeBytes < 1 ||
+        !Number.isFinite(verificationTime(file.createdAt))) return false;
+    // Attached IDs take precedence over timestamps. A withdrawn proof must never be offered again.
+    return previous.has(file.id) ? request?.status === "rejected" : verificationTime(file.createdAt) > cutoff;
+  }).map((file, index) => {
+    const number = index + 1;
+    const kind = file.kind === "video" ? "Video" : "Photo";
+    const date = new Date(verificationTime(file.createdAt)).toLocaleString();
+    const label = `${kind} ${number} · ${date} · ${documentBytes(file.fileSizeBytes)}` +
+      (previous.has(file.id) ? " · Last request" : file.id === draft.lastUploadId ? " · Latest upload" : "");
+    return { id: file.id, number, label, bytes: file.fileSizeBytes, checked: draft.selected.has(file.id) };
+  });
+  const selected = choices.filter(file => file.checked);
+  const bytes = selected.reduce((total, file) => total + file.bytes, 0);
+  const problem = selected.length !== draft.selected.size ? verificationPageError
+    : selected.length > verificationLimits.count || bytes > verificationLimits.bytes
+      ? `Remove documents to stay within ${verificationLimits.count} files and ${verificationLimits.bytes / 1024 / 1024} MiB.` : null;
   return {
-    ...selection, canSubmitNew, renewing,
+    canSubmitNew, renewing, selected, problem,
+    summary: `${selected.length} ${selected.length === 1 ? "document" : "documents"} selected · ${documentBytes(bytes)}`,
+    choices: draft.selectedOnly ? selected : choices,
+    canFilter: choices.length >= 5 || draft.selectedOnly,
+    canConfirm: selected.length > 0 && !problem,
     documentTypes: renewing ? verificationDocumentTypes.filter(([type]) => type === "government_id") : verificationDocumentTypes,
-    reuseLabel: renewing ? "Include other documents uploaded since the last request" : "Include documents from the last request"
   };
 }

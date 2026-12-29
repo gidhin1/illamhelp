@@ -8,7 +8,7 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/jobs/search?q=Kitchen&category=plumber&locationText=Velachery&statuses=posted&visibility=public&latitude=12.9753&longitude=80.2212&radiusKm=5&minSeekerRating=0&limit=20
+  url: {{baseUrl}}/jobs/search?q=Kitchen&category=plumber&locationText=Chennai&statuses=posted&visibility=public&latitude=13.08&longitude=80.27&radiusKm=5&minSeekerRating=0&limit=20
   body: none
   auth: none
 }
@@ -22,15 +22,17 @@ tests {
     expect(res.getStatus()).to.equal(200);
   });
 
-  test("jobs search filters locates the geo-tagged public job", function () {
+  test("jobs search uses the public city centre and withholds private location", function () {
     expect(res.body).to.be.an("array");
     const jobId = bru.getEnvVar("jobId");
     const matching = res.body.find((job) => job.id === jobId);
     expect(matching).to.be.an("object");
     expect(matching.status).to.equal("posted");
     expect(matching.visibility).to.equal("public");
-    expect(matching.locationLatitude).to.equal(12.9753);
-    expect(matching.locationLongitude).to.equal(80.2212);
+    expect(matching.locationText).to.equal("Chennai");
+    expect(matching.locationLatitude).to.equal(null);
+    expect(matching.locationLongitude).to.equal(null);
+    expect(JSON.stringify(matching)).not.to.include("Velachery");
   });
 }
 

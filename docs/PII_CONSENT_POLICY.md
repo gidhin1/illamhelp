@@ -20,6 +20,14 @@ Only one active grant is allowed per direction on a connection. A grant without 
 
 Only the owner can decline a pending request. Only the requester can withdraw it. Both members see the decision and time in their history. Approval locks the connection and checks its participants, accepted status, pending request and expiry before granting access. A block that wins the lock prevents approval. Blocking closes pending requests without notifying the other person, displays a neutral “Closed” status and revokes active grants in both directions. Repeated delivery with the same action key creates no additional decision or notice.
 
+During approval, show the original request purpose read-only. Compare the submitted purpose after trimming its edges and save the original value. A mismatch leaves the request pending without a grant or notice. Start a new request to change its purpose.
+
+## Job address
+
+A profile address grant and a job address grant are independent. Ordinary job reads, results and booking replies show another member only the catalogue label, or no place when a label is absent or ambiguous. Keyword and radius matching use the public label and its approximate centre. Only the owner receives the private posting fields and coordinates in a job record.
+
+For an accepted or started booking, the owner can share the exact text with the assigned worker after checking the recipient and address. The worker must open the address separately. Each read checks the current assignment, block status and verification. Do not include the address in alerts, receipts, logs or audit metadata. Revoke on request, block, badge withdrawal, assignment or address change, cancellation or completion. A retry cannot restore an earlier grant. A grant cannot retract information the worker already saw.
+
 ## Editing a shared contact
 
 Permission follows the field. Replacing a phone number, contact email or full address preserves existing grants. Clearing a field removes its value and any corresponding mask. If the owner adds a value again while a grant is active, the recipient can see it on the next authorized read. Editing the contact email leaves sign-in and recovery unchanged.

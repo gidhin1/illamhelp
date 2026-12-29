@@ -2,6 +2,12 @@
 
 [Master plan](../../TEST_PLAN.md) · [Fixture guardrails](fixtures.md) · [Execution](execution.md) · [Dated local results](local-results.md)
 
+## Job addresses, purpose and verification uploads
+
+Use fresh SQL and Redis fixtures for [job authorization](../../api-java/src/test/java/com/illamhelp/api/jobs/BookingVerificationHttpTest.java), [purpose integrity](../../api-java/src/test/java/com/illamhelp/api/ConsentCommandHttpTest.java), [verification limits](../../api-java/src/test/java/com/illamhelp/api/MemberMutationContractHttpTest.java) and [address quotas](../../api-java/src/test/java/com/illamhelp/api/config/RedisQuotaIntegrationTest.java). Test location labels with the [search contract](../../tests/postgres/job_search_contract.py) and run the [ranking comparison](../../tests/postgres/evaluate_discover_ranking.py) on the fresh Discover capture.
+
+On web and both phones confirm a single attachment on a later page. Change the selection and recheck confirmation. Compare the final IDs with the private review case. Open a job from each participant account and check grant, explicit read, blur, retry, pause and revocation. In Privacy verify that an incoming purpose is read-only. Use synthetic addresses and proof only.
+
 ## Language readiness
 
 Run these checks from the root after installing the locked workspace dependencies. The scanner uses the web workspace's TypeScript parser. The QA suite includes the [source inventory](../language/inventory.md), [purpose reconciliation](../privacy/language-access.md) and [review evidence checks](../language/terminology.md). No live identity, member record, document or approval is needed.

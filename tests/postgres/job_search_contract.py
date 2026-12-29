@@ -35,12 +35,12 @@ BEGIN
   END LOOP;
 END $contract$;
 INSERT INTO connections(user_a_id, user_b_id, requested_by_user_id, status, decided_at) VALUES ('{owner}', '{member}', '{owner}', 'accepted', now());
-INSERT INTO jobs(seeker_user_id, category, title, description, location_text, location_latitude,
+INSERT INTO jobs(seeker_user_id, category, title, description, location_text, location_label, location_latitude,
                  location_longitude, visibility, status, assigned_provider_user_id) VALUES
-  ('{owner}', 'plumbing', 'Plumber', 'Repair a tap', 'Kochi', 9.93, 76.27, 'public', 'posted', NULL),
-  ('{owner}', 'plumbing', 'Plumber', 'Private job', 'Kochi', 9.93, 76.27, 'connections_only', 'posted', NULL),
-  ('{owner}', 'electrical', 'വയറിംഗ്', 'Replace wiring', 'Kochi', 9.93, 76.27, 'public', 'posted', NULL),
-  ('{owner}', 'plumbing', 'Old plumber job', 'Assigned work', 'Kochi', 9.93, 76.27,  'connections_only', 'posted', NULL);
+  ('{owner}', 'plumbing', 'Plumber', 'Repair a tap', 'HiddenWalk', ' Cochin ', 25.28, 51.53, 'public', 'posted', NULL),
+  ('{owner}', 'plumbing', 'Plumber', 'Private job', 'HiddenWalk', 'Kochi', 9.93, 76.27, 'connections_only', 'posted', NULL),
+  ('{owner}', 'electrical', 'വയറിംഗ്', 'Replace wiring', 'HiddenWalk', 'കൊച്ചി', NULL, NULL, 'public', 'posted', NULL),
+  ('{owner}', 'plumbing', 'Old plumber job', 'Assigned work', 'HiddenWalk', 'Kochi', 9.93, 76.27,  'connections_only', 'posted', NULL);
 INSERT INTO job_applications(id, job_id, provider_user_id, status)
 SELECT '00000000-0000-0000-0000-000000000004', id, '{viewer}', 'accepted'
 FROM jobs WHERE title = 'Old plumber job';
@@ -81,6 +81,11 @@ checks = [
     check("typo match", 1, q="'%plumbr%'", rankedQuery="'plumbr'"),
     check("Malayalam match", 1, q="'%വയറിംഗ്%'", rankedQuery="'വയറിംഗ്'"),
     check("category and location filters", 1, category="'%plumbing%'", locationText="'%kochi%'"),
+    check("place alias filter", 2, locationText="'%cochin%'"),
+    check("place alias keyword", 2, q="'%കൊച്ചി%'", rankedQuery="'കൊച്ചി'"),
+    check("private address omitted from keyword matching", 0, q="'%hiddenwalk%'", rankedQuery="'hiddenwalk'"),
+    check("private address omitted from typo matching", 0, q="'%hiddenwak%'", rankedQuery="'hiddenwak'"),
+    check("private address omitted from place filter", 0, locationText="'%hidden%'"),
     check("unrated owner included at zero", 2, minSeekerRating="0"),
     check("unrated owner excluded for any positive minimum", 0, minSeekerRating="0.01"),
     check("unrated owner excluded at one", 0, minSeekerRating="1"),
@@ -94,12 +99,15 @@ checks = [
 # Test longitude separately from the north/south HTTP fixtures. At the equator,
 # moving by distance / 6371 radians in longitude alone covers exactly that distance.
 radius_fixture = f"""
-INSERT INTO jobs (seeker_user_id, category, title, description, location_text, location_latitude, location_longitude)
-SELECT '{owner}', 'radius-test', 'Boundary ' || km, 'Test geometry', 'Other district',
-       0, degrees(km::float8 / 6371)
+INSERT INTO public_areas(canonical,label,latitude,longitude)
+SELECT 'ring ' || km, 'Ring ' || km, 0, degrees(km::float8 / 6371)
 FROM (VALUES (0.999999), (1), (1.000001), (99.999999), (100), (100.000001)) distances(km);
+INSERT INTO discover_aliases SELECT 'area', canonical, canonical FROM public_areas WHERE canonical LIKE 'ring %';
+INSERT INTO jobs (seeker_user_id, category, title, description, location_text, location_label)
+SELECT '{owner}', 'radius-test', 'Boundary ' || label, 'Test geometry', 'Other district', label
+FROM public_areas WHERE canonical LIKE 'ring %';
 INSERT INTO jobs (seeker_user_id, category, title, description, location_text)
-VALUES ('{owner}', 'radius-test', 'No coordinates', 'Test missing position', 'Same district');
+VALUES ('{owner}', 'radius-test', 'No coordinates', 'Test missing position', 'Kochi');
 DO $contract$
 BEGIN
   BEGIN
@@ -118,8 +126,8 @@ radius_checks = [
 # Unfiltered recency is the comparison control for the old-job fixture.
 recent_page = "SELECT title FROM jobs WHERE status='posted' AND visibility='public' ORDER BY created_at DESC, id DESC LIMIT 100"
 discovery_fixture = f"""
-INSERT INTO jobs (seeker_user_id, category, title, description, location_text, created_at)
-VALUES ('{owner}', 'drain-repair', 'Pune pipe repair', 'Leaking pipe', 'Pune', '2020-01-01');
+INSERT INTO jobs (seeker_user_id, category, title, description, location_text, location_label, created_at)
+VALUES ('{owner}', 'drain-repair', 'Pune pipe repair', 'Leaking pipe', 'Private street', 'Poona', '2020-01-01');
 INSERT INTO jobs (seeker_user_id, category, title, description, location_text, created_at)
 SELECT '{owner}', 'gardening', 'Garden ' || n, 'Trim hedge', 'Jaipur', '2025-01-01'
 FROM generate_series(1, 101) n;

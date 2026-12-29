@@ -1,5 +1,5 @@
 {
-  "description": "Engineering fixture only. Higher grades represent nearby work in the Pune request and more specific task descriptions for the Kochi requests. These are illustrative labels, not independent member judgments.",
+  "description": "Synthetic engineering fixture. Pune jobs share a city centre and grade. More specific tasks score higher in the Kochi requests.",
   "cases": {
     "pune": "pune-plumbing",
     "kochi": "kochi-plumbing",
@@ -10,7 +10,7 @@
     "empty": "jaipur-empty"
   },
   "pools": {
-    "pune-plumbing": {"near": 3, "far": 2},
+    "pune-plumbing": {"near": 3, "far": 3},
     "kochi-plumbing": {
       "exact": 1, "lexical": 2, "kochi-0": 3, "kochi-1": 3, "kochi-2": 3, "kochi-3": 3,
       "kochi-4": 3, "kochi-5": 3, "kochi-6": 3, "kochi-7": 3, "kochi-8": 3, "kochi-9": 3,

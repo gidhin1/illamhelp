@@ -1,5 +1,6 @@
 import { requireJobWording } from "@illamhelp/shared-types/job-wording";
 import { jobNative, matchesPackagedText } from "@illamhelp/shared-types/messages/jobNative";
+import { checkedAddressReceipt, type JobAddress, type JobAddressChoice } from "@illamhelp/shared-types";
 import { isEmailVerificationReceipt, type EmailVerificationReceipt, type RegistrationRequest } from "@illamhelp/shared-types/registration";
 import {
   checkedJobPost, checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification,
@@ -466,6 +467,24 @@ export function logoutSession(refreshToken: string): Promise<{success: boolean}>
 
 export function getJob(jobId: string, accessToken: string): Promise<JobRecord> {
   return apiRequest<JobRecord>(`/jobs/${encodeURIComponent(jobId)}`, {}, accessToken);
+}
+
+export function getJobAddress(jobId: string, accessToken: string, signal: AbortSignal): Promise<JobAddress> {
+  const options = {
+    cache: "no-store" as const, signal: signal as RequestInit["signal"],
+    headers: Platform.OS === "web" ? undefined : { "Cache-Control": "no-store" }
+  };
+  return apiRequest<JobAddress>(`/jobs/${encodeURIComponent(jobId)}/address`, options, accessToken);
+}
+
+export function changeJobAddressSharing(jobId: string, choice: JobAddressChoice, accessToken: string): Promise<JobAddress> {
+  const { applicationId, shared, revision } = choice;
+  return sendMemberCommand<JobAddress>(
+    `/jobs/${encodeURIComponent(jobId)}/address`,
+    { method: "POST", body: JSON.stringify({ applicationId, shared, revision }) },
+    accessToken,
+    result => checkedAddressReceipt(jobId, choice, result)
+  );
 }
 
 export function listJobInventory(section: JobListSection, accessToken: string, filters: JobFilters = {}, cursor?: string, signal?: AbortSignal) {

@@ -1,8 +1,10 @@
 "use client";
 
 import {
-    formatUiError, mustRecheckMutation, verificationBookingHint, verificationDocumentLabel, verificationForm,
-    verificationDocumentsForStatus, verificationPrivacy, verificationStatus, verificationVideoRejection
+    addVerificationUpload, formatUiError, mustRecheckMutation, verificationBookingHint, verificationDocumentLabel, verificationForm,
+    toggleVerificationDocument, verificationConfirmation, verificationDocumentsForStatus, verificationDraft,
+    verificationLimitHint, verificationNeedsRefresh, verificationPageError, verificationPrivacy, verificationStatus,
+    verificationVideoRejection
 } from "@illamhelp/shared-types";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -15,6 +17,7 @@ import {
     Banner,
     Button,
     Card,
+    CheckboxInput,
     Field,
     SectionHeader,
     Skeleton,
@@ -52,18 +55,26 @@ function VerificationContent(): JSX.Element {
     const [documentType, setDocumentType] = useState("government_id");
     const { upload } = useMediaUpload();
     const [documentFile, setDocumentFile] = useState<File | null>(null);
-    const [documentMedia, setDocumentMedia] = useState<MediaAssetRecord[]>([]);
+    const [draft, setDraft] = useState(() => verificationDraft<MediaAssetRecord>());
+    const [loadingMore, setLoadingMore] = useState(false);
+    const [pageError, setPageError] = useState<string | null>(null);
     const [notes, setNotes] = useState("");
     const fileInput = useRef<HTMLInputElement>(null);
-    const [reuseDocuments, setReuseDocuments] = useState(false);
-    const [uploaded, setUploaded] = useState<ReadonlySet<string>>(new Set());
-    const { canSubmitNew, renewing, documentTypes, previousDocuments, readyDocuments, reuseLabel } =
-        verificationForm(verification, documentMedia, reuseDocuments, uploaded);
+    const { canSubmitNew, renewing, documentTypes, choices, selected, summary, problem, canFilter, canConfirm } =
+        verificationForm(verification, draft);
     const selectedType = renewing ? "government_id" : documentType;
+    const busy = loadingMore || submitting || uploading;
+    const canSend = canConfirm && draft.confirmed && !busy && !documentFile;
 
     const loadVerification = useCallback(async (): Promise<void> => {
         if (!accessToken) return;
         const id = ++readId.current;
+        writing.current = false;
+        setSubmitting(false);
+        setUploading(false);
+        setLoadingMore(false);
+        setPageError(null);
+        setDraft(verificationDraft());
         setLoading(true);
         setLoadError(null);
         setError(null);
@@ -77,12 +88,10 @@ function VerificationContent(): JSX.Element {
                 cursor => listVerificationDocumentsPage(accessToken, cursor), () => id === readId.current);
             if (id !== readId.current) return;
             setVerification(result);
-            setReuseDocuments(false);
-            setDocumentMedia(files);
+            setDraft(verificationDraft({ items: files, nextCursor: documents.nextCursor }));
         } catch (err) {
             if (id !== readId.current) return;
             setVerification(null);
-            setDocumentMedia([]);
             setLoadError(formatUiError(err, "Couldn’t load your verification details. Refresh and try again."));
         } finally {
             if (id === readId.current) setLoading(false);
@@ -102,22 +111,40 @@ function VerificationContent(): JSX.Element {
     }, [loadVerification]);
 
     function requireRefresh(message: string) {
-        readId.current++;
         setVerification(null);
-        setDocumentMedia([]);
-        setReuseDocuments(false);
+        setDraft(verificationDraft());
+        setSuccess(null);
         setLoadError(message);
         setLoading(false);
     }
 
+    async function loadMore() {
+        if (!accessToken || !draft.nextCursor || busy || writing.current || loading || loadError) return;
+        const id = readId.current;
+        writing.current = true;
+        setPageError(null);
+        setLoadingMore(true);
+        setDraft({ ...draft, confirmed: false });
+        try {
+            const page = await listVerificationDocumentsPage(accessToken, draft.nextCursor);
+            if (id === readId.current) setDraft(verificationDraft(page, draft));
+        } catch (err) {
+            if (id !== readId.current) return;
+            if (verificationNeedsRefresh(err)) requireRefresh(verificationPageError);
+            else setPageError(formatUiError(err, "Couldn’t load older documents. Try again."));
+        } finally {
+            if (id === readId.current) {
+                writing.current = false;
+                setLoadingMore(false);
+            }
+        }
+    }
+
     const onSubmit = async (event: React.FormEvent): Promise<void> => {
         event.preventDefault();
-        if (!accessToken || writing.current || loading || loadError || uploading || submitting || !canSubmitNew || documentFile) return;
-        if (readyDocuments.length === 0) {
-            setError("Upload at least one private document, then submit your request.");
-            return;
-        }
+        if (!accessToken || writing.current || loading || loadError || !canSubmitNew || !canSend) return;
 
+        const id = readId.current;
         writing.current = true;
         setSubmitting(true);
         setError(null);
@@ -126,25 +153,30 @@ function VerificationContent(): JSX.Element {
             const result = await submitVerification(
                 {
                     documentType: selectedType,
-                    documentMediaIds: readyDocuments.map((media) => media.id),
+                    documentMediaIds: selected.map(file => file.id),
                     notes: notes.trim() || undefined
                 },
                 accessToken
             );
+            if (id !== readId.current) return;
             setVerification(result);
-            setReuseDocuments(false);
-            setUploaded(new Set());
+            setDraft(verificationDraft());
             setNotes("");
             setSuccess("Request sent. Check this page for the review result.");
         } catch (err) {
-            if (mustRecheckMutation(err)) {
+            if (id !== readId.current) return;
+            if (err instanceof Error && "code" in err && err.code === "INVALID_DOCUMENT_SELECTION") {
+                requireRefresh(verificationPageError);
+            } else if (mustRecheckMutation(err)) {
                 requireRefresh(formatUiError(err, "We couldn’t confirm your request. Refresh verification to check its status before sending another."));
             } else {
                 setError(formatUiError(err, "Check your document type and try again."));
             }
         } finally {
-            writing.current = false;
-            setSubmitting(false);
+            if (id === readId.current) {
+                writing.current = false;
+                setSubmitting(false);
+            }
         }
     };
 
@@ -156,6 +188,7 @@ function VerificationContent(): JSX.Element {
             return;
         }
         const kind = contentType.startsWith("video/") ? "video" : "image";
+        const id = readId.current;
         writing.current = true;
         let completing = false;
         setUploading(true);
@@ -164,11 +197,12 @@ function VerificationContent(): JSX.Element {
         try {
             const completed = await upload(documentFile, { kind, purpose: "verification_document", contentType },
                 accessToken, () => { completing = true; });
-            if (renewing) setUploaded(previous => new Set(previous).add(completed.id));
-            setDocumentMedia((previous) => [completed, ...previous.filter((item) => item.id !== completed.id)]);
+            if (id !== readId.current) return;
+            setDraft(previous => addVerificationUpload(previous, completed));
             clearFile();
-            if (completed.state !== "rejected") setSuccess("Document uploaded. Submit your request when you’re ready.");
+            if (completed.state !== "rejected") setSuccess("Document uploaded. Select it below to include it in this request.");
         } catch (err) {
+            if (id !== readId.current) return;
             if (completing && mustRecheckMutation(err)) {
                 clearFile();
                 requireRefresh("We couldn’t confirm the upload. Refresh verification to check your documents before uploading again.");
@@ -176,8 +210,10 @@ function VerificationContent(): JSX.Element {
                 setError(formatUiError(err, "Couldn’t upload the document. Choose the file and try again."));
             }
         } finally {
-            writing.current = false;
-            setUploading(false);
+            if (id === readId.current) {
+                writing.current = false;
+                setUploading(false);
+            }
         }
     };
 
@@ -187,7 +223,7 @@ function VerificationContent(): JSX.Element {
     }
 
     const status = verification ? verificationStatus(verification.status, verification.bookingEligible) : null;
-    const videoRejection = verificationVideoRejection(documentMedia, verification);
+    const videoRejection = verificationVideoRejection(draft.items, verification);
     const uploadError = error ?? (documentFile ? null : videoRejection);
 
     return (
@@ -222,11 +258,14 @@ function VerificationContent(): JSX.Element {
                                 <Card variant="action" className="stack">
                                     <h2>{verification ? "Submit a new request" : "Submit a verification request"}</h2>
                                     <form className="stack" onSubmit={(event) => void onSubmit(event)}>
-                                        <fieldset className="verification-document-types" disabled={uploading || submitting}>
+                                        <fieldset className="verification-document-types" disabled={busy}>
                                             <legend>1. Choose a document type</legend>
                                             {documentTypes.map(([value, label]) => (
                                                 <label key={value}>
-                                                    <input name="verification-document-type" type="radio" value={value} checked={selectedType === value} onChange={() => setDocumentType(value)} />
+                                                    <input name="verification-document-type" type="radio" value={value} checked={selectedType === value} onChange={() => {
+                                                        setDocumentType(value);
+                                                        setDraft({ ...draft, confirmed: false });
+                                                    }} />
                                                     <span>{label}</span>
                                                 </label>
                                             ))}
@@ -237,9 +276,10 @@ function VerificationContent(): JSX.Element {
                                             {uploadError ? <Banner tone="error">{uploadError}</Banner> : null}
                                             {success ? <Banner tone="success">{success}</Banner> : null}
                                             <div className="job-action-row">
-                                                <FilePicker label="Choose private verification document" inputRef={fileInput} accept="image/*,video/*" secondary disabled={uploading || submitting} aria-describedby="verification-file-hint" onChange={(event) => {
+                                                <FilePicker label="Choose private verification document" inputRef={fileInput} accept="image/*,video/*" secondary disabled={busy} aria-describedby="verification-file-hint" onChange={(event) => {
                                                     setError(null);
                                                     setSuccess(null);
+                                                    setDraft({ ...draft, confirmed: false });
                                                     setDocumentFile(event.target.files?.[0] ?? null);
                                                 }} />
                                             </div>
@@ -247,33 +287,69 @@ function VerificationContent(): JSX.Element {
                                                 <div className="stack verification-feedback">
                                                     <p role="status">{documentFile.name}</p>
                                                     <div className="job-action-row">
-                                                        <Button type="button" disabled={uploading || submitting} onClick={() => void onUploadDocument()}>{uploading ? "Uploading…" : "Upload private document"}</Button>
-                                                        <Button type="button" variant="ghost" disabled={uploading || submitting} onClick={clearFile}>Remove file</Button>
+                                                        <Button type="button" disabled={busy} onClick={() => void onUploadDocument()}>{uploading ? "Uploading…" : "Upload private document"}</Button>
+                                                        <Button type="button" variant="ghost" disabled={busy} onClick={clearFile}>Remove file</Button>
                                                     </div>
                                                 </div>
                                             ) : null}
-                                            {previousDocuments.length ? (
-                                                <label className="verification-reuse"><input type="checkbox" checked={reuseDocuments}
-                                                    onChange={(event) => setReuseDocuments(event.target.checked)} disabled={uploading || submitting} /> {reuseLabel}</label>
+                                        </div>
+                                        <div className="stack verification-step">
+                                            <h3>3. Choose documents</h3>
+                                            <p className="muted-text">{verificationLimitHint}</p>
+                                            {canFilter ? (
+                                                <label className="verification-reuse">
+                                                    <CheckboxInput checked={draft.selectedOnly} disabled={busy || !selected.length}
+                                                        onChange={() => setDraft({ ...draft, selectedOnly: !draft.selectedOnly })} />
+                                                    Show selected only
+                                                </label>
                                             ) : null}
-                                            {readyDocuments.length ? (
-                                                <p className="muted-text" role="status">{readyDocuments.length} private {readyDocuments.length === 1 ? "document" : "documents"} ready to submit.</p>
+                                            {choices.map(file => (
+                                                <label key={file.id} className="verification-reuse">
+                                                    <CheckboxInput checked={file.checked} disabled={busy} onChange={() => {
+                                                        setError(null);
+                                                        setSuccess(null);
+                                                        setDraft(current => toggleVerificationDocument(current, file.id));
+                                                    }} />
+                                                    {file.label}
+                                                </label>
+                                            ))}
+                                            {!choices.length ? <p>No available documents here. Upload a private document to continue.</p> : null}
+                                            {pageError ? <Banner tone="error">{pageError}</Banner> : null}
+                                            {draft.nextCursor && !draft.selectedOnly ? (
+                                                <div><Button type="button" variant="ghost" disabled={busy} onClick={() => void loadMore()}>
+                                                    {loadingMore ? "Loading…" : "Load older documents"}
+                                                </Button></div>
                                             ) : null}
                                         </div>
                                         <div className="stack verification-step">
-                                            <h3>3. Send for review</h3>
+                                            <h3>4. Review and send</h3>
+                                            <p role="status">{summary}</p>
+                                            {selected.length ? <ul className="verification-feedback">
+                                                {selected.map(file => <li key={file.id}>{file.label}</li>)}
+                                            </ul> : null}
+                                            {problem ? <Banner tone="error">{problem}</Banner> : null}
                                             <Field label="Notes for the reviewer (optional)">
-                                                <TextInput maxLength={500} value={notes} onChange={(event) => setNotes(event.target.value)} />
+                                                <TextInput maxLength={500} value={notes} disabled={busy} onChange={(event) => {
+                                                    setNotes(event.target.value);
+                                                    setDraft({ ...draft, confirmed: false });
+                                                }} />
                                             </Field>
-                                            <p className="muted-text">{documentFile ? "Upload or remove the selected file before submitting." : readyDocuments.length ? "The reviewer will receive the documents and your notes." : "Upload a private document to enable submission."}</p>
-                                            <div><Button type="submit" disabled={submitting || uploading || !!documentFile || readyDocuments.length === 0}>
+                                            {documentFile ? <p>Upload or remove the selected file before submitting.</p> : null}
+                                            {canConfirm && !documentFile ? (
+                                                <label className="verification-reuse">
+                                                    <CheckboxInput checked={draft.confirmed} disabled={busy} onChange={event =>
+                                                        setDraft({ ...draft, confirmed: event.target.checked })} />
+                                                    {verificationConfirmation}
+                                                </label>
+                                            ) : null}
+                                            <div><Button type="submit" disabled={!canSend}>
                                                 {submitting ? "Submitting…" : "Submit verification request"}
                                             </Button></div>
                                         </div>
                                     </form>
                                 </Card>
                             ) : null}
-                            <div><Button type="button" variant="ghost" disabled={loading || uploading || submitting} onClick={() => void loadVerification()}>
+                            <div><Button type="button" variant="ghost" disabled={loading || busy} onClick={() => void loadVerification()}>
                                 {loading ? "Refreshing…" : "Refresh verification"}
                             </Button></div>
                         </div>

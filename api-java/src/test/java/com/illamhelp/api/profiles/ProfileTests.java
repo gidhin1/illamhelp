@@ -200,6 +200,7 @@ class ProfileTests {
         mock(VerificationEvidence.class), org.springframework.transaction.support.TransactionOperations.withoutTransaction(),
         mock(StaffDecisionGuard.class));
     VerificationRequestRepository.VerificationRecordRow inserted = verificationRecordRow("r", "u", "identity", "pending", "2026-05-26T10:00:00Z");
+    when(repository.lockVerificationDocumentSizes(eq("u"), any(String[].class))).thenReturn(List.of(64L));
     when(repository.insertRequest(org.mockito.ArgumentMatchers.eq("u"), any(String[].class), org.mockito.ArgumentMatchers.eq("identity"),
         org.mockito.ArgumentMatchers.isNull()))
         .thenReturn(inserted);

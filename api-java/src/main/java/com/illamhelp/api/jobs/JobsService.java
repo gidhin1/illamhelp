@@ -43,7 +43,7 @@ public class JobsService {
   }
 
   public JobRecord getVisibleJob(String userId, UUID jobId) {
-    return publicJobRecord(visibleJobRow(userId, jobId));
+    return publicJobRecord(visibleJobRow(userId, jobId), userId);
   }
 
   private Map<String, Object> visibleJobRow(String userId, UUID jobId) {
@@ -92,7 +92,7 @@ public class JobsService {
     String[] preferredIds = indexed.available() ? indexed.ids().toArray(String[]::new) : null;
     return jobRepository.searchVisible(preferredIds, onlyIndexCandidates, userId, q, rawQuery, category, locationText, minSeekerRating,
         effectiveStatuses, visibility, latitude, longitude, radiusKm, limit)
-        .stream().map(this::publicJobRecord).toList();
+        .stream().map(row -> publicJobRecord(row, userId)).toList();
   }
 
   public record SearchJobsRequest(
@@ -130,7 +130,7 @@ public class JobsService {
         request.locationText(), request.locationLabel(), request.visibility() == null ? "public" : request.visibility(),
         request.locationLatitude(), request.locationLongitude());
     auditService.logEvent(userId, null, "job_created", null, Map.of("jobId", String.valueOf(job.get("id"))));
-    return publicJobRecord(job);
+    return publicJobRecord(job, userId);
   }
 
   @Transactional
@@ -168,7 +168,7 @@ public class JobsService {
     if (!actor.equals(string(current, "seekerUserId")) || !"posted".equals(string(current, "status"))) {
       throw new ApiException(HttpStatus.CONFLICT, "This job has changed. Refresh the job.", "COMMAND_SUPERSEDED");
     }
-    return publicJobRecord(current);
+    return publicJobRecord(current, actor);
   }
 
   public ApplicationRecord replayApplication(String id, String actor, String action) {
@@ -313,7 +313,7 @@ public class JobsService {
     auditService.logEvent(actorUserId, String.valueOf(job.get("seeker_user_id")), "booking_started", null, Map.of("jobId", jobId));
     notificationService.create(String.valueOf(job.get("seeker_user_id")), "job_booking_started", "Booking started",
         "Your assigned provider started the booking.", Map.of("jobId", jobId));
-    return publicJobRecord(updated);
+    return publicJobRecord(updated, actorUserId);
   }
 
   @Transactional
@@ -323,7 +323,7 @@ public class JobsService {
     auditService.logEvent(actorUserId, provider, "booking_completed", null, Map.of("jobId", jobId));
     notificationService.create(provider, "job_booking_completed", "Work marked complete",
         "The owner marked the work complete. Payment is a separate step.", Map.of("jobId", jobId));
-    return publicJobRecord(updated);
+    return publicJobRecord(updated, actorUserId);
   }
 
   @Transactional
@@ -333,7 +333,7 @@ public class JobsService {
     auditService.logEvent(actorUserId, provider, "booking_payment_marked_done", null, Map.of("jobId", jobId));
     notificationService.create(provider, "job_payment_done", "Owner marked payment as sent",
         "Check that you received the payment before confirming.", Map.of("jobId", jobId));
-    return publicJobRecord(updated);
+    return publicJobRecord(updated, actorUserId);
   }
 
   @Transactional
@@ -351,7 +351,7 @@ public class JobsService {
     auditService.logEvent(actorUserId, String.valueOf(job.get("seeker_user_id")), "booking_payment_received", null, Map.of("jobId", jobId));
     notificationService.create(string(job, "seeker_user_id"), "job_payment_received", "Provider confirmed payment",
         "The provider confirmed receipt. You can now close the job.", Map.of("jobId", jobId));
-    return publicJobRecord(updated);
+    return publicJobRecord(updated, actorUserId);
   }
 
   @Transactional
@@ -361,7 +361,7 @@ public class JobsService {
     auditService.logEvent(actorUserId, provider, "booking_closed", null, Map.of("jobId", jobId));
     notificationService.create(provider, "job_booking_closed", "Job closed",
         "The owner closed the job. You can still view it in Assigned to me.", Map.of("jobId", jobId));
-    return publicJobRecord(updated);
+    return publicJobRecord(updated, actorUserId);
   }
 
   @Transactional
@@ -387,7 +387,7 @@ public class JobsService {
         "The owner ended your assignment before work started. You can find other jobs in Discover.", Map.of("jobId", jobId));
     notificationService.create(actorUserId, "job_assignment_revoked", "Job reopened",
         "Wait for new applications before assigning this job again.", Map.of("jobId", jobId));
-    return publicJobRecord(updated);
+    return publicJobRecord(updated, actorUserId);
   }
 
   @Transactional
@@ -398,7 +398,7 @@ public class JobsService {
       throw new ApiException(HttpStatus.CONFLICT, "This assignment has changed. Refresh the job before cancelling.", "COMMAND_SUPERSEDED");
     }
     if ("cancelled".equals(String.valueOf(job.get("status")))) {
-      return publicJobRecord(jobRepository.findIndexableJob(jobId));
+      return publicJobRecord(jobRepository.findIndexableJob(jobId), actorUserId);
     }
     if (!List.of("posted", "accepted", "in_progress").contains(String.valueOf(job.get("status")))) {
       throw new ApiException(HttpStatus.CONFLICT, "This job can no longer be cancelled. Refresh the job.", "COMMAND_SUPERSEDED");
@@ -420,7 +420,7 @@ public class JobsService {
       notificationService.create(target, "job_booking_cancelled", "Booking cancelled",
           "A booking was cancelled.", Map.of("jobId", jobId));
     }
-    return publicJobRecord(updated);
+    return publicJobRecord(updated, actorUserId);
   }
 
   private Map<String, Object> ownerTransition(String jobId, String actorUserId, String fromStatus, String toStatus, String stateMessage, String authMessage) {
@@ -513,8 +513,15 @@ public class JobsService {
     return publicApplication;
   }
 
-  private JobRecord publicJobRecord(Map<String, Object> job) {
-    return jobRecord(publicizeJob(job));
+  private JobRecord publicJobRecord(Map<String, Object> job, String actor) {
+    var visible = publicizeJob(job);
+    // An assignment never turns search results, ordinary reads or command replays into address disclosures.
+    if (!actor.equals(string(job, "seekerUserId"))) {
+      visible.put("locationText", Objects.toString(job.get("locationLabel"), ""));
+      visible.put("locationLatitude", null);
+      visible.put("locationLongitude", null);
+    }
+    return jobRecord(visible);
   }
 
   private ApplicationRecord publicApplicationRecord(Map<String, Object> application) {

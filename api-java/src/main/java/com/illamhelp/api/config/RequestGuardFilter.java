@@ -51,7 +51,7 @@ public class RequestGuardFilter extends OncePerRequestFilter {
         new Rule("auth-register", "POST", Pattern.compile("^/api/auth/register$"),
             properties.authRateLimitWindowMs(), properties.authRateLimitMax(),
             "Too many authentication attempts. Try again shortly."),
-        new Rule("jobs-write", "POST", Pattern.compile("^/api/jobs(?:$|/[^/]+/apply$|/[^/]+/booking/(?:start|complete|payment-done|payment-received|close|revoke-assignment|cancel)$|/applications/[^/]+/(?:accept|reject|withdraw|shortlist|unshortlist)$)"),
+        new Rule("jobs-write", "POST", Pattern.compile("^/api/jobs(?:$|/[^/]+/apply$|/[^/]+/address$|/[^/]+/booking/(?:start|complete|payment-done|payment-received|close|revoke-assignment|cancel)$|/applications/[^/]+/(?:accept|reject|withdraw|shortlist|unshortlist)$)"),
             properties.jobsWriteRateLimitWindowMs(), properties.jobsWriteRateLimitMax(),
             "Too many job write operations. Please slow down and try again."),
         new Rule("connections-write", "POST", Pattern.compile("^/api/connections/(?:request|[^/]+/(?:accept|decline|block))$"),
@@ -73,6 +73,9 @@ public class RequestGuardFilter extends OncePerRequestFilter {
         new Rule("media-write", "POST", Pattern.compile("^/api/media/(?:upload-ticket|[^/]+/complete)$"),
             properties.mediaWriteRateLimitWindowMs(), properties.mediaWriteRateLimitMax(),
             "Too many media upload actions. Please try again shortly."),
+        new Rule("address-read", "GET", Pattern.compile("^/api/jobs/[^/]+/address$"),
+            properties.searchRateLimitWindowMs(), properties.searchRateLimitMax(),
+            "Too many address requests. Please try again shortly."),
         new Rule("search-read", "GET", Pattern.compile("^/api/(?:jobs/search|jobs/discover|people/members|people/workers)$"),
             properties.searchRateLimitWindowMs(), properties.searchRateLimitMax(),
             "Too many search requests. Please try again shortly."),
@@ -113,7 +116,7 @@ public class RequestGuardFilter extends OncePerRequestFilter {
   }
 
   private Rule matchingRule(HttpServletRequest request) {
-    String method = request.getMethod();
+    String method = HttpMethod.HEAD.matches(request.getMethod()) ? "GET" : request.getMethod();
     String path = request.getRequestURI();
     return rules.stream()
         .filter(rule -> rule.method().equals(method) && rule.pathPattern().matcher(path).matches())

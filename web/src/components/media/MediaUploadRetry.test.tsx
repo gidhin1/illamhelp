@@ -47,7 +47,7 @@ function upload(name: string) {
 function receipt(id: string) {
   return {
     id, purpose: "profile", kind: id.endsWith(".mp4") ? "video" : "image", state: "scanning",
-    objectKey: "profile/" + id, createdAt: "2026-12-01T12:00:00Z"
+    objectKey: "profile/" + id, fileSizeBytes: 128, createdAt: "2026-12-01T12:00:00Z"
   };
 }
 function select(label: string, ...names: string[]) {
@@ -133,11 +133,80 @@ it("TC-APP-008-A requires a fresh Government ID after losing eligibility and nev
   expect(send.hasAttribute("disabled")).toBe(true);
   select("Choose private verification document", "record.jpg");
   fireEvent.click(screen.getByRole("button", { name: "Upload private document" }));
-  await screen.findByText("1 private document ready to submit.");
+  const photo = await screen.findByRole("checkbox", { name: /^Photo 1 · .*Latest upload/ });
+  expect((photo as HTMLInputElement).checked).toBe(false);
+  expect(send.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(photo);
+  await screen.findByText("1 document selected · 128 bytes");
+  expect(send.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox", { name: /I’ve reviewed/ }));
   fireEvent.click(send);
   await screen.findByText("Pending review");
   expect(submit).toHaveBeenCalledWith({ documentType: "government_id", documentMediaIds: ["record.jpg"] }, "fixture");
   expect(screen.queryByLabelText("Choose private verification document")).toBeNull();
+});
+
+it("TC-VER-010-A reviews distinct uploads across pages and sends only the final confirmed selection", async () => {
+  const file = { ...receipt("abandoned.jpg"), purpose: "verification_document" };
+  const items = Array.from({ length: 50 }, (_, index) => ({ ...file, id: "private-" + index }));
+  const older = { ...file, id: "earlier.jpg", createdAt: "2026-10-01T00:00:00Z" };
+  listDocuments.mockResolvedValueOnce({ items, nextCursor: "older" })
+    .mockRejectedValueOnce(new Error("Network failure"))
+    .mockResolvedValueOnce({ items: [items[49], older], nextCursor: null });
+  submit.mockResolvedValue({ status: "pending", bookingEligible: false, createdAt: file.createdAt,
+    documentType: "government_id", documentMediaIds: [older.id] });
+  render(<VerificationPage />);
+  const send = await screen.findByRole("button", { name: "Submit verification request" });
+  const first = screen.getByLabelText(/^Photo 1 ·/) as HTMLInputElement;
+  expect(first.checked).toBe(false);
+  expect(send.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(first);
+  fireEvent.click(screen.getByLabelText(/I’ve reviewed/));
+  expect(send.hasAttribute("disabled")).toBe(false);
+  const more = screen.getByRole("button", { name: "Load older documents" });
+  fireEvent.click(more);
+  await screen.findByText(/Couldn’t load older documents/);
+  expect(first.checked).toBe(true);
+  expect(send.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(more);
+  const last = await screen.findByLabelText(/^Photo 51 ·/);
+  expect(listDocuments).toHaveBeenLastCalledWith("fixture", "older");
+  expect(screen.queryByLabelText(/^Photo 52 ·/)).toBeNull();
+  expect(document.body.textContent).not.toMatch(/private-0|abandoned\.jpg|earlier\.jpg/);
+  fireEvent.click(last);
+  fireEvent.click(screen.getByLabelText("Show selected only"));
+  expect(screen.queryByLabelText(/^Photo 2 ·/)).toBeNull();
+  expect(screen.getByText("2 documents selected · 256 bytes")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText(/I’ve reviewed/));
+  fireEvent.click(first);
+  expect(send.hasAttribute("disabled")).toBe(true);
+  expect(screen.getByText("1 document selected · 128 bytes")).toBeTruthy();
+  expect(within(screen.getByRole("list")).getByText(/^Photo 51 ·/)).toBeTruthy();
+  fireEvent.click(screen.getByLabelText(/I’ve reviewed/));
+  fireEvent.change(screen.getByLabelText("Notes for the reviewer (optional)"), { target: { value: "Updated" } });
+  expect(send.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(screen.getByLabelText(/I’ve reviewed/));
+  fireEvent.click(send);
+  await screen.findByText("Pending review");
+  expect(submit).toHaveBeenCalledExactlyOnceWith({
+    documentType: "government_id", documentMediaIds: [older.id], notes: "Updated"
+  }, "fixture");
+});
+
+it("TC-VER-010-A blocks a stale continuation and resets review on refresh", async () => {
+  const file = { ...receipt("prior.jpg"), purpose: "verification_document" };
+  listDocuments.mockResolvedValue({ items: [file], nextCursor: "repeat" });
+  render(<VerificationPage />);
+  fireEvent.click(await screen.findByLabelText(/^Photo 1 ·/));
+  fireEvent.click(screen.getByLabelText(/I’ve reviewed/));
+  fireEvent.click(screen.getByRole("button", { name: "Load older documents" }));
+  await screen.findByText(/Refresh verification and select/);
+  expect(screen.queryByRole("button", { name: "Submit verification request" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh verification" }));
+  const first = await screen.findByLabelText(/^Photo 1 ·/);
+  expect((first as HTMLInputElement).checked).toBe(false);
+  expect(screen.queryByLabelText(/I’ve reviewed/)).toBeNull();
+  expect(submit).not.toHaveBeenCalled();
 });
 
 it("TC-MOD-011-A shows private video feedback on reopen and clears it after replacement", async () => {
@@ -150,7 +219,10 @@ it("TC-MOD-011-A shows private video feedback on reopen and clears it after repl
   const replacement = { ...receipt("short.mp4"), purpose: "verification_document" };
   listDocuments.mockResolvedValue({ items: [replacement, video], nextCursor: null });
   fireEvent.click(screen.getByRole("button", { name: "Refresh verification" }));
-  await screen.findByText("1 private document ready to submit.");
+  const videoChoice = await screen.findByRole("checkbox", { name: /^Video 1 ·/ });
+  expect((videoChoice as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(videoChoice);
+  await screen.findByText("1 document selected · 128 bytes");
   expect(screen.queryByText(video.rejectionMessage)).toBeNull();
 });
 
@@ -249,7 +321,7 @@ it.each(["job", "verification_document"])("TC-REL-011-B confirms the original %s
   await screen.findByText(/Too many requests/);
   expect(screen.getByText(file)).toBeTruthy();
   fireEvent.click(button());
-  await screen.findByText(document ? "Document uploaded. Submit your request when you’re ready." : "1 job file uploaded for review.");
+  await screen.findByText(document ? "Document uploaded. Select it below to include it in this request." : "1 job file uploaded for review.");
   expect(ticket).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ purpose }), "fixture");
   expect(put).toHaveBeenCalledOnce();
   expect(complete.mock.calls).toEqual(Array(2).fill([file, { etag: "uploaded" }, "fixture"]));

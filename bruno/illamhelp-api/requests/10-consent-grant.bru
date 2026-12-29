@@ -34,6 +34,8 @@ tests {
   test("consent grant returns active grant", function () {
     expect(res.body.id).to.be.a("string");
     expect(res.body.status).to.equal("active");
+    expect(res.body.accessRequestId).to.equal(bru.getVar("requestId") || bru.getEnvVar("requestId"));
+    expect(res.body.purpose).to.equal("booking coordination");
   });
 }
 

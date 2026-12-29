@@ -36,6 +36,8 @@ class JobListsHttpTest extends MemberHttpContract {
   @AfterEach void cleanup() {
     database.update("DELETE FROM jobs WHERE seeker_user_id IN (?,?)", poster, worker);
     database.update("DELETE FROM users WHERE id IN (?,?)", poster, worker);
+    database.update("DELETE FROM discover_aliases WHERE kind='area' AND canonical LIKE ?", poster + "-%");
+    database.update("DELETE FROM public_areas WHERE canonical LIKE ?", poster + "-%");
   }
 
   private UUID job(String title) {
@@ -82,8 +84,11 @@ class JobListsHttpTest extends MemberHttpContract {
 
   private String northOf(double latitude, double distanceKm, String title) {
     UUID id = job(title);
-    database.update("UPDATE jobs SET location_latitude=?, location_longitude=73.86 WHERE id=?",
-        latitude + Math.toDegrees(distanceKm / 6371.0), id);
+    String area = poster + "-" + id;
+    database.update("INSERT INTO public_areas(canonical,label,latitude,longitude) VALUES (?,?,?,73.86)",
+        area, area, latitude + Math.toDegrees(distanceKm / 6371.0));
+    database.update("INSERT INTO discover_aliases(kind,alias,canonical) VALUES ('area',?,?)", area, area);
+    database.update("UPDATE jobs SET location_label=? WHERE id=?", area, id);
     return id.toString();
   }
 
@@ -93,14 +98,32 @@ class JobListsHttpTest extends MemberHttpContract {
     String edge = northOf(latitude, radius, "Boundary");
     String inside = northOf(latitude, radius - 0.000001, "One millimetre inside");
     northOf(latitude, radius + 0.000001, "One millimetre outside");
-    job("Unknown");
+    database.update("UPDATE jobs SET location_label=NULL,location_latitude=?,location_longitude=73.86 WHERE id=?",
+        latitude, job("Unknown"));
     String query = "?category=inventory-plumbing&latitude=" + latitude + "&longitude=73.86&radiusKm=" + radius;
     for (String path : List.of("/jobs/search" + query, "/jobs/discover" + query, "/jobs/discover" + query + "&sort=recommended")) {
       JsonNode result = page(PHONE, path);
       JsonNode items = result.isArray() ? result : result.path("items");
       assertThat(items.findValuesAsText("id")).as(path).containsExactlyInAnyOrder(edge, inside);
     }
-    assertThat(page(PHONE, "/jobs/discover?area=Pune&category=inventory-plumbing").path("items").size()).isEqualTo(4);
+    assertThat(page(PHONE, "/jobs/discover?category=inventory-plumbing").path("items").size()).isEqualTo(4);
+  }
+
+  @Test void unsupportedOrAmbiguousLabelsCannotEnterPublicSearchOrPreviews() throws Exception {
+    for (String label : List.of("Pune, 10 Marker Road", "Aurangabad", "Pune\u200b", "Poona Heights", "Punne")) {
+      UUID id = job("Repair");
+      database.update("UPDATE jobs SET location_text='Kochi', location_label=? WHERE id=?", label, id);
+      assertThat(database.queryForObject("""
+          SELECT j.location_label IS NULL AND j.discover_area IS NULL AND p.document->>'location_label'=''
+          FROM jobs j JOIN job_search_projection p ON p.job_id=j.id WHERE j.id=?
+          """, Boolean.class, id)).as(label).isTrue();
+      assertThat(page(PHONE, "/jobs/" + id).path("locationText").asText()).isEmpty();
+    }
+    for (String term : List.of("marker", "kochi", "pune", "aurangabad")) {
+      assertThat(page(PHONE, "/jobs/search?category=inventory-plumbing&q=" + term)).isEmpty();
+      assertThat(page(PHONE, "/jobs/discover?category=inventory-plumbing&area=" +
+          (term.equals("aurangabad") ? "Aurangabad%2C%20Bihar" : term)).path("items")).isEmpty();
+    }
   }
 
   @Test void bothSearchEndpointsRejectIncompleteAndInvalidCoordinateFilters() throws Exception {

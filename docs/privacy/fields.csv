@@ -59,6 +59,8 @@ sql,jobs,status,job
 sql,jobs,visibility,job
 sql,jobs,assigned_provider_user_id,job
 sql,jobs,accepted_application_id,job
+sql,jobs,address_shared,job
+sql,jobs,address_revision,job
 sql,jobs,shortlist_changed_at,application
 sql,jobs,created_at,job
 sql,jobs,updated_at,job
@@ -210,6 +212,10 @@ sql,connection_search_documents,updated_at,search-index
 sql,discover_aliases,kind,operational
 sql,discover_aliases,alias,operational
 sql,discover_aliases,canonical,operational
+sql,public_areas,canonical,operational
+sql,public_areas,label,operational
+sql,public_areas,latitude,operational
+sql,public_areas,longitude,operational
 sql,job_discover_postings,kind,search-index
 sql,job_discover_postings,term,search-index
 sql,job_discover_postings,created_at,search-index
@@ -430,6 +436,15 @@ http,JobsService.SearchJobsRequest,latitude,location
 http,JobsService.SearchJobsRequest,longitude,location
 http,JobsService.SearchJobsRequest,radiusKm,discovery
 http,JobsService.SearchJobsRequest,limit,operational
+http,JobAddressService.AddressPermission,applicationId,job
+http,JobAddressService.AddressPermission,shared,job
+http,JobAddressService.AddressPermission,revision,job
+http,JobAddressService.JobAddress,id,job
+http,JobAddressService.JobAddress,applicationId,job
+http,JobAddressService.JobAddress,address,location
+http,JobAddressService.JobAddress,shared,job
+http,JobAddressService.JobAddress,canShare,job
+http,JobAddressService.JobAddress,revision,job
 http,JobsService.JobRecord,id,job
 http,JobsService.JobRecord,seekerUserId,job
 http,JobsService.JobRecord,category,job

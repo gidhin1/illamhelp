@@ -1,3 +1,5 @@
+import { statusOf } from "./ui-errors";
+
 function contactTime(value: string): number {
   // PostgreSQL returns short UTC offsets that some mobile engines cannot parse.
   const iso = value.replace(" ", "T").replace(/(\.\d{3})\d+/, "$1");
@@ -13,6 +15,20 @@ export function contactRequestStatusLabel(status: string): string {
     case "closed": return "Closed";
     default: return "Unavailable";
   }
+}
+
+export const contactPurposeHint = "For a different purpose, ask them to send a new request.";
+
+export function contactApprovalPurpose(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const purpose = value.trim();
+  return purpose.length >= 3 && purpose.length <= 200 ? purpose : null;
+}
+
+export function contactChangeMessage(error?: unknown): string {
+  return statusOf(error) === 409 && error instanceof Error && "code" in error && error.code === "CONSENT_PURPOSE_MISMATCH"
+    ? `The purpose didn’t match the request. ${contactPurposeHint}`
+    : "This request has changed. Check your history for the latest status.";
 }
 
 export function formatContactDecisionTime(value: string | null): string {

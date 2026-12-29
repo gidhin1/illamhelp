@@ -19,6 +19,9 @@ import org.springframework.transaction.support.TransactionOperations;
 
 @Service
 public class VerificationService {
+  static final int MAX_DOCUMENTS = 5;
+  private static final long MAX_DOCUMENT_BYTES = 100L * 1024 * 1024;
+
   // Match the portal's String.trim(), including non-breaking spaces and the byte order mark.
   private static final Pattern NOTE_PADDING = Pattern.compile("^[\\p{Z}\\t-\\r\\uFEFF]+|[\\p{Z}\\t-\\r\\uFEFF]+\\z");
   private final VerificationRequestRepository verificationRequestRepository;
@@ -46,10 +49,18 @@ public class VerificationService {
     this.guard = guard;
   }
 
+  private static ApiException attachmentLimit() {
+    return new ApiException(HttpStatus.BAD_REQUEST, "Choose up to 5 files totalling 100 MiB or less.",
+        "VERIFICATION_ATTACHMENT_LIMIT");
+  }
+
   @Transactional
   public VerificationRecord submit(String userId, SubmitVerificationInput body) {
     if (body.documentMediaIds() == null || body.documentMediaIds().isEmpty()) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "At least one document media ID is required");
+    }
+    if (body.documentMediaIds().size() > MAX_DOCUMENTS) {
+      throw attachmentLimit();
     }
     String[] mediaIds = body.documentMediaIds().toArray(String[]::new);
     verificationRequestRepository.lockSubject(userId);
@@ -57,9 +68,17 @@ public class VerificationService {
       throw new ApiException(HttpStatus.CONFLICT, "Your Government ID is already approved. Refresh Verify.",
           "VERIFICATION_CURRENT");
     }
-    if (verificationRequestRepository.countInvalidVerificationDocumentMedia(userId, mediaIds) > 0) {
+    List<Long> sizes = verificationRequestRepository.lockVerificationDocumentSizes(userId, mediaIds);
+    if (sizes.size() != mediaIds.length) {
       throw new ApiException(HttpStatus.BAD_REQUEST,
           "Choose each completed verification document from your account only once.", "INVALID_DOCUMENT_SELECTION");
+    }
+    long remaining = MAX_DOCUMENT_BYTES;
+    for (long bytes : sizes) {
+      if (bytes > remaining) {
+        throw attachmentLimit();
+      }
+      remaining -= bytes;
     }
     String documentType = body.documentType() == null || body.documentType().isBlank() ? "identity" : body.documentType().trim();
     VerificationRequestRepository.VerificationRecordRow record = verificationRequestRepository.insertRequest(

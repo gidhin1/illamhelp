@@ -38,7 +38,7 @@ public class JobsController {
     return jobsService.getVisibleJob(CurrentUser.fromJwt(jwt).userId(), jobId(id));
   }
 
-  private static UUID jobId(String id) {
+  static UUID jobId(String id) {
     UUID jobId;
     try {
       jobId = UUID.fromString(id);

@@ -10,7 +10,7 @@ import org.springframework.data.repository.query.Param;
 
 public interface JobRepository extends JpaRepository<JobEntity, UUID> {
   String VISIBLE_JOB_SELECT = """
-      SELECT j.id, j.seeker_user_id AS "seekerUserId", j.category, j.title, j.description, j.location_text AS "locationText",
+      SELECT j.id, j.seeker_user_id AS "seekerUserId", j.category, j.title, j.description, j.location_text AS "locationText", j.location_label AS "locationLabel",
              CASE WHEN j.status IN ('accepted','in_progress','completed','payment_done','payment_received')
                THEN NOT coalesce(worker_booking_eligible(j.assigned_provider_user_id), false) END AS "bookingPaused",
              to_char((accepted.updated_at + make_interval(mins => :windowMinutes)) AT TIME ZONE 'UTC',
@@ -43,7 +43,7 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
         SELECT lower(cast(:rankedQuery as text)) AS keyword,
                plainto_tsquery('simple', cast(:rankedQuery as text)) AS terms
       )
-      SELECT j.id, j.seeker_user_id AS "seekerUserId", j.category, j.title, j.description, j.location_text AS "locationText",
+      SELECT j.id, j.seeker_user_id AS "seekerUserId", j.category, j.title, j.description, j.location_text AS "locationText", j.location_label AS "locationLabel",
              j.location_latitude AS "locationLatitude", j.location_longitude AS "locationLongitude",
              j.visibility::text, j.status::text, j.assigned_provider_user_id AS "assignedProviderUserId",
              j.accepted_application_id AS "acceptedApplicationId", j.created_at AS "createdAt", j.updated_at AS "updatedAt",
@@ -54,6 +54,7 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       JOIN users seeker ON seeker.id = j.seeker_user_id
       LEFT JOIN users provider ON provider.id = j.assigned_provider_user_id
       LEFT JOIN ranked_ids ranked ON ranked.id = j.id
+      LEFT JOIN public_areas area ON area.canonical = j.discover_area
       CROSS JOIN search_terms search
       WHERE (NOT :onlyIndexCandidates OR ranked.id IS NOT NULL)
         AND (j.seeker_user_id = cast(:userId as uuid) OR j.assigned_provider_user_id = cast(:userId as uuid)
@@ -62,24 +63,26 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
           OR NOT EXISTS (SELECT 1 FROM job_applications mine WHERE mine.job_id = j.id
             AND mine.provider_user_id = cast(:userId as uuid) AND mine.status IN ('withdrawn', 'rejected', 'cancelled')))
         AND (cast(:q as text) IS NULL OR lower(j.title) LIKE :q OR lower(j.description) LIKE :q
-          OR lower(j.category) LIKE :q OR lower(j.location_text) LIKE :q
+          OR lower(j.category) LIKE :q OR lower(j.location_label) LIKE :q
+          OR j.discover_area = public_area_key(search.keyword)
           OR j.search_vector @@ search.terms
           OR (length(search.keyword) >= 3 AND
-            (search.keyword <% lower(j.title) OR search.keyword <% lower(j.location_text))))
+            (search.keyword <% lower(j.title) OR search.keyword <% lower(j.location_label))))
         AND (cast(:category as text) IS NULL OR lower(j.category) LIKE :category)
-        AND (cast(:locationText as text) IS NULL OR lower(j.location_text) LIKE :locationText)
+        AND (cast(:locationText as text) IS NULL OR lower(j.location_label) LIKE :locationText
+          OR j.discover_area = public_area_key(btrim(cast(:locationText as text), '%')))
         AND coalesce(cast(:minSeekerRating as double precision), 0) = 0
         AND (cast(:statuses as text) IS NULL OR j.status::text = ANY(string_to_array(:statuses, ',')))
         AND (cast(:visibility as text) IS NULL OR j.visibility::text = :visibility)
         AND (cast(:latitude as double precision) IS NULL OR
-          job_distance_km(j.location_latitude, j.location_longitude, cast(:latitude as double precision),
+          job_distance_km(area.latitude, area.longitude, cast(:latitude as double precision),
             cast(:longitude as double precision)) <= job_radius_limit_km(cast(:radiusKm as double precision)))
       ORDER BY CASE WHEN lower(j.title) = search.keyword OR lower(j.category) = search.keyword THEN 0
              WHEN j.search_vector @@ search.terms THEN 1 ELSE 2 END,
         ts_rank_cd(j.search_vector, search.terms) DESC NULLS LAST,
         CASE WHEN search.keyword IS NOT NULL THEN ranked.search_rank END NULLS LAST,
         greatest(word_similarity(search.keyword, lower(j.title)),
-                 word_similarity(search.keyword, lower(j.location_text))) DESC NULLS LAST,
+                 word_similarity(search.keyword, lower(j.location_label))) DESC NULLS LAST,
         j.created_at DESC, j.id DESC LIMIT :limit
       """, nativeQuery = true)
   List<Map<String, Object>> searchVisible(@Param("preferredIds") String[] preferredIds, @Param("onlyIndexCandidates") boolean onlyIndexCandidates, @Param("userId") String userId, @Param("q") String query,
@@ -111,7 +114,7 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
 
   @Query(value = """
       SELECT j.id, j.seeker_user_id AS "seekerUserId", j.category, j.title, j.description,
-             j.location_text AS "locationText", j.location_latitude AS "locationLatitude",
+             j.location_text AS "locationText", j.location_label AS "locationLabel", j.location_latitude AS "locationLatitude",
              j.location_longitude AS "locationLongitude",
              j.visibility::text, j.status::text, j.assigned_provider_user_id AS "assignedProviderUserId",
              j.accepted_application_id AS "acceptedApplicationId", j.created_at AS "createdAt", j.updated_at AS "updatedAt"
@@ -304,11 +307,11 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       WITH changed AS (
         UPDATE jobs SET status = cast(:status as job_status), updated_at = now()
         WHERE id = cast(:jobId as uuid) AND status = cast(:expectedStatus as job_status)
-        RETURNING id, seeker_user_id, category, title, description, location_text, visibility, status,
+        RETURNING id, seeker_user_id, category, title, description, location_text, location_label, visibility, status,
                   location_latitude, location_longitude,
                   assigned_provider_user_id, accepted_application_id, created_at, updated_at
       )
-      SELECT id, seeker_user_id AS "seekerUserId", category, title, description, location_text AS "locationText",
+      SELECT id, seeker_user_id AS "seekerUserId", category, title, description, location_text AS "locationText", location_label AS "locationLabel",
              location_latitude AS "locationLatitude", location_longitude AS "locationLongitude",
              visibility::text, status::text, assigned_provider_user_id AS "assignedProviderUserId",
              accepted_application_id AS "acceptedApplicationId", created_at AS "createdAt", updated_at AS "updatedAt" FROM changed
@@ -328,11 +331,11 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
         UPDATE jobs SET status = 'posted'::job_status, assigned_provider_user_id = null,
           accepted_application_id = null, updated_at = now()
         WHERE id = cast(:jobId as uuid) AND status = 'accepted'::job_status
-        RETURNING id, seeker_user_id, category, title, description, location_text, visibility, status,
+        RETURNING id, seeker_user_id, category, title, description, location_text, location_label, visibility, status,
                   location_latitude, location_longitude,
                   assigned_provider_user_id, accepted_application_id, created_at, updated_at
       )
-      SELECT id, seeker_user_id AS "seekerUserId", category, title, description, location_text AS "locationText",
+      SELECT id, seeker_user_id AS "seekerUserId", category, title, description, location_text AS "locationText", location_label AS "locationLabel",
              location_latitude AS "locationLatitude", location_longitude AS "locationLongitude",
              visibility::text, status::text, assigned_provider_user_id AS "assignedProviderUserId",
              accepted_application_id AS "acceptedApplicationId", created_at AS "createdAt", updated_at AS "updatedAt" FROM changed

@@ -20,6 +20,10 @@ export class MemberCommands {
   private actor?: string;
   private storage?: CommandStorage;
 
+  get loginGeneration(): number {
+    return this.login;
+  }
+
   bind(actor: string, storage: CommandStorage) {
     if (actor !== this.actor) this.clear();
     this.actor = actor;

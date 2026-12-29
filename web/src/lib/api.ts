@@ -1,3 +1,4 @@
+import { checkedAddressReceipt, type JobAddress, type JobAddressChoice } from "@illamhelp/shared-types";
 import { isEmailVerificationReceipt, type EmailVerificationReceipt, type RegistrationRequest } from "@illamhelp/shared-types/registration";
 import {
   checkedJobPost, checkedMemberBlock, checkedSafetyReport, checkedSafetyReportPage, checkedVerification, contactShareStatus,
@@ -365,6 +366,22 @@ export interface CursorPageResponse<T> {
 
 export function getJob(jobId: string, accessToken: string): Promise<JobRecord> {
   return apiRequest<JobRecord>(`/jobs/${encodeURIComponent(jobId)}`, {}, accessToken);
+}
+
+export function getJobAddress(jobId: string, accessToken: string, signal: AbortSignal): Promise<JobAddress> {
+  return apiRequest<JobAddress>(`/jobs/${encodeURIComponent(jobId)}/address`, {
+    cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+  }, accessToken);
+}
+
+export function changeJobAddressSharing(jobId: string, choice: JobAddressChoice, accessToken: string): Promise<JobAddress> {
+  const { applicationId, shared, revision } = choice;
+  return sendMemberCommand<JobAddress>(
+    `/jobs/${encodeURIComponent(jobId)}/address`,
+    { method: "POST", body: JSON.stringify({ applicationId, shared, revision }) },
+    accessToken,
+    result => checkedAddressReceipt(jobId, choice, result)
+  );
 }
 
 export function listJobInventory(section: JobListSection, accessToken: string, filters: JobFilters = {}, cursor?: string, signal?: AbortSignal) {

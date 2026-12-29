@@ -185,7 +185,7 @@ class DiscoverCandidates {
     return new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"Job search is temporarily unavailable. Try again.");
   }
 
-  private static final String DISTANCE_KM = "job_distance_km(j.location_latitude, j.location_longitude, :lat, :lon)";
+  private static final String DISTANCE_KM = "job_distance_km(area.latitude, area.longitude, :lat, :lon)";
   private static final String RADIUS_LIMIT = "job_radius_limit_km(:radius)";
   private static final String LATITUDE_BAND = "degrees(" + RADIUS_LIMIT + " / 6371.0)";
 
@@ -233,6 +233,7 @@ class DiscoverCandidates {
       }
     }
     String from = source == Source.CONNECTION ? " FROM heads JOIN jobs j ON j.id=heads.job_id " : " FROM jobs j ";
+    if (filters.radiusKm() != null) from += "JOIN public_areas area ON area.canonical = j.discover_area ";
     StringBuilder sql = new StringBuilder("SELECT ").append(select).append(from).append(JobLists.DISCOVER_ELIGIBILITY);
     if (authority) {
       sql.append(" AND j.id IN (:ids)");
@@ -254,8 +255,8 @@ class DiscoverCandidates {
       params.put("words",intent.words().toArray(String[]::new));
     }
     if (filters.radiusKm()!=null) {
-      sql.append(" AND j.location_latitude BETWEEN :lat - ").append(LATITUDE_BAND)
-          .append(" AND :lat + ").append(LATITUDE_BAND).append(" AND j.location_longitude IS NOT NULL")
+      sql.append(" AND area.latitude BETWEEN :lat - ").append(LATITUDE_BAND)
+          .append(" AND :lat + ").append(LATITUDE_BAND)
           .append(" AND ").append(DISTANCE_KM).append(" <= ").append(RADIUS_LIMIT);
       if (source == Source.TRADE) {
         sql.append(" AND ").append(DISTANCE_KM).append(" > rings.low * ").append(RADIUS_LIMIT)

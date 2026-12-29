@@ -3,18 +3,32 @@ import { alertCategory, alertDestination, alertPageChanged } from "../src/alerts
 import { bookingConflict, bookingControls, revokeRemainingMs } from "../src/booking-ui";
 import { jobBooking } from "../src/messages/jobBooking";
 import { jobDetails } from "../src/messages/jobDetails";
-import { contactRequestStatusLabel, contactShareStatus, formatContactDecisionTime, formatShareEnd, validateStopSharingReason } from "../src/contact-sharing";
+import {
+  contactApprovalPurpose, contactChangeMessage, contactRequestStatusLabel, contactShareStatus,
+  formatContactDecisionTime, formatShareEnd, validateStopSharingReason
+} from "../src/contact-sharing";
 import { validateApplicationMessage } from "../src/job-application";
 import { canEmailLegalContact, filterFaqEntries, legalSectionId } from "../src/legal-ui";
 import { formatUiError } from "../src/ui-errors";
 import {
-  checkedVerification, checkVerificationUpload, readyVerificationDocuments, verificationDocumentsForStatus,
-  verificationForm, verificationStatus, verificationVideoRejection
+  checkedVerification, checkVerificationUpload, toggleVerificationDocument, verificationDocumentsForStatus,
+  verificationDraft, verificationForm, verificationLimits, verificationStatus, verificationVideoRejection
 } from "../src/verification-ui";
 import { videoTooLongRejection } from "../../media-client/test/fixture";
 import type { JobDto } from "../src/index";
 
 describe("member workflow contracts", () => {
+  it("TC-CON-002-A preserves the requested purpose between the trimmed UTF-16 length limits", () => {
+    for (const purpose of ["A🏠", "Visit  Cafe\u0301\nTomorrow", "🏠".repeat(100)]) {
+      expect(contactApprovalPurpose("\uFEFF " + purpose + "\t\u00a0")).toBe(purpose);
+    }
+    for (const invalid of [undefined, null, "  ", " OK ", "🏠".repeat(100) + "!"]) {
+      expect(contactApprovalPurpose(invalid)).toBeNull();
+    }
+    const denied = Object.assign(new Error("private"), { status: 403, code: "CONSENT_PURPOSE_MISMATCH" });
+    expect(contactChangeMessage(denied)).toBe(contactChangeMessage());
+  });
+
   it("shows the effective end of sharing even when server expiry precedes the client clock", () => {
     const expiresAt = "2026-12-16 12:00:00+00";
     const revokedAt = "2026-12-16 11:00:00+00";
@@ -144,36 +158,43 @@ describe("member workflow contracts", () => {
   it("TC-APP-008-A never infers eligibility or reuses proof from a historical approval", () => {
     const prior = { id: "prior", status: "approved", reviewerNotes: null, createdAt: "2026-06-10T00:00:00Z",
       documentType: "utility_bill", documentMediaIds: ["prior-id"], bookingEligible: false };
-    const fresh = { id: "fresh", purpose: "verification_document", state: "approved", createdAt: "2026-06-12T00:00:00Z" };
+    const fresh = { id: "fresh", purpose: "verification_document", state: "approved", createdAt: "2026-06-12T00:00:00Z",
+      kind: "image", fileSizeBytes: 16 };
     const recent = { ...fresh, id: "recent" };
     const files = [{ ...fresh, id: "prior-id" }, { ...fresh, id: "unrelated", createdAt: prior.createdAt }, recent, fresh];
-    const uploaded = new Set(["prior-id", "fresh"]);
+    const draft = verificationDraft({ items: files, nextCursor: null });
     expect(checkedVerification(prior)).toBe(prior);
     for (const bookingEligible of [undefined, null, 0, "false"]) {
       expect(() => checkedVerification({ ...prior, bookingEligible } as typeof prior)).toThrow();
     }
-    const renewal = verificationForm(prior, files, false, uploaded);
+    const renewal = verificationForm(prior, draft);
     expect(renewal).toMatchObject({ canSubmitNew: true, renewing: true, documentTypes: [["government_id", "Government ID"]],
-      readyDocuments: [fresh], previousDocuments: [recent] });
-    expect(verificationForm(prior, files, true, uploaded).readyDocuments).toEqual([recent, fresh]);
+      selected: [], choices: [{ id: "recent", checked: false }, { id: "fresh", checked: false }] });
+    expect(verificationForm(prior, toggleVerificationDocument(draft, "prior-id")).canConfirm).toBe(false);
+    expect(verificationForm(prior, toggleVerificationDocument(draft, "fresh")).selected).toMatchObject([{ id: "fresh" }]);
     const current = { ...prior, bookingEligible: true, documentType: "government_id" };
-    expect(verificationForm(checkedVerification(current), files, false, uploaded).canSubmitNew).toBe(false);
+    expect(verificationForm(checkedVerification(current), draft).canSubmitNew).toBe(false);
     expect(() => checkedVerification({ ...prior, bookingEligible: true })).toThrow();
     for (const status of ["pending", "under_review"]) {
       expect(() => checkedVerification({ ...current, status })).toThrow();
-      expect(verificationForm({ ...prior, status }, files, false, uploaded).canSubmitNew).toBe(false);
+      expect(verificationForm({ ...prior, status }, draft).canSubmitNew).toBe(false);
     }
     expect(verificationStatus("approved", false).detail).toContain("new Government ID");
     expect(verificationStatus("approved", true).detail).not.toContain("badge");
   });
 
   it("leaves old, incomplete, and unrelated files out of a fresh verification submission", () => {
-    const file = { id: "fresh", purpose: "verification_document", state: "approved", createdAt: "2026-06-15T12:00:00Z" };
+    const file = { id: "fresh", purpose: "verification_document", state: "approved", createdAt: "2026-06-15T12:00:00Z",
+      kind: "image", fileSizeBytes: 16 };
     const cutoff = "2026-06-14T12:00:00Z";
-    expect(readyVerificationDocuments([
+    const draft = verificationDraft({ items: [
       { ...file, id: "old", createdAt: cutoff }, { ...file, purpose: "profile" },
-      { ...file, state: "uploaded" }, { ...file, state: "rejected" }, file,
-    ], { createdAt: cutoff, documentMediaIds: ["earlier"] }, false).readyDocuments).toEqual([file]);
+      { ...file, id: "ticket", state: "uploaded" }, { ...file, id: "bad", state: "rejected" }, file,
+      ...[0, -1, NaN, 1.5, Number.MAX_SAFE_INTEGER + 1].map(size => ({ ...file, id: String(size), fileSizeBytes: size }))
+    ], nextCursor: null });
+    const rejected = { id: "prior", status: "rejected", documentType: "government_id", bookingEligible: false,
+      reviewerNotes: null, createdAt: cutoff, documentMediaIds: ["earlier"] };
+    expect(verificationForm(rejected, draft).choices).toMatchObject([{ id: file.id, checked: false }]);
     expect(verificationStatus("rejected").label).toBe("Needs changes");
     expect(verificationStatus("constructor").tone).toBe("info");
   });
@@ -212,19 +233,43 @@ describe("member workflow contracts", () => {
   });
 
   it("TC-VER-003-A requires explicit reuse even if a previous attachment appears newer than the request", () => {
-    const fresh = { id: "fresh", purpose: "verification_document", state: "scanning", createdAt: "2026-06-15T12:00:00Z" };
+    const fresh = { id: "fresh", purpose: "verification_document", state: "scanning", createdAt: "2026-06-15T12:00:00Z",
+      kind: "image", fileSizeBytes: 12 };
     const previous = { ...fresh, id: "previous" };
-    const rejected = { documentMediaIds: ["previous"], createdAt: "2026-06-15 11:59:59.920112+00" };
+    const rejected = { id: "prior", status: "rejected", documentType: "government_id", bookingEligible: false,
+      reviewerNotes: null, documentMediaIds: ["previous"], createdAt: "2026-06-15 11:59:59.920112+00" };
     const files = [fresh, previous, previous, { ...fresh, id: "unknown", createdAt: "" }];
-    expect(readyVerificationDocuments(files, rejected, false)).toEqual({
-      previousDocuments: [previous], readyDocuments: [fresh]
-    });
-    expect(readyVerificationDocuments(files, rejected, true).readyDocuments).toEqual([fresh, previous]);
-    expect(readyVerificationDocuments(files, { ...rejected, createdAt: "" }, false).readyDocuments).toEqual([]);
+    const draft = verificationDraft({ items: files, nextCursor: null });
+    expect(verificationForm(rejected, draft)).toMatchObject({ selected: [], choices: [
+      { id: "fresh", checked: false }, { id: "previous", checked: false, label: expect.stringContaining("Last request") }
+    ] });
+    expect(verificationForm(rejected, toggleVerificationDocument(draft, "previous")).selected).toMatchObject([{ id: "previous" }]);
+    expect(() => checkedVerification({ ...rejected, createdAt: "" })).toThrow();
     expect(() => checkVerificationUpload("fresh", fresh)).not.toThrow();
     expect(() => checkVerificationUpload("fresh", previous)).toThrow();
     expect(() => checkVerificationUpload("fresh", { ...fresh, purpose: "profile" })).toThrow();
     expect(() => checkVerificationUpload("fresh", { ...fresh, state: "uploaded" })).toThrow();
+  });
+
+  it("TC-VER-010-A checks the exact file and aggregate byte limits before confirmation", () => {
+    const file = { purpose: "verification_document", state: "approved", kind: "video", createdAt: "2026-06-12T00:00:00Z" };
+    const items = Array.from({ length: verificationLimits.count + 1 }, (_, index) => ({
+      ...file, id: String(index), fileSizeBytes: index ? 1 : verificationLimits.bytes - verificationLimits.count + 1
+    }));
+    let draft = verificationDraft({ items, nextCursor: null });
+    expect(verificationForm(null, draft)).toMatchObject({ selected: [], canConfirm: false });
+    for (const item of items.slice(0, -1)) draft = toggleVerificationDocument(draft, item.id);
+    expect(verificationForm(null, draft)).toMatchObject({ canConfirm: true, problem: null });
+    const over = toggleVerificationDocument({ ...draft, confirmed: true }, items.at(-1)!.id);
+    expect(over.confirmed).toBe(false);
+    expect(verificationForm(null, over).canConfirm).toBe(false);
+    const smaller = items.map(item => ({ ...item, fileSizeBytes: 1 }));
+    expect(verificationForm(null, { ...over, items: smaller }).canConfirm).toBe(false);
+    const larger = items.map((item, index) => index ? item : { ...item, fileSizeBytes: item.fileSizeBytes + 1 });
+    expect(verificationForm(null, { ...draft, items: larger }).canConfirm).toBe(false);
+    expect(verificationForm(null, toggleVerificationDocument({ ...draft, items: larger }, "1")).canConfirm).toBe(true);
+    expect(formatUiError(Object.assign(new Error(), { statusCode: 400, code: "VERIFICATION_ATTACHMENT_LIMIT" }), ""))
+      .toContain("Remove a document");
   });
 
   it("finds FAQ terms across the question and answer and keeps placeholder addresses inactive", () => {

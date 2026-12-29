@@ -38,7 +38,7 @@ class DiscoverRankingHttpTest extends MemberHttpContract {
     job("near","Repair kitchen pipe","plumbing","Pune",12,2,true,"public");
     job("far","Repair sink pipe","plumbing","Pune",2,8,false,"public");
     job("restricted","Repair hidden pipe","plumbing","Pune",1.0/12,1,false,"connections_only");
-    job("outside","Repair outdoor pipe","plumbing","Pune",1,11,true,"public");
+    job("outside","Repair outdoor pipe","plumbing","Mumbai",1,11,true,"public");
   }
 
   @AfterEach void cleanup() {
@@ -49,8 +49,7 @@ class DiscoverRankingHttpTest extends MemberHttpContract {
   private void job(String key,String title,String trade,String area,double ageHours,double km,boolean isNew,String visibility) {
     UUID id = UUID.nameUUIDFromBytes(("p07/"+key).getBytes(StandardCharsets.UTF_8));
     jobs.put(key,id);
-    published.put(key,Map.of("title",title,"trade",trade,"area",area,"ageHours",ageHours,"newPoster",isNew,
-        "distanceBand",area.equals("Pune") ? (km<=5 ? "Within 5 km" : km<=10 ? "5–10 km" : "Beyond 10 km") : ""));
+    published.put(key,Map.of("title",title,"trade",trade,"area",area,"ageHours",ageHours,"newPoster",isNew));
     double latitude = switch (area) { case "Kochi" -> 9.93; case "Wayanad" -> 11.61; default -> 18.52; };
     double longitude = switch (area) { case "Kochi" -> 76.27; case "Wayanad" -> 76.08; default -> 73.86; };
     database.update("""
@@ -78,7 +77,11 @@ class DiscoverRankingHttpTest extends MemberHttpContract {
   @Test void puneOrderAndApplyRaceThroughTheMemberApi() throws Exception {
     String path="/jobs/discover?"+PUNE;
     var recommended=response(path+"&sort=recommended");
-    assertThat(keys(recommended.path("items"))).containsExactly("near","far");
+    // Same city centre and trade. Freshness wins even with the private coordinates reversed.
+    assertThat(keys(recommended.path("items"))).containsExactly("far","near");
+    database.update("UPDATE jobs SET location_text='Moved',location_latitude=0,location_longitude=0 WHERE id=?",
+        jobs.get("far"));
+    assertThat(response(path+"&sort=recommended").path("items")).isEqualTo(recommended.path("items"));
     var reason = recommended.at("/items/0/reason");
     assertThat(reason.path("match").asText()).isEqualTo("trade");
     assertThat(reason.path("radiusKm").asDouble()).isEqualTo(10.0);
