@@ -20,6 +20,8 @@ STAGES = {
     "login theme", "decline analytics", "password link", "issuer redirect", "issuer form",
     "authorization callback", "return to setup", "return to jobs", "return to deletion", "profile setup",
     "profile confirmation", "sign out before setup", "authenticated Discover", "loopback isolation",
+    "pending registration", "short verification link", "expired verification", "verification resend",
+    "other signed-in member", "verification confirmation", "verification replay", "verified sign-in",
     "empty mailbox", "reset entry", "reset instructions", "reset feedback", "reset confirmation",
     "reset delivery", "password change", "password mismatch", "consumed link", "previous password",
 }
@@ -63,21 +65,35 @@ def provision(issuer, client, username, password, *, recovery=False):
                    stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=30, check=True)
 
 
+def short_verification_window(issuer, address, mailbox):
+    # The real application sends admin-generated actions. Never shorten a shared realm.
+    check_container(issuer, address, 8080)
+    check_container(issuer, mailbox, 8025)
+    subprocess.run(["docker", "exec", issuer, "/opt/keycloak/bin/kcadm.sh", "update", "realms/illamhelp",
+                    "-s", "actionTokenGeneratedByAdminLifespan=15", "--server", "http://localhost:8080"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, check=True, timeout=30)
+
+
 def browser(env):
+    expected = [PASSED]
     with subprocess.Popen(["node", "tests/overload/member_return.mjs"], env=env, cwd=ROOT,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as test:
         try:
-            output, errors = test.communicate(timeout=180 if "ILLAMHELP_RETURN_MAILBOX" in env else 120)
+            timeout = 180 if "ILLAMHELP_RETURN_MAILBOX" in env else 120
+            if "ILLAMHELP_VERIFICATION_API" in env:
+                timeout += 60
+                expected = [b"Verification passed on chromium.", b"Verification passed on webkit.", PASSED]
+            output, errors = test.communicate(timeout=timeout)
         finally:
             if test.poll() is None:
                 os.killpg(test.pid, signal.SIGKILL)
-    if test.returncode or output.splitlines() != [PASSED]:
+    if test.returncode or output.splitlines() != expected:
         detail = re.search(rb"^Member return failed during ([a-zA-Z0-9 -]{1,80})\.$", errors, re.M)
         stage = detail.group(1).decode() if detail else None
         raise RuntimeError(f"Member return failed during {stage if stage in STAGES else 'browser check'}.")
 
 
-def check_member_return(issuer, address, redis_id, redis, api_port, *, mailbox=None):
+def check_member_return(issuer, address, redis_id, redis, api_port, *, mailbox=None, verification=False):
     require_production_web()
     if (not os.environ.get("DOCKER_HOST", "unix://").startswith("unix://") or
             not docker("context", "inspect", "--format", '{{(index .Endpoints "docker").Host}}').startswith("unix://")):
@@ -102,6 +118,9 @@ def check_member_return(issuer, address, redis_id, redis, api_port, *, mailbox=N
         runner["ILLAMHELP_RETURN_MAILBOX"] = "http://" + mailbox
     try:
         provision(issuer, client, username, password, recovery=mailbox is not None)
+        if verification:
+            short_verification_window(issuer, address, mailbox)
+            runner["ILLAMHELP_VERIFICATION_API"] = web["WEB_AUTH_API_URL"]
         server = subprocess.Popen(["node", "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1",
                                    "-p", str(port)], cwd=WEB, env=web, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.STDOUT)
@@ -123,3 +142,5 @@ def check_member_return(issuer, address, redis_id, redis, api_port, *, mailbox=N
     print(PASSED.decode())
     if mailbox is not None:
         print("Hosted password recovery passed on Chromium and WebKit with local mail capture.")
+    if verification:
+        print("Verification expiry, resend, session isolation and replay passed on Chromium and WebKit.")

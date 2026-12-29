@@ -95,6 +95,8 @@ class DesignTest(unittest.TestCase):
                        "web/registration-language.spec.ts", "mobile/mobile-smoke.spec.ts"):
             self.assertIn(source + "#L", named["TC-IDN-007-A"])
         self.assertIn("RegistrationRecoveryHttpTest.java#L", named["TC-INT-001-H70"])
+        self.assertIn("member_verification.mjs#L", named["TC-IDN-007-B"])
+        self.assertIn("test_member_return.py#L", named["TC-IDN-007-B"])
 
     def test_member_ids_and_service_listings_have_cross_client_checks(self):
         named = qa.named_assertions(self.cases)

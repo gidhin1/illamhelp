@@ -1,5 +1,19 @@
 # Local verification record
 
+## Email confirmation and package checks
+
+**29 December 2026** · [Identity contract](../brd/membership.md) · [Link rehearsal](automation.md#email-link-expiry-account-isolation-and-replay) · [Package controls](cases/service-quality.md)
+
+| Check | Local observation |
+|---|---|
+| TC-IDN-007-A on Android and iPhone | On a visible Pixel 10 emulator and iPhone 17e simulator, each new signup cleared the credentials and stayed signed out. The correct password before verification produced another email and no Home screen. A host fixture confirmed the replacement link through a disposable Keycloak realm and Mailpit. A fresh password sign-in on each device opened Home and showed “Your jobs and updates”. |
+| TC-IDN-007-B in Chromium and WebKit | Each browser used a new pending account. An expired link failed. Signing in triggered a resend without returning credentials. The issuer refused the new link in another member’s session. In an isolated context the intended member confirmed once. A second click before expiry acknowledged the verified address without offering confirmation or setting an issuer login cookie. The other member retained both issuer cookies after the refused attempt and their own app account after both attempts. Only the intended member’s fresh sign-in returned that member’s identity. |
+| Hosted access | Password reset through local mail capture passed on both browsers. Staff MFA and denial of renewal and replay after application or issuer role removal passed. |
+| TC-PRF-008-A | The shared service parser passed tests for embedded commas, doubled quotes, blank fields and long malformed entries. A local comparison matched the previous behavior on 335,923 inputs of up to seven characters using commas, quotes, spaces, line breaks, nonbreaking spaces and a letter. The parser passed 14 checks on each of two visible Hermes test apps, an iPhone 16 simulator and an Android 17 emulator. These isolated runtime checks did not submit a profile edit. |
+| Package inputs | Frozen installation and the package policy tests passed. A local Trivy filesystem scan of the tracked project with the updated lockfile reported no fixable high or critical findings. The early release allowance covers only node-forge 1.5.0. |
+
+The native checks used local QA builds. Physical devices, signed release builds, opening the message from a phone mail app and external provider delivery remain open. The earlier notice-only run below records the state on 28 December.
+
 ## Cycle 2 — Email verification before member access
 
 **28 December 2026** · [Identity contract](../brd/membership.md) · [Test procedure](automation.md#api-validation-and-uncertain-actions) · [Verification cases](cases/membership.md)

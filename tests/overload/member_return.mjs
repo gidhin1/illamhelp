@@ -1,12 +1,13 @@
-// Only run with staff_renewal.py --member-return. Never log browser URLs, form data or cookies.
+// Only run through staff_renewal.py. Never log browser URLs, form data or cookies.
 import { chromium, webkit, expect } from "@playwright/test";
 import assert from "node:assert/strict";
+import { checkVerification } from "./member_verification.mjs";
 import { checkRecovery } from "./member_recovery.mjs";
 
 const {
   ILLAMHELP_RETURN_ORIGIN: origin, ILLAMHELP_RETURN_ISSUER: issuer,
   ILLAMHELP_RETURN_USER: username, ILLAMHELP_RETURN_PASSWORD: initialPassword,
-  ILLAMHELP_RETURN_MAILBOX: mailbox,
+  ILLAMHELP_RETURN_MAILBOX: mailbox, ILLAMHELP_VERIFICATION_API: verificationApi,
 } = process.env;
 let password = initialPassword;
 let memberId;
@@ -92,7 +93,7 @@ async function checkSetup(page, complete) { // TC-LNG-004-A
   await page.waitForURL(origin + "/jobs/discover");
 }
 
-async function visit(browser, destination, colorScheme, width, { complete = false, recovery } = {}) {
+async function visit(browser, destination, colorScheme, width, { complete = false, recovery, verify } = {}) {
   const compact = width < 500;
   const context = await browser.newContext({
     viewport: { width, height: 900 }, isMobile: compact, hasTouch: compact, colorScheme, serviceWorkers: "block"
@@ -133,6 +134,7 @@ async function visit(browser, destination, colorScheme, width, { complete = fals
       assert.ok(typeof userId === "string" && userId.length > 0);
       if (complete) memberId = userId;
       assert.ok(userId === memberId);
+      if (verify) await verify(page, memberId);
     }
     if (["reset", "previous", "consumed"].includes(destination)) assert.ok(!authenticated);
     if (destination === "deletion") {
@@ -176,6 +178,18 @@ async function run() {
         await visit(browser, "previous", "dark", 390);
         password = replacement;
         await visit(browser, "jobs", "light", 390);
+      }
+    }
+    // The recovery assertions need an empty initial mailbox.
+    if (verificationApi) {
+      assert.ok(mailbox);
+      for (const [index, browser] of browsers.entries()) {
+        await visit(browser, "jobs", index ? "dark" : "light", index ? 390 : 1440, {
+          verify: (page, otherId) => checkVerification({
+            page, otherId, origin, issuer, mailbox, api: verificationApi, step: name => { stage = name; }
+          })
+        });
+        console.log("Verification passed on " + browser.browserType().name() + ".");
       }
     }
   } finally {

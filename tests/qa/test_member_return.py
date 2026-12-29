@@ -40,12 +40,37 @@ class MemberReturnTest(unittest.TestCase):
             with patch.object(fixture, "docker", side_effect=[actual, binding]), self.assertRaises(RuntimeError):
                 fixture.check_container(cid, address, 8080)
 
+    def test_verification_age_only_changes_the_disposable_issuer(self):  # TC-IDN-007-B
+        cid = "b" * 64
+        address, mailbox = "127.0.0.1:8181", "127.0.0.1:8082"
+        value = cid + " true true staff-renewal"
+        with patch.object(fixture.subprocess, "run") as run:
+            for responses in ([value, mailbox], [value, address, value, address]):
+                with patch.object(fixture, "docker", side_effect=responses), self.assertRaises(RuntimeError):
+                    fixture.short_verification_window(cid, address, mailbox)
+            run.assert_not_called()
+            with patch.object(fixture, "docker", side_effect=[value, address, value, mailbox]):
+                fixture.short_verification_window(cid, address, mailbox)
+            command, = run.call_args.args
+            self.assertEqual(command[:3], ["docker", "exec", cid])
+            self.assertIn("actionTokenGeneratedByAdminLifespan=15", command)
+            self.assertEqual(command[-2:], ["--server", "http://localhost:8080"])
+
     def test_browser_reports_only_a_known_stage_and_requires_exact_success(self):
         with patch.object(fixture.subprocess, "Popen") as start:
             process = start.return_value.__enter__.return_value
             process.returncode = 0
             process.communicate.return_value = fixture.PASSED + b"\n", b""
             fixture.browser({})
+            verification = {"ILLAMHELP_VERIFICATION_API": "http://127.0.0.1:4099/api"}
+            for prefix in (b"", b"Verification passed on chromium.\n", b"Verification passed on webkit.\n"):
+                process.communicate.return_value = prefix + fixture.PASSED, b""
+                with self.assertRaisesRegex(RuntimeError, "browser check"):
+                    fixture.browser(verification)
+            process.communicate.return_value = (
+                b"Verification passed on chromium.\nVerification passed on webkit.\n" + fixture.PASSED, b""
+            )
+            fixture.browser(verification)
             for code, stdout, detail, result in [
                 (1, fixture.PASSED, "issuer form", "issuer form"),
                 (1, b"", "private-marker", "browser check"),

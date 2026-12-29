@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { verifyFixtureEmail } from "./verify-email.mjs";
+import { verificationAction, verificationRedirect, verifyFixtureEmail } from "./verify-email.mjs";
 
 const email = "qa1234567890@example.test";
 const receipt = { code: "EMAIL_VERIFICATION_REQUIRED" };
@@ -83,4 +83,32 @@ test("reject other recipients, additional links, wrong action types and cross-or
   assert.equal((await scenario({ confirm, failure: "Keycloak confirmation" })).length, 3);
   const location = "https://example.com/?private";
   assert.equal((await scenario({ location, failure: "Keycloak confirmation" })).length, 4);
+});
+
+test("the browser may follow only a single same-realm confirmation redirect", () => {
+  const target = actions + "required-action?tab_id=test";
+  assert.equal(verificationRedirect(issuer, action(), target), target);
+  assert.throws(() => verificationRedirect(issuer, target, target));
+  for (const location of [target.replace(issuer, "https://example.com"), target.replace("illamhelp", "other"),
+    target.replace("127.", "user@127."), target + "&tab_id=another", target + "&redirect_uri=external", action()]) {
+    assert.throws(() => verificationRedirect(issuer, action(), location));
+  }
+});
+
+test("the lifecycle check reads only a local verification action with the intended subject and expiry", async t => {
+  const target = "verify_aaaaaaaaaaaaaaaa@example.test";
+  const entry = { Address: target };
+  let claims = { eml: target, sub: "subject", exp: 100 };
+  const read = t.mock.method(globalThis, "fetch", async url =>
+    Response.json(url.includes("search?") ? { messages: [{ ID: "one", To: [entry] }] } :
+      { To: [entry], Text: action(claims) }));
+  await assert.rejects(verificationAction(mailbox, "https://example.com", target, 1));
+  await assert.rejects(verificationAction(mailbox, issuer, "member@example.com", 1));
+  assert.equal(read.mock.callCount(), 0);
+  const result = await verificationAction(mailbox, issuer, target, 1);
+  assert.equal(result.subject, "subject");
+  assert.equal(result.expires, 100000);
+  for (claims of [{ eml: target, sub: "subject" }, { eml: target, exp: 100 }, { sub: "subject", exp: 100 }]) {
+    await assert.rejects(verificationAction(mailbox, issuer, target, 1));
+  }
 });
