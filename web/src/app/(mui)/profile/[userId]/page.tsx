@@ -3,14 +3,17 @@
 import { memberContact, watchContactVisibility } from "@/lib/contact-members";
 import { backToList } from "@/lib/list-return";
 
-import { formatUiError } from "@illamhelp/shared-types";
+import {
+  CONNECTION_REQUEST_FOLLOW_UP, CONNECTION_REQUEST_UNCONFIRMED,
+  connectionRequestResult, formatUiError, type ConnectionRequestResult
+} from "@illamhelp/shared-types";
+import { isMemberId } from "@illamhelp/shared-types/registration";
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
-import { approvedMedia } from "@/components/media/MediaUploadPanel";
-import { MediaPreviewGrid } from "@/components/media/MediaPreviewGrid";
+import { ProfileGallery, useProfileGallery } from "@/components/media/ProfileGallery";
 import { PageShell } from "@/components/PageShell";
 import { SafetyActions } from "@/components/SafetyActions";
 import { RequireSession } from "@/components/session/RequireSession";
@@ -25,10 +28,9 @@ import {
   StatusLabel
 } from "@/components/ui/primitives";
 import {
+  ApiRequestError,
   getProfileByUserId,
-  listPublicApprovedMediaPage,
   ProfileRecord,
-  PublicMediaAssetRecord,
   requestConnection
 } from "@/lib/api";
 
@@ -44,94 +46,97 @@ export default function PublicProfilePage(): JSX.Element {
   const params = useParams<{ userId: string }>();
   const targetUserId = routeUserId(params.userId);
   const { user } = useSession();
-  return <MemberDetails key={`${user?.userId}:${targetUserId}`} targetUserId={targetUserId} />;
+  return <MemberDetails key={`${user?.userId}:${user?.publicUserId}:${targetUserId}`} targetUserId={targetUserId} />;
 }
 
 function MemberDetails({ targetUserId }: { targetUserId: string }): JSX.Element {
   const { accessToken, user } = useSession();
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
-  const [mediaAssets, setMediaAssets] = useState<PublicMediaAssetRecord[]>([]);
-  const [mediaCursor, setMediaCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [requestLoading, setRequestLoading] = useState(false);
-  const [requestMessage, setRequestMessage] = useState<string | null>(null);
+  const [result, setResult] = useState<ConnectionRequestResult | null>(null);
+  const sending = useRef(false);
   const [blocked, setBlocked] = useState(false);
 
-  const profileMedia = useMemo(
-    () => approvedMedia(mediaAssets.filter((asset) => asset.purpose === "profile")),
-    [mediaAssets]
-  );
-  const profilePicture = profileMedia.find((asset) => asset.kind === "image") ?? profileMedia[0] ?? null;
+  const [retryAccess, setRetryAccess] = useState(false);
+  const [refresh, setRefresh] = useState(0);
   const details = profile && memberContact(profile);
-  const isOwnProfile = user?.publicUserId === (profile?.userId ?? targetUserId);
+  const isOwnProfile = user?.publicUserId.toLowerCase() === (profile?.userId ?? targetUserId).toLowerCase();
 
   const profileRead = useRef(0);
-  const loadProfile = useCallback(async (signal: AbortSignal): Promise<void> => {
-    if (!accessToken || !targetUserId) return;
-    const read = ++profileRead.current;
-    setLoading(true);
+  const clear = useCallback(() => {
+    profileRead.current++;
+    sending.current = false;
     setProfile(null);
-    setMediaAssets([]);
-    setMediaCursor(null);
+    setLoading(false);
+    setRequestLoading(false);
+    setResult(null);
     setError(null);
+    setRetryAccess(false);
+  }, []);
+  const sharedDetails = !!profile && Object.values(profile.visibility).some(Boolean);
+  const onGalleryDenied = useCallback((status: number, paged: boolean) => {
+    // A first 403 is normal for strangers. After access was granted, the pair may now be blocked.
+    if (status === 403 && !paged && !sharedDetails) return;
+    clear();
+    setRetryAccess(true);
+  }, [clear, sharedDetails]);
+  const gallery = useProfileGallery(profile?.userId, accessToken, onGalleryDenied);
+  const profilePicture = gallery.items.find((asset) => asset.kind === "image");
+
+  const loadProfile = useCallback(async (signal: AbortSignal): Promise<void> => {
+    clear();
+    if (!accessToken || targetUserId !== targetUserId.trim() || !isMemberId(targetUserId)) return;
+    const read = profileRead.current;
+    setLoading(true);
     try {
-      const [profileRecord, mediaPage] = await Promise.all([
-        getProfileByUserId(targetUserId, accessToken, signal),
-        listPublicApprovedMediaPage(targetUserId, accessToken).catch(() => ({ items: [], nextCursor: null }))
-      ]);
+      const profileRecord = await getProfileByUserId(targetUserId, accessToken, signal);
       if (read !== profileRead.current) return;
+      if (!isMemberId(profileRecord.userId) || profileRecord.userId.toLowerCase() !== targetUserId.toLowerCase()) throw new Error();
       setProfile(profileRecord);
-      setMediaAssets(mediaPage.items);
-      setMediaCursor(mediaPage.nextCursor);
     } catch (requestError) {
       if (read !== profileRead.current) return;
       setError(formatUiError(requestError, "Couldn’t load this profile. Go back and try opening it again."));
-      setProfile(null);
-      setMediaAssets([]);
-      setMediaCursor(null);
     } finally {
       if (read === profileRead.current) setLoading(false);
     }
-  }, [accessToken, targetUserId]);
+  }, [accessToken, targetUserId, clear]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (blocked) return;
     let controller: AbortController | undefined;
     return watchContactVisibility(() => {
       controller?.abort();
-      profileRead.current++;
-      setProfile(null);
-      setMediaAssets([]);
-      setMediaCursor(null);
+      clear();
     }, () => {
       controller?.abort();
       controller = new AbortController();
       void loadProfile(controller.signal);
     });
-  }, [loadProfile, blocked]);
-
-  const loadMoreMedia = async (): Promise<void> => {
-    if (!accessToken || !mediaCursor || !targetUserId) return;
-    const read = profileRead.current;
-    const page = await listPublicApprovedMediaPage(targetUserId, accessToken, mediaCursor);
-    if (read !== profileRead.current) return;
-    setMediaAssets((previous) => [...previous, ...page.items]);
-    setMediaCursor(page.nextCursor);
-  };
+  }, [loadProfile, blocked, clear, refresh]);
 
   const onRequestConnection = async (): Promise<void> => {
-    if (!accessToken || !targetUserId) return;
+    if (!accessToken || !user || !profile || isOwnProfile || result || sending.current || document.visibilityState !== "visible") return;
+    const read = profileRead.current;
+    sending.current = true;
     setRequestLoading(true);
-    setRequestMessage(null);
     setError(null);
     try {
-      await requestConnection({ targetUserId }, accessToken);
-      setRequestMessage("Connection request sent.");
+      const row = await requestConnection({ targetUserId: profile.userId, viewerId: user.publicUserId }, accessToken);
+      if (read !== profileRead.current) return;
+      const outcome = connectionRequestResult(row, user.publicUserId, profile.userId);
+      if (!outcome) setError(CONNECTION_REQUEST_UNCONFIRMED);
+      else setResult(outcome);
     } catch (requestError) {
-      setError(formatUiError(requestError, "Couldn’t send the request. Return to People and check your connection status."));
+      if (read !== profileRead.current) return;
+      if (requestError instanceof ApiRequestError && [401, 403, 404, 410].includes(requestError.statusCode)) clear();
+      setError(formatUiError(requestError, CONNECTION_REQUEST_UNCONFIRMED));
     } finally {
-      setRequestLoading(false);
+      if (read === profileRead.current) {
+        sending.current = false;
+        setRequestLoading(false);
+      }
     }
   };
 
@@ -148,7 +153,7 @@ function MemberDetails({ targetUserId }: { targetUserId: string }): JSX.Element 
           <RequireSession>
             <div className="stack">
               {error ? <Banner tone="error">{error}</Banner> : null}
-              {requestMessage ? <Banner tone="success">{requestMessage}</Banner> : null}
+              {result ? <Banner tone={result.tone}>{result.message}</Banner> : null}
               {loading ? <Skeleton lines={4} /> : null}
 
               {blocked ? <Banner tone="success">Person blocked. Contact sharing has ended.</Banner> : null}
@@ -158,6 +163,9 @@ function MemberDetails({ targetUserId }: { targetUserId: string }): JSX.Element 
                   body="This profile may be private, blocked, or unavailable to your account."
                 />
               ) : null}
+              {retryAccess && <div>
+                <Button type="button" variant="secondary" onClick={() => setRefresh(n => n + 1)}>Retry loading media</Button>
+              </div>}
 
               {profile ? (
                 <>
@@ -191,23 +199,17 @@ function MemberDetails({ targetUserId }: { targetUserId: string }): JSX.Element 
                           <p className="surface-label">Approved photos and videos</p>
                           <h3 id="public-profile-gallery-heading">Photos and videos you can see</h3>
                         </div>
-                        <StatusLabel tone={profileMedia.length > 0 ? "success" : "neutral"}>
-                          {profileMedia.length} visible
-                        </StatusLabel>
+                        {gallery.loaded && <StatusLabel tone={gallery.items.length > 0 ? "success" : "neutral"}>
+                          {gallery.items.length} visible
+                        </StatusLabel>}
                       </div>
-                      <MediaPreviewGrid
+                      <ProfileGallery
+                        gallery={gallery}
                         reportable={!isOwnProfile}
-                        items={profileMedia}
+                        suggestConnection={!result}
                         emptyText="No approved profile photos or videos are visible to you."
                         testId="discovered-profile-media-grid"
                       />
-                      {mediaCursor ? (
-                        <div style={{ display: "flex", justifyContent: "center" }}>
-                          <Button type="button" variant="secondary" onClick={() => void loadMoreMedia()}>
-                            Load more media
-                          </Button>
-                        </div>
-                      ) : null}
                     </section>
                   </div>
 
@@ -238,24 +240,19 @@ function MemberDetails({ targetUserId }: { targetUserId: string }): JSX.Element 
                       <p className="muted-text">
                         {isOwnProfile
                           ? "Edit your details and work samples from your profile."
-                          : "Send a connection request before asking for private contact details."}
+                          : result ? CONNECTION_REQUEST_FOLLOW_UP : "Send a connection request before asking for private contact details."}
                       </p>
                       {isOwnProfile ? (
                         <Link className="button" href="/profile">Edit my profile</Link>
                       ) : (
                         <>
-                          <Button type="button" disabled={requestLoading || !!requestMessage} onClick={() => void onRequestConnection()}>
-                            {requestMessage ? "Request sent" : requestLoading ? "Sending request" : "Send connection request"}
+                          <Button type="button" disabled={requestLoading || !!result} onClick={() => void onRequestConnection()}>
+                            {result?.label ?? (requestLoading ? "Sending request" : "Send connection request")}
                           </Button>
                           <SafetyActions subjectType="member" subjectId={profile.userId} label={profile.displayName}
                             disabled={requestLoading} member={{ handle: profile.userId, name: profile.displayName, onBlocked: () => {
-                              profileRead.current++;
+                              clear();
                               setBlocked(true);
-                              setProfile(null);
-                              setMediaAssets([]);
-                              setMediaCursor(null);
-                              setRequestMessage(null);
-                              setError(null);
                             } }} />
                         </>
                       )}

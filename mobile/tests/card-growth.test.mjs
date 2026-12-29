@@ -2,6 +2,8 @@
 import React, { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { rpcPage, rpcResponse } from "../../packages/media-client/test/fixture";
+import { invitationReceipt } from "../../packages/shared-types/test/connection-fixture";
 
 // Keep the screens, safety controls, pagers, REST and gRPC clients real. These
 // host controls exercise callbacks, not device layout or render performance.
@@ -9,6 +11,10 @@ const platform = vi.hoisted(() => ({ OS: "ios" }));
 const appEvents = vi.hoisted(() => ({ change: new Set(), blur: new Set() }));
 vi.mock("react-native", () => ({
   Platform: platform, Keyboard: { dismiss() {} },
+  StyleSheet: { create: styles => styles },
+  Image: ({ source }) => h("span", { "data-image": source.uri }),
+  Modal: ({ visible, children }) => visible ? h("div", { role: "dialog" }, children) : null,
+  Pressable: ({ children, disabled, onPress }) => h("button", { disabled, onClick: onPress }, children),
   AppState: { addEventListener: (event, listener) => {
     appEvents[event].add(listener);
     return { remove: () => appEvents[event].delete(listener) };
@@ -27,11 +33,11 @@ vi.mock("expo-crypto", () => ({ randomUUID: vi.fn(() => globalThis.crypto.random
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({}));
 vi.mock("expo-video", () => ({ VideoView: () => null }));
-vi.mock("../src/theme-context", () => ({ useAppStyles: () => ({}) }));
+vi.mock("../src/theme-context", () => ({ useAppStyles: () => ({}), useAppTheme: () => ({ colors: {} }) }));
 vi.mock("../src/components", () => ({
   AppButton: ({ label, disabled, onPress, selected }) =>
     h("button", { disabled, onClick: onPress, "aria-pressed": selected }, label),
-  Banner: ({ message }) => h("span", { role: "alert" }, message),
+  Banner: ({ message, tone }) => h("span", { role: "alert", "data-tone": tone }, message),
   StatusLabel: ({ label }) => h("span", null, label),
   SectionCard: ({ children }) => children,
   CardSurface: ({ children }) => h("article", null, children),
@@ -69,7 +75,7 @@ afterEach(async () => {
 });
 
 describe.each([["ios", "localhost"], ["android", "10.0.2.2"]])("Native card growth on %s", (os, host) => {
-  let JobsScreen, ConnectionsScreen, JobAddressPanel;
+  let JobsScreen, ConnectionsScreen, PublicProfileScreen, JobAddressPanel;
   beforeAll(async () => {
     // Both clients choose their platform endpoints at module initialisation.
     vi.stubEnv("EXPO_PUBLIC_API_BASE_URL", undefined);
@@ -79,6 +85,7 @@ describe.each([["ios", "localhost"], ["android", "10.0.2.2"]])("Native card grow
     ({ JobsScreen } = await import("../src/screens/JobsScreen"));
     ({ JobAddressPanel } = await import("../src/JobAddressPanel"));
     ({ ConnectionsScreen } = await import("../src/screens/ConnectionsScreen"));
+    ({ PublicProfileScreen } = await import("../src/screens/PublicProfileScreen"));
   });
   afterAll(() => { vi.unstubAllEnvs(); });
 
@@ -339,6 +346,285 @@ describe.each([["ios", "localhost"], ["android", "10.0.2.2"]])("Native card grow
     await press("Apply for job");
     expect(globalThis.document.querySelector("input").value).toBe("");
     expect(send.mock.calls.some(([url]) => new URL(url).pathname.endsWith("/apply"))).toBe(false);
+  });
+
+  describe("TC-PPL-006-A connection request results", () => {
+    const invitation = invitationReceipt("viewer", "sam");
+    const accepted = invitationReceipt("viewer", "sam", "accepted");
+    const closed = invitationReceipt("viewer", "sam", "declined");
+    const results = [
+      [invitation, "Request pending", "Your connection request is pending.", "requested"],
+      [{ ...invitation, requestedByUserId: "sam" }, "Request received", "This member has already invited you to connect.", "respond"],
+      [accepted, "Connected", "You’re already connected.", "connected"]
+    ];
+    const banner = () => globalThis.document.querySelector('[role="alert"]');
+    const requests = () => send.mock.calls.filter(([url]) => url.endsWith("/connections/request"));
+    const profileReply = (userId, shared = false) => Response.json({
+      userId, displayName: userId, serviceCategories: [], visibility: { phone: shared },
+      contact: { phone: "private-marker", phoneMasked: "masked" }
+    });
+    const open = (targetUserId, props = {}) => {
+      send.mockResolvedValueOnce(profileReply(targetUserId)).mockResolvedValueOnce(rpcPage(20));
+      return render(PublicProfileScreen, { targetUserId, ...props });
+    };
+
+    // One approved profile image, a signed URL and a continuation.
+    function photoPage() {
+      const url = [...new TextEncoder().encode("https://media.test/private-photo")];
+      const image = [10, 1, 97, 40, 1, 48, 1, 72, 5, 98, url.length, ...url];
+      return rpcResponse([10, image.length, ...image, 16, 20, 26, 1, 98]);
+    }
+    async function openShared(onSessionInvalid = vi.fn()) {
+      send.mockResolvedValueOnce(profileReply("sam", true)).mockResolvedValueOnce(photoPage());
+      await render(PublicProfileScreen, { targetUserId: "sam", onSessionInvalid });
+      expect(globalThis.document.body.textContent).toContain("private-marker");
+      await press("Open full size");
+      expect(globalThis.document.querySelector('[role="dialog"] [data-image]')).toBeTruthy();
+    }
+    function expectProfileCleared() {
+      expect(banner().dataset.tone).toBe("error");
+      expect(globalThis.document.body.textContent).not.toMatch(/private-marker|Member ID: sam|already connected|Loading profile/);
+      expect(globalThis.document.querySelector('[role="dialog"], [data-image]')).toBeNull();
+      expect(button("Load more media")).toBeUndefined();
+      expect(button("Send connection request")).toBeUndefined();
+      expect(button("Connected")).toBeUndefined();
+    }
+
+    it.each([401, 403, 404, 410])("TC-PPL-009-A drops the open photo and private contact on invitation %i despite a late media page", async status => {
+      const onSessionInvalid = vi.fn();
+      await openShared(onSessionInvalid);
+      let finish;
+      send.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+        .mockResolvedValueOnce(Response.json({ message: "private-marker" }, { status }));
+      await press("Load more media");
+      await press("Send connection request");
+      expectProfileCleared();
+      expect(onSessionInvalid).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
+      await act(async () => finish(photoPage()));
+      expectProfileCleared();
+    });
+
+    it.each(["7", "5", "16"])("TC-PPL-009-A removes a confirmed connection and shared details on gallery continuation refusal %s", async status => {
+      const onSessionInvalid = vi.fn();
+      await openShared(onSessionInvalid);
+      send.mockResolvedValueOnce(Response.json(accepted, { status: 201 }))
+        .mockResolvedValueOnce(rpcResponse([], status));
+      await press("Send connection request");
+      expect(button("Connected").disabled).toBe(true);
+      await press("Load more media");
+      expectProfileCleared();
+      expect(onSessionInvalid).toHaveBeenCalledTimes(status === "16" ? 1 : 0);
+    });
+
+    it("TC-PPL-009-A ignores an older invitation confirmation after gallery access is revoked", async () => {
+      await openShared();
+      let finish;
+      send.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+        .mockResolvedValueOnce(rpcResponse([], "7"));
+      await press("Send connection request");
+      await press("Load more media");
+      expectProfileCleared();
+      await act(async () => finish(Response.json(accepted, { status: 201 })));
+      expectProfileCleared();
+    });
+
+    it("TC-PPL-009-A drops a prior contact grant on first gallery refusal", async () => {
+      send.mockResolvedValueOnce(profileReply("sam", true)).mockResolvedValueOnce(rpcResponse([], "7"));
+      await render(PublicProfileScreen, { targetUserId: "sam" });
+      expectProfileCleared();
+    });
+
+    it("preserves an unrelated member’s public profile and pending invitation on ordinary first gallery denial", async () => {
+      let finishGallery, finishRequest;
+      send.mockResolvedValueOnce(profileReply("sam"))
+        .mockImplementationOnce(() => new Promise(resolve => { finishGallery = resolve; }))
+        .mockImplementationOnce(() => new Promise(resolve => { finishRequest = resolve; }));
+      await render(PublicProfileScreen, { targetUserId: "Sam" });
+      await press("Send connection request");
+      expect(JSON.parse(requests()[0][1].body)).toEqual({ targetUserId: "sam" });
+      await act(async () => finishGallery(rpcResponse([], "7")));
+      expect(globalThis.document.querySelector('[data-tone="info"]')?.textContent)
+        .toBe("Connect with this member to see their approved photos and videos.");
+      expect(globalThis.document.querySelector('[data-tone="error"]')).toBeNull();
+      expect(button("Sending request…").disabled).toBe(true);
+      await act(async () => finishRequest(Response.json(invitation, { status: 201 })));
+      expect(button("Request pending").disabled).toBe(true);
+      expect(globalThis.document.querySelector('[data-tone="info"]')?.textContent)
+        .toBe("Only connections can see approved photos and videos.");
+      expect(globalThis.document.body.textContent).toContain("Phone · masked");
+      expect(globalThis.document.body.textContent).not.toContain("private-marker");
+    });
+
+    async function openInline(onSessionInvalid) {
+      const row = { ...accepted, requestedAt: "2026-01-01T00:00:00Z",
+        displayName: "Sam", serviceCategories: [] };
+      send.mockImplementation(async url => page(url.endsWith("/people/accepted") ? [row] : []));
+      await render(ConnectionsScreen, { onSessionInvalid });
+      send.mockResolvedValueOnce(photoPage());
+      await press("View profile media");
+      await press("Open full size");
+      expect(globalThis.document.querySelector('[role="dialog"] [data-image]')).toBeTruthy();
+    }
+
+    it.each(["7", "5", "16"])("TC-PPL-009-A closes inline media before token revalidation and handles refusal %s", async status => {
+      const onSessionInvalid = vi.fn();
+      await openInline(onSessionInvalid);
+      let finish;
+      send.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      await render(ConnectionsScreen, { accessToken: "renewed", onSessionInvalid });
+      expect(globalThis.document.querySelector('[role="dialog"], [data-image]')).toBeNull();
+      expect(globalThis.document.body.textContent).toContain("Loading photos and videos");
+      await act(async () => finish(rpcResponse([], status)));
+      expect(banner().dataset.tone).toBe("error");
+      expect(globalThis.document.body.textContent).not.toContain("No approved profile media yet.");
+      expect(globalThis.document.querySelector('[role="dialog"], [data-image]')).toBeNull();
+      expect(onSessionInvalid).toHaveBeenCalledTimes(status === "16" ? 1 : 0);
+      if (status !== "16") {
+        send.mockResolvedValueOnce(photoPage());
+        await press("Retry loading media");
+        expect(send.mock.calls.at(-1)[1].headers.Authorization).toBe("Bearer renewed");
+        expect(banner()).toBeNull();
+        expect(button("Open full size")).toBeDefined();
+        expect(globalThis.document.querySelector('[role="dialog"]')).toBeNull();
+      }
+    });
+
+    it("TC-PPL-009-A ignores old inline photos after backgrounding and losing access", async () => {
+      await openInline(vi.fn());
+      const change = state => act(async () => {
+        for (const notify of appEvents.change) notify(state);
+      });
+      await change("background");
+      expect(globalThis.document.querySelector('[role="dialog"], [data-image]')).toBeNull();
+      let finish;
+      send.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+        .mockResolvedValueOnce(rpcResponse([], "7"));
+      await change("active");
+      await change("inactive");
+      await change("active");
+      expect(banner().dataset.tone).toBe("error");
+      await act(async () => finish(photoPage()));
+      expect(globalThis.document.querySelector('[role="dialog"], [data-image]')).toBeNull();
+      expect(banner().dataset.tone).toBe("error");
+    });
+
+    it.each(results)("reflects %s on the profile without granting access", async (row, label, message) => {
+      await open("sam");
+      expect(banner()).toBeNull();
+      send.mockResolvedValueOnce(Response.json(row, { status: 201 }));
+      await press("Send connection request");
+      expect(banner().textContent).toBe(message);
+      expect(banner().dataset.tone).toBe("success");
+      expect(button(label).disabled).toBe(true);
+      await press(label);
+      expect(globalThis.document.body.textContent).toContain("Review your requests and connections in People.");
+      expect(globalThis.document.body.textContent).not.toMatch(/private-marker|Send a connection request|Request sent/);
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(JSON.parse(requests()[0][1].body)).toEqual({ targetUserId: "sam" });
+    });
+
+    it.each(results)("reports the same result in People and refreshes the directory for %s", async (row, _label, message, action) => {
+      send.mockImplementation(async url => {
+        if (url.endsWith("/connections/request")) return Response.json(row, { status: 201 });
+        if (url.includes("/people/members")) return page([{
+          userId: "sam", displayName: "Sam", serviceCategories: [], invitationId: row.invitationId,
+          action: requests().length ? action : "connect"
+        }]);
+        return page([]);
+      });
+      await render(ConnectionsScreen);
+      await fill("Find a person", "sam");
+      await press("Search people");
+      await press("Send request");
+      expect(banner().textContent).toBe(message);
+      expect(button("Send request")).toBeUndefined();
+      expect(requests()).toHaveLength(1);
+      if (action === "respond") expect(button("Accept request")).toBeDefined();
+    });
+
+    it.each(["profile", "session"])("refreshes People without publishing a late reply after a %s change", async change => {
+      let finish;
+      let connected = false;
+      const onSessionInvalid = vi.fn();
+      send.mockImplementation(async url => {
+        if (url.endsWith("/connections/request")) return new Promise(resolve => { finish = resolve; });
+        if (url.includes("/people/members")) return page([{
+          userId: "sam", displayName: "Sam", serviceCategories: [], action: connected ? "connected" : "connect"
+        }]);
+        return page([]);
+      });
+      await render(ConnectionsScreen, { onSessionInvalid });
+      await fill("Find a person", "sam");
+      await press("Search people");
+      await press("Send request");
+      expect(button("Send request").disabled).toBe(true);
+      if (change === "profile") {
+        await render(ConnectionsScreen, { onSessionInvalid, active: false });
+        await render(ConnectionsScreen, { onSessionInvalid });
+      } else {
+        await render(ConnectionsScreen, { onSessionInvalid, accessToken: "renewed" });
+      }
+      connected = true;
+      await act(async () => finish(change === "profile" ? Response.json(invitation, { status: 201 }) : new Response(null, { status: 401 })));
+      expect(onSessionInvalid).not.toHaveBeenCalled();
+      expect(banner()).toBeNull();
+      expect(globalThis.document.body.textContent).toContain("Connected");
+      expect(button("Send request")).toBeUndefined();
+      const latest = send.mock.calls.filter(([url]) => url.includes("/people/members")).at(-1);
+      expect(latest[1].headers.get("Authorization")).toBe(change === "profile" ? "Bearer viewer-token" : "Bearer renewed");
+    });
+
+    it("requires a fresh profile after refusal and reports a declined replay without suggesting another send", async () => {
+      await open("sam");
+      send.mockResolvedValueOnce(Response.json({ message: "private-marker" }, { status: 403 }))
+        .mockResolvedValueOnce(profileReply("sam"))
+        .mockResolvedValueOnce(rpcPage(20))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }))
+        .mockResolvedValueOnce(Response.json(closed, { status: 201 }));
+      await press("Send connection request");
+      expectProfileCleared();
+      expect(banner().textContent).toContain("don’t have permission");
+      await press("Refresh profile");
+      await press("Send connection request");
+      expect(banner().dataset.tone).toBe("error");
+      expect(banner().textContent).toContain("Couldn’t confirm this connection");
+      await press("Send connection request");
+      expect(banner().dataset.tone).toBe("info");
+      expect(banner().textContent).toBe("This connection request is no longer pending.");
+      expect(button("Request closed").disabled).toBe(true);
+      await press("Request closed");
+      expect(requests()).toHaveLength(3);
+      const keys = requests().map(([, init]) => init.headers.get("Idempotency-Key"));
+      expect(keys[1]).toBeTruthy();
+      expect(keys[2]).toBe(keys[1]);
+      expect(globalThis.document.body.textContent).not.toContain("private-marker");
+    });
+
+    it.each(["profile", "session"])("ignores double taps and a late reply after a %s change", async change => {
+      const onSessionInvalid = vi.fn();
+      await open("sam", { onSessionInvalid });
+      let finish;
+      send.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      await act(async () => {
+        const control = button("Send connection request");
+        control.click();
+        control.click();
+      });
+      expect(requests()).toHaveLength(1);
+      expect(button("Sending request…").disabled).toBe(true);
+      if (change === "profile") await open("alex", { onSessionInvalid });
+      else await open("sam", { onSessionInvalid, accessToken: "refreshed" });
+      await act(async () => finish(change === "profile" ? Response.json(invitation, { status: 201 }) : new Response(null, { status: 401 })));
+      expect(onSessionInvalid).not.toHaveBeenCalled();
+      expect(banner()).toBeNull();
+      expect(button("Send connection request").disabled).toBe(false);
+    });
+
+    it("does not offer a request on the viewer’s own profile", async () => {
+      await open("viewer");
+      expect(button("Send connection request")).toBeUndefined();
+      expect(requests()).toHaveLength(0);
+    });
   });
 
   describe.each(markets)("%s · %i cards", (trade, count) => {

@@ -80,17 +80,15 @@ public class JobsService {
     if (minSeekerRating != null && minSeekerRating > 0) return List.of();
     boolean canIncludePublic = !"connections_only".equals(visibility)
         && Arrays.asList(effectiveStatuses.split(",")).contains("posted");
-    var indexed = !jobsSearchService.usePostgresRanking() && canIncludePublic
-        ? jobsSearchService.searchJobIds(new JobsSearchService.SearchCriteria(rawQuery, rawCategory, rawLocationText, limit))
-        : new JobsSearchService.SearchResult(false, List.of());
-
-    // In mixed queries the public index only supplies ranking hints. SQL resolves the full audience.
-    boolean onlyIndexCandidates = indexed.available() && "public".equals(visibility)
-        && "posted".equals(effectiveStatuses) && rawQuery == null && rawLocationText == null
-        && latitude == null;
-    if (onlyIndexCandidates && indexed.ids().isEmpty()) return List.of();
-    String[] preferredIds = indexed.available() ? indexed.ids().toArray(String[]::new) : null;
-    return jobRepository.searchVisible(preferredIds, onlyIndexCandidates, userId, q, rawQuery, category, locationText, minSeekerRating,
+    // The public index can break keyword ties, never determine membership.
+    // A full but stale index can omit eligible jobs just as an empty one can.
+    String[] preferredIds = null;
+    if (rawQuery != null && canIncludePublic && !jobsSearchService.usePostgresRanking()) {
+      var indexed = jobsSearchService.searchJobIds(
+          new JobsSearchService.SearchCriteria(rawQuery, rawCategory, rawLocationText, limit));
+      if (indexed.available() && !indexed.ids().isEmpty()) preferredIds = indexed.ids().toArray(String[]::new);
+    }
+    return jobRepository.searchVisible(preferredIds, userId, q, rawQuery, category, locationText, minSeekerRating,
         effectiveStatuses, visibility, latitude, longitude, radiusKm, limit)
         .stream().map(row -> publicJobRecord(row, userId)).toList();
   }

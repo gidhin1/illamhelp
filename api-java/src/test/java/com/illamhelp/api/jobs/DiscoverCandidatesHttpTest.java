@@ -211,6 +211,29 @@ class DiscoverCandidatesHttpTest extends MemberHttpContract {
     assertThat(candidates.authorize(ids,viewer,filters,intent,null,null,100)).isEmpty();
   }
 
+  @Test void staleRankedHitsStillSignalLossAndNeverExposeRevokedJobs() {
+    var ranked = new JobLists.Filters(null,null,null,null,null,null,JobLists.Sort.recommended);
+    var intent = candidates.resolve(viewer, ranked);
+    var simulated = org.mockito.Mockito.spy(candidates);
+    var ids = java.util.stream.IntStream.range(0, 150)
+        .mapToObj(n -> new ScopedListCursor.Position(java.time.Instant.EPOCH.minusSeconds(n), UUID.randomUUID()))
+        .toList();
+    var recent = DiscoverCandidates.Source.RECENT;
+    org.mockito.Mockito.doReturn(ids.subList(0,75)).when(simulated).fetch(recent, viewer, ranked, intent, null);
+    org.mockito.Mockito.doReturn(ids.subList(75,150)).when(simulated).fetch(recent, viewer, ranked, intent, ids.get(74));
+    database.update("""
+        INSERT INTO jobs(id,seeker_user_id,title,category,description,location_text,location_label)
+        VALUES (?,?,'Repair','plumbing','Fix leak','Pune','Pune')
+        """, ids.getFirst().id(), poster);
+    var result = simulated.retrieve(viewer, ranked, null, 200);
+    assertThat(result.partial()).isTrue();
+    assertThat(result.cards()).extracting(JobLists.Card::id).containsExactly(ids.getFirst().id());
+    database.update("UPDATE jobs SET status='closed' WHERE id=?", ids.getFirst().id());
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> simulated.retrieve(viewer, ranked, null, 200))
+        .isInstanceOfSatisfying(com.illamhelp.api.common.ApiException.class,
+            error -> assertThat(error.status().value()).isEqualTo(503));
+  }
+
   @Test void slowLexicalSourceReturnsOnlyVerifiedCardsOrARetryableFailure() throws Exception {
     market();
     try (var connection=dataSource.getConnection(); var lock=connection.createStatement()) {

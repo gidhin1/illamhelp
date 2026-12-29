@@ -23,6 +23,7 @@ vi.mock("../src/components", () => ({
   SectionCard: ({ children }) => children, SkeletonCard: () => null
 }));
 vi.mock("../src/analytics", () => ({ captureAnalytics: () => vi.fn() }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => globalThis.crypto.randomUUID() }));
 vi.mock("../src/api", async importOriginal => ({
   ...await importOriginal(),
   listConsentRequestsPage: vi.fn(), grantConsent: vi.fn(), requestConsentAccess: vi.fn(),

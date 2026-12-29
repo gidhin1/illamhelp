@@ -5,7 +5,8 @@ import {
   checkUnreadCount, memberCommands, profileEditCount, safeResponseMessage,
   type ProfileContactKey, type ProfilePatch, type ProfileSharingPage, type SafetyReportInput
 } from "@illamhelp/shared-types";
-import { peoplePath, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
+import { checkedConnectionRequest, connectionRequestState, peoplePath, type PeopleMode, type PeopleQuery,
+  type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { readApplicants, readJobInventory, type JobListSection, type JobFilters } from "@illamhelp/shared-types";
 import { CONFIRMED_LOGIN_HEADER, hostedMarkerFor } from "./member-session";
 import { captureMemberExpiry } from "./session-expiry";
@@ -251,7 +252,7 @@ async function apiRequest<T>(
 }
 
 async function sendMemberCommand<T>(
-  path: string, options: RequestInit, accessToken?: string, checkReceipt?: (result: T) => T
+  path: string, options: RequestInit, accessToken?: string, checkReceipt?: (result: T) => T, expectedStatus?: number
 ): Promise<T> {
   const requireLogin = memberCommands.captureLogin();
   const guard = path === "/jobs" || path.startsWith("/jobs/")
@@ -262,7 +263,7 @@ async function sendMemberCommand<T>(
     guard?.();
     const headers = new Headers(options.headers);
     headers.set("Idempotency-Key", key);
-    const result = await sendRequest<T>(path, { ...options, headers }, accessToken);
+    const result = await sendRequest<T>(path, { ...options, headers }, accessToken, expectedStatus);
     return checkReceipt ? checkReceipt(result) : result;
   });
 }
@@ -599,20 +600,24 @@ export function listConnections(
 }
 
 export function requestConnection(
-  { targetUserId }: { targetUserId: string },
+  { targetUserId, viewerId }: { targetUserId: string; viewerId: string },
   accessToken: string,
   source: "profile" | "search" = "profile"
 ): Promise<ConnectionRecord> {
   const trackEvent = captureAnalytics();
-  return apiRequest<ConnectionRecord>(
+  return sendMemberCommand<ConnectionRecord>(
     "/connections/request",
     {
       method: "POST",
       body: JSON.stringify({ targetUserId })
     },
-    accessToken
+    accessToken,
+    row => checkedConnectionRequest(row, viewerId, targetUserId),
+    201
   ).then((connection) => {
-    trackEvent("connection_requested", { surface: "web", source });
+    if (connectionRequestState(connection, viewerId, targetUserId) === "outgoing") {
+      trackEvent("connection_requested", { surface: "web", source });
+    }
     return connection;
   });
 }

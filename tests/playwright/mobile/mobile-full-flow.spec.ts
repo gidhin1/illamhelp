@@ -418,7 +418,7 @@ async function inviteMember(sender: Page, recipient: Page, customId?: string) {
   await sender.getByTestId("connections-target-user-id").fill(handle);
   await sender.getByTestId("connections-search-submit").click();
   await sender.getByTestId(`connections-match-request-${handle}`).click();
-  await expect(sender.getByText("Connection request sent.", { exact: true })).toBeVisible();
+  await expect(sender.getByText("Your connection request is pending.", { exact: true })).toBeVisible();
   await openDrawer(recipient);
   await recipient.getByTestId("drawer-nav-people").click();
   return { handle, senderId };

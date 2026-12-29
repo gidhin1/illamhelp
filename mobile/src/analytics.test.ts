@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AnalyticsEventPayload } from "@illamhelp/shared-types";
 import { rpcAsset } from "../../packages/media-client/test/fixture";
+import { invitationReceipt } from "../../packages/shared-types/test/connection-fixture";
 
 vi.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
@@ -92,6 +93,7 @@ describe("mobile analytics", () => {
         await hold;
         if (url.endsWith("/auth/register")) return Response.json({ code: "EMAIL_VERIFICATION_REQUIRED" }, { status: 202 });
         if (url.endsWith("/CompleteUpload")) return rpcAsset("approved", "image", media++ ? "profile" : "job");
+        if (url.endsWith("/connections/request")) return Response.json(invitationReceipt("private_A", "private"), { status: 201 });
         if (url.endsWith("/jobs")) return new Response(JSON.stringify({
           id: "ae339bb4-5f60-4892-b400-14812906cc66", seekerUserId: "owner", status: "posted", category: "repair",
           title: "private", description: "private", locationText: "private", visibility: "public"
@@ -108,7 +110,7 @@ describe("mobile analytics", () => {
         () => api.login({ username: "private", password: "private" }),
         () => api.createJob({ category: "repair", title: "private", description: "private", locationText: "private", visibility: "public" }, "token"),
         () => api.applyToJob("job", {}, "token"),
-        () => api.requestConnection({ targetUserId: "private" }, "token"),
+        () => api.requestConnection({ targetUserId: "private", viewerId: "private_A" }, "token"),
         () => api.acceptConnection("invitation", "token"),
         () => api.updateMyProfile({ editToken: "private", firstName: "private" }, "token"),
         () => api.requestConsentAccess({ ownerUserId: "owner", connectionId: "pair", requestedFields: ["phone"], purpose: "private" }, "token"),
@@ -145,6 +147,28 @@ describe("mobile analytics", () => {
       expect(JSON.stringify(sdk.logEvent.mock.calls)).not.toContain("private");
     }
   );
+
+  it("tracks only a confirmed outgoing invitation and never includes either member ID", async () => {
+    const sdk = installBridge();
+    const analytics = await loadAnalytics();
+    const { requestConnection } = await import("./api");
+    analytics.restoreAnalyticsConsent(grant);
+    const intent = { viewerId: "private_A", targetUserId: "private_B" };
+    const row = invitationReceipt(intent.viewerId, intent.targetUserId);
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json(row, { status: 202 }))
+      .mockResolvedValueOnce(Response.json({ ...row, userAId: "other" }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json(invitationReceipt(intent.viewerId, intent.targetUserId, "declined"), { status: 201 }))
+      .mockResolvedValueOnce(Response.json(invitationReceipt(intent.viewerId, intent.targetUserId, "accepted"), { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ ...row, requestedByUserId: intent.targetUserId }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json(row, { status: 201 })));
+    await expect(requestConnection(intent, "token")).rejects.toThrow();
+    await expect(requestConnection(intent, "token")).rejects.toThrow();
+    for (let index = 0; index < 3; index++) await requestConnection(intent, "token");
+    expect(sdk.logEvent).not.toHaveBeenCalled();
+    await requestConnection(intent, "token", "search");
+    expect(sdk.logEvent).toHaveBeenCalledExactlyOnceWith("connection_requested", { surface: "mobile", source: "search" });
+  });
 
   it("sends only permitted fields and screen names to a reset-capable bridge", async () => {
     const sdk = installBridge();

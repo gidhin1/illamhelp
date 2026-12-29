@@ -4,6 +4,7 @@ import { createMediaClient } from "@illamhelp/media-client";
 import { createSessionRefresh, createSessionTracker } from "./session-refresh";
 import { shouldForceSignOut } from "./utils";
 
+vi.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 vi.mock("./analytics", () => ({ captureAnalytics: () => vi.fn() }));
 

@@ -56,8 +56,7 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
       LEFT JOIN ranked_ids ranked ON ranked.id = j.id
       LEFT JOIN public_areas area ON area.canonical = j.discover_area
       CROSS JOIN search_terms search
-      WHERE (NOT :onlyIndexCandidates OR ranked.id IS NOT NULL)
-        AND (j.seeker_user_id = cast(:userId as uuid) OR j.assigned_provider_user_id = cast(:userId as uuid)
+      WHERE (j.seeker_user_id = cast(:userId as uuid) OR j.assigned_provider_user_id = cast(:userId as uuid)
         OR (j.status = 'posted' AND job_audience_allows(j.seeker_user_id, cast(:userId as uuid), j.visibility)))
         AND (j.seeker_user_id = cast(:userId as uuid) OR j.assigned_provider_user_id = cast(:userId as uuid)
           OR NOT EXISTS (SELECT 1 FROM job_applications mine WHERE mine.job_id = j.id
@@ -85,7 +84,7 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
                  word_similarity(search.keyword, lower(j.location_label))) DESC NULLS LAST,
         j.created_at DESC, j.id DESC LIMIT :limit
       """, nativeQuery = true)
-  List<Map<String, Object>> searchVisible(@Param("preferredIds") String[] preferredIds, @Param("onlyIndexCandidates") boolean onlyIndexCandidates, @Param("userId") String userId, @Param("q") String query,
+  List<Map<String, Object>> searchVisible(@Param("preferredIds") String[] preferredIds, @Param("userId") String userId, @Param("q") String query,
       @Param("rankedQuery") String rankedQuery, @Param("category") String category,
       @Param("locationText") String locationText, @Param("minSeekerRating") Double minSeekerRating, @Param("statuses") String statuses,
       @Param("visibility") String visibility, @Param("latitude") Double latitude,

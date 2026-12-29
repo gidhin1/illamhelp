@@ -48,7 +48,7 @@ UPDATE jobs SET status = 'accepted', assigned_provider_user_id = '{viewer}',
   accepted_application_id = '00000000-0000-0000-0000-000000000004' WHERE title = 'Old plumber job';
 """
 
-defaults = dict(preferredIds="NULL", onlyIndexCandidates="FALSE", userId=f"'{viewer}'", q="NULL", rankedQuery="NULL",
+defaults = dict(preferredIds="NULL", userId=f"'{viewer}'", q="NULL", rankedQuery="NULL",
                 category="NULL", locationText="NULL", minSeekerRating="NULL", statuses="'posted'",
                 visibility="NULL", latitude="NULL", longitude="NULL", radiusKm="NULL", limit="50")
 
@@ -70,9 +70,9 @@ checks = [
     check("public filter only", 2),
     check("empty public index cannot hide a legitimate connection-only text match", 1, userId=f"'{owner}'",
           q="'%private job%'", rankedQuery="'private job'", preferredIds="ARRAY[]::text[]"),
-    check("restricted index hint cannot authorize a card", 0, onlyIndexCandidates="TRUE",
+    check("restricted index hint cannot authorize a card", 0, visibility="'connections_only'",
           preferredIds="ARRAY(SELECT id::text FROM jobs WHERE visibility='connections_only')"),
-    check("public inventory respects the candidate set", 1, onlyIndexCandidates="TRUE",
+    check("an incomplete index cannot hide other public matches", 2,
           preferredIds="ARRAY(SELECT id::text FROM jobs WHERE title='വയറിംഗ്')"),
     check("owner sees connection-only job", 3, userId=f"'{owner}'"),
     check("accepted connection sees connection-only job", 3, userId=f"'{member}'"),
@@ -89,7 +89,7 @@ checks = [
     check("unrated owner included at zero", 2, minSeekerRating="0"),
     check("unrated owner excluded for any positive minimum", 0, minSeekerRating="0.01"),
     check("unrated owner excluded at one", 0, minSeekerRating="1"),
-    check("index hints cannot establish rating", 0, minSeekerRating="5", onlyIndexCandidates="TRUE",
+    check("index hints cannot establish rating", 0, minSeekerRating="5",
           preferredIds="ARRAY(SELECT id::text FROM jobs)"),
     check("nearby radius", 2, latitude="9.93", longitude="76.27", radiusKm="5"),
     check("distant radius", 0, latitude="25.28", longitude="51.53", radiusKm="5"),

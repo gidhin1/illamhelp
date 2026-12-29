@@ -1,18 +1,18 @@
 "use client";
 
-import { formatUiError, PeoplePager, relationshipSections, SAFETY_COPY, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
+import { CONNECTION_REQUEST_UNCONFIRMED, connectionRequestResult, formatUiError, PeoplePager, relationshipSections, SAFETY_COPY, type PeopleMode, type PeopleQuery, type DirectoryMember, type RelationshipSection } from "@illamhelp/shared-types";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { rememberList, returningList, restoreListPosition } from "@/lib/list-return";
 import { useRouter } from "next/navigation";
-import { MediaPreviewGrid } from "@/components/media/MediaPreviewGrid";
+import { ProfileGallery, useProfileGallery } from "@/components/media/ProfileGallery";
 import { PageShell } from "@/components/PageShell";
 import { PersonSummary } from "@/components/PersonSummary";
 import { SafetyActions } from "@/components/SafetyActions";
 import { RequireSession } from "@/components/session/RequireSession";
 import { useSession } from "@/components/session/SessionProvider";
 import { Banner, Button, Card, Field, SectionHeader, StatusLabel, TextInput } from "@/components/ui/primitives";
-import { acceptConnection, blockConnection, declineConnection, formatDate, listPublicApprovedMediaPage, relationshipPage,
-  requestConnection, searchPeople, type PeopleRelationship, type PublicMediaAssetRecord } from "@/lib/api";
+import { acceptConnection, blockConnection, declineConnection, formatDate, relationshipPage,
+  requestConnection, searchPeople, type PeopleRelationship } from "@/lib/api";
 
 type Actions = {
   token: string; readToken: () => string;
@@ -90,15 +90,8 @@ function Directory({ mode, ...actions }: Actions & { mode: PeopleMode }) {
 }
 
 function ProfileMedia({ handle, token }: { handle: string; token: string }) {
-  const [items, setItems] = useState<PublicMediaAssetRecord[]>([]);
-  useEffect(() => {
-    let active = true;
-    void listPublicApprovedMediaPage(handle, token).then(page => {
-      if (active) setItems(page.items.filter(m => m.purpose === "profile"));
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [handle, token]);
-  return <MediaPreviewGrid reportable items={items} emptyText="No approved profile media yet." testId={`connection-profile-media-${handle}`} />;
+  const gallery = useProfileGallery(handle, token);
+  return <ProfileGallery reportable gallery={gallery} emptyText="No approved profile media yet." testId={`connection-profile-media-${handle}`} />;
 }
 
 function RelationshipCard({ row, section, me, ...actions }: Actions & { row: PeopleRelationship; section: RelationshipSection; me: string }) {
@@ -174,31 +167,54 @@ function People({ token, me }: { token: string; me: string }) {
   const [revision, refresh] = useState(0);
   const [mutation, changed] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ tone: "success" | "info" | "error"; text: string } | null>(null);
+  const liveToken = useRef(token);
+  const pending = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    liveToken.current = token;
+    setBusy(false);
+    setNotice(null);
+    return () => { pending.current = null; };
+  }, [token]);
   const act: Actions["act"] = async (action, id) => {
-    if (busy) return;
+    if (pending.current) return;
+    const operation = Symbol();
+    pending.current = operation;
     setBusy(true); setNotice(null);
     try {
-      let message: string;
       if (action === "request") {
-        const row = await requestConnection({ targetUserId: id }, token, "search");
-        message = row.status === "accepted" ? "You’re already connected." :
-          row.requestedByUserId === me ? "Connection request sent." : "This member has already invited you to connect.";
+        const row = await requestConnection({ targetUserId: id, viewerId: me }, token, "search");
+        if (pending.current !== operation) return;
+        const result = connectionRequestResult(row, me, id);
+        setNotice(result ? { tone: result.tone, text: result.message } :
+          { tone: "error", text: CONNECTION_REQUEST_UNCONFIRMED });
       } else {
         const operations = { accept: acceptConnection, decline: declineConnection, withdraw: declineConnection, block: blockConnection };
         await operations[action](id, token);
-        message = { accept: "Connection accepted.", decline: "Connection request declined.",
+        const message = { accept: "Connection accepted.", decline: "Connection request declined.",
           withdraw: "Connection request withdrawn.", block: "Person blocked." }[action];
+        if (pending.current === operation) setNotice({ tone: "success", text: message });
       }
-      setNotice({ error: false, text: message });
-    } catch (e) { setNotice({ error: true, text: formatUiError(e, "Refresh connections and try again.") }); }
-    finally { changed(n => n + 1); setBusy(false); }
+    } catch (e) {
+      if (pending.current !== operation) return;
+      setNotice({ tone: "error", text: formatUiError(e, action === "request" ? CONNECTION_REQUEST_UNCONFIRMED : "Refresh connections and try again.") });
+    } finally {
+      // Even an old request can commit. Recheck with current credentials without unlocking a newer action.
+      changed(n => n + 1);
+      if (pending.current === operation) {
+        pending.current = null;
+        setBusy(false);
+      }
+    }
   };
-  const liveToken = useRef(token);
-  useLayoutEffect(() => { liveToken.current = token; }, [token]);
   const readToken = useMemo(() => () => liveToken.current, []);
   const actions = { token, readToken, revision, mutation, busy, act, view,
-    blocked: () => { setNotice({ error: false, text: "Person blocked." }); changed(n => n + 1); },
+    blocked: () => {
+      pending.current = null;
+      setBusy(false);
+      setNotice({ tone: "success", text: "Person blocked." });
+      changed(n => n + 1);
+    },
     recordDepth: (key: string, pages: number) => { current.current.depths[key] = pages; },
     recordSearch: (query?: PeopleQuery) => { current.current.search = query; }, profile: (handle: string, anchor: string) => {
     const target = `/profile/${encodeURIComponent(handle)}`;
@@ -206,7 +222,7 @@ function People({ token, me }: { token: string; me: string }) {
     router.push(target);
   } };
   return <div ref={root} className="stack">
-    {notice ? <Banner tone={notice.error ? "error" : "success"}>{notice.text}</Banner> : null}
+    {notice ? <Banner tone={notice.tone}>{notice.text}</Banner> : null}
     <Card variant="action" className="stack">
       <div className="people-card-actions" role="group" aria-label="People search">
         {(["members", "workers"] as const).map(key => <Button key={key} variant={mode === key ? "primary" : "secondary"}

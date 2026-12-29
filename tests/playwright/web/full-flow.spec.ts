@@ -129,7 +129,7 @@ async function sendConnectionRequestByUi(page: Page, targetUserId: string): Prom
   await expect(matchCard).toBeVisible();
   await matchCard.getByRole("button", { name: "Send request", exact: true }).click();
 
-  await waitForSuccessMessage(page, "Connection request sent.");
+  await waitForSuccessMessage(page, "Your connection request is pending.");
 }
 
 async function findConnectionRow(page: Page, otherUserId: string): Promise<Locator> {

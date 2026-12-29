@@ -1,6 +1,13 @@
 import type { JSX } from "react";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppState, Image, ScrollView, StyleSheet, Text, View } from "react-native";
+import { isMemberId } from "@illamhelp/shared-types/registration";
+import {
+  CONNECTION_REQUEST_FOLLOW_UP,
+  CONNECTION_REQUEST_UNCONFIRMED,
+  connectionRequestResult,
+  type ConnectionRequestResult
+} from "@illamhelp/shared-types";
 
 import {
   AuthenticatedUser,
@@ -75,6 +82,12 @@ function profileLocation(profile: ProfileRecord): string {
   return [profile.city, profile.area].filter(Boolean).join(", ") || "Location not shared";
 }
 
+function deniedStatus(error: unknown) {
+  if (!(error instanceof Error)) return;
+  const status = "statusCode" in error ? error.statusCode : "status" in error ? error.status : undefined;
+  if (status === 401 || status === 403 || status === 404 || status === 410) return status;
+}
+
 export function PublicProfileScreen({
   accessToken,
   user,
@@ -93,11 +106,12 @@ export function PublicProfileScreen({
   const localStyles = useMemo(() => createLocalStyles(theme.colors), [theme.colors]);
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
   const [mediaAssets, setMediaAssets] = useState<PublicMediaAssetRecord[]>([]);
-  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<"restricted" | { message: string } | null>(null);
   const [mediaCursor, setMediaCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [requestMessage, setRequestMessage] = useState<string | null>(null);
+  const [requestResult, setRequestResult] = useState<ConnectionRequestResult | null>(null);
+  const [blocked, setBlocked] = useState(false);
   const [requestLoading, setRequestLoading] = useState(false);
   const contacts = profile && memberDetails(profile);
 
@@ -106,32 +120,37 @@ export function PublicProfileScreen({
     [mediaAssets]
   );
   const profilePicture = profileMedia.find((asset) => asset.kind === "image") ?? null;
-  const isOwnProfile = user.publicUserId === targetUserId;
+  const isOwnProfile = user.publicUserId.toLowerCase() === targetUserId.toLowerCase();
 
   const profileRead = useRef(0);
-  const onBlocked = () => {
+  const pendingRequest = useRef<number | null>(null);
+  // Close the gallery and invalidate both in-flight reads and invitation replies.
+  const clearProfile = useCallback(() => {
     profileRead.current++;
-    setProfile(null);
-    setMediaAssets([]);
-    setMediaCursor(null);
-    setLoading(false);
-    setError(null);
-    setRequestMessage("Member blocked.");
-  };
-  const loadProfile = useCallback(async (): Promise<void> => {
-    const read = ++profileRead.current;
-    setLoading(true);
+    pendingRequest.current = null;
     setProfile(null);
     setMediaAssets([]);
     setMediaCursor(null);
     setMediaError(null);
+    setLoading(false);
     setError(null);
-    setRequestMessage(null);
+    setRequestResult(null);
     setRequestLoading(false);
+    setBlocked(false);
+  }, []);
+  const onBlocked = () => {
+    clearProfile();
+    setBlocked(true);
+  };
+  const loadProfile = useCallback(async (): Promise<void> => {
+    clearProfile();
+    const read = profileRead.current;
+    setLoading(true);
     try {
       const profileRecord = await getProfileByUserId(targetUserId, accessToken);
       if (read !== profileRead.current) return;
-      if (profileRecord.userId !== targetUserId) {
+      if (targetUserId !== targetUserId.trim() || !isMemberId(targetUserId) || !isMemberId(profileRecord.userId) ||
+          profileRecord.userId.toLowerCase() !== targetUserId.toLowerCase()) {
         setError("Couldn’t confirm this profile. Go back to People and try again.");
         return;
       }
@@ -143,23 +162,24 @@ export function PublicProfileScreen({
         setMediaCursor(mediaPage.nextCursor);
       } catch (mediaFailure) {
         if (read !== profileRead.current) return;
-        if (shouldForceSignOut(mediaFailure)) throw mediaFailure;
-        setMediaError(asError(mediaFailure, "Couldn’t load photos and videos. Refresh this profile."));
+        // A stranger can read a public profile but cannot open its gallery.
+        const denied = deniedStatus(mediaFailure);
+        if (denied && (denied !== 403 || Object.values(profileRecord.visibility).some(Boolean))) throw mediaFailure;
+        setMediaError(denied === 403 ? "restricted" : {
+          message: asError(mediaFailure, "Couldn’t load photos and videos. Refresh this profile.")
+        });
       }
     } catch (requestError) {
       if (read !== profileRead.current) return;
-      const message = asError(requestError, "Couldn’t load this profile. Go back and try opening it again.");
-      setError(message);
-      setProfile(null);
-      setMediaAssets([]);
-      setMediaCursor(null);
+      clearProfile();
+      setError(asError(requestError, "Couldn’t load this profile. Go back and try opening it again."));
       if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {
       if (read === profileRead.current) setLoading(false);
     }
-  }, [accessToken, onSessionInvalid, targetUserId]);
+  }, [accessToken, clearProfile, onSessionInvalid, targetUserId, user.publicUserId]);
 
   useLayoutEffect(() => {
     if (AppState.currentState == null || AppState.currentState === "active") void loadProfile();
@@ -168,14 +188,11 @@ export function PublicProfileScreen({
         void loadProfile();
       } else {
         // Don't expose yesterday's permissions on the first frame after resume.
-        profileRead.current++;
-        setProfile(null);
-        setMediaAssets([]);
-        setMediaCursor(null);
+        clearProfile();
       }
     });
     return () => { profileRead.current++; subscription.remove(); };
-  }, [loadProfile]);
+  }, [clearProfile, loadProfile]);
 
   const loadMoreMedia = async (): Promise<void> => {
     if (!mediaCursor) return;
@@ -189,9 +206,15 @@ export function PublicProfileScreen({
       setMediaCursor(page.nextCursor);
     } catch (cause) {
       if (read !== profileRead.current) return;
-      setMediaAssets([]);
-      setMediaCursor(null);
-      setMediaError(asError(cause, "Couldn’t load photos and videos. Refresh this profile."));
+      const message = asError(cause, "Couldn’t load photos and videos. Refresh this profile.");
+      if (deniedStatus(cause)) {
+        clearProfile();
+        setError(message);
+      } else {
+        setMediaAssets([]);
+        setMediaCursor(null);
+        setMediaError({ message });
+      }
       if (shouldForceSignOut(cause)) onSessionInvalid();
     } finally {
       if (read === profileRead.current) setLoading(false);
@@ -200,21 +223,28 @@ export function PublicProfileScreen({
 
   const onRequestConnection = async (): Promise<void> => {
     const read = profileRead.current;
+    if (!profile || isOwnProfile || requestResult || pendingRequest.current === read) return;
+    pendingRequest.current = read;
     setRequestLoading(true);
-    setRequestMessage(null);
     setError(null);
     try {
-      await requestConnection({ targetUserId }, accessToken);
-      if (read === profileRead.current) setRequestMessage("Connection request sent.");
+      const row = await requestConnection({ targetUserId: profile.userId, viewerId: user.publicUserId }, accessToken);
+      if (read !== profileRead.current) return;
+      const result = connectionRequestResult(row, user.publicUserId, profile.userId);
+      if (result) setRequestResult(result);
+      else setError(CONNECTION_REQUEST_UNCONFIRMED);
     } catch (requestError) {
       if (read !== profileRead.current) return;
-      const message = asError(requestError, "Couldn’t send the request. Return to People and check your connection status.");
-      setError(message);
+      if (deniedStatus(requestError)) clearProfile();
+      setError(asError(requestError, CONNECTION_REQUEST_UNCONFIRMED));
       if (shouldForceSignOut(requestError)) {
         onSessionInvalid();
       }
     } finally {
-      if (read === profileRead.current) setRequestLoading(false);
+      if (read === profileRead.current) {
+        pendingRequest.current = null;
+        setRequestLoading(false);
+      }
     }
   };
 
@@ -233,7 +263,10 @@ export function PublicProfileScreen({
       </View>
       <AppButton label="Back to people" onPress={onBack} variant="ghost" testID="public-profile-back" />
       {error ? <Banner tone="error" message={error} testID="public-profile-error" /> : null}
-      {requestMessage ? <Banner tone="success" message={requestMessage} testID="public-profile-success" /> : null}
+      {error && !profile ? <AppButton label="Refresh profile" onPress={() => void loadProfile()} variant="secondary" /> : null}
+      {blocked ? <Banner tone="success" message="Member blocked." testID="public-profile-success" /> : null}
+      {requestResult ? <Banner tone={requestResult.tone} message={requestResult.message}
+        testID={`public-profile-${requestResult.tone}`} /> : null}
       {loading ? <Text style={styles.cardBodyMuted}>Loading profile...</Text> : null}
       {!isOwnProfile && (profile || error) ? (
         <SafetyActions key={targetUserId} accessToken={accessToken} onSessionInvalid={onSessionInvalid}
@@ -267,7 +300,11 @@ export function PublicProfileScreen({
           <SectionCard variant="record" title="Approved photos and videos">
             {mediaError ? (
               <>
-                <Banner tone="error" message={mediaError} />
+                {mediaError === "restricted" ? (
+                  <Banner tone="info" message={requestResult
+                    ? "Only connections can see approved photos and videos."
+                    : "Connect with this member to see their approved photos and videos."} />
+                ) : <Banner tone="error" message={mediaError.message} />}
                 <AppButton label="Refresh profile" onPress={() => void loadProfile()} variant="secondary" />
               </>
             ) : loading && !profileMedia.length ? <Text style={styles.cardBodyMuted}>Loading photos and videos…</Text> : (
@@ -308,16 +345,17 @@ export function PublicProfileScreen({
 
           <SectionCard title="Connection request">
             <Text style={styles.cardBodyMuted}>
-              {isOwnProfile ? "This is your own profile." : "Send a connection request before asking for private contact details."}
+              {isOwnProfile ? "This is your own profile." : requestResult ? CONNECTION_REQUEST_FOLLOW_UP :
+                "Send a connection request before asking for private contact details."}
             </Text>
             {!isOwnProfile ? (
               <AppButton
-                label={requestMessage ? "Request sent" : requestLoading ? "Sending request…" : "Send connection request"}
+                label={requestResult?.label ?? (requestLoading ? "Sending request…" : "Send connection request")}
                 onPress={() => {
                   void onRequestConnection();
                 }}
                 loading={requestLoading}
-                disabled={requestLoading || !!requestMessage}
+                disabled={requestLoading || !!requestResult}
                 testID="public-profile-request"
               />
             ) : null}
