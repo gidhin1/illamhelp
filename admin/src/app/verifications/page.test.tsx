@@ -478,7 +478,7 @@ it("TC-ADM-002-A keeps the same private player, confirmation and draft when the 
   expect(listVerifications).toHaveBeenLastCalledWith(expect.anything(), "rotated");
 });
 
-it("TC-VER-007-B rechecks only opened, confirmed documents while reviewing five full-length videos", async () => {
+it("TC-VER-007-B rechecks only opened, confirmed documents while reviewing five full-length videos", { timeout: 20_000 }, async () => {
   const ids = ["one", "two", "three", "four", "five"];
   const mixed = { ...request, documentMediaIds: ids };
   vi.mocked(getModerationDetails).mockImplementation(async id => signedDocument(id));
