@@ -70,7 +70,7 @@ class PackageInputsTest(unittest.TestCase):
         meta = {"name": name, "dist-tags": {"latest": version}, "versions": {}, "time": {}, "cachedAt": NOW_MS}
         versions = [(version, age)]
         if downgrade:
-            versions.insert(0, ("11.0.9", timedelta(days=30)))
+            versions.insert(0, ("1.4.4", timedelta(days=30)))
         for selected, elapsed in versions:
             meta["time"][selected] = (NOW - elapsed).isoformat(timespec="milliseconds").replace("+00:00", "Z")
             digest = base64.b64encode(hashlib.sha512(selected.encode()).digest()).decode()
@@ -83,7 +83,7 @@ class PackageInputsTest(unittest.TestCase):
             self.assertIn(f"{name}@{version}:", (root / "pnpm-lock.yaml").read_text())
 
     def test_resolver_age_and_single_exception(self):  # TC-QAQ-005-B
-        for key, expected in (("minimumReleaseAge", 10080), ("minimumReleaseAgeExclude", ["minimatch@11.0.10"]),
+        for key, expected in (("minimumReleaseAge", 10080), ("minimumReleaseAgeExclude", ["node-forge@1.5.0"]),
                               ("trustPolicy", "no-downgrade")):
             observed = subprocess.check_output([*self.command, "config", "get", key, "--json"], env=self.env,
                                                cwd=ROOT, text=True, timeout=20)
@@ -92,9 +92,12 @@ class PackageInputsTest(unittest.TestCase):
         self.candidate("example", "1.0.0", timedelta(minutes=10079), "NO_MATURE_MATCHING_VERSION")
         self.candidate("example", "1.0.0", wait - timedelta(milliseconds=1), "NO_MATURE_MATCHING_VERSION")
         self.candidate("example", "1.0.0", wait)
-        self.candidate("minimatch", "11.0.10", timedelta(minutes=1))
+        self.assertEqual(MANIFEST["pnpm"]["overrides"]["node-forge"], "1.5.0")
+        self.candidate("node-forge", "1.5.0", timedelta(minutes=1))
+        self.candidate("node-forge", "1.5.1", timedelta(minutes=1), "NO_MATURE_MATCHING_VERSION")
+        self.candidate("node-forge", "1.5.0", timedelta(minutes=1), "TRUST_DOWNGRADE", downgrade=True)
+        self.candidate("minimatch", "11.0.10", timedelta(minutes=1), "NO_MATURE_MATCHING_VERSION")
         self.candidate("minimatch", "11.0.11", timedelta(minutes=1), "NO_MATURE_MATCHING_VERSION")
-        self.candidate("minimatch", "11.0.10", timedelta(minutes=1), "TRUST_DOWNGRADE", downgrade=True)
 
     def test_frozen_inputs_reject_manifest_override_and_patch_drift(self):  # TC-QAQ-005-B
         root = self.workspace()
