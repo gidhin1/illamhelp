@@ -121,65 +121,53 @@ export function MediaPreviewList({
             style={styles.mediaPreviewCard}
             testID={testID ? `${testID}-item` : undefined}
           >
-            <View style={styles.mediaPreviewFrame}>
             {asset.kind === "image" ? (
               <Pressable
                 style={({ pressed }) => [
-                  styles.mediaPreviewImage,
+                  styles.mediaPhotoAction,
                   pressed ? styles.mediaPreviewCardPressed : null
                 ]}
                 onPress={() => {
                   setCurrentIndex(index);
                   setActiveId(asset.id);
                 }}
+                accessible
                 accessibilityRole="button"
                 accessibilityLabel={`Open full size: ${purposeLabel(asset.purpose)} photo`}
               >
                 <Image
                   source={{ uri: asset.downloadUrl }}
-                  style={styles.mediaPreviewImage}
+                  style={styles.mediaPreviewFrame}
                   resizeMode="cover"
-                  accessibilityLabel={`Approved ${purposeLabel(asset.purpose)} photo`}
+                  accessible={false}
                 />
+                <Text style={styles.mediaPhotoCaption}>Open full size</Text>
               </Pressable>
-            ) : deferVideo ? (
-              <View style={styles.mediaSelectionVideo}>
-                <Text style={styles.mediaPreviewVideoLabel}>Approved video</Text>
-              </View>
             ) : (
-              <VideoSurface
-                uri={asset.downloadUrl}
-                fit="cover"
-                muted
-                autoPlay={false}
-                accessibilityLabel={`Approved ${purposeLabel(asset.purpose)} video`}
-              />
-            )}
-              <View style={styles.mediaKindPill}>
-                <Text style={styles.mediaKindPillText}>{asset.kind === "image" ? "Photo" : "Video"}</Text>
-              </View>
-              {asset.kind === "video" && !deferVideo ? (
-                <View style={styles.mediaPlayPill} pointerEvents="none">
-                  <Text style={styles.mediaKindPillText}>Play</Text>
+              <View style={styles.mediaPreviewFrame}>
+                {deferVideo ? (
+                  <View style={styles.mediaSelectionVideo}>
+                    <Text style={styles.mediaPreviewVideoLabel}>Approved video</Text>
+                  </View>
+                ) : (
+                  <VideoSurface
+                    uri={asset.downloadUrl}
+                    fit="cover"
+                    muted
+                    autoPlay={false}
+                    accessibilityLabel={`Approved ${purposeLabel(asset.purpose)} video`}
+                  />
+                )}
+                <View style={styles.mediaKindPill}>
+                  <Text style={styles.mediaKindPillText}>Video</Text>
                 </View>
-              ) : null}
-              {asset.kind === "image" ? (
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.mediaMaximisePill,
-                    pressed ? styles.mediaPreviewCardPressed : null
-                  ]}
-                  onPress={() => {
-                    setCurrentIndex(index);
-                    setActiveId(asset.id);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open full size: ${purposeLabel(asset.purpose)} photo`}
-                >
-                  <Text style={styles.mediaMaximiseText}>Open full size</Text>
-                </Pressable>
-              ) : null}
-            </View>
+                {!deferVideo ? (
+                  <View style={styles.mediaPlayPill} pointerEvents="none">
+                    <Text style={styles.mediaKindPillText}>Play</Text>
+                  </View>
+                ) : null}
+              </View>
+            )}
             <View style={styles.mediaPreviewMeta}>
               <Text style={styles.dataTitle}>{asset.kind === "image" ? "Photo" : "Video"}</Text>
               <Text style={styles.dataMeta}>{formatBytes(asset.fileSizeBytes)} · {asset.state.replace(/_/g, " ")}</Text>

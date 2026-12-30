@@ -57,8 +57,14 @@ test("TC-LNG-004-C staff navigation keeps full names and leaves the final contro
           } else {
             await expect(control).toBeEnabled();
             if (screen === "dashboard") {
-              await expect(main.getByRole("link", { name: label("Review pending media") })).toHaveCount(0);
-              await expect(main.getByRole("link", { name: label("Open moderation queue") })).toHaveAttribute("href", "/moderation");
+              const queue = main.locator('a[href="/moderation"]');
+              await expect(queue).toHaveCount(1);
+              await expect(queue).toHaveAccessibleName(label("Open moderation queue"));
+              await expect(queue).toBeVisible();
+              await expect(main.getByRole("alert")).toHaveCount(1);
+              await expect(main.getByTestId("dashboard-pending-count")).toHaveCount(0);
+              await expect(main.getByTestId("dashboard-pending-list")).toHaveCount(0);
+              await expect(main.getByText(label("No pending media reviews"))).toHaveCount(0);
             }
             if (screen === "verifications") {
               await expect(main.getByText(label("No verification requests"))).toBeVisible();

@@ -143,7 +143,7 @@ input, textarea, select {
   }
 }
 
-:where(.card, .kpi, .admin-next-review-card, .admin-queue-health > div, .admin-pending-item, .admin-review-panel, .table-card-row, .data-table tbody tr, .verification-queue-item, .moderation-queue-item) {
+:where(.card, .kpi, .admin-pending-item, .admin-review-panel, .table-card-row, .data-table tbody tr, .verification-queue-item, .moderation-queue-item) {
   transform-origin: center;
   transition:
     background-color var(--motion-state) var(--ease-out),
@@ -699,81 +699,22 @@ input, textarea, select {
   padding: var(--spacing-xl);
 }
 
-.admin-workbench-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.6fr);
-  gap: var(--spacing-md);
-  align-items: stretch;
-}
-
-.admin-workbench-primary,
-.admin-workbench-side {
-  min-width: 0;
-}
-
-.admin-workbench-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: var(--spacing-lg);
-}
-
-.admin-workbench-header > * {
-  min-width: 0;
-}
-
-.admin-workbench-header h2 {
-  max-width: 15ch;
-  margin-top: var(--spacing-sm);
-  font-family: var(--font-display);
-  font-size: var(--font-3xl);
-  line-height: var(--leading-display);
-  letter-spacing: 0;
-  text-wrap: balance;
-}
-
-.admin-next-review-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--spacing-md);
-  align-items: center;
-  padding: var(--spacing-lg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
-}
-
-.admin-next-title {
-  color: var(--ink);
-  font-weight: 700;
-}
-
-.admin-next-meta {
-  display: grid;
-  justify-items: end;
-  gap: 6px;
-}
-
 .admin-queue-health {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--spacing-sm);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--spacing-md);
 }
 
 .admin-queue-health > div {
   display: grid;
   gap: 4px;
-  padding: var(--spacing-md);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
 }
 
 .admin-queue-health strong {
   color: var(--ink);
   font-family: var(--font-display);
   font-size: var(--font-xl);
-  line-height: 1;
+  line-height: var(--leading-body);
 }
 
 .admin-queue-health span,
@@ -1267,24 +1208,6 @@ input, textarea, select {
   .sidebar-nav .admin-sidebar-action {
     justify-content: center;
     padding-inline: 0;
-  }
-
-  .admin-workbench-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .admin-workbench-header {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .admin-next-review-card {
-    align-items: flex-start;
-    grid-template-columns: 1fr;
-  }
-
-  .admin-next-meta {
-    justify-items: start;
   }
 
   .admin-review-layout,

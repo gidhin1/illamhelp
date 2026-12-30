@@ -867,12 +867,23 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
         test(`TC-SCR-041-A dashboard recovery TC-UXQ-004-A TC-UXQ-008-A${variant}`, async () => {
           await start();
           const dashboard = page.getByTestId("dashboard-pending-list");
-          const totals = page.getByText(/^(?:\d+|Unavailable)(?:Total items|Pending|Approved|Rejected)$/);
+          const main = page.getByRole("main");
+          const queueLink = main.locator('a[href="/moderation"]');
+          const checkQueueAction = async () => {
+            await expect(queueLink).toHaveCount(1);
+            await expect(queueLink).toHaveAccessibleName("Open moderation queue");
+            await expect(queueLink).toBeVisible();
+          };
+          const totals = main.getByText(/^\d+(?:Total items|Pending|Approved|Rejected)$/);
           const counts = ["108Total items", "106Pending", "1Approved", "1Rejected"];
           const ids = dashboard.getByText(/^Media ID:/).locator("bdi");
           const filter = dashboard.getByRole("searchbox", { name: "Filter the 5 oldest uploads" });
           const checkSummary = async () => {
             await expect(totals).toHaveText(counts);
+            await checkQueueAction();
+            await expect(main.getByRole("alert")).toHaveCount(0);
+            await expect(main.getByRole("button", { name: "Retry dashboard" })).toHaveCount(0);
+            await expect(main.getByText(/^Media ID:/)).toHaveCount(5);
             await expect(filter).toHaveValue("");
             await expect(page.getByText("106 items need a human decision.", { exact: true })).toBeVisible();
             await expect(dashboard.getByRole("listitem").first()).toContainText("\u2068Photo\u2069 · \u2068profile\u2069");
@@ -880,9 +891,25 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
               [1, 2, 3, 4, 5].map(index => `Media ID: ${fixtureId(200, index)}`)
             );
           };
+          const checkCountLayout = async () => {
+            const numbers = totals.getByText(/^\d+$/);
+            await expect(numbers).toHaveCount(4);
+            await page.evaluate(() => document.fonts.ready.then(() => undefined));
+            expect(await numbers.evaluateAll(nodes => nodes.filter(node =>
+              node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1
+            ).map(node => node.textContent))).toEqual([]);
+          };
           await checkSummary();
           await fits();
+          await checkCountLayout();
           await capture("dashboard");
+          if (width === 390) {
+            await page.setViewportSize({ width: 320, height: 844 });
+            await checkQueueAction();
+            await checkCountLayout();
+            await fits();
+            await page.setViewportSize({ width, height: 844 });
+          }
 
           if (width >= 1024) {
             const pending = page.getByRole("heading", { name: "Pending review queue" });
@@ -924,21 +951,21 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
           await checkSummary();
 
           // Return to the cached page offline. The queue must not look empty.
-          await page.getByRole("link", { name: "Review pending media" }).click();
+          await queueLink.click();
           const uploads = page.getByRole("region", { name: "Moderation queue" });
           await expect(uploads).toBeVisible();
           await page.context().setOffline(true);
           try {
             await page.goBack();
             await expect(page.getByRole("button", { name: "Retry dashboard" })).toBeVisible();
-            await expect(totals).toHaveText([
-              "UnavailableTotal items", "UnavailablePending", "UnavailableApproved", "UnavailableRejected"
-            ]);
-            await expect(dashboard.getByText(/^Media ID:/)).toHaveCount(0);
+            await expect(main.getByRole("alert")).toHaveText("Couldn’t load upload counts or pending reviews. Retry the dashboard.");
+            await expect(totals).toHaveCount(0);
+            await expect(main.getByTestId("dashboard-pending-count")).toHaveCount(0);
+            await expect(dashboard).toHaveCount(0);
+            await expect(main.getByText(/^Media ID:/)).toHaveCount(0);
             await expect(filter).toHaveCount(0);
-            await expect(page.getByText("No pending media reviews")).toHaveCount(0);
-            await expect(page.getByRole("link", { name: "Review pending media" })).toHaveCount(0);
-            await expect(page.getByRole("link", { name: "Open moderation queue" })).toHaveAttribute("href", "/moderation");
+            await expect(main.getByText("No pending media reviews")).toHaveCount(0);
+            await checkQueueAction();
             await fits();
           } finally {
             await page.context().setOffline(false);
@@ -949,8 +976,7 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
           await checkSummary();
 
           for (const [label, destination] of [
-            ["Review uploads", "/moderation"], ["Open moderation queue", "/moderation"],
-            ["View media queue", "/moderation"], ["Review verification requests", "/verifications"],
+            ["Open moderation queue", "/moderation"], ["Review verification requests", "/verifications"],
             ["Search member activity", "/audit"]
           ]) {
             await page.getByRole("link", { name: label, exact: true }).click();
@@ -960,7 +986,7 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
           }
           await expect(ids).toHaveText([1, 2, 3, 4, 5].map(index => fixtureId(200, index)));
           const firstIds = await ids.allTextContents();
-          await page.getByRole("link", { name: "Review pending media" }).click();
+          await queueLink.click();
           for (const [index, id] of firstIds.entries()) {
             await expect(uploads.getByRole("button").nth(index)).toHaveAttribute("data-testid",
               `moderation-review-${id}`);
@@ -969,7 +995,7 @@ if (process.env.PW_STAFF_REVIEW_FIXTURE === "true") {
 
         test(`TC-SCR-042-A protected media${variant}`, async () => {
           await start();
-          await page.getByRole("link", { name: "Review pending media" }).click();
+          await page.getByRole("main").getByRole("link", { name: "Open moderation queue" }).click();
           await expect(page).toHaveURL(adminBaseUrl + "/moderation");
           const uploads = page.getByRole("region", { name: "Moderation queue" });
           const closeCompact = async () => {
